@@ -1,3 +1,4 @@
+import { asString } from "@/lib/as-string"
 /** Parse + label helpers for GTM configure wizard dropdowns. */
 
 export type GtmAccountOption = { account_id: string; name: string }
@@ -13,10 +14,6 @@ export type GtmWorkspaceOption = {
   workspace_id: string
   name: string
   label: string
-}
-
-function asString(value: unknown): string {
-  return value == null ? "" : String(value).trim()
 }
 
 export function parseGtmAccountsResponse(res: unknown): GtmAccountOption[] {

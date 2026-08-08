@@ -128,7 +128,7 @@ function AuditHealHistoryFloatingPanel({
           <ul className="space-y-2">
             {sorted.map((event, index) => (
               <HealHistoryEntry
-                key={`${event.action}-${event.implementationId || ""}-${event.at}-${index}`}
+                key={`${event.action}-${event.implementationId ?? ""}-${event.at}-${index}`}
                 event={event}
               />
             ))}

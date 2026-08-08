@@ -14,6 +14,7 @@ from core.audit.deep_scan.page_ledger import (
 )
 from core.jobs.audit_watchdog import (
     _snapshot_audit_for_watchdog,
+    check_orchestrate_task_failure,
     enforce_run_deadline,
     maybe_dispatch_aggregate,
     redispatch_queued_pages,
@@ -134,6 +135,9 @@ def test_run_watchdog_once_uses_detached_snapshots():
         "core.jobs.audit_watchdog.list_running_durable_audits",
         return_value=[audit_row],
     ), patch(
+        "core.jobs.audit_watchdog.check_orchestrate_task_failure",
+        return_value={"aborted": False},
+    ), patch(
         "core.jobs.audit_watchdog.enforce_run_deadline",
         return_value={"enforced": False},
     ) as enforce, patch(
@@ -146,10 +150,129 @@ def test_run_watchdog_once_uses_detached_snapshots():
         summary = run_watchdog_once()
 
     assert summary["audits"] == 1
+    assert summary.get("orchestrate_failures", 0) == 0
     passed = enforce.call_args.kwargs["audit"]
     assert passed.audit_session_id == "wd-sess"
     assert passed is not audit_row
     assert passed.technical_details["platforms"] == ["adobe"]
+
+
+@pytest.mark.unit
+def test_check_orchestrate_task_failure_aborts_on_failure():
+    audit = SimpleNamespace(
+        id=21,
+        audit_session_id="wd-orch-fail",
+        overall_status="RUNNING",
+        technical_details={
+            "durable_orchestration": True,
+            "celery_task_id": "task-dead",
+        },
+    )
+    fake_result = SimpleNamespace(
+        state="FAILURE",
+        info=TypeError(
+            "orchestrate_deep_scan_task() got an unexpected keyword argument "
+            "'requested_page_target'"
+        ),
+    )
+    with patch("core.jobs.audit_watchdog.abort_durable_run") as abort:
+        abort.return_value = {"ok": True}
+        out = check_orchestrate_task_failure(
+            audit=audit,
+            result_factory=lambda _tid: fake_result,
+        )
+    assert out["aborted"] is True
+    assert out["task_id"] == "task-dead"
+    assert "requested_page_target" in out["reason"]
+    abort.assert_called_once()
+    assert abort.call_args.kwargs["audit_session_id"] == "wd-orch-fail"
+    assert abort.call_args.kwargs["audit_id"] == 21
+
+
+@pytest.mark.unit
+def test_check_orchestrate_task_failure_skips_pending_and_success():
+    audit = SimpleNamespace(
+        id=22,
+        audit_session_id="wd-orch-ok",
+        overall_status="RUNNING",
+        technical_details={
+            "durable_orchestration": True,
+            "celery_task_id": "task-ok",
+        },
+    )
+    for state in ("PENDING", "STARTED", "SUCCESS", "RETRY"):
+        fake_result = SimpleNamespace(state=state, info=None)
+        with patch("core.jobs.audit_watchdog.abort_durable_run") as abort:
+            out = check_orchestrate_task_failure(
+                audit=audit,
+                result_factory=lambda _tid: fake_result,
+            )
+        assert out["aborted"] is False
+        abort.assert_not_called()
+
+
+@pytest.mark.unit
+def test_check_orchestrate_task_failure_skips_without_task_id():
+    audit = SimpleNamespace(
+        id=23,
+        audit_session_id="wd-orch-none",
+        overall_status="RUNNING",
+        technical_details={"durable_orchestration": True},
+    )
+    with patch("core.jobs.audit_watchdog.abort_durable_run") as abort:
+        out = check_orchestrate_task_failure(audit=audit)
+    assert out["aborted"] is False
+    assert out["reason"] == "no_celery_task_id"
+    abort.assert_not_called()
+
+
+@pytest.mark.unit
+def test_run_watchdog_once_aborts_failed_orchestrate():
+    audit_row = SimpleNamespace(
+        id=24,
+        audit_session_id="wd-orch-run",
+        created_date=datetime.now(timezone.utc),
+        overall_status="RUNNING",
+        technical_details={
+            "durable_orchestration": True,
+            "celery_task_id": "task-x",
+            "platforms": ["adobe"],
+        },
+        evidence_summary={},
+        interaction_scope=None,
+    )
+
+    class _FakeSessionCM:
+        def __enter__(self):
+            return object()
+
+        def __exit__(self, *args):
+            return False
+
+    with patch(
+        "database.get_db_session",
+        return_value=_FakeSessionCM(),
+    ), patch(
+        "core.jobs.audit_watchdog.list_running_durable_audits",
+        return_value=[audit_row],
+    ), patch(
+        "core.jobs.audit_watchdog.check_orchestrate_task_failure",
+        return_value={"aborted": True, "reason": "orchestrate_task_failed"},
+    ) as orch, patch(
+        "core.jobs.audit_watchdog.enforce_run_deadline",
+    ) as enforce, patch(
+        "core.jobs.audit_watchdog.redispatch_queued_pages",
+    ) as redisp, patch(
+        "core.jobs.audit_watchdog.maybe_dispatch_aggregate",
+    ) as agg:
+        summary = run_watchdog_once()
+
+    assert summary["audits"] == 1
+    assert summary["orchestrate_failures"] == 1
+    orch.assert_called_once()
+    enforce.assert_not_called()
+    redisp.assert_not_called()
+    agg.assert_not_called()
 
 
 @pytest.mark.unit

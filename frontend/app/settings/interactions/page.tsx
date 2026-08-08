@@ -8,14 +8,14 @@ export default function SettingsInteractionsPage() {
   const [role, setRole] = useState<string | null>(null)
 
   useEffect(() => {
-    const raw = sessionStorage.getItem("user") || localStorage.getItem("user")
+    const raw = sessionStorage.getItem("user") ?? localStorage.getItem("user")
     if (!raw) {
       setRole("")
       return
     }
     try {
       const parsed = JSON.parse(raw)
-      setRole(String(parsed?.role || "").toLowerCase())
+      setRole(String(parsed?.role ?? "").toLowerCase())
     } catch {
       setRole("")
     }

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import type { Project } from "@/app/actions";
+import { asString, firstString } from "@/lib/as-string"
 import {
   Card,
   CardContent,
@@ -77,7 +78,7 @@ function normalizeInitialSchema(raw: Record<string, unknown> | null | undefined)
   const pick = (...keys: string[]) => {
     for (const key of keys) {
       const value = raw[key];
-      if (value != null && String(value).trim()) return String(value);
+      if (value != null && asString(value)) return asString(value);
     }
     return "";
   };
@@ -91,7 +92,7 @@ function normalizeInitialSchema(raw: Record<string, unknown> | null | undefined)
     workspace_id: pick("gtm_workspace_id", "workspaceId", "workspace_id"),
     workspace_name: pick("gtm_workspace_name", "workspaceName", "workspace_name"),
     measurement_id: pick("gtm_measurement_id", "measurementId", "measurement_id"),
-    deploy_type: pick("gtm_deploy_type", "deployType", "deploy_type") || "client",
+    deploy_type: pick("gtm_deploy_type", "deployType", "deploy_type") ?? "client",
     web_container_public_id: pick(
       "gtm_web_container_public_id",
       "webContainerPublicId",
@@ -165,8 +166,8 @@ function readOAuthDraftCreds(projectId?: number, integrationMode = false) {
     const matchesIntegration = integrationMode && draft.integration;
     if (!matchesProject && !matchesIntegration) return { clientId: "", clientSecret: "" };
     return {
-      clientId: String(draft.client_id || "").trim(),
-      clientSecret: String(draft.client_secret || "").trim(),
+      clientId: asString(draft.client_id),
+      clientSecret: asString(draft.client_secret),
     };
   } catch {
     return { clientId: "", clientSecret: "" };
@@ -213,16 +214,16 @@ export function GtmConfigureWizard({
   const [configSaved, setConfigSaved] = useState(false);
 
   const [clientId, setClientId] = useState(
-    String(restored.client_id || oauthDraft.clientId || "")
+    firstString(restored.client_id, oauthDraft.clientId)
   );
   const [clientSecret, setClientSecret] = useState(
-    String(restored.client_secret || oauthDraft.clientSecret || "")
+    firstString(restored.client_secret, oauthDraft.clientSecret)
   );
   const [refreshToken, setRefreshToken] = useState(
-    String(restored.refresh_token || oauthRefresh || "")
+    firstString(restored.refresh_token, oauthRefresh)
   );
 
-  const [accountId, setAccountId] = useState(String(restored.account_id || ""));
+  const [accountId, setAccountId] = useState(asString(restored.account_id));
   const [accountOptions, setAccountOptions] = useState<GtmAccountOption[]>([]);
   const [accountsLoading, setAccountsLoading] = useState(false);
   const [accountsError, setAccountsError] = useState<string | null>(null);
@@ -230,28 +231,28 @@ export function GtmConfigureWizard({
   const [containerMode, setContainerMode] = useState<"existing" | "new">(
     restored.container_name && !restored.container_id ? "new" : "existing"
   );
-  const [containerId, setContainerId] = useState(String(restored.container_id || ""));
-  const [containerName, setContainerName] = useState(String(restored.container_name || ""));
+  const [containerId, setContainerId] = useState(asString(restored.container_id));
+  const [containerName, setContainerName] = useState(asString(restored.container_name));
   const [containerOptions, setContainerOptions] = useState<GtmContainerOption[]>([]);
   const [containersLoading, setContainersLoading] = useState(false);
 
   const [workspaceMode, setWorkspaceMode] = useState<"existing" | "new">(
     restored.workspace_name && !restored.workspace_id ? "new" : "existing"
   );
-  const [workspaceId, setWorkspaceId] = useState(String(restored.workspace_id || ""));
-  const [workspaceName, setWorkspaceName] = useState(String(restored.workspace_name || ""));
+  const [workspaceId, setWorkspaceId] = useState(asString(restored.workspace_id));
+  const [workspaceName, setWorkspaceName] = useState(asString(restored.workspace_name));
   const [workspaceOptions, setWorkspaceOptions] = useState<GtmWorkspaceOption[]>([]);
   const [workspacesLoading, setWorkspacesLoading] = useState(false);
 
   const [deployType, setDeployType] = useState<"client" | "server">(
     restored.deploy_type === "server" ? "server" : "client"
   );
-  const [measurementId, setMeasurementId] = useState(String(restored.measurement_id || ""));
+  const [measurementId, setMeasurementId] = useState(asString(restored.measurement_id));
   const [webContainerPublicId, setWebContainerPublicId] = useState(
-    String(restored.web_container_public_id || "")
+    asString(restored.web_container_public_id)
   );
   const [serverTaggingUrl, setServerTaggingUrl] = useState(
-    String(restored.server_tagging_url || "")
+    asString(restored.server_tagging_url)
   );
   const [webContainerOptions, setWebContainerOptions] = useState<GtmContainerOption[]>([]);
   const [webContainersLoading, setWebContainersLoading] = useState(false);
@@ -302,7 +303,7 @@ export function GtmConfigureWizard({
         sessionStorage.setItem(GTM_OAUTH_RETURN_INTEGRATION_KEY, "1");
         sessionStorage.removeItem("gtm_oauth_return_project_id");
       } else if (projectId) {
-        sessionStorage.setItem("gtm_oauth_return_project_id", String(projectId));
+        sessionStorage.setItem("gtm_oauth_return_project_id", asString(projectId));
         sessionStorage.removeItem(GTM_OAUTH_RETURN_INTEGRATION_KEY);
       }
       sessionStorage.setItem(
@@ -445,7 +446,7 @@ export function GtmConfigureWizard({
   }, [containerMode, workspaceMode]);
 
   useEffect(() => {
-    if (step === 2) void loadAccounts();
+    if (step === 2) loadAccounts().catch(() => {});
   }, [step, loadAccounts]);
 
   useEffect(() => {
@@ -483,7 +484,7 @@ export function GtmConfigureWizard({
 
   useEffect(() => {
     if (step !== 4 || workspaceMode !== "existing" || !containerId.trim()) return;
-    void loadWorkspaces();
+    loadWorkspaces().catch(() => {});
   }, [step, workspaceMode, containerId, loadWorkspaces]);
 
   useEffect(() => {
@@ -564,12 +565,12 @@ export function GtmConfigureWizard({
             typeof data.detail === "string" ? data.detail : "Failed to create or reuse container"
           );
         }
-        const resolvedId = String(data.container_id || "").trim();
+        const resolvedId = asString(data.container_id);
         if (!resolvedId) {
           throw new Error("Container resolved but container_id is missing");
         }
         setContainerId(resolvedId);
-        if (data.name) setContainerName(String(data.name));
+        if (data.name) setContainerName(asString(data.name));
         setContainerMode("existing");
         toast({
           title: data.created ? "Container created" : "Container ready",
@@ -637,12 +638,12 @@ export function GtmConfigureWizard({
             typeof data.detail === "string" ? data.detail : "Failed to create or reuse workspace"
           );
         }
-        const resolvedId = String(data.workspace_id || "").trim();
+        const resolvedId = asString(data.workspace_id);
         if (!resolvedId) {
           throw new Error("Workspace resolved but workspace_id is missing");
         }
         setWorkspaceId(resolvedId);
-        if (data.name) setWorkspaceName(String(data.name));
+        if (data.name) setWorkspaceName(asString(data.name));
         setWorkspaceMode("existing");
         toast({
           title: data.created ? "Workspace created" : "Workspace ready",
@@ -772,7 +773,7 @@ export function GtmConfigureWizard({
       clearGtmOAuthResumeStep2();
       onConfigurationSaved?.();
       const connectivityMessage =
-        result?.connectivity?.credentials_details || result?.connectivity?.details;
+        result?.connectivity?.credentials_details ?? result?.connectivity?.details;
       toast({
         title: "Configuration saved",
         description: connectivityMessage
@@ -881,7 +882,7 @@ export function GtmConfigureWizard({
                   GTM account
                 </FormFieldLabel>
                 <Select
-                  value={accountId || undefined}
+                  value={accountId ?? undefined}
                   onValueChange={(v) => {
                     setAccountId(v);
                     setContainerId("");
@@ -941,7 +942,7 @@ export function GtmConfigureWizard({
                     GTM container
                   </FormFieldLabel>
                   <Select
-                    value={containerId || undefined}
+                    value={containerId ?? undefined}
                     onValueChange={setContainerId}
                     disabled={containersLoading || containerOptions.length === 0}
                   >
@@ -1017,11 +1018,11 @@ export function GtmConfigureWizard({
                     GTM workspace
                   </FormFieldLabel>
                   <Select
-                    value={workspaceId || undefined}
+                    value={workspaceId ?? undefined}
                     onValueChange={setWorkspaceId}
                     disabled={workspacesLoading || workspaceOptions.length === 0}
                     onOpenChange={(open) => {
-                      if (open) void loadWorkspaces();
+                      if (open) loadWorkspaces().catch(() => {});
                     }}
                   >
                     <SelectTrigger id="gtmWorkspace">
@@ -1097,7 +1098,7 @@ export function GtmConfigureWizard({
                       Web container public ID
                     </FormFieldLabel>
                     <Select
-                      value={webContainerPublicId || undefined}
+                      value={webContainerPublicId ?? undefined}
                       onValueChange={setWebContainerPublicId}
                       disabled={
                         webContainersLoading ||
@@ -1146,7 +1147,7 @@ export function GtmConfigureWizard({
               <div>
                 <dt className="text-muted-foreground">Account</dt>
                 <dd className="font-medium">
-                  {selectedAccount ? `${selectedAccount.name} (${accountId})` : accountId || "—"}
+                  {selectedAccount ? `${selectedAccount.name} (${accountId})` : accountId ?? "—"}
                 </dd>
               </div>
               <div>
@@ -1173,17 +1174,17 @@ export function GtmConfigureWizard({
               </div>
               <div>
                 <dt className="text-muted-foreground">Measurement ID</dt>
-                <dd className="font-medium">{measurementId || "—"}</dd>
+                <dd className="font-medium">{measurementId ?? "—"}</dd>
               </div>
               {deployType === "server" && (
                 <>
                   <div>
                     <dt className="text-muted-foreground">Web container</dt>
-                    <dd className="font-medium">{webContainerPublicId || "—"}</dd>
+                    <dd className="font-medium">{webContainerPublicId ?? "—"}</dd>
                   </div>
                   <div>
                     <dt className="text-muted-foreground">Tagging server URL</dt>
-                    <dd className="font-medium">{serverTaggingUrl || "—"}</dd>
+                    <dd className="font-medium">{serverTaggingUrl ?? "—"}</dd>
                   </div>
                 </>
               )}

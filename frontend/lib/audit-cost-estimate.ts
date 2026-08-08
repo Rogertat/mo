@@ -50,6 +50,6 @@ export function summarizeInteractionScopeLabels(
   if (interactionScope.length === 0) return "All interactions"
   const labelByKey = new Map(options.map((item) => [item.key, item.label]))
   return interactionScope
-    .map((key) => labelByKey.get(key) || key)
+    .map((key) => labelByKey.get(key) ?? key)
     .join(", ")
 }

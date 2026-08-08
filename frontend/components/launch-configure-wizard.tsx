@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
+import { asString, firstString } from "@/lib/as-string"
 import {
   Select,
   SelectContent,
@@ -68,7 +69,7 @@ function normalizeInitialSchema(raw: Record<string, unknown> | null | undefined)
   const pick = (...keys: string[]) => {
     for (const key of keys) {
       const value = raw[key];
-      if (value != null && String(value).trim()) return String(value);
+      if (value != null && asString(value)) return asString(value);
     }
     return "";
   };
@@ -144,35 +145,35 @@ export function LaunchConfigureWizard({
   const [isBusy, setIsBusy] = useState(false);
   const [configSaved, setConfigSaved] = useState(false);
 
-  const [clientId, setClientId] = useState(String(restored.client_id || ""));
-  const [clientSecret, setClientSecret] = useState(String(restored.client_secret || ""));
+  const [clientId, setClientId] = useState(asString(restored.client_id));
+  const [clientSecret, setClientSecret] = useState(asString(restored.client_secret));
   const [scope, setScope] = useState(String(restored.scope || DEFAULT_SCOPE));
   const [token, setToken] = useState<string | null>(
-    restored.access_token ? String(restored.access_token) : null
+    restored.access_token ? asString(restored.access_token) : null
   );
 
-  const [organizationId, setOrganizationId] = useState(String(restored.organization_id || ""));
-  const [companyId, setCompanyId] = useState(String(restored.company_id || ""));
+  const [organizationId, setOrganizationId] = useState(asString(restored.organization_id));
+  const [companyId, setCompanyId] = useState(asString(restored.company_id));
   const [companyOptions, setCompanyOptions] = useState<ReactorCompanyOption[]>([]);
 
   const [propertyMode, setPropertyMode] = useState<"existing" | "new">(
     restored.property_mode === "new" ? "new" : "existing"
   );
   const [selectedPropertyId, setSelectedPropertyId] = useState(
-    String(restored.property_id || restored.selected_existing_property || "")
+    firstString(restored.property_id, restored.selected_existing_property)
   );
-  const [propertyName, setPropertyName] = useState(String(restored.property_name || ""));
-  const [domain, setDomain] = useState(String(restored.domain || project?.domain || ""));
+  const [propertyName, setPropertyName] = useState(asString(restored.property_name));
+  const [domain, setDomain] = useState(firstString(restored.domain, project?.domain));
   const [properties, setProperties] = useState<LaunchPropertyOption[]>([]);
   const [propertiesLoading, setPropertiesLoading] = useState(false);
 
-  const [reportSuiteDev, setReportSuiteDev] = useState(String(restored.report_suite_dev || ""));
+  const [reportSuiteDev, setReportSuiteDev] = useState(asString(restored.report_suite_dev));
   const [reportSuiteStaging, setReportSuiteStaging] = useState(
-    String(restored.report_suite_staging || "")
+    asString(restored.report_suite_staging)
   );
-  const [reportSuiteProd, setReportSuiteProd] = useState(String(restored.report_suite_prod || ""));
+  const [reportSuiteProd, setReportSuiteProd] = useState(asString(restored.report_suite_prod));
   const [embedEnvironment, setEmbedEnvironment] = useState<AdobeLaunchEmbedEnvironment>(
-    (restored.launch_embed_environment as AdobeLaunchEmbedEnvironment) || "staging"
+    (restored.launch_embed_environment as AdobeLaunchEmbedEnvironment) ?? "staging"
   );
 
   useEffect(() => {
@@ -183,7 +184,7 @@ export function LaunchConfigureWizard({
 
   useEffect(() => {
     if (propertyMode !== "new" || !project) return;
-    const projectDomain = project.domain || "";
+    const projectDomain = project.domain ?? "";
     setDomain(projectDomain);
     if (projectDomain && project.platform) {
       setPropertyName(generateLaunchPropertyName(projectDomain, project.platform));
@@ -225,11 +226,11 @@ export function LaunchConfigureWizard({
   }, [token, clientId, organizationId, companyId]);
 
   useEffect(() => {
-    if (step === 2) void loadCompanies();
+    if (step === 2) loadCompanies().catch(() => {});
   }, [step, loadCompanies]);
 
   useEffect(() => {
-    if (step === 2 && propertyMode === "existing") void loadProperties();
+    if (step === 2 && propertyMode === "existing") loadProperties().catch(() => {});
   }, [step, propertyMode, loadProperties]);
 
   const handlePropertySelect = useCallback(
@@ -280,15 +281,15 @@ export function LaunchConfigureWizard({
       });
       const companies = companiesResponse.companies ?? [];
       setCompanyOptions(companies);
-      let resolvedOrgId = (companiesResponse.organization_id || "").trim();
-      let resolvedCompanyId = (companiesResponse.company_id || "").trim();
+      let resolvedOrgId = (companiesResponse.organization_id ?? "").trim();
+      let resolvedCompanyId = (companiesResponse.company_id ?? "").trim();
       if (!resolvedCompanyId && companies.length === 1) {
         resolvedCompanyId = companies[0].id;
-        resolvedOrgId = resolvedOrgId || companies[0].org_id || "";
+        resolvedOrgId = resolvedOrgId ?? companies[0].org_id ?? "";
       }
       if (!resolvedOrgId && resolvedCompanyId) {
         const match = companies.find((c) => c.id === resolvedCompanyId);
-        resolvedOrgId = match?.org_id || "";
+        resolvedOrgId = match?.org_id ?? "";
       }
       if (resolvedOrgId) setOrganizationId(resolvedOrgId);
       if (resolvedCompanyId) setCompanyId(resolvedCompanyId);
@@ -439,7 +440,7 @@ export function LaunchConfigureWizard({
         project_id: projectId,
         auto_tag_schema_details: {
           project_id: projectId,
-          project_name: project?.name || `Project ${projectId}`,
+          project_name: project?.name ?? `Project ${projectId}`,
           created_at: new Date().toISOString(),
           ...buildSchemaPayload,
         },
@@ -567,7 +568,7 @@ export function LaunchConfigureWizard({
                   Company ID *
                 </Label>
                 {companyOptions.length > 0 ? (
-                  <Select value={companyId || undefined} onValueChange={setCompanyId}>
+                  <Select value={companyId ?? undefined} onValueChange={setCompanyId}>
                     <SelectTrigger id="launchCompanyId" className={FIELD_SELECT_CLASS}>
                       <SelectValue placeholder="Select company" />
                     </SelectTrigger>
@@ -615,10 +616,10 @@ export function LaunchConfigureWizard({
                     Launch property *
                   </Label>
                   <Select
-                    value={selectedPropertyId || undefined}
+                    value={selectedPropertyId ?? undefined}
                     onValueChange={handlePropertySelect}
                     onOpenChange={(open) => {
-                      if (open) void loadProperties();
+                      if (open) loadProperties().catch(() => {});
                     }}
                     disabled={propertiesLoading}
                   >

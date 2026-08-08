@@ -28,7 +28,7 @@ type AuditAdobeHealBlockersDialogProps = {
 }
 
 function platformHealLabel(platform?: string): string {
-  const normalized = String(platform || "").trim().toLowerCase()
+  const normalized = String(platform ?? "").trim().toLowerCase()
   if (normalized === "gtm") return "GTM"
   if (normalized === "aep_websdk") return "AEP Web SDK"
   return "Adobe Launch"
@@ -94,8 +94,8 @@ export function AuditAdobeHealBlockersDialog({
 }: AuditAdobeHealBlockersDialogProps) {
   const [contractConfirmed, setContractConfirmed] = React.useState(false)
   const platformLabel = platformHealLabel(deployPlatform)
-  const siteBlockers = validation?.siteBlockers || []
-  const launchBlockers = validation?.launchBlockers || []
+  const siteBlockers = validation?.siteBlockers ?? []
+  const launchBlockers = validation?.launchBlockers ?? []
   const failedSite = siteBlockers.filter((check) => !check.passed)
   const failedLaunch = launchBlockers.filter((check) => !check.passed)
   const healScope = validation?.healScope

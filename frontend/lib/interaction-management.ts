@@ -91,7 +91,7 @@ export type InteractionDomainInput = {
 async function readError(response: Response): Promise<string> {
   const err = await response.json().catch(() => ({}))
   return (
-    (err as { detail?: string })?.detail ||
+    (err as { detail?: string })?.detail ??
     `Request failed (${response.status})`
   )
 }

@@ -1,3 +1,4 @@
+import { asString } from "@/lib/as-string"
 /** Deep Scan results helpers — coverage, badges, export (Phase 7 / G-070–G-075). */
 
 export type DeepScanAuditLike = {
@@ -112,10 +113,10 @@ function readCoverageNumber(
 
 export function isDeepScanAuditData(audit: DeepScanAuditLike | null | undefined): boolean {
   if (!audit) return false
-  const evidenceScanType = String(audit.evidence_summary?.scan_type || "")
+  const evidenceScanType = asString(audit.evidence_summary?.scan_type)
     .trim()
     .toLowerCase()
-  const technicalScanType = String(audit.technical_details?.scan_type || "")
+  const technicalScanType = asString(audit.technical_details?.scan_type)
     .trim()
     .toLowerCase()
   return evidenceScanType === "deep_scan" || technicalScanType === "deep_scan"
@@ -139,7 +140,7 @@ export function normalizeDeepScanValidationStatus(
   value: unknown,
   audit?: DeepScanAuditLike | null
 ): DeepScanValidationStatus {
-  const normalized = String(value || "").trim().toLowerCase()
+  const normalized = asString(value).toLowerCase()
   if (normalized === "valid" || normalized === "passed") return "no_issues"
   if (normalized === "invalid") return "issues_found"
   if (
@@ -163,14 +164,14 @@ export function normalizeDeepScanValidationStatus(
 export function readDeepScanCompletenessStatus(
   audit: DeepScanAuditLike | null | undefined
 ): DeepScanCompletenessStatus {
-  const raw = String(audit?.evidence_summary?.completeness_status || "")
+  const raw = asString(audit?.evidence_summary?.completeness_status)
     .trim()
     .toLowerCase()
   if (raw === "complete" || raw === "partial" || raw === "failed") {
     return raw
   }
   const coverage = readDeepScanCoverageSummary(audit)
-  const fromCoverage = String(coverage?.completeness_status || "")
+  const fromCoverage = asString(coverage?.completeness_status)
     .trim()
     .toLowerCase()
   if (fromCoverage === "complete" || fromCoverage === "partial" || fromCoverage === "failed") {
@@ -257,11 +258,11 @@ export function readDeepScanSkippedItems(
   const coverage = readDeepScanCoverageSummary(audit)
   const fromCoverage = coverage?.skipped_items
   if (Array.isArray(fromCoverage)) {
-    return fromCoverage.filter((item) => item && typeof item === "object") as DeepScanSkippedItem[]
+    return fromCoverage.filter((item) => item && typeof item === "object")
   }
   const fromEvidence = audit?.evidence_summary?.skipped_items
   if (Array.isArray(fromEvidence)) {
-    return fromEvidence.filter((item) => item && typeof item === "object") as DeepScanSkippedItem[]
+    return fromEvidence.filter((item): item is DeepScanSkippedItem => Boolean(item) && typeof item === "object")
   }
   return []
 }
@@ -272,19 +273,17 @@ export function readDeepScanInventoryCache(
   const technical = audit?.technical_details
   if (!technical || typeof technical !== "object") return null
   const reconciliation =
-    (technical as Record<string, unknown>).inventory_reconciliation ||
-    (technical as Record<string, unknown>).discovery_meta
+    technical.inventory_reconciliation ??
+    technical.discovery_meta
   if (!reconciliation || typeof reconciliation !== "object") {
-    const direct = (technical as Record<string, unknown>).inventory_cache
+    const direct = technical.inventory_cache
     if (!direct || typeof direct !== "object") return null
     const hit = Boolean((direct as Record<string, unknown>).hit)
     const seeded = Number((direct as Record<string, unknown>).seeded_urls)
     return {
       hit,
       seededUrls: Number.isFinite(seeded) ? seeded : 0,
-      invalidationReason: String(
-        (direct as Record<string, unknown>).invalidation_reason || ""
-      ),
+      invalidationReason: asString((direct as Record<string, unknown>).invalidation_reason),
     }
   }
   const cache = (reconciliation as Record<string, unknown>).inventory_cache
@@ -294,9 +293,7 @@ export function readDeepScanInventoryCache(
   return {
     hit,
     seededUrls: Number.isFinite(seeded) ? seeded : 0,
-    invalidationReason: String(
-      (cache as Record<string, unknown>).invalidation_reason || ""
-    ),
+    invalidationReason: asString((cache as Record<string, unknown>).invalidation_reason),
   }
 }
 

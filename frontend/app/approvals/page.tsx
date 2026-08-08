@@ -211,7 +211,7 @@ export default function ApprovalsPage() {
       } catch (err) {
         setError(err instanceof Error ? err.message : "The run failed to start.")
       } finally {
-        void refresh()
+        refresh().catch(() => {})
       }
     },
     [refresh]
@@ -233,7 +233,7 @@ export default function ApprovalsPage() {
         await executeRun(approved)
       } catch (err) {
         setError(err instanceof Error ? err.message : "Approve & Run failed.")
-        void refresh()
+        refresh().catch(() => {})
       } finally {
         setBusyId(null)
       }
@@ -250,7 +250,7 @@ export default function ApprovalsPage() {
       setRejectTarget(null)
       setRejectReason("")
       setNotice("Request rejected — the requester sees your reason next to the status.")
-      void refresh()
+      refresh().catch(() => {})
     } catch (err) {
       if (err instanceof ApiError && err.status === 409) {
         // Decided already (a concurrent decision, or our own earlier call that
@@ -258,7 +258,7 @@ export default function ApprovalsPage() {
         setRejectTarget(null)
         setRejectReason("")
         setNotice("This request was already decided — the list has been refreshed.")
-        void refresh()
+        refresh().catch(() => {})
         return
       }
       // Keep the dialog open and show the reason INSIDE it (a page banner
@@ -276,7 +276,7 @@ export default function ApprovalsPage() {
       try {
         await cancelDeployRequest(request.id)
         setNotice(`Request #${request.id} cancelled.`)
-        void refresh()
+        refresh().catch(() => {})
       } catch (err) {
         setError(err instanceof Error ? err.message : "Failed to cancel the request.")
       } finally {
@@ -291,7 +291,7 @@ export default function ApprovalsPage() {
       if (busyId != null || !request.implementation_id) return
       setBusyId(request.id)
       try {
-        const payload = (request.payload || {}) as Record<string, unknown>
+        const payload = request.payload ?? {}
         // Keep the audited rows attached so the audit-table chips still map.
         await submitAuditRollbackRequest(
           request.deployment_type,
@@ -307,7 +307,7 @@ export default function ApprovalsPage() {
           }
         )
         setNotice("Rollback request sent for approval.")
-        void refresh()
+        refresh().catch(() => {})
       } catch (err) {
         setError(err instanceof Error ? err.message : "Failed to send the rollback request.")
       } finally {
@@ -374,7 +374,7 @@ export default function ApprovalsPage() {
               ))}
             </SelectContent>
           </Select>
-          <Button type="button" variant="outline" size="sm" onClick={() => void refresh()}>
+          <Button type="button" variant="outline" size="sm" onClick={() => refresh().catch(() => {})}>
             Refresh
           </Button>
         </div>
@@ -408,7 +408,7 @@ export default function ApprovalsPage() {
             const busy = busyId === request.id
             const stranded = isStrandedApproval(request)
             const lines = scopeLines(request)
-            const rechecks = recheckByRequest[request.id] || []
+            const rechecks = recheckByRequest[request.id] ?? []
             const latestRecheck = rechecks.length ? rechecks[rechecks.length - 1] : null
             const canRecheck =
               request.status === "approved" &&
@@ -426,7 +426,7 @@ export default function ApprovalsPage() {
                         className={`inline-flex items-center rounded border px-2 py-0.5 text-xs ${
                           TONE_CLASSES[description.tone] || TONE_CLASSES.muted
                         }`}
-                        title={description.comment || undefined}
+                        title={description.comment ?? undefined}
                       >
                         {description.label}
                       </span>
@@ -437,11 +437,11 @@ export default function ApprovalsPage() {
                       ) : null}
                     </div>
                     <div className="text-sm text-foreground">
-                      {request.project_title || `Project ${request.project_id}`}
+                      {request.project_title ?? `Project ${request.project_id}`}
                       <span className="text-muted-foreground"> · request #{request.id}</span>
                     </div>
                     <div className="text-xs text-muted-foreground">
-                      Requested by {request.requested_by_email || "unknown"}
+                      Requested by {request.requested_by_email ?? "unknown"}
                       {request.created_at
                         ? ` on ${new Date(request.created_at).toLocaleString()}`
                         : ""}
@@ -483,7 +483,7 @@ export default function ApprovalsPage() {
                         size="sm"
                         variant="outline"
                         disabled={recheckBusyId != null}
-                        onClick={() => void handleRecheck(request)}
+                        onClick={() => handleRecheck(request).catch(() => {})}
                       >
                         {recheckBusyId === request.id ? "Re-checking…" : "Re-check heal"}
                       </Button>
@@ -509,7 +509,7 @@ export default function ApprovalsPage() {
                                 ? "Approve this request and run it now"
                                 : undefined
                             }
-                            onClick={() => void handleApproveAndRun(request)}
+                            onClick={() => handleApproveAndRun(request).catch(() => {})}
                           >
                             {busy ? "Running…" : "Approve & Run"}
                           </Button>
@@ -571,7 +571,7 @@ export default function ApprovalsPage() {
                             }
                             onClick={() => {
                               setBusyId(request.id)
-                              void executeRun(request).finally(() => setBusyId(null))
+                              executeRun(request).finally(() => setBusyId(null)).catch(() => {})
                             }}
                           >
                             {busy ? "Running…" : "Run"}
@@ -591,7 +591,7 @@ export default function ApprovalsPage() {
                         size="sm"
                         variant="outline"
                         disabled={busy}
-                        onClick={() => void handleCancel(request)}
+                        onClick={() => handleCancel(request).catch(() => {})}
                       >
                         {busy ? "Cancelling…" : "Cancel"}
                       </Button>
@@ -604,7 +604,7 @@ export default function ApprovalsPage() {
                         className="border-amber-200 text-amber-800 hover:bg-amber-50"
                         disabled={busy}
                         title="Ask an admin to undo this heal deploy"
-                        onClick={() => void handleRequestRollback(request)}
+                        onClick={() => handleRequestRollback(request).catch(() => {})}
                       >
                         {busy ? "Requesting…" : "Request rollback"}
                       </Button>
@@ -663,7 +663,7 @@ export default function ApprovalsPage() {
               type="button"
               className="bg-red-600 hover:bg-red-700"
               disabled={!rejectReason.trim() || rejecting}
-              onClick={() => void handleReject()}
+              onClick={() => handleReject().catch(() => {})}
             >
               {rejecting ? "Rejecting…" : "Reject request"}
             </Button>
@@ -675,8 +675,8 @@ export default function ApprovalsPage() {
         open={progressOpen}
         implementationId={progressImplementationId}
         onOpenChange={setProgressOpen}
-        onComplete={() => void refresh()}
-        onDeployFailed={() => void refresh()}
+        onComplete={() => refresh().catch(() => {})}
+        onDeployFailed={() => refresh().catch(() => {})}
         platformLabel={progressPlatform}
         playSound={false}
       />

@@ -39,9 +39,9 @@ SITE_CLICK_CATEGORY_BY_FILTER_KEY = {
     "location": "Location",
     "login": "Authentication",
     "signup": "Authentication",
-    "password_toggle": "Authentication",
+    "password_toggle": "Authentication",  # NOSONAR - interaction filter key, not a credential
     "otp_verification": "Authentication",
-    "forgot_password": "Authentication",
+    "forgot_password": "Authentication",  # NOSONAR - interaction filter key, not a credential
     "social_login": "Authentication",
 }
 

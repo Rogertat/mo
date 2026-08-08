@@ -202,7 +202,7 @@ function extractParallelUrlProgressFromFormattedLogs(logs: string[]): {
 }
 
 function pageLedgerStatusLabel(status: string): string {
-  switch (String(status || "").toLowerCase()) {
+  switch (String(status ?? "").toLowerCase()) {
     case "queued":
       return "Queued"
     case "leased":
@@ -212,12 +212,12 @@ function pageLedgerStatusLabel(status: string): string {
     case "failed":
       return "Failed"
     default:
-      return String(status || "Unknown")
+      return String(status ?? "Unknown")
   }
 }
 
 function pageLedgerStatusBadgeClass(status: string): string {
-  switch (String(status || "").toLowerCase()) {
+  switch (String(status ?? "").toLowerCase()) {
     case "queued":
       return "border-slate-200 bg-slate-50 text-slate-700"
     case "leased":
@@ -433,23 +433,23 @@ export function AuditLoading({
     : null
 
   const resolvedAuditType = useMemo(() => {
-    const fromProp = String(auditType || "").trim()
+    const fromProp = String(auditType ?? "").trim()
     if (fromProp) return fromProp
-    const fromUrl = String(searchParams.get("auditType") || "").trim()
+    const fromUrl = String(searchParams.get("auditType") ?? "").trim()
     if (fromUrl) return fromUrl
-    return String(readActiveAuditSession()?.auditType || "adobe_launch").trim()
+    return String(readActiveAuditSession()?.auditType ?? "adobe_launch").trim()
   }, [auditType, searchParams])
 
   const resolvedInteractionScope = useMemo(() => {
     if (interactionScope && interactionScope.length > 0) {
-      return interactionScope.map((v) => String(v || "").trim()).filter(Boolean)
+      return interactionScope.map((v) => String(v ?? "").trim()).filter(Boolean)
     }
-    const fromUrl = String(searchParams.get("interactionScope") || "")
+    const fromUrl = String(searchParams.get("interactionScope") ?? "")
       .split(",")
       .map((v) => v.trim())
       .filter(Boolean)
     if (fromUrl.length > 0) return fromUrl
-    return readActiveAuditSession()?.interactionScope || []
+    return readActiveAuditSession()?.interactionScope ?? []
   }, [interactionScope, searchParams])
 
   const interactionLabels = useMemo(
@@ -589,7 +589,7 @@ export function AuditLoading({
     if (idleMs < CREEP_IDLE_MS) return
 
     const gap = timeCeiling - current
-    const step = analysisCompleteRef.current ? 2 : gap > 15 ? 1 : 1
+    const step = analysisCompleteRef.current ? 2 : 1
     bumpProgress(current + step)
   }
 
@@ -623,7 +623,7 @@ export function AuditLoading({
           ...prev,
           `[${fmtUtc()}] No failed pages were available to retry`,
         ])
-        setActivity(progressStage || "Auditing")
+        setActivity(progressStage ?? "Auditing")
       }
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : "Unknown error occurred"
@@ -631,7 +631,7 @@ export function AuditLoading({
         ...prev,
         `[${fmtUtc()}] Failed to retry pages: ${errorMessage}`,
       ])
-      setActivity(progressStage || "Auditing")
+      setActivity(progressStage ?? "Auditing")
     } finally {
       setIsRetryingPages(false)
     }
@@ -837,7 +837,7 @@ export function AuditLoading({
     const formatLogs = (logs: any[]): string[] => {
       return logs.map((log: any) => {
         const timestamp = log.timestamp ? fmtUtc(log.timestamp) : fmtUtc()
-        const level = (log.level || '').toString().toUpperCase()
+        const level = (log.level ?? '').toString().toUpperCase()
         const lvl = level ? `${level} ` : ''
         const url = log.url ? ` (${log.url})` : ''
         return `[${timestamp}] ${lvl}${log.message}${url}`
@@ -872,13 +872,13 @@ export function AuditLoading({
         if (!logResponse.ok) return
         
         const logData = await logResponse.json()
-        const serverLogs = logData.logs || []
+        const serverLogs = logData.logs ?? []
 
         const allFormattedLogs = formatLogs(serverLogs)
         engineLogsRef.current = allFormattedLogs
 
         analysisCompleteRef.current = serverLogs.some((log: { message?: string }) =>
-          String(log?.message || "").toLowerCase().includes("all analysis complete")
+          String(log?.message ?? "").toLowerCase().includes("all analysis complete")
         )
 
         if (analysisCompleteRef.current && !completionHandledRef.current) {
@@ -1516,7 +1516,7 @@ export function AuditLoading({
     const pages = pageLedger?.pages ?? []
     if (pageLedgerFilter === "all") return pages
     return pages.filter(
-      (page) => String(page.status || "").toLowerCase() === pageLedgerFilter
+      (page) => String(page.status ?? "").toLowerCase() === pageLedgerFilter
     )
   }, [pageLedger, pageLedgerFilter])
   const totalLedgerPages = filteredLedgerPages.length
@@ -1688,8 +1688,8 @@ export function AuditLoading({
                         </TableCell>
                         <TableCell>{page.attempt ?? 0}</TableCell>
                         <TableCell className="max-w-[280px]">
-                          <div className="truncate text-sm text-gray-600" title={page.reason || ""}>
-                            {page.reason || "-"}
+                          <div className="truncate text-sm text-gray-600" title={page.reason ?? ""}>
+                            {page.reason ?? "-"}
                           </div>
                         </TableCell>
                         <TableCell className="text-sm text-gray-600">

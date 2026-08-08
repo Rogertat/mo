@@ -1,4 +1,5 @@
 import { collectHealHistoryEntries } from "@/lib/audit-deploy-connection"
+import { asString, firstString } from "@/lib/as-string"
 import {
   latestProofHistoryEntry,
   mapCanonicalVerificationStatus,
@@ -113,13 +114,13 @@ export type AuditHealRecord = {
  * else parsed from the rowKey (`category::scenario::index`). */
 export function getRecordScenarioId(record: AuditHealRecord | undefined): string | undefined {
   if (!record) return undefined
-  const healedEvent = [...(record.history || [])]
+  const healedEvent = [...(record.history ?? [])]
     .reverse()
     .find((event) => event.action === "healed" && event.scenarioId)
   if (healedEvent?.scenarioId) return healedEvent.scenarioId
-  const parts = String(record.rowKey || "").split("::")
-  const fromKey = parts.length >= 3 ? String(parts[1] || "").trim() : ""
-  return fromKey || undefined
+  const parts = asString(record.rowKey).split("::")
+  const fromKey = parts.length >= 3 ? asString(parts[1]) : ""
+  return fromKey ?? undefined
 }
 
 export const HEAL_ROLLBACK_PLATFORMS = ["gtm", "adobe_launch", "aep_websdk"] as const
@@ -127,7 +128,7 @@ export const HEAL_ROLLBACK_PLATFORMS = ["gtm", "adobe_launch", "aep_websdk"] as 
 export type HealRollbackPlatform = (typeof HEAL_ROLLBACK_PLATFORMS)[number]
 
 function sortedHealHistory(record?: AuditHealRecord | null): HealStatusEvent[] {
-  return [...(record?.history || [])].sort(
+  return [...(record?.history ?? [])].sort(
     (a, b) => new Date(b.at).getTime() - new Date(a.at).getTime()
   )
 }
@@ -138,16 +139,16 @@ export function resolveHealRecordImplementationId(
 ): string | undefined {
   if (!record) return undefined
   if (record.rolledBack) return undefined
-  const direct = String(record.implementationId || "").trim()
+  const direct = asString(record.implementationId)
   if (direct) return direct
 
   const latest = sortedHealHistory(record)[0]
   if (latest?.action === "rolled_back") return undefined
 
   const healed = sortedHealHistory(record).find(
-    (event) => event.action === "healed" && String(event.implementationId || "").trim()
+    (event) => event.action === "healed" && asString(event.implementationId)
   )
-  return healed ? String(healed.implementationId).trim() : undefined
+  return healed ? asString(healed.implementationId) : undefined
 }
 
 export function isHealRecordReadyForRollback(
@@ -172,9 +173,9 @@ export function getStoredActor(): { email?: string; name?: string; role?: string
     if (!raw) return {}
     const parsed = JSON.parse(raw) as { email?: string; name?: string; role?: string }
     return {
-      email: String(parsed?.email || "").trim() || undefined,
-      name: String(parsed?.name || "").trim() || undefined,
-      role: String(parsed?.role || "").trim().toLowerCase() || undefined,
+      email: asString(parsed?.email) || undefined,
+      name: asString(parsed?.name) || undefined,
+      role: asString(parsed?.role).toLowerCase() || undefined,
     }
   } catch {
     return {}
@@ -190,9 +191,9 @@ export function isAdminActor(actor?: {
   role?: string
 }): boolean {
   if (!actor) return false
-  if (String(actor.role || "").toLowerCase() === "admin") return true
-  if (String(actor.name || "").trim() === ADMIN_DISPLAY_NAME) return true
-  const email = String(actor.email || "").trim().toLowerCase()
+  if (asString(actor.role).toLowerCase() === "admin") return true
+  if (asString(actor.name) === ADMIN_DISPLAY_NAME) return true
+  const email = asString(actor.email).toLowerCase()
   return email.length > 0 && LEGACY_ADMIN_EMAILS.has(email)
 }
 
@@ -202,7 +203,7 @@ export function formatActorLabel(actor?: {
   role?: string
 }): string {
   if (isAdminActor(actor)) return ADMIN_DISPLAY_NAME
-  return actor?.name || actor?.email || "Unknown user"
+  return actor?.name ?? actor?.email ?? "Unknown user"
 }
 
 function normalizeHealEvent(event: HealStatusEvent): HealStatusEvent {
@@ -218,7 +219,7 @@ function normalizeHealEvent(event: HealStatusEvent): HealStatusEvent {
 }
 
 function healEventDedupeKey(event: HealStatusEvent): string {
-  const implId = String(event.implementationId || "").trim()
+  const implId = asString(event.implementationId)
   if (!implId) {
     return `${event.action}::${event.at}`
   }
@@ -241,8 +242,8 @@ function pickStrongerVerificationStatus(
 ): HealVerificationStatus | undefined {
   if (!incoming) return existing
   if (!existing) return incoming
-  const existingRank = VERIFICATION_STATUS_RANK[String(existing)] ?? -1
-  const incomingRank = VERIFICATION_STATUS_RANK[String(incoming)] ?? -1
+  const existingRank = VERIFICATION_STATUS_RANK[asString(existing)] ?? -1
+  const incomingRank = VERIFICATION_STATUS_RANK[asString(incoming)] ?? -1
   return incomingRank >= existingRank ? incoming : existing
 }
 
@@ -400,17 +401,17 @@ export function healStatusToneClassName(tone: HealStatusTone): string {
  */
 export function healEventResourceSummary(event: HealStatusEvent): string | null {
   if (event.action === "rolled_back") {
-    const removed = (event.removedRuleNames || [])
-      .map((name) => String(name || "").trim())
+    const removed = (event.removedRuleNames ?? [])
+      .map((name) => asString(name))
       .filter(Boolean)
     if (!removed.length) return null
     return `Removed rule${removed.length > 1 ? "s" : ""}: ${removed.join(", ")}`
   }
-  const created = (event.createdRuleNames || [])
-    .map((name) => String(name || "").trim())
+  const created = (event.createdRuleNames ?? [])
+    .map((name) => asString(name))
     .filter(Boolean)
   if (!created.length) return null
-  const deCount = Number(event.createdDataElementCount || 0)
+  const deCount = Number(event.createdDataElementCount ?? 0)
   const suffix =
     deCount > 0 ? ` and ${deCount} data element${deCount === 1 ? "" : "s"}` : ""
   return `Created rule${created.length > 1 ? "s" : ""}: ${created.join(", ")}${suffix}`
@@ -430,19 +431,19 @@ export function resolveActiveHealStatusEvent(
   record?: AuditHealRecord | null
 ): HealStatusEvent | null {
   if (!record) return null
-  const implId = String(record.implementationId || "").trim()
-  const healedEvents = [...(record.history || [])].filter(
+  const implId = asString(record.implementationId)
+  const healedEvents = [...(record.history ?? [])].filter(
     (event) => event.action === "healed"
   )
   const forActiveImpl = implId
     ? healedEvents.filter(
-        (event) => String(event.implementationId || "").trim() === implId
+        (event) => asString(event.implementationId) === implId
       )
     : []
   const latestHeal = (forActiveImpl.length ? forActiveImpl : healedEvents).sort(
     (a, b) => new Date(b.at).getTime() - new Date(a.at).getTime()
   )[0]
-  return latestHeal || null
+  return latestHeal ?? null
 }
 
 /** Event used for Heal Status / Auto Heal labels (active impl + stronger record status). */
@@ -464,7 +465,7 @@ export function buildHealStatusDisplayEvent(
 /** True while deferred runtime proof may still be running for an Adobe heal row. */
 export function isHealRecordAwaitingProof(record?: AuditHealRecord | null): boolean {
   if (!record?.implementationId || record.rolledBack) return false
-  const status = String(record.verificationStatus || "").toLowerCase()
+  const status = asString(record.verificationStatus).toLowerCase()
   return (
     status === "verifying" ||
     status === "pending" ||
@@ -479,7 +480,7 @@ export function healScoreDeltaSummary(record?: AuditHealRecord | null): string |
     record.afterHealthScore
   )
   const category = formatCategoryScoreDeltaLine({
-    category: record.category || record.categories?.[0] || "Category",
+    category: record.category ?? record.categories?.[0] ?? "Category",
     before: record.beforeCategoryScore,
     after: record.afterCategoryScore,
     delta: record.categoryScoreDelta,
@@ -500,7 +501,7 @@ export function healScoreDeltaDetail(
     ),
     category: record
       ? formatCategoryScoreDeltaLine({
-          category: record.category || record.categories?.[0] || "Category",
+          category: record.category ?? record.categories?.[0] ?? "Category",
           before: record.beforeCategoryScore,
           after: record.afterCategoryScore,
           delta: record.categoryScoreDelta,
@@ -550,7 +551,7 @@ export function parseHealStorageKey(storageKeyValue: string): { url: string; row
 }
 
 function isNavigableHealUrl(url: string): boolean {
-  const trimmed = String(url || "").trim()
+  const trimmed = asString(url)
   return trimmed.startsWith("http://") || trimmed.startsWith("https://")
 }
 
@@ -560,16 +561,16 @@ export function resolveHealRowSourceUrl(
   rowKeys: string[] = [],
   healUrl?: string
 ): string {
-  const direct = String(row.source_url || "").trim()
+  const direct = asString(row.source_url)
   if (isNavigableHealUrl(direct)) return direct
 
-  const storageKey = String(row.storage_key || row.row_key || "").trim()
+  const storageKey = firstString(row.storage_key, row.row_key)
   if (storageKey.includes("::")) {
     const { url } = parseHealStorageKey(storageKey)
     if (isNavigableHealUrl(url)) return url
   }
 
-  const scenarioId = String(row.scenario_id || "").trim().toLowerCase()
+  const scenarioId = asString(row.scenario_id).toLowerCase()
   for (const key of rowKeys) {
     if (scenarioId && key.toLowerCase().includes(scenarioId)) {
       const { url } = parseHealStorageKey(key)
@@ -581,7 +582,7 @@ export function resolveHealRowSourceUrl(
     if (isNavigableHealUrl(url)) return url
   }
 
-  const fallback = String(healUrl || "").trim()
+  const fallback = asString(healUrl)
   return isNavigableHealUrl(fallback) ? fallback : ""
 }
 
@@ -629,7 +630,7 @@ export function saveHealRecordsForBatch(
     const prior = existing[key]
     const snapshot = batch.beforeSnapshots?.[key]
     const history = consolidateHealHistory([
-      ...(prior?.history || []),
+      ...(prior?.history ?? []),
       {
         action: "healed",
         at: healedAt,
@@ -685,10 +686,10 @@ export function updateHealRecordVerification(
       result.afterHealthScore
     )
     const history = consolidateHealHistory(
-      (record.history || []).map((event) => {
+      (record.history ?? []).map((event) => {
         if (
           event.action !== "healed" ||
-          String(event.implementationId || "") !== String(record.implementationId || "")
+          asString(event.implementationId) !== asString(record.implementationId)
         ) {
           return event
         }
@@ -739,9 +740,9 @@ export function shouldPreserveOptimisticRollback(
   backendHealedAt?: string
 ): boolean {
   if (backendRolledBack || !prior?.rolledBack) return false
-  const localRolledAt = Date.parse(String(prior.rolledBackAt || ""))
+  const localRolledAt = Date.parse(asString(prior.rolledBackAt))
   if (!Number.isFinite(localRolledAt)) return true
-  const backendAt = Date.parse(String(backendHealedAt || ""))
+  const backendAt = Date.parse(asString(backendHealedAt))
   if (!Number.isFinite(backendAt)) return true
   return localRolledAt >= backendAt
 }
@@ -758,7 +759,7 @@ export function recordHealRollback(
   const implId = implementationId || record.implementationId
   const rolledBackAt = new Date().toISOString()
   const history = consolidateHealHistory([
-    ...(record.history || []),
+    ...(record.history ?? []),
     {
       action: "rolled_back",
       at: rolledBackAt,
@@ -800,8 +801,8 @@ function isBackendHealDeployRollbackReady(item: Record<string, unknown>): boolea
     (item.deploy_manifest as Record<string, unknown> | undefined) ||
     (item.heal_manifest as Record<string, unknown> | undefined) ||
     {}
-  const deployStatus = String(manifest.deploy_status || "").trim().toLowerCase()
-  const completedAt = String(item.completed_at || "").trim()
+  const deployStatus = asString(manifest.deploy_status).toLowerCase()
+  const completedAt = asString(item.completed_at)
   if (deployStatus === "running" || deployStatus === "failed") return false
   if (deployStatus === "completed") return true
   return Boolean(completedAt)
@@ -816,7 +817,7 @@ export function collectBackendRollbackReadyImplementationIds(
     if (!item || typeof item !== "object") continue
     const record = item as Record<string, unknown>
     if (!isBackendHealDeployRollbackReady(record)) continue
-    const implementationId = String(record.implementation_id || "").trim()
+    const implementationId = asString(record.implementation_id)
     if (implementationId) ids.add(implementationId)
   }
   return ids
@@ -831,30 +832,30 @@ export function collectBackendHealImplementationIds(
   for (const item of collectHealHistoryEntries(autotagRes, historyKey)) {
     if (!item || typeof item !== "object") continue
     const record = item as Record<string, unknown>
-    const implementationId = String(record.implementation_id || "").trim()
+    const implementationId = asString(record.implementation_id)
     if (implementationId) ids.add(implementationId)
   }
   // Config / completion ids can land before adobe_heal_history is rewritten —
   // keep in-flight local heals from being pruned on that race.
-  const response = (autotagRes || {}) as { configurations?: unknown[] }
+  const response = (autotagRes ?? {}) as { configurations?: unknown[] }
   const configurations = Array.isArray(response.configurations)
     ? (response.configurations as Array<Record<string, unknown>>)
     : []
   for (const config of configurations) {
-    const configImpl = String(config.implementation_id || "").trim()
+    const configImpl = asString(config.implementation_id)
     if (configImpl) ids.add(configImpl)
     const completion =
       config.completion_details && typeof config.completion_details === "object"
         ? (config.completion_details as Record<string, unknown>)
         : null
     if (!completion) continue
-    const completionImpl = String(completion.implementation_id || "").trim()
+    const completionImpl = asString(completion.implementation_id)
     if (completionImpl) ids.add(completionImpl)
     const proof =
       completion.proof && typeof completion.proof === "object"
         ? (completion.proof as Record<string, unknown>)
         : null
-    const proofImpl = String(proof?.implementation_id || "").trim()
+    const proofImpl = asString(proof?.implementation_id)
     if (proofImpl) ids.add(proofImpl)
   }
   return ids
@@ -888,14 +889,14 @@ function applyCompletionProofState(
 ): AuditHealRecord {
   if (!completion || typeof completion !== "object") return record
   const mapped = resolveCompletionVerificationStatus(completion)
-  const lastVerifiedAt = String(completion.last_verified_at || "").trim() || undefined
+  const lastVerifiedAt = asString(completion.last_verified_at) || undefined
   const regressionDetected = Boolean(completion.regression_detected)
   const latestHistory = latestProofHistoryEntry(completion)
-  const historyEvents: HealStatusEvent[] = [...(record.history || [])]
+  const historyEvents: HealStatusEvent[] = [...(record.history ?? [])]
   if (latestHistory?.completed_at && latestHistory.source?.includes("recheck")) {
     historyEvents.push({
       action: "recheck",
-      at: String(latestHistory.completed_at),
+      at: asString(latestHistory.completed_at),
       verificationStatus: mapCanonicalVerificationStatus(latestHistory.verification_status),
       regressionDetected: Boolean(latestHistory.regression_detected),
     })
@@ -906,15 +907,14 @@ function applyCompletionProofState(
   // earlier heal on the same storage key — that blocked UI from showing
   // deferred proof VERIFIED after a successful re-heal.
   const mixedRowStatuses = new Set(["inconclusive", "partial"])
-  const existingStatus = String(record.verificationStatus || "").toLowerCase()
-  const completionImplId = String(
-    completion.implementation_id ||
-      (completion.proof && typeof completion.proof === "object"
-        ? (completion.proof as Record<string, unknown>).implementation_id
-        : "") ||
-      ""
-  ).trim()
-  const recordImplId = String(record.implementationId || "").trim()
+  const existingStatus = asString(record.verificationStatus).toLowerCase()
+  const completionImplId = firstString(
+    completion.implementation_id,
+    completion.proof && typeof completion.proof === "object"
+      ? (completion.proof as Record<string, unknown>).implementation_id
+      : undefined
+  )
+  const recordImplId = asString(record.implementationId)
   const sameImplementation =
     !completionImplId || !recordImplId || completionImplId === recordImplId
   const preferRowStatus =
@@ -933,11 +933,11 @@ function applyCompletionProofState(
       const event = historyEvents[index]
       if (
         event.action === "healed" &&
-        String(event.implementationId || "") === String(record.implementationId || "")
+        asString(event.implementationId) === asString(record.implementationId)
       ) {
-        const beforeStatus = String(event.beforeStatus || "").trim()
+        const beforeStatus = asString(event.beforeStatus)
         const eventAlreadyMixed = mixedRowStatuses.has(
-          String(event.verificationStatus || "").toLowerCase()
+          asString(event.verificationStatus).toLowerCase()
         )
         const nextStatus =
           preferRowStatus && eventAlreadyMixed
@@ -948,7 +948,7 @@ function applyCompletionProofState(
           verificationStatus: nextStatus,
           at: lastVerifiedAt || event.at,
           afterStatus:
-            event.afterStatus ||
+            event.afterStatus ??
             (nextStatus === "verified" && beforeStatus ? "PASS" : undefined),
         }
       }
@@ -967,7 +967,7 @@ function applyCompletionProofToAdobeRecords(
   records: Record<string, AuditHealRecord>,
   autotagRes: unknown
 ): Record<string, AuditHealRecord> {
-  const response = (autotagRes || {}) as { configurations?: unknown[] }
+  const response = (autotagRes ?? {}) as { configurations?: unknown[] }
   const configurations = Array.isArray(response.configurations)
     ? (response.configurations as Array<Record<string, unknown>>)
     : []
@@ -977,13 +977,11 @@ function applyCompletionProofToAdobeRecords(
   for (const config of configurations) {
     const completion = config.completion_details
     if (!completion || typeof completion !== "object") continue
-    const implId = String(
-      config.implementation_id || (completion as Record<string, unknown>).implementation_id || ""
-    ).trim()
+    const implId = firstString(config.implementation_id, (completion as Record<string, unknown>).implementation_id)
     if (!implId) continue
     for (const key of Object.keys(next)) {
       const record = next[key]
-      if (!record || String(record.implementationId || "") !== implId) continue
+      if (!record || asString(record.implementationId) !== implId) continue
       next[key] = applyCompletionProofState(record, completion as Record<string, unknown>)
     }
   }
@@ -996,17 +994,17 @@ export function mergeHealRecordsFromBackend(
   autotagRes: unknown,
   options?: { historyKey?: "gtm_heal_history" | "adobe_heal_history"; platform?: "gtm" | "adobe_launch" | "aep_websdk" }
 ): Record<string, AuditHealRecord> {
-  const historyKey = options?.historyKey || "gtm_heal_history"
+  const historyKey = options?.historyKey ?? "gtm_heal_history"
   const platform = options?.platform || (historyKey === "adobe_heal_history" ? "adobe_launch" : "gtm")
   const merged = { ...readHealRecords(projectId) }
   const backendHistory = collectHealHistoryEntries(autotagRes, historyKey)
     .slice()
     .sort((left, right) => {
       const leftAt = Date.parse(
-        String((left as { completed_at?: string })?.completed_at || "")
+        asString((left as { completed_at?: string })?.completed_at)
       )
       const rightAt = Date.parse(
-        String((right as { completed_at?: string })?.completed_at || "")
+        asString((right as { completed_at?: string })?.completed_at)
       )
       const leftTs = Number.isFinite(leftAt) ? leftAt : 0
       const rightTs = Number.isFinite(rightAt) ? rightAt : 0
@@ -1025,56 +1023,52 @@ export function mergeHealRecordsFromBackend(
     if (!item || typeof item !== "object") continue
     const historyItem = item as Record<string, unknown>
     if (!isBackendHealDeployRollbackReady(historyItem)) continue
-    const implId = String(historyItem.implementation_id || "").trim()
+    const implId = asString(historyItem.implementation_id)
     if (!implId) continue
 
     const manifest =
       (historyItem.deploy_manifest as Record<string, unknown> | undefined) ||
       (historyItem.heal_manifest as Record<string, unknown> | undefined) ||
       {}
-    const healCtx = (manifest.heal_context || {}) as Record<string, unknown>
+    const healCtx = (manifest.heal_context ?? {}) as Record<string, unknown>
     const rowKeys = [
-      ...((historyItem.row_keys as unknown[] | undefined) || []),
+      ...((historyItem.row_keys as unknown[] | undefined) ?? []),
       ...(Array.isArray(healCtx.row_keys) ? healCtx.row_keys : []),
     ]
-      .map((key) => String(key || "").trim())
+      .map((key) => asString(key))
       .filter(Boolean)
 
     if (rowKeys.length === 0) continue
 
     const actorEmail =
-      String(
-        historyItem.actor_email ||
-          manifest.healed_by_email ||
-          ""
-      ).trim() || undefined
-    const actorRole = String(historyItem.actor_role || "").trim() || undefined
+      firstString(historyItem.actor_email, manifest.healed_by_email) || undefined
+    const actorRole = asString(historyItem.actor_role) || undefined
     const healedAt =
-      String(historyItem.completed_at || manifest.healed_at || "").trim() ||
+      firstString(historyItem.completed_at, manifest.healed_at) ||
       new Date().toISOString()
-    const configId = Number(historyItem.config_id || 0) || undefined
+    const configId = Number(historyItem.config_id ?? 0) ?? undefined
     const manifestRolledBack = Boolean(manifest.rolled_back)
     const rolledBackAt = manifest.rolled_back_at
-      ? String(manifest.rolled_back_at)
+      ? asString(manifest.rolled_back_at)
       : undefined
     const rolledBackByEmail =
-      String(manifest.rolled_back_by_email || "").trim() || undefined
+      asString(manifest.rolled_back_by_email) || undefined
     const issueTypes = Array.isArray(healCtx.issue_types)
-      ? healCtx.issue_types.map((value) => String(value))
+      ? healCtx.issue_types.map((value) => asString(value))
       : []
     const categories = Array.isArray(healCtx.categories)
-      ? healCtx.categories.map((value) => String(value))
+      ? healCtx.categories.map((value) => asString(value))
       : []
     const scenarioIds = Array.isArray(healCtx.scenario_ids)
-      ? healCtx.scenario_ids.map((value) => String(value))
+      ? healCtx.scenario_ids.map((value) => asString(value))
       : Array.isArray(historyItem.scenario_ids)
-        ? (historyItem.scenario_ids as unknown[]).map((value) => String(value))
+        ? (historyItem.scenario_ids as unknown[]).map((value) => asString(value))
         : []
     const launchRules = ["created", "updated"].flatMap((field) => {
       const bucket = manifest[field]
       if (Array.isArray(bucket)) {
         return (bucket as Array<Record<string, unknown>>).filter((item) =>
-          ["rule", "rules"].includes(String(item.type || "").toLowerCase())
+          ["rule", "rules"].includes(asString(item.type).toLowerCase())
         )
       }
       const nested = bucket as Record<string, unknown> | undefined
@@ -1086,13 +1080,13 @@ export function mergeHealRecordsFromBackend(
     const rolledBackLaunchScenarios = new Set<string>()
     if (platform === "adobe_launch") {
       launchRules.forEach((rule) => {
-        const scenarioId = String(rule.scenario_id || "").trim()
+        const scenarioId = asString(rule.scenario_id)
         if (!scenarioId) return
         if (rule.rolled_back) rolledBackLaunchScenarios.add(scenarioId)
         else activeLaunchScenarios.add(scenarioId)
       })
     }
-    const verification = (manifest.verification || {}) as Record<string, unknown>
+    const verification = (manifest.verification ?? {}) as Record<string, unknown>
     const verificationBeforeCategoryScores =
       verification.before_category_scores &&
       typeof verification.before_category_scores === "object"
@@ -1108,17 +1102,17 @@ export function mergeHealRecordsFromBackend(
       : []
     const rowResultByKey = new Map<string, Record<string, unknown>>()
     rowResults.forEach((row) => {
-      const storageKey = String(row.storage_key || row.row_key || "").trim()
+      const storageKey = firstString(row.storage_key, row.row_key)
       if (storageKey) rowResultByKey.set(storageKey, row)
     })
 
     for (const key of [...new Set(rowKeys)]) {
       const prior = merged[key]
-      const { url, rowKey } = parseStorageKey(key, prior?.url || "")
+      const { url, rowKey } = parseStorageKey(key, prior?.url ?? "")
       const rowResult = rowResultByKey.get(key)
       const keyParts = key.split("::")
       const rowScenarioId =
-        String(rowResult?.scenario_id || "").trim() ||
+        asString(rowResult?.scenario_id) ||
         (keyParts.length >= 3 ? keyParts[keyParts.length - 2].trim() : "")
       const rolledBack =
         manifestRolledBack ||
@@ -1129,19 +1123,19 @@ export function mergeHealRecordsFromBackend(
       const healedActor = isAdminActor({ email: actorEmail, role: actorRole })
         ? { userName: ADMIN_DISPLAY_NAME, userRole: "admin" }
         : { userEmail: actorEmail, userRole: actorRole }
-      const rowCategory = rowResult?.category ? String(rowResult.category) : ""
+      const rowCategory = rowResult?.category ? asString(rowResult.category) : ""
       const rowVerificationStatus =
-        mapCanonicalVerificationStatus(String(rowResult?.verification_status || "")) || undefined
+        mapCanonicalVerificationStatus(asString(rowResult?.verification_status)) ?? undefined
       const rowBeforeStatus = rowResult?.before_status
-        ? String(rowResult.before_status)
+        ? asString(rowResult.before_status)
         : undefined
       const rowAfterStatus = rowResult?.after_status
-        ? String(rowResult.after_status)
+        ? asString(rowResult.after_status)
         : rowVerificationStatus === "verified" && rowBeforeStatus
           ? "PASS"
           : undefined
       const events: HealStatusEvent[] = [
-        ...(prior?.history || []),
+        ...(prior?.history ?? []),
         {
           action: "healed",
           at: healedAt,
@@ -1150,8 +1144,8 @@ export function mergeHealRecordsFromBackend(
           verificationStatus: rowVerificationStatus,
           beforeStatus: rowBeforeStatus,
           afterStatus: rowAfterStatus,
-          scenarioId: rowResult?.scenario_id ? String(rowResult.scenario_id) : undefined,
-          category: rowResult?.category ? String(rowResult.category) : undefined,
+          scenarioId: rowResult?.scenario_id ? asString(rowResult.scenario_id) : undefined,
+          category: rowResult?.category ? asString(rowResult.category) : undefined,
           beforeHealthScore:
             typeof verification.before_health_score === "number"
               ? verification.before_health_score
@@ -1160,29 +1154,29 @@ export function mergeHealRecordsFromBackend(
             typeof verification.after_health_score === "number"
               ? verification.after_health_score
               : typeof rowResult?.after_health_score === "number"
-                ? (rowResult.after_health_score as number)
+                ? rowResult.after_health_score
                 : undefined,
           scoreDelta:
             typeof verification.score_delta === "number"
               ? verification.score_delta
               : typeof rowResult?.score_delta === "number"
-                ? (rowResult.score_delta as number)
+                ? rowResult.score_delta
                 : undefined,
           beforeCategoryScore:
             typeof rowResult?.before_category_score === "number"
-              ? (rowResult.before_category_score as number)
+              ? rowResult.before_category_score
               : rowCategory && verificationBeforeCategoryScores?.[rowCategory] != null
                 ? verificationBeforeCategoryScores[rowCategory]
                 : undefined,
           afterCategoryScore:
             typeof rowResult?.after_category_score === "number"
-              ? (rowResult.after_category_score as number)
+              ? rowResult.after_category_score
               : rowCategory && verificationAfterCategoryScores?.[rowCategory] != null
                 ? verificationAfterCategoryScores[rowCategory]
                 : undefined,
           categoryScoreDelta:
             typeof rowResult?.category_score_delta === "number"
-              ? (rowResult.category_score_delta as number)
+              ? rowResult.category_score_delta
               : undefined,
           verificationAuditId:
             typeof verification.verification_audit_id === "number"
@@ -1203,7 +1197,7 @@ export function mergeHealRecordsFromBackend(
       }
       const history = consolidateHealHistory(events)
 
-      const localImplId = String(prior?.implementationId || "").trim()
+      const localImplId = asString(prior?.implementationId)
       const backendImplMatchesLocal = !localImplId || localImplId === implId
       const preserveLocalActiveHeal =
         !!localImplId &&
@@ -1236,7 +1230,7 @@ export function mergeHealRecordsFromBackend(
       // Never carry a previous implementation's verificationStatus onto a new
       // heal of the same storage key (stale "failed" blocked VERIFIED in the UI).
       const rowMappedStatus = mapCanonicalVerificationStatus(
-        String(rowResult?.verification_status || "")
+        asString(rowResult?.verification_status)
       )
       const inheritedPriorStatus =
         backendImplMatchesLocal ? prior?.verificationStatus : undefined
@@ -1258,9 +1252,9 @@ export function mergeHealRecordsFromBackend(
           : healedAt || prior?.healedAt,
         history,
         category: rowResult?.category
-          ? String(rowResult.category)
+          ? asString(rowResult.category)
           : prior?.category,
-        verificationStatus: rowMappedStatus || inheritedPriorStatus,
+        verificationStatus: rowMappedStatus ?? inheritedPriorStatus,
         beforeHealthScore:
           typeof verification.before_health_score === "number"
             ? verification.before_health_score
@@ -1275,19 +1269,19 @@ export function mergeHealRecordsFromBackend(
             : prior?.scoreDelta,
         beforeCategoryScore:
           typeof rowResult?.before_category_score === "number"
-            ? (rowResult.before_category_score as number)
+            ? rowResult.before_category_score
             : rowCategory && verificationBeforeCategoryScores?.[rowCategory] != null
               ? verificationBeforeCategoryScores[rowCategory]
               : prior?.beforeCategoryScore,
         afterCategoryScore:
           typeof rowResult?.after_category_score === "number"
-            ? (rowResult.after_category_score as number)
+            ? rowResult.after_category_score
             : rowCategory && verificationAfterCategoryScores?.[rowCategory] != null
               ? verificationAfterCategoryScores[rowCategory]
               : prior?.afterCategoryScore,
         categoryScoreDelta:
           typeof rowResult?.category_score_delta === "number"
-            ? (rowResult.category_score_delta as number)
+            ? rowResult.category_score_delta
             : prior?.categoryScoreDelta,
         verificationAuditId:
           typeof verification.verification_audit_id === "number"
@@ -1362,17 +1356,17 @@ export function mergeAepHealRecordsFromBackend(
   autotagRes: unknown
 ): Record<string, AuditHealRecord> {
   const merged = { ...readHealRecords(projectId) }
-  const response = (autotagRes || {}) as { configurations?: unknown[] }
+  const response = (autotagRes ?? {}) as { configurations?: unknown[] }
   const configurations = Array.isArray(response.configurations)
     ? (response.configurations as Array<Record<string, unknown>>)
     : []
   const ordered = [...configurations].sort(
-    (a, b) => (Number(a?.id) || 0) - (Number(b?.id) || 0)
+    (a, b) => (Number(a?.id) ?? 0) - (Number(b?.id) ?? 0)
   )
   const backendImplementationIds = new Set<string>()
 
   for (const config of ordered) {
-    const completion = (config.completion_details || {}) as Record<string, unknown>
+    const completion = (config.completion_details ?? {}) as Record<string, unknown>
     const manifest = completion.aep_heal_manifest as Record<string, unknown> | undefined
     if (!manifest || typeof manifest !== "object") continue
     // The backend's canonical manifest (develop step3 refactor, §13.5) stores ``created``
@@ -1385,12 +1379,12 @@ export function mergeAepHealRecordsFromBackend(
     if (Array.isArray(rawCreated)) {
       for (const item of rawCreated as Array<Record<string, unknown>>) {
         if (!item || typeof item !== "object") continue
-        const kind = String(item.type || "").toLowerCase()
+        const kind = asString(item.type).toLowerCase()
         if (kind === "rule" || kind === "rules") rules.push(item)
         else if (kind === "data_element" || kind === "data_elements") dataElements.push(item)
       }
     } else {
-      const created = (rawCreated || {}) as Record<string, unknown>
+      const created = (rawCreated ?? {}) as Record<string, unknown>
       rules = Array.isArray(created.rules)
         ? (created.rules as Array<Record<string, unknown>>)
         : []
@@ -1398,52 +1392,44 @@ export function mergeAepHealRecordsFromBackend(
         ? (created.data_elements as Array<Record<string, unknown>>)
         : []
     }
-    const healCtx = (manifest.heal_context || {}) as Record<string, unknown>
+    const healCtx = (manifest.heal_context ?? {}) as Record<string, unknown>
     const rowKeys = (Array.isArray(healCtx.row_keys) ? healCtx.row_keys : [])
-      .map((key) => String(key || "").trim())
+      .map((key) => asString(key))
       .filter(Boolean)
     if (rules.length === 0 || rowKeys.length === 0) continue
 
     // The manifest's own id is authoritative — the config's latest stamp can
     // belong to a killed run that never deployed (live 2026-07-12).
-    const implId = String(
-      manifest.implementation_id || config.implementation_id || ""
-    ).trim()
+    const implId = firstString(manifest.implementation_id, config.implementation_id)
     if (implId) backendImplementationIds.add(implId)
 
-    const healedByEmail = String(manifest.healed_by_email || "").trim() || undefined
+    const healedByEmail = asString(manifest.healed_by_email) || undefined
     const healedAt =
-      String(
-        completion.implementation_completed_at || manifest.healed_at || ""
-      ).trim() || new Date().toISOString()
-    const rollbackResult = (completion.aep_rollback_result || {}) as Record<string, unknown>
+      firstString(completion.implementation_completed_at, manifest.healed_at) || new Date().toISOString()
+    const rollbackResult = (completion.aep_rollback_result ?? {}) as Record<string, unknown>
     const rolledBackAt =
-      String(rollbackResult.completed_at || manifest.rolled_back_at || "").trim() ||
+      firstString(rollbackResult.completed_at, manifest.rolled_back_at) ||
       undefined
     const rolledBackByEmail =
-      String(
-        rollbackResult.rolled_back_by_email || manifest.rolled_back_by_email || ""
-      ).trim() || undefined
+      firstString(rollbackResult.rolled_back_by_email, manifest.rolled_back_by_email) || undefined
 
     const activeScenarios = new Set<string>()
     const rolledBackScenarios = new Set<string>()
     for (const rule of rules) {
-      const scenarioId = String(rule?.scenario_id || "").trim()
+      const scenarioId = asString(rule?.scenario_id)
       if (!scenarioId) continue
       if (rule?.rolled_back) rolledBackScenarios.add(scenarioId)
       else activeScenarios.add(scenarioId)
     }
 
     const issueTypes = Array.isArray(healCtx.issue_types)
-      ? healCtx.issue_types.map((value) => String(value))
+      ? healCtx.issue_types.map((value) => asString(value))
       : []
     const categories = Array.isArray(healCtx.categories)
-      ? healCtx.categories.map((value) => String(value))
+      ? healCtx.categories.map((value) => asString(value))
       : []
 
-    const executionModeRaw = String(
-      manifest.execution_mode || completion.execution_mode || ""
-    ).trim()
+    const executionModeRaw = firstString(manifest.execution_mode, completion.execution_mode)
     const executionMode =
       executionModeRaw.toLowerCase() === "simulated"
         ? ("simulated" as const)
@@ -1462,41 +1448,41 @@ export function mergeAepHealRecordsFromBackend(
       if (!isActive && !isRolledBack) continue
 
       const prior = merged[key]
-      const { url, rowKey } = parseStorageKey(key, prior?.url || "")
+      const { url, rowKey } = parseStorageKey(key, prior?.url ?? "")
       const healedActor = isAdminActor({ email: healedByEmail })
         ? { userName: ADMIN_DISPLAY_NAME, userRole: "admin" }
         : { userEmail: healedByEmail }
       // Drop stale AEP events whose deploy no backend manifest carries —
       // earlier merges could mint them off a killed run's config stamp.
-      const priorHistory = (prior?.history || []).filter((event) => {
-        const eventImpl = String(event.implementationId || "")
+      const priorHistory = (prior?.history ?? []).filter((event) => {
+        const eventImpl = asString(event.implementationId)
         if (!eventImpl.startsWith("aep_impl_")) return true
         return eventImpl === implId || backendImplementationIds.has(eventImpl)
       })
       // Manifest names for THIS row's scenario — the history reads like the Preview
       // dialog ("Created rule: …") and matches what is visible in Adobe.
       const scenarioRules = rules.filter(
-        (rule) => String(rule?.scenario_id || "").trim() === scenarioSegment
+        (rule) => asString(rule?.scenario_id) === scenarioSegment
       )
       const createdRuleNames = scenarioRules
-        .map((rule) => String(rule?.name || "").trim())
+        .map((rule) => asString(rule?.name))
         .filter(Boolean)
       const removedRuleNames = scenarioRules
         .filter((rule) => !!rule?.rolled_back)
-        .map((rule) => String(rule?.name || "").trim())
+        .map((rule) => asString(rule?.name))
         .filter(Boolean)
       const createdDataElementCount = dataElements.filter(
-        (de) => String(de?.scenario_id || "").trim() === scenarioSegment
+        (de) => asString(de?.scenario_id) === scenarioSegment
       ).length
 
       const completionVerification = mapCanonicalVerificationStatus(
-        String(completion.verification_status || "")
+        asString(completion.verification_status)
       )
       const preservedVerification =
         completionVerification ||
         (prior?.verificationStatus &&
         ["verifying", "pending", "published_unverified", "verified", "failed", "inconclusive", "partial"].includes(
-          String(prior.verificationStatus)
+          asString(prior.verificationStatus)
         )
           ? prior.verificationStatus
           : undefined)
@@ -1507,10 +1493,10 @@ export function mergeAepHealRecordsFromBackend(
           action: "healed",
           at: healedAt,
           ...healedActor,
-          implementationId: implId || undefined,
-          scenarioId: scenarioSegment || undefined,
+          implementationId: implId ?? undefined,
+          scenarioId: scenarioSegment ?? undefined,
           createdRuleNames: createdRuleNames.length ? createdRuleNames : undefined,
-          createdDataElementCount: createdDataElementCount || undefined,
+          createdDataElementCount: createdDataElementCount ?? undefined,
           executionMode,
           verificationStatus: preservedVerification,
         },
@@ -1523,7 +1509,7 @@ export function mergeAepHealRecordsFromBackend(
           action: "rolled_back",
           at: rolledBackAt || healedAt,
           ...rollbackActor,
-          implementationId: implId || undefined,
+          implementationId: implId ?? undefined,
           removedRuleNames: removedRuleNames.length ? removedRuleNames : undefined,
         })
       }
@@ -1537,7 +1523,7 @@ export function mergeAepHealRecordsFromBackend(
         url: prior?.url || url,
         issueTypes: prior?.issueTypes?.length ? prior.issueTypes : issueTypes,
         categories: prior?.categories?.length ? prior.categories : categories,
-        scenarioIds: scenarioSegment ? [scenarioSegment] : prior?.scenarioIds || [],
+        scenarioIds: scenarioSegment ? [scenarioSegment] : prior?.scenarioIds ?? [],
         platform: "aep_websdk",
         configId: Number(config.id) || prior?.configId,
         healedAt: prior?.healedAt || healedAt,
@@ -1571,7 +1557,7 @@ export function mergeAepHealRecordsFromBackend(
   // before aep_heal_manifest is rewritten.
   for (const key of Object.keys(merged)) {
     const record = merged[key]
-    const localImplId = String(record?.implementationId || "").trim()
+    const localImplId = asString(record?.implementationId)
     if (!localImplId || record.rolledBack) continue
     if (isHealRecordAwaitingProof(record)) continue
     const isAepRecord =

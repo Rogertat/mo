@@ -22,7 +22,7 @@ const PLATFORM_DISPLAY: Record<string, string> = {
 
 /** Friendly platform name for Audit Log copy. */
 export function resolveAuditLogPlatformLabel(auditType?: string | null): string {
-  const key = String(auditType || "")
+  const key = String(auditType ?? "")
     .trim()
     .toLowerCase()
     .replace(/^adobe_/, "")
@@ -40,7 +40,7 @@ function normalizePageCount(totalPages: number): number {
 }
 
 function interactionSummary(labels: readonly string[]): string {
-  const cleaned = labels.map((l) => String(l || "").trim()).filter(Boolean)
+  const cleaned = labels.map((l) => String(l ?? "").trim()).filter(Boolean)
   if (cleaned.length === 0) return "Full interaction set"
   if (cleaned.length <= 6) return cleaned.join(", ")
   return `${cleaned.slice(0, 5).join(", ")}, and ${cleaned.length - 5} more`
@@ -51,10 +51,10 @@ function interactionSummary(labels: readonly string[]): string {
  * Progress UI reveals these lines gradually — never raw engine/probe logs.
  */
 export function buildCustomerFacingAuditLogs(ctx: CustomerAuditLogContext): string[] {
-  const platform = String(ctx.platformLabel || "selected analytics platform").trim()
+  const platform = String(ctx.platformLabel ?? "selected analytics platform").trim()
   const totalPages = normalizePageCount(ctx.totalPages)
-  const labels = (ctx.interactionLabels || [])
-    .map((l) => String(l || "").trim())
+  const labels = (ctx.interactionLabels ?? [])
+    .map((l) => String(l ?? "").trim())
     .filter(Boolean)
   const summary = interactionSummary(labels)
 
@@ -109,11 +109,11 @@ export function visibleCustomerLogCount(options: {
   if (totalLines === 0) return 0
   if (options.isComplete || options.isCancelled) return totalLines
 
-  const progress = Math.max(0, Math.min(100, Number(options.progress) || 0))
+  const progress = Math.max(0, Math.min(100, Number(options.progress) ?? 0))
   const totalPages = Math.max(1, Number(options.totalPages) || 1)
   const completedPages = Math.max(
     0,
-    Math.min(totalPages, Number(options.completedPages) || 0)
+    Math.min(totalPages, Number(options.completedPages) ?? 0)
   )
 
   // Always show the intro block (platform / scope / interactions).

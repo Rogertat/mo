@@ -129,7 +129,7 @@ export function findCategoryScore(
   scores: CategoryScoreMap,
   category?: string
 ): number | undefined {
-  const key = String(category || "").trim()
+  const key = String(category ?? "").trim()
   if (!key) return undefined
   if (scores[key] != null) return scores[key]
   const lower = key.toLowerCase()

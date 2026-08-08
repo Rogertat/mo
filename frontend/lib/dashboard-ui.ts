@@ -11,7 +11,7 @@ export function extractDomain(url: string): string {
 
 export function getSiteInitial(domain: string): string {
   const clean = domain.replace(/^www\./, "");
-  return (clean.charAt(0) || "?").toUpperCase();
+  return (clean.charAt(0) ?? "?").toUpperCase();
 }
 
 export type HealthLabel = "Healthy" | "Needs work" | "Critical";
@@ -104,7 +104,7 @@ export function getStageBadgeClasses(stage: string): string {
 
 export function getStoredUserFirstName(): string {
   try {
-    const raw = sessionStorage.getItem("user") || localStorage.getItem("user");
+    const raw = sessionStorage.getItem("user") ?? localStorage.getItem("user");
     if (!raw) return "there";
     const parsed = JSON.parse(raw) as { name?: string };
     const name = String(parsed?.name ?? "").trim();

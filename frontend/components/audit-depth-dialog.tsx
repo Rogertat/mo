@@ -155,7 +155,7 @@ export function AuditDepthDialog({
 }: AuditDepthDialogProps) {
   const [step, setStep] = useState<AuditWizardStep>(startStep)
   const [selectedScanType, setSelectedScanType] = useState<ScanType>(
-    initialScanType || SCAN_TYPE_PAGE
+    initialScanType ?? SCAN_TYPE_PAGE
   )
   const [pageScanMode, setPageScanMode] = useState<PageScanMode>("single")
   const [selectedToolIds, setSelectedToolIds] = useState<AuditWizardToolId[]>([])
@@ -192,7 +192,7 @@ export function AuditDepthDialog({
         selectedToolIds,
         defaultAuditType && resolvedAllowedAuditTypes.includes(defaultAuditType)
           ? defaultAuditType
-          : resolvedAllowedAuditTypes[0] || "adobe_launch"
+          : resolvedAllowedAuditTypes[0] ?? "adobe_launch"
       ),
     [selectedToolIds, defaultAuditType, resolvedAllowedAuditTypes]
   )
@@ -239,12 +239,12 @@ export function AuditDepthDialog({
     setStep(startStep)
     setInteractionScope(initialInteractionScope?.length ? [...initialInteractionScope] : [])
     const seededUrls = (initialManualUrls ?? [])
-      .map((u) => String(u || "").trim())
+      .map((u) => String(u ?? "").trim())
       .filter(Boolean)
       .slice(0, pageUrlLimit)
     setManualUrls(seededUrls.length > 0 ? seededUrls : [""])
 
-    let scanType: ScanType = initialScanType || SCAN_TYPE_PAGE
+    let scanType: ScanType = initialScanType ?? SCAN_TYPE_PAGE
     if (!initialScanType && initialDepth === "manual_entry") {
       scanType = SCAN_TYPE_PAGE
     } else if (!initialScanType && (initialDepth === "all" || initialDepth === "100")) {
@@ -272,7 +272,7 @@ export function AuditDepthDialog({
     const fallbackType =
       defaultAuditType && resolvedAllowedAuditTypes.includes(defaultAuditType)
         ? defaultAuditType
-        : resolvedAllowedAuditTypes[0] || "adobe_launch"
+        : resolvedAllowedAuditTypes[0] ?? "adobe_launch"
     const baseDetected = resolveAuditWizardDetectedToolIds({
       allowedAuditTypes: resolvedAllowedAuditTypes,
       detectedToolsRaw,

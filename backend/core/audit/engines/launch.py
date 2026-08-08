@@ -4370,7 +4370,7 @@ class AdvancedAnalyticsAuditEngine:
                         }"""
                     )
                 except Exception:
-                    field = field
+                    pass
 
             def _compact(s: str) -> str:
                 try:

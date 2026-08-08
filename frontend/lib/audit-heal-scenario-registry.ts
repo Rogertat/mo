@@ -44,7 +44,7 @@ export function parseFormTrackingScenario(scenarioId: string): {
   phase: string
   phaseKey: string
 } | null {
-  const sid = String(scenarioId || "").trim()
+  const sid = String(scenarioId ?? "").trim()
   const prefix = "form_tracking_"
   if (!sid.toLowerCase().startsWith(prefix)) return null
 
@@ -65,9 +65,9 @@ export function parseFormTrackingScenario(scenarioId: string): {
 
 /** Classify heal row interaction from scenario registry and category (no metric-name patterns). */
 export function deriveHealInteractionType(row: HealScenarioRow): string {
-  const scenarioId = String(row.scenario_id || "").trim().toLowerCase()
-  const category = String(row.category || "").trim().toLowerCase()
-  const filterKey = String(row.interaction_filter_key || "").trim().toLowerCase()
+  const scenarioId = String(row.scenario_id ?? "").trim().toLowerCase()
+  const category = String(row.category ?? "").trim().toLowerCase()
+  const filterKey = String(row.interaction_filter_key ?? "").trim().toLowerCase()
   const issueTypeToInteraction = getIssueTypeToInteractionMap()
 
   for (const issueType of scenarioToIssueTypes(scenarioId)) {
@@ -161,7 +161,7 @@ export const CLICK_PROBE_SCENARIO_IDS = new Set([
 ])
 
 export function isCtaInteractionScenarioId(scenarioId: string): boolean {
-  const sid = String(scenarioId || "").trim().toLowerCase()
+  const sid = String(scenarioId ?? "").trim().toLowerCase()
   if (!sid) return false
   if (
     sid === "button_click_tracking" ||
@@ -193,11 +193,11 @@ const AUTH_HEAL_SCENARIO_IDS = new Set([
 ])
 
 function isAuthHealRow(row: HealScenarioRow): boolean {
-  const filterKey = String(row.interaction_filter_key || "").trim().toLowerCase()
+  const filterKey = String(row.interaction_filter_key ?? "").trim().toLowerCase()
   if (AUTH_HEAL_FILTER_KEYS.has(filterKey)) return true
-  const scenarioId = String(row.scenario_id || "").trim().toLowerCase()
+  const scenarioId = String(row.scenario_id ?? "").trim().toLowerCase()
   if (AUTH_HEAL_SCENARIO_IDS.has(scenarioId)) return true
-  return String(row.category || "").toLowerCase().includes("authentication")
+  return String(row.category ?? "").toLowerCase().includes("authentication")
 }
 
 export const INPUT_HEAL_FILTER_KEYS = new Set([
@@ -220,17 +220,17 @@ const INPUT_HEAL_SCENARIO_IDS = new Set([
 ])
 
 function isInputHealRow(row: HealScenarioRow): boolean {
-  const filterKey = String(row.interaction_filter_key || "").trim().toLowerCase()
+  const filterKey = String(row.interaction_filter_key ?? "").trim().toLowerCase()
   if (INPUT_HEAL_FILTER_KEYS.has(filterKey)) return true
-  const scenarioId = String(row.scenario_id || "").trim().toLowerCase()
+  const scenarioId = String(row.scenario_id ?? "").trim().toLowerCase()
   if (INPUT_HEAL_SCENARIO_IDS.has(scenarioId)) return true
-  const category = String(row.category || "").toLowerCase()
+  const category = String(row.category ?? "").toLowerCase()
   return category.includes("input interaction") || category === "input"
 }
 
 /** Match audit heal rows to Define Goals metrics using scenario + trigger metadata. */
 export function healRowMatchesMetricSpec(metric: GoalMetricSpec, row: HealScenarioRow): boolean {
-  const scenarioId = String(row.scenario_id || "").trim().toLowerCase()
+  const scenarioId = String(row.scenario_id ?? "").trim().toLowerCase()
   if (!scenarioId) return false
 
   if (getLaunchInfrastructureScenarioIds().has(scenarioId)) {
@@ -320,7 +320,7 @@ function healMetricMatchScore(metric: GoalMetricSpec, row: HealScenarioRow): num
   const rowInteraction = deriveHealInteractionType(row)
   const metricInteraction = deriveMetricInteractionType(metric)
 
-  if (String(metric.eventName || "").trim()) {
+  if (String(metric.eventName ?? "").trim()) {
     score += 10
   }
   if (rowInteraction === metricInteraction) {
@@ -332,7 +332,7 @@ function healMetricMatchScore(metric: GoalMetricSpec, row: HealScenarioRow): num
     score += 50
   }
 
-  const scenarioId = String(row.scenario_id || "").trim().toLowerCase()
+  const scenarioId = String(row.scenario_id ?? "").trim().toLowerCase()
   if (getLaunchInfrastructureScenarioIds().has(scenarioId) && rowInteraction === metricInteraction) {
     score += 200
   }
@@ -364,7 +364,7 @@ export function findMatchingGoalMetricForHeal(
     .filter((entry): entry is { metric: GoalMetricSpec; score: number } => entry.score !== null)
     .sort((left, right) => {
       if (right.score !== left.score) return right.score - left.score
-      return (left.metric.metricId || 0) - (right.metric.metricId || 0)
+      return (left.metric.metricId ?? 0) - (right.metric.metricId ?? 0)
     })
 
   return ranked[0]?.metric ?? null
@@ -399,18 +399,18 @@ export function findGoalMetricByInteractionType(
   const matches = metrics.filter(
     (metric) =>
       deriveMetricInteractionType(metric) === interactionType &&
-      String(metric.eventName || "").trim()
+      String(metric.eventName ?? "").trim()
   )
   return matches[0] ?? null
 }
 
 export function isFormTrackingScenarioId(scenarioId: string): boolean {
-  const sid = String(scenarioId || "").trim().toLowerCase()
+  const sid = String(scenarioId ?? "").trim().toLowerCase()
   return sid.startsWith("form_tracking_")
 }
 
 export function scenarioToIssueTypes(scenarioId: string): string[] {
-  const sid = String(scenarioId || "").trim().toLowerCase()
+  const sid = String(scenarioId ?? "").trim().toLowerCase()
   if (!sid) return []
   const mapped = getScenarioIssueTypesMap()[sid]
   if (mapped?.length) return [...mapped]
@@ -425,7 +425,7 @@ export function collectIssueTypesFromHealContext(
 ): string[] {
   const merged: string[] = []
   for (const issueType of explicitIssueTypes) {
-    const trimmed = String(issueType || "").trim()
+    const trimmed = String(issueType ?? "").trim()
     if (trimmed) merged.push(trimmed)
   }
   for (const scenarioId of scenarioIds) {
@@ -436,7 +436,7 @@ export function collectIssueTypesFromHealContext(
 
 export function healRowsFromScenarioIds(scenarioIds: string[]): HealScenarioRow[] {
   return scenarioIds
-    .map((scenarioId) => String(scenarioId || "").trim())
+    .map((scenarioId) => String(scenarioId ?? "").trim())
     .filter(Boolean)
     .map((scenario_id) => ({ scenario_id }))
 }
@@ -453,7 +453,7 @@ export function healSelectionRequiresSiteDataLayerPush(
     if (getInteractionTypesRequiringDataLayer().has(interactionType)) {
       return true
     }
-    if (isFormTrackingScenarioId(String(row.scenario_id || ""))) {
+    if (isFormTrackingScenarioId(String(row.scenario_id ?? ""))) {
       return true
     }
   }
@@ -476,7 +476,7 @@ export function healSelectionRequiresDataLayerContract(
   }
 
   const scenarioKeys = rowSources
-    .map((row) => String(row.scenario_id || "").trim().toLowerCase())
+    .map((row) => String(row.scenario_id ?? "").trim().toLowerCase())
     .filter(Boolean)
 
   if (scenarioKeys.length === 0) {

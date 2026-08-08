@@ -411,7 +411,7 @@ export async function disconnectGtmByProject(projectId: number): Promise<{
   if (!response.ok) {
     const errorData = await response.json().catch(() => ({}))
     throw new Error(
-      (errorData as { detail?: string }).detail ||
+      (errorData as { detail?: string }).detail ??
         `Failed to disconnect GTM: ${response.status} ${response.statusText}`
     )
   }
@@ -477,7 +477,7 @@ export async function updateConfigDirect(request: {
     if (!response.ok) {
       const errorData = await response.json().catch(() => ({}));
       throw new Error(
-        errorData.detail || `Failed to update config: ${response.status}`
+        errorData.detail ?? `Failed to update config: ${response.status}`
       );
     }
 
@@ -510,7 +510,7 @@ export async function saveAutotagConfiguration(request: {
     if (!response.ok) {
       const errorData = await response.json().catch(() => ({}));
       throw new Error(
-        errorData.detail || `Failed to save configuration: ${response.status}`
+        errorData.detail ?? `Failed to save configuration: ${response.status}`
       );
     }
 
@@ -588,7 +588,7 @@ export async function startAutotagProcess(
     if (!response.ok) {
       const errorData = await response.json().catch(() => ({}));
       throw new Error(
-        errorData.detail || `Failed to start process: ${response.status}`
+        errorData.detail ?? `Failed to start process: ${response.status}`
       );
     }
 
@@ -626,7 +626,7 @@ export async function prepareNewAutotagProject(
     if (!response.ok) {
       const errorData = await response.json().catch(() => ({}));
       throw new Error(
-        errorData.detail || `Failed to verify project: ${response.status}`
+        errorData.detail ?? `Failed to verify project: ${response.status}`
       );
     }
 
@@ -732,7 +732,7 @@ export async function extractScriptData(
     if (!response.ok) {
       const errorData = await response.json().catch(() => ({}));
       throw new Error(
-        errorData.detail || `Failed to extract script data: ${response.status}`
+        errorData.detail ?? `Failed to extract script data: ${response.status}`
       );
     }
 

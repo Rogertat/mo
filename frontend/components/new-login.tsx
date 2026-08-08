@@ -163,7 +163,7 @@ const NewLogin = () => {
   const loginLogo =
     assetUrl("login_logo") || assetUrl("logo") || trueMeasureLoginPanelLogo;
   const loginBackground = assetUrl("login_background");
-  const displayBrand = productName || brandName || "TrueMeasure";
+  const displayBrand = productName ?? brandName ?? "TrueMeasure";
   const [submitError, setSubmitError] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [isProcessingSSO, setIsProcessingSSO] = useState(false);
@@ -217,7 +217,7 @@ const NewLogin = () => {
 
       if (response.ok) {
         const userData = await response.json();
-        const accessToken = (userData as any)?.access_token as string | undefined;
+        const accessToken = userData?.access_token;
         if (!accessToken || typeof accessToken !== 'string') {
           sessionStorage.removeItem('session_token');
           setSubmitError('SSO login did not return an access token. The server must issue a JWT for API calls.');
@@ -409,7 +409,7 @@ const NewLogin = () => {
         navigate('/');
       } else {
         const errorData = await response.json().catch(() => ({}));
-        setSubmitError(errorData.detail || 'Invalid email or password');
+        setSubmitError(errorData.detail ?? 'Invalid email or password');
       }
     } catch (error) {
       setSubmitError('Login failed. Please try again.');
@@ -430,7 +430,7 @@ const NewLogin = () => {
     const email = otpEmail.trim().toLowerCase();
     const validation = validateEmailInline(email);
     if (!validation.isValid) {
-      setOtpError(validation.message || 'Please enter a valid email address');
+      setOtpError(validation.message ?? 'Please enter a valid email address');
       return;
     }
     setOtpError('');
@@ -442,12 +442,12 @@ const NewLogin = () => {
         body: JSON.stringify({ email }),
       });
       const result = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(result?.detail || 'Failed to send OTP');
+      if (!response.ok) throw new Error(result?.detail ?? 'Failed to send OTP');
       setOtpStep('verify');
       setOtpCode('');
       setOtpError('');
     } catch (error: any) {
-      setOtpError(error?.message || 'Failed to send OTP');
+      setOtpError(error?.message ?? 'Failed to send OTP');
     } finally {
       setOtpLoading(false);
     }
@@ -468,12 +468,12 @@ const NewLogin = () => {
         body: JSON.stringify({ email, otp: otpCode.trim() }),
       });
       const result = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(result?.detail || 'OTP verification failed');
+      if (!response.ok) throw new Error(result?.detail ?? 'OTP verification failed');
       persistAuthSessionForLogin(result);
       setOtpModalOpen(false);
       navigate('/');
     } catch (error: any) {
-      setOtpError(error?.message || 'OTP verification failed');
+      setOtpError(error?.message ?? 'OTP verification failed');
     } finally {
       setOtpLoading(false);
     }

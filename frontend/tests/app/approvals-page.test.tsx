@@ -31,7 +31,7 @@ jest.mock("@/hooks/use-visible-interval", () => {
   return {
     useVisibleInterval: (callback: () => void) => {
       React.useEffect(() => {
-        void callback()
+        Promise.resolve(callback()).catch(() => {})
       }, [callback])
     },
   }

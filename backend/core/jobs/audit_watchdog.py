@@ -380,6 +380,86 @@ def enforce_run_deadline(
     }
 
 
+def _orchestrate_celery_task_id(audit: Any) -> Optional[str]:
+    technical = getattr(audit, "technical_details", None) or {}
+    if not isinstance(technical, dict):
+        return None
+    task_id = technical.get("celery_task_id")
+    if task_id:
+        return str(task_id)
+    durable = technical.get("durable_orchestration")
+    if isinstance(durable, dict) and durable.get("celery_task_id"):
+        return str(durable.get("celery_task_id"))
+    return None
+
+
+def _format_celery_failure_reason(result: Any) -> str:
+    info = getattr(result, "info", None)
+    if info is None:
+        return "orchestrate_task_failed"
+    text = str(info).strip() or type(info).__name__
+    if len(text) > 500:
+        text = text[:497] + "..."
+    return f"orchestrate_task_failed: {text}"
+
+
+def check_orchestrate_task_failure(
+    *,
+    audit: Any,
+    result_factory=None,
+) -> Dict[str, Any]:
+    """Abort RUNNING durable audits whose orchestrate Celery task already FAILED.
+
+    Covers fire-and-forget enqueue where a stale/misconfigured worker fails the
+    task (e.g. signature skew) and nothing else updates overall_status.
+    """
+    task_id = _orchestrate_celery_task_id(audit)
+    if not task_id:
+        return {"aborted": False, "reason": "no_celery_task_id"}
+
+    if result_factory is None:
+        from celery.result import AsyncResult
+
+        from core.jobs.audit_celery_app import audit_celery_app
+
+        def result_factory(tid: str):
+            return AsyncResult(tid, app=audit_celery_app)
+
+    try:
+        result = result_factory(task_id)
+        state = str(getattr(result, "state", "") or "")
+    except Exception as exc:
+        logger.warning(
+            "watchdog orchestrate result lookup failed session=%s task=%s: %s",
+            getattr(audit, "audit_session_id", None),
+            task_id,
+            exc,
+        )
+        return {"aborted": False, "reason": "result_lookup_failed", "error": str(exc)}
+
+    if state != "FAILURE":
+        return {"aborted": False, "reason": f"state:{state or 'unknown'}", "task_id": task_id}
+
+    abort_reason = _format_celery_failure_reason(result)
+    abort_durable_run(
+        audit_session_id=str(audit.audit_session_id),
+        audit_id=getattr(audit, "id", None),
+        reason=abort_reason,
+    )
+    logger.error(
+        "watchdog aborted durable audit after orchestrate FAILURE session=%s task=%s reason=%s",
+        getattr(audit, "audit_session_id", None),
+        task_id,
+        abort_reason,
+    )
+    return {
+        "aborted": True,
+        "reason": abort_reason,
+        "task_id": task_id,
+        "celery_state": state,
+    }
+
+
 def run_watchdog_once(*, cooldown_s: Optional[float] = None) -> Dict[str, Any]:
     """Process all RUNNING durable audits once (Celery Beat entrypoint)."""
     from database import get_db_session
@@ -389,6 +469,7 @@ def run_watchdog_once(*, cooldown_s: Optional[float] = None) -> Dict[str, Any]:
         "redispatched": 0,
         "aggregates": 0,
         "deadlines": 0,
+        "orchestrate_failures": 0,
         "errors": [],
     }
     with get_db_session() as session:
@@ -402,6 +483,10 @@ def run_watchdog_once(*, cooldown_s: Optional[float] = None) -> Dict[str, Any]:
         session_id = str(audit.audit_session_id or "")
         audit_id = int(audit.id or 0)
         try:
+            orchestrate = check_orchestrate_task_failure(audit=audit)
+            if orchestrate.get("aborted"):
+                summary["orchestrate_failures"] += 1
+                continue
             deadline = enforce_run_deadline(audit=audit)
             if deadline.get("enforced"):
                 summary["deadlines"] += 1

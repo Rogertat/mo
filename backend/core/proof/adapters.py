@@ -467,6 +467,7 @@ def _gtm_expected_events(heal_context: Dict[str, Any], completion: Dict[str, Any
     cannot fire those, so treating the full catalog as expected always fails
     verification after a successful Auto Heal.
     """
+    _ = completion  # reserved for future manifest fallbacks (intentionally unused)
     names: List[str] = []
     seen: set = set()
 
@@ -488,10 +489,7 @@ def _gtm_expected_events(heal_context: Dict[str, Any], completion: Dict[str, Any
             add(contract.get("datalayer_event_name") or contract.get("event_name"))
         add(row.get("datalayer_event_name") or row.get("event_name"))
 
-    if names:
-        return names
-
-    # No row-level event names — keep proof presence-based (GTM loaded).
+    # No row-level names → empty list keeps proof presence-based (GTM loaded).
     # Do not fall back to the full manifest catalog.
     return names
 

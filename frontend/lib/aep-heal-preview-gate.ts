@@ -39,7 +39,7 @@ export function aepDirectApplyBlockedReason(input: {
   if (input.preview.nothing_to_do) {
     return "There is nothing to deploy for this selection — every item is already healed or has no automatic fix."
   }
-  const liveError = String(input.preview.datastream_binding?.live_required_error || "").trim()
+  const liveError = String(input.preview.datastream_binding?.live_required_error ?? "").trim()
   if (liveError) return liveError
   if (input.preview.live_binding_blocked) {
     return "Live datastream binding is required but AEP Platform access is simulated — connect live AEP before applying."

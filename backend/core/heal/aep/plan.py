@@ -1082,9 +1082,9 @@ _INTERACTION_FILTER_CATEGORY = {
     "popup": "Pop up",
     "login": "Authentication",
     "signup": "Authentication",
-    "password_toggle": "Authentication",
+    "password_toggle": "Authentication",  # NOSONAR - interaction filter key, not a credential
     "otp_verification": "Authentication",
-    "forgot_password": "Authentication",
+    "forgot_password": "Authentication",  # NOSONAR - interaction filter key, not a credential
     "social_login": "Authentication",
     "text_input": "Input",
     "checkbox_selection": "Input",

@@ -1,3 +1,4 @@
+import { asString } from "@/lib/as-string"
 const CHUNK_RELOAD_KEY = "chunkReloadAttempts";
 const MAX_CHUNK_RELOAD_ATTEMPTS = 3;
 
@@ -8,7 +9,7 @@ export function isChunkLoadError(error: unknown): boolean {
   const message =
     error instanceof Error
       ? `${error.message}\n${error.stack ?? ""}`
-      : String(error);
+      : asString(error);
 
   if (name === "ChunkLoadError") return true;
 
@@ -21,7 +22,7 @@ export function isChunkLoadError(error: unknown): boolean {
 export function scheduleChunkErrorReload(delayMs = 1000): boolean {
   let attempt = 0;
   try {
-    attempt = Number.parseInt(sessionStorage.getItem(CHUNK_RELOAD_KEY) || "0", 10);
+    attempt = Number.parseInt(sessionStorage.getItem(CHUNK_RELOAD_KEY) ?? "0", 10);
   } catch {
     // ignore
   }

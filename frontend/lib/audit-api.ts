@@ -71,7 +71,7 @@ export function isMultiPlatformAuditResponse(
     typeof value === "object" &&
     value !== null &&
     "audit_group_id" in value &&
-    Array.isArray((value as MultiPlatformAuditResponse).platforms)
+    Array.isArray(value.platforms)
   )
 }
 

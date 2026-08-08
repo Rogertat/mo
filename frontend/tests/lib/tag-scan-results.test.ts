@@ -43,7 +43,6 @@ const sampleAudit = {
       xdr_items_ambiguous: 1,
       exact_validation_run: true,
       exact_validation_pass: false,
-      container_files_checked: 1,
       container_files_fetched: 1,
       container_files_failed: 0,
       parse_status: "complete",

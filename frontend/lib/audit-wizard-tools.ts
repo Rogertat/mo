@@ -224,7 +224,7 @@ export function defaultToolSelectionFromDetected(
 }
 
 export function formatDiagnosingDomain(baseUrl?: string, projectName?: string): string | undefined {
-  const raw = (baseUrl || projectName || "").trim()
+  const raw = (baseUrl ?? projectName ?? "").trim()
   if (!raw) return undefined
   try {
     const withProtocol = raw.includes("://") ? raw : `https://${raw}`

@@ -260,7 +260,7 @@ export function transformAuditData(
 
   // Determine which platform was audited so we only export relevant scenarios/issues
   const rawAuditType = technicalDetails?.audit_type as string | undefined;
-  const auditType = (rawAuditType || 'launch').toLowerCase();
+  const auditType = (rawAuditType ?? 'launch').toLowerCase();
 
   const AEP_EXPORT_EXCLUDED_SCENARIO_IDS = new Set([
     'aep_websdk_ee_detected',
@@ -290,7 +290,7 @@ export function transformAuditData(
   ]);
 
   const isScenarioForAuditType = (scenarioId: string | undefined, type: string): boolean => {
-    const id = (scenarioId || '').toLowerCase();
+    const id = (scenarioId ?? '').toLowerCase();
 
     if (type === 'gtm') {
       // GTM/GA4 audits: only GA4 / GTM-related scenarios
@@ -324,12 +324,12 @@ export function transformAuditData(
   };
 
   const filteredScenarios = scenarios.filter((s) => {
-    const sid = (s.scenario_id || '').toLowerCase();
+    const sid = (s.scenario_id ?? '').toLowerCase();
     if (AEP_EXPORT_EXCLUDED_SCENARIO_IDS.has(sid)) return false;
     return isScenarioForAuditType(s.scenario_id, auditType);
   });
   const filteredCategoryIssues = categoryIssues.filter((issue: any) => {
-    const sid = (issue.scenarioId || '').toLowerCase();
+    const sid = (issue.scenarioId ?? '').toLowerCase();
     if (AEP_EXPORT_EXCLUDED_SCENARIO_IDS.has(sid)) return false;
     return isScenarioForAuditType(issue.scenarioId, auditType);
   });
@@ -339,7 +339,7 @@ export function transformAuditData(
     if (getSourceUrlForScenario) {
       return getSourceUrlForScenario(scenario, index);
     }
-    return auditData.url || '/';
+    return auditData.url ?? '/';
   };
 
   // Helper: get business impact from scenario_id and status (non-technical)
@@ -355,17 +355,17 @@ export function transformAuditData(
       if (gtmImpact) return gtmImpact;
     }
     if (status === 'PASS') return PASS_IMPACT;
-    const sid = (scenarioId || '').trim();
+    const sid = (scenarioId ?? '').trim();
     const sidLower = sid.toLowerCase();
-    const rec = (recommendation || '').toLowerCase();
-    const det = (details || '').toLowerCase();
+    const rec = (recommendation ?? '').toLowerCase();
+    const det = (details ?? '').toLowerCase();
     const dupHint =
       rec.includes('duplicate') ||
       det.includes('duplicate') ||
       rec.includes('duplicates') ||
       det.includes('duplicates');
     if (
-      String(status || '').toUpperCase() === 'WARN' &&
+      String(status ?? '').toUpperCase() === 'WARN' &&
       dupHint &&
       sidLower.startsWith('aep_cta')
     ) {
@@ -384,32 +384,32 @@ export function transformAuditData(
       const gtmRec = getGtmAuditRecommendation(scenarioId, status, scenarioTitle);
       if (gtmRec) return gtmRec;
     }
-    return backendRecommendation || '';
+    return backendRecommendation ?? '';
   };
 
   // Transform pages/scenarios - only for the current audit platform
   const pages = filteredScenarios.map((scenario, index) => ({
     url: getUrl(scenario, index),
-    scenarioId: scenario.scenario_id || 'N/A',
-    scenarioTitle: scenario.scenario_title || '',
-    status: scenario.status || 'UNKNOWN',
+    scenarioId: scenario.scenario_id ?? 'N/A',
+    scenarioTitle: scenario.scenario_title ?? '',
+    status: scenario.status ?? 'UNKNOWN',
     severity: getDarkSeverityForCategory(
-      mapScenarioToCategory(scenario.scenario_title || '', scenario.scenario_id || ''),
+      mapScenarioToCategory(scenario.scenario_title ?? '', scenario.scenario_id ?? ''),
       scenario.status,
     ),
-    details: scenario.details || '',
+    details: scenario.details ?? '',
     recommendation: getRecommendation(
-      scenario.scenario_id || '',
-      scenario.status || 'UNKNOWN',
-      scenario.recommendation || '',
-      scenario.scenario_title || '',
+      scenario.scenario_id ?? '',
+      scenario.status ?? 'UNKNOWN',
+      scenario.recommendation ?? '',
+      scenario.scenario_title ?? '',
     ),
     impact: getImpact(
-      scenario.scenario_id || '',
-      scenario.status || 'UNKNOWN',
-      scenario.recommendation || '',
-      scenario.details || '',
-      scenario.scenario_title || '',
+      scenario.scenario_id ?? '',
+      scenario.status ?? 'UNKNOWN',
+      scenario.recommendation ?? '',
+      scenario.details ?? '',
+      scenario.scenario_title ?? '',
     ),
     evidenceCount: Array.isArray(scenario.evidence) ? scenario.evidence.length : 0,
   }));
@@ -419,7 +419,7 @@ export function transformAuditData(
   const requestedUrlsNormalized = Array.from(
     new Set(
       requestedUrlsRaw
-        .map((u) => normalizeAuditUrl(String(u || '').trim()))
+        .map((u) => normalizeAuditUrl(String(u ?? '').trim()))
         .filter((u) => !!u && u !== '/')
     )
   );
@@ -442,21 +442,21 @@ export function transformAuditData(
 
   // Transform issues - only for the current audit platform
   const issues = filteredCategoryIssues.map((issue: any) => ({
-    category: issue.tag || 'Other',
-    description: issue.issue || '',
-    status: issue.status || 'Issue',
-    page: issue.page || '/',
+    category: issue.tag ?? 'Other',
+    description: issue.issue ?? '',
+    status: issue.status ?? 'Issue',
+    page: issue.page ?? '/',
     evidence: Array.isArray(issue.evidence) ? issue.evidence.join('; ') : '',
-    recommendation: issue.recommendation || '',
-    scenarioId: issue.scenarioId || 'N/A',
+    recommendation: issue.recommendation ?? '',
+    scenarioId: issue.scenarioId ?? 'N/A',
   }));
 
   // Transform evidence
   const evidence: AuditExportData['evidence'] = [];
   filteredScenarios.forEach((scenario) => {
-    const scenarioId = scenario.scenario_id || 'N/A';
-    const scenarioTitle = scenario.scenario_title || '';
-    const status = scenario.status || 'UNKNOWN';
+    const scenarioId = scenario.scenario_id ?? 'N/A';
+    const scenarioTitle = scenario.scenario_title ?? '';
+    const status = scenario.status ?? 'UNKNOWN';
     
     if (Array.isArray(scenario.evidence) && scenario.evidence.length > 0) {
       scenario.evidence.forEach((ev) => {
@@ -517,7 +517,7 @@ export function transformAuditData(
   }
 
   // Transform categories
-  const categoryScores = auditData.evidence_summary?.category_scores || {};
+  const categoryScores = auditData.evidence_summary?.category_scores ?? {};
   const categories = Object.entries(categoryScores).map(([category, score]) => ({
     category,
     score: typeof score === 'number' ? score : 0,
@@ -531,7 +531,7 @@ export function transformAuditData(
     header: {
       title: 'ANALYTICS AUDIT REPORT',
       generated: new Date().toLocaleString(),
-      url: auditData.url || 'N/A',
+      url: auditData.url ?? 'N/A',
       healthScore: auditData.health_score ?? 0,
       status: auditData.status_label ?? auditData.overall_status ?? 'Unknown',
       statusDescription: auditData.status_description ?? auditData.recommendations?.[0] ?? 'N/A',
@@ -552,7 +552,7 @@ export function transformAuditData(
     evidence,
     recommendations,
     technical: {
-      issuesByCategory: auditData.technical_details?.issues_by_category || {},
+      issuesByCategory: auditData.technical_details?.issues_by_category ?? {},
     },
     tagScan: tagScan ?? undefined,
     deepScan: deepScan ?? undefined,
@@ -572,7 +572,7 @@ export function resolveScenarioSourceUrl(
   const scenarioUrlMapping = (technicalDetails.scenario_url_mapping as Array<{
     position?: number;
     source_url?: string;
-  }>) || [];
+  }>) ?? [];
   const mappingByPosition = new Map<number, string>();
 
   scenarioUrlMapping.forEach((mapping) => {
@@ -601,10 +601,10 @@ export function resolveScenarioSourceUrl(
   };
 
   return (
-    (scenario as AnalyticsPresenceScenario & { source_url?: string }).source_url ||
-    extractSourceUrlFromEvidence() ||
-    mappingByPosition.get(index) ||
-    auditData.url ||
+    (scenario as AnalyticsPresenceScenario & { source_url?: string }).source_url ??
+    extractSourceUrlFromEvidence() ??
+    mappingByPosition.get(index) ??
+    auditData.url ??
     '/'
   );
 }
@@ -622,7 +622,7 @@ export function computeAuditExportMetrics(
 
   const uniqueUrls = new Set<string>();
   requestedUrls.forEach((rawUrl) => {
-    const normalized = normalizeAuditUrl(String(rawUrl || '').trim());
+    const normalized = normalizeAuditUrl(String(rawUrl ?? '').trim());
     if (normalized && normalized !== '/') uniqueUrls.add(normalized);
   });
 
@@ -644,7 +644,7 @@ export function computeAuditExportMetrics(
     0;
 
   const totalIssuesFound = scenarios.filter((scenario) => {
-    const status = String(scenario.status || '').toUpperCase();
+    const status = String(scenario.status ?? '').toUpperCase();
     return status === 'FAIL' || status === 'WARN' || status === 'ORPHAN';
   }).length;
 
@@ -776,9 +776,9 @@ function groupDataByUrl(data: AuditExportData): Array<{
 
   // Build grouped data - ONLY for URLs that have pages
   return analyzedUrls.map((url) => {
-    const pages = pagesByUrl[url] || [];
-    const issues = issuesByUrl[url] || [];
-    const evidence = evidenceByUrl[url] || [];
+    const pages = pagesByUrl[url] ?? [];
+    const issues = issuesByUrl[url] ?? [];
+    const evidence = evidenceByUrl[url] ?? [];
 
     // Calculate summary for this URL
     const passedScenarios = pages.filter(p => p.status === 'PASS').length;
@@ -871,7 +871,7 @@ export function generateCSVReport(data: AuditExportData): Blob {
       csvData.push('Skipped item,Reason,URL');
       data.tagScan.skippedItems.forEach((item) => {
         csvData.push(
-          `${q(item.type || '')},${q(item.reason || item.message || '')},${q(item.url || '')}`
+          `${q(item.type ?? '')},${q(item.reason ?? item.message ?? '')},${q(item.url ?? '')}`
         );
       });
     }
@@ -945,7 +945,7 @@ export function generateCSVReport(data: AuditExportData): Blob {
       csvData.push('Page URL,Status,Checks');
       data.pageScan.pageRows.forEach((row) => {
         csvData.push(
-          `${q(row.url)},${q(row.status)},${row.scenarioCount != null ? row.scenarioCount : ''}`
+          `${q(row.url)},${q(row.status)},${row.scenarioCount ?? ''}`
         );
       });
     }
@@ -959,7 +959,7 @@ export function generateCSVReport(data: AuditExportData): Blob {
   csvData.push('=== PAGE-BASED AUDIT RESULTS ===');
   urlGroups.forEach((urlGroup, urlIndex) => {
     const exportPages = urlGroup.pages.filter(
-      (page) => String(page.status || '').toUpperCase() !== 'INFO'
+      (page) => String(page.status ?? '').toUpperCase() !== 'INFO'
     );
     if (exportPages.length > 0) {
       csvData.push(`--- URL ${urlIndex + 1}: ${q(urlGroup.url)} ---`);
@@ -1121,7 +1121,7 @@ export function generateXLSXReport(data: AuditExportData): Blob {
         summaryData.push([
           row.url,
           row.status,
-          row.scenarioCount != null ? row.scenarioCount : '',
+          row.scenarioCount ?? '',
         ]);
       });
     }
@@ -1137,7 +1137,7 @@ export function generateXLSXReport(data: AuditExportData): Blob {
   const pageData: any[][] = [['Page URL', 'Scenario ID', 'Scenario Title', 'Status', 'Severity', 'Details', 'Impact', 'Recommendation']];
   urlGroups.forEach((urlGroup, urlIndex) => {
     const excelPages = urlGroup.pages.filter(
-      (page) => String(page.status || '').toUpperCase() !== 'INFO'
+      (page) => String(page.status ?? '').toUpperCase() !== 'INFO'
     );
     if (excelPages.length > 0) {
       pageData.push([`URL ${urlIndex + 1}: ${urlGroup.url}`, '', '', '', '', '', '', '']);
@@ -1196,20 +1196,20 @@ export async function generatePDFReport(data: AuditExportData): Promise<Blob> {
   // Page 1: Header and Summary
   pdf.setFontSize(18);
   pdf.setFont('helvetica', 'bold');
-  pdf.text(data.header.title || 'ANALYTICS AUDIT REPORT', margin, yPosition);
+  pdf.text(data.header.title ?? 'ANALYTICS AUDIT REPORT', margin, yPosition);
   yPosition += 10;
 
   pdf.setFontSize(10);
   pdf.setFont('helvetica', 'normal');
-  pdf.text(`Generated: ${data.header.generated || ''}`, margin, yPosition);
+  pdf.text(`Generated: ${data.header.generated ?? ''}`, margin, yPosition);
   yPosition += 7;
-  pdf.text(`URL: ${data.header.url || ''}`, margin, yPosition);
+  pdf.text(`URL: ${data.header.url ?? ''}`, margin, yPosition);
   yPosition += 7;
   pdf.text(`Health Score: ${data.header.healthScore}/100`, margin, yPosition);
   yPosition += 7;
-  pdf.text(`Status: ${data.header.status || ''}`, margin, yPosition);
+  pdf.text(`Status: ${data.header.status ?? ''}`, margin, yPosition);
   yPosition += 7;
-  pdf.text(`Status Description: ${data.header.statusDescription || ''}`, margin, yPosition);
+  pdf.text(`Status Description: ${data.header.statusDescription ?? ''}`, margin, yPosition);
   yPosition += 15;
 
   // Summary Table
@@ -1261,7 +1261,7 @@ export async function generatePDFReport(data: AuditExportData): Promise<Blob> {
   addSectionHeader('PAGE-BASED AUDIT RESULTS');
   urlGroups.forEach((urlGroup, urlIndex) => {
     const exportPages = urlGroup.pages.filter(
-      (page) => String(page.status || '').toUpperCase() !== 'INFO'
+      (page) => String(page.status ?? '').toUpperCase() !== 'INFO'
     );
     if (exportPages.length > 0) {
       checkNewPage(20);
@@ -1270,9 +1270,9 @@ export async function generatePDFReport(data: AuditExportData): Promise<Blob> {
         ['Scenario ID', 'Scenario Title', 'Status', 'Severity', 'Details', 'Impact', 'Recommendation'],
       ];
       exportPages.forEach((page) => {
-        const recommendation = page.recommendation || '';
-        const impact = page.impact || '';
-        const sev = page.severity || '';
+        const recommendation = page.recommendation ?? '';
+        const impact = page.impact ?? '';
+        const sev = page.severity ?? '';
         pageTableData.push([
           page.scenarioId,
           page.scenarioTitle.substring(0, 25) + (page.scenarioTitle.length > 25 ? '...' : ''),

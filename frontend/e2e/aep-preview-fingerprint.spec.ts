@@ -108,7 +108,7 @@ async function mockAepHealApis(page: Page) {
       const body = route.request().postDataJSON() as {
         preview_fingerprint?: string
       }
-      triggerFingerprints.push(String(body.preview_fingerprint || ""))
+      triggerFingerprints.push(String(body.preview_fingerprint ?? ""))
       if (triggerCalls === 1) {
         return route.fulfill({
           status: 409,

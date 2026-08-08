@@ -106,15 +106,15 @@ export default function AutoTagProcessPage() {
   const [embedCode, setEmbedCode] = useState<string>("");
   const [aepDatastreamDev, setAepDatastreamDev] = useState<string>(() => {
     if (typeof window === "undefined") return "";
-    return sessionStorage.getItem("aep_datastream_dev") || "";
+    return sessionStorage.getItem("aep_datastream_dev") ?? "";
   });
   const [aepDatastreamStaging, setAepDatastreamStaging] = useState<string>(() => {
     if (typeof window === "undefined") return "";
-    return sessionStorage.getItem("aep_datastream_staging") || "";
+    return sessionStorage.getItem("aep_datastream_staging") ?? "";
   });
   const [aepDatastreamProd, setAepDatastreamProd] = useState<string>(() => {
     if (typeof window === "undefined") return "";
-    return sessionStorage.getItem("aep_datastream_prod") || "";
+    return sessionStorage.getItem("aep_datastream_prod") ?? "";
   });
   const [aepProceedToDatastream, setAepProceedToDatastream] = useState(false);
   const [pollData, setPollData] = useState<PollImplementationResponse | null>(
@@ -167,7 +167,7 @@ export default function AutoTagProcessPage() {
       (step) =>
         step.name.toLowerCase().includes(stepName.toLowerCase()) &&
         step.status === "completed"
-    ) || false;
+    ) ?? false;
   };
 
   // Helper function to create process status
@@ -184,7 +184,7 @@ export default function AutoTagProcessPage() {
         data_element_created: isStepCompleted(response.steps, "data element"),
         rules_created: isStepCompleted(response.steps, "rule"),
       },
-      logs: response.logs || [],
+      logs: response.logs ?? [],
     };
   };
 
@@ -205,7 +205,7 @@ export default function AutoTagProcessPage() {
           </Alert>
         ) : null}
         {steps.map((s) => {
-          const st = (s.status || "pending") as string;
+          const st = (s.status ?? "pending") as string;
           const isDone = st === "completed";
           const isErr = st === "error";
           const Icon = isDone ? CheckCircle : isErr ? AlertTriangle : Clock;
@@ -429,18 +429,18 @@ export default function AutoTagProcessPage() {
       implementationId.toLowerCase().startsWith("gtm_impl_");
     const isAepWebSdkImplementation =
       !!implementationStatus?.steps?.some((s) =>
-        String(s?.id || "")
+        String(s?.id ?? "")
           .toLowerCase()
           .includes("tenant_id")
       ) ||
       !!implementationStatus?.steps?.some((s) =>
-        String(s?.name || "").toLowerCase().includes("tenant id")
+        String(s?.name ?? "").toLowerCase().includes("tenant id")
       );
 
     if (isGtmImplementation) {
-      const gtmResults = (implementationStatus as any)?.results || {};
+      const gtmResults = (implementationStatus as any)?.results ?? {};
       const gtmDeployTypeLabel =
-        String(gtmResults?.deploy_type || "").toLowerCase() === "server"
+        String(gtmResults?.deploy_type ?? "").toLowerCase() === "server"
           ? "Server Side GTM Deploy"
           : "Client Side GTM Deploy";
       const tagsCreated = Number(gtmResults?.tags_count ?? 0);
@@ -451,7 +451,7 @@ export default function AutoTagProcessPage() {
       const variablesUpdated = Number(gtmResults?.variables_updated ?? 0);
       const eventsCovered = Number(gtmResults?.events_covered ?? 0);
       const isServerGtmSuccess =
-        String(gtmResults?.deploy_type || "").toLowerCase() === "server";
+        String(gtmResults?.deploy_type ?? "").toLowerCase() === "server";
 
       return (
         <div className="flex flex-col items-center justify-center space-y-8 py-12">
@@ -524,10 +524,10 @@ export default function AutoTagProcessPage() {
     if (!minifiedScriptUrl) {
       if (isAepWebSdkImplementation) {
         const schemaStep = implementationStatus?.steps?.find(
-          (s) => String(s?.id || "").toLowerCase() === "schema"
+          (s) => String(s?.id ?? "").toLowerCase() === "schema"
         );
         const datasetStep = implementationStatus?.steps?.find(
-          (s) => String(s?.id || "").toLowerCase() === "dataset"
+          (s) => String(s?.id ?? "").toLowerCase() === "dataset"
         );
         const schemaTitle = (schemaStep as any)?.result?.schema_title as string | undefined;
         const datasetName = (datasetStep as any)?.result?.dataset_name as string | undefined;
@@ -815,12 +815,12 @@ export default function AutoTagProcessPage() {
         "create_builtin_variable",
         "create_custom_trigger",
         "create_server_ga4_tag",
-      ].includes(String(s?.id || ""))
+      ].includes(String(s?.id ?? ""))
     );
     const isServerGtmImplementation =
       isGtmImplementation &&
       (
-        String((implementationStatus as any)?.results?.deploy_type || "").toLowerCase() === "server" ||
+        String((implementationStatus as any)?.results?.deploy_type ?? "").toLowerCase() === "server" ||
         hasServerStepIds
       );
 

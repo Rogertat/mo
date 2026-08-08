@@ -14,10 +14,10 @@ const PASS_CONTRADICTION_RULES: Readonly<Record<string, readonly RegExp[]>> = {
 
 function textBlob(details?: string | null, evidence?: readonly string[] | null): string {
   const parts: string[] = []
-  const det = String(details || "").trim()
+  const det = String(details ?? "").trim()
   if (det) parts.push(det)
-  for (const item of evidence || []) {
-    const text = String(item || "").trim()
+  for (const item of evidence ?? []) {
+    const text = String(item ?? "").trim()
     if (text) parts.push(text)
   }
   return parts.join("\n")
@@ -29,12 +29,12 @@ export function passStatusContradictsDetails(
   details?: string | null,
   evidence?: readonly string[] | null
 ): boolean {
-  const normalizedStatus = String(status || "").trim().toUpperCase()
+  const normalizedStatus = String(status ?? "").trim().toUpperCase()
   if (normalizedStatus !== "PASS" && normalizedStatus !== "WARN") {
     return false
   }
 
-  const sid = String(scenarioId || "").trim().toLowerCase()
+  const sid = String(scenarioId ?? "").trim().toLowerCase()
   const patterns = PASS_CONTRADICTION_RULES[sid]
   if (!patterns?.length) return false
 
@@ -50,7 +50,7 @@ export function effectiveScenarioStatus(
   details?: string | null,
   evidence?: readonly string[] | null
 ): string {
-  const current = String(status || "").trim().toUpperCase() || "UNKNOWN"
+  const current = String(status ?? "").trim().toUpperCase() || "UNKNOWN"
   if (passStatusContradictsDetails(scenarioId, current, details, evidence)) {
     return "FAIL"
   }

@@ -21,7 +21,7 @@ const LAUNCH_INTERNAL = new Set(["adobe_launch", "adobe_dtm", "launch"])
 const GTM_INTERNAL = new Set(["gtm", "google_tag_manager"])
 
 function normalizeAuditContext(raw: string | null | undefined): string | null {
-  const value = String(raw || "").trim().toLowerCase().replace(/-/g, "_")
+  const value = String(raw ?? "").trim().toLowerCase().replace(/-/g, "_")
   if (!value) return null
   if (AEP_INTERNAL.has(value)) return "aep"
   if (GTM_INTERNAL.has(value)) return "gtm"
@@ -35,7 +35,7 @@ export function platformsForUserDisplay(
 ): string[] {
   const raw = new Set(
     platforms
-      .map((p) => String(p || "").trim().toLowerCase())
+      .map((p) => String(p ?? "").trim().toLowerCase())
       .filter(Boolean)
   )
   const ctx = normalizeAuditContext(auditContext)
@@ -63,12 +63,12 @@ export function platformsForUserDisplay(
 }
 
 export function platformDisplayLabel(platformKey: string): string {
-  const key = String(platformKey || "").trim().toLowerCase()
-  return PLATFORM_DISPLAY_LABELS[key] || key || "unknown"
+  const key = String(platformKey ?? "").trim().toLowerCase()
+  return PLATFORM_DISPLAY_LABELS[key] ?? key ?? "unknown"
 }
 
 export function parserPlatformLabel(parserPlatform: string | null | undefined): string {
-  const key = String(parserPlatform || "launch").trim().toLowerCase()
+  const key = String(parserPlatform ?? "launch").trim().toLowerCase()
   if (key === "aep") return "AEP"
   if (key === "gtm") return "GTM"
   if (key === "launch") return "Adobe Launch"

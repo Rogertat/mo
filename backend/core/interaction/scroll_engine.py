@@ -948,16 +948,8 @@ class ScrollDepthAnalyzer:
         """Analyze captured events and determine PASS/FAIL"""
         print("\n" + "="*50)
         
-        page_load_captured = len(self.page_load_events) > 0
         scroll_events_captured = len(self.scroll_events) > 0
-        
-        # Determine result
-        if page_load_captured:
-            # Page load was captured, check if scroll events exist
-            result = "PASS" if scroll_events_captured else "FAIL"
-        else:
-            # No page load captured, any events during scroll count
-            result = "PASS" if scroll_events_captured else "FAIL"
+        result = "PASS" if scroll_events_captured else "FAIL"
         
         # Output
         print(f"Scroll tracking: {result}")

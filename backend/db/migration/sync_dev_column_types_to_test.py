@@ -1,25 +1,23 @@
 """Apply column type/nullable diffs from dev schema onto test (preserves data)."""
 from __future__ import annotations
 
+from pathlib import Path
+import sys
+
+_BACKEND_DIR = Path(__file__).resolve().parents[2]
+if str(_BACKEND_DIR) not in sys.path:
+    sys.path.insert(0, str(_BACKEND_DIR))
+
+from db.migration.db_targets import source_db, target_db  # noqa: E402
+
+
 import sys
 
 import pymysql
 from pymysql.cursors import DictCursor
 
-SOURCE = {
-    "host": "10.100.21.222",
-    "port": 3306,
-    "user": "karthickvel",
-    "password": "Kar#do@2506",
-    "database": "acc_xdr",
-}
-TARGET = {
-    "host": "10.100.21.234",
-    "port": 3306,
-    "user": "jothi",
-    "password": "Xera$531",
-    "database": "acc_xdr",
-}
+SOURCE = source_db()
+TARGET = target_db()
 
 
 def _connect(cfg: dict) -> pymysql.connections.Connection:

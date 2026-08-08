@@ -68,7 +68,7 @@ export function urlsFromHealRowKeys(rowKeys: string[]): string[] {
     new Set(
       rowKeys
         .map((key) => parseHealStorageKey(key).url)
-        .map((url) => String(url || "").trim())
+        .map((url) => String(url ?? "").trim())
         .filter(Boolean)
     )
   )
@@ -78,8 +78,8 @@ export function deriveVerificationStatus(
   beforeStatus: string,
   afterStatus: string
 ): HealVerificationStatus {
-  const before = String(beforeStatus || "").toUpperCase()
-  const after = String(afterStatus || "").toUpperCase()
+  const before = String(beforeStatus ?? "").toUpperCase()
+  const after = String(afterStatus ?? "").toUpperCase()
 
   if ((before === "FAIL" || before === "WARN") && after === "PASS") {
     return "verified"
@@ -100,11 +100,11 @@ export function deriveVerificationStatus(
 export function isHealVerificationSuccessful(
   result: HealVerificationResult
 ): boolean {
-  const verificationStatus = String(result.verificationStatus || "").trim().toLowerCase()
+  const verificationStatus = String(result.verificationStatus ?? "").trim().toLowerCase()
   if (verificationStatus === "verified") return true
 
-  const before = String(result.beforeStatus || "").toUpperCase()
-  const after = String(result.afterStatus || "").toUpperCase()
+  const before = String(result.beforeStatus ?? "").toUpperCase()
+  const after = String(result.afterStatus ?? "").toUpperCase()
   if (verificationStatus !== "partial") return false
   if (after !== "PASS" || (before !== "FAIL" && before !== "WARN")) return false
 
@@ -118,20 +118,20 @@ export function findScenarioOnUrl(
   url: string,
   scenarioId: string
 ): AnalyticsPresenceScenario | undefined {
-  const targetUrl = String(url || "").trim().toLowerCase()
-  const targetScenario = String(scenarioId || "").trim().toLowerCase()
+  const targetUrl = String(url ?? "").trim().toLowerCase()
+  const targetScenario = String(scenarioId ?? "").trim().toLowerCase()
   if (!targetScenario) return undefined
 
   const matches = scenarios.filter((scenario) => {
-    const sid = String(scenario.scenario_id || "").trim().toLowerCase()
+    const sid = String(scenario.scenario_id ?? "").trim().toLowerCase()
     if (sid !== targetScenario) return false
-    const source = String(scenario.source_url || "").trim().toLowerCase()
+    const source = String(scenario.source_url ?? "").trim().toLowerCase()
     if (!source || !targetUrl) return true
     return source === targetUrl
   })
 
   if (matches.length === 0) return undefined
-  const pass = matches.find((m) => String(m.status || "").toUpperCase() === "PASS")
+  const pass = matches.find((m) => String(m.status ?? "").toUpperCase() === "PASS")
   return pass || matches[0]
 }
 
@@ -141,7 +141,7 @@ export function findScenarioStatusOnUrl(
   scenarioId: string
 ): string | undefined {
   const match = findScenarioOnUrl(scenarios, url, scenarioId)
-  return match ? String(match.status || "") : undefined
+  return match ? String(match.status ?? "") : undefined
 }
 
 export function buildHealVerificationResults(input: {
@@ -156,7 +156,7 @@ export function buildHealVerificationResults(input: {
       snapshot.url,
       snapshot.scenarioId
     )
-    const rawAfterStatus = afterScenario ? String(afterScenario.status || "") : "UNKNOWN"
+    const rawAfterStatus = afterScenario ? String(afterScenario.status ?? "") : "UNKNOWN"
     const afterDetails = afterScenario?.details ?? undefined
     const afterEvidence = afterScenario?.evidence ?? undefined
     const afterRecommendation = afterScenario?.recommendation ?? undefined
@@ -178,12 +178,12 @@ export function buildHealVerificationResults(input: {
     ) {
       verificationStatus = "failed"
     }
-    const category = String(snapshot.category || "").trim()
+    const category = String(snapshot.category ?? "").trim()
 
     results[storageKey] = {
       scenarioId: snapshot.scenarioId,
       url: snapshot.url,
-      category: category || undefined,
+      category: category ?? undefined,
       beforeStatus: snapshot.status,
       afterStatus,
       verificationStatus,
@@ -223,12 +223,12 @@ export function enrichHealVerificationWithImpact(
 
   return Object.fromEntries(
     Object.entries(results).map(([storageKey, result]) => {
-      const category = String(result.category || "").trim()
+      const category = String(result.category ?? "").trim()
       const categoryDelta = category
         ? computeCategoryScoreDelta(
             category,
-            impact.beforeCategoryScores || {},
-            impact.afterCategoryScores || {}
+            impact.beforeCategoryScores ?? {},
+            impact.afterCategoryScores ?? {}
           )
         : { category: "" }
 
@@ -290,9 +290,9 @@ export async function runAdobePostHealVerification(input: {
     return { rowResults: {} }
   }
 
-  const auditDepth = String(input.auditDepth || "single").trim() || "single"
+  const auditDepth = String(input.auditDepth ?? "single").trim() || "single"
   const primaryUrl =
-    String(input.primaryUrl || urls[0] || "").trim() || urls[0]
+    String(input.primaryUrl ?? urls[0] ?? "").trim() || urls[0]
 
   if (input.signal?.aborted) {
     throw new HealVerificationAbortedError()
@@ -309,7 +309,7 @@ export async function runAdobePostHealVerification(input: {
   })
   const primary = primaryAuditRunSlot(start)
 
-  const sessionId = String(primary.audit_session_id || "").trim()
+  const sessionId = String(primary.audit_session_id ?? "").trim()
   if (!sessionId) {
     throw new Error("Verification audit did not return a session id.")
   }
@@ -334,18 +334,18 @@ export async function runAdobePostHealVerification(input: {
           category: snapshot.category,
         }))
 
-  if (healSelectionRequiresSiteDataLayerPush(healContextRows, input.scenarioIds || [])) {
+  if (healSelectionRequiresSiteDataLayerPush(healContextRows, input.scenarioIds ?? [])) {
     try {
       const scopedProjectData = await ensureProjectGoalsForAdobeHeal({
         projectId: input.projectId,
-        auditCategories: input.auditCategories || [],
-        scenarioIds: input.scenarioIds || [],
+        auditCategories: input.auditCategories ?? [],
+        scenarioIds: input.scenarioIds ?? [],
         rows: healContextRows,
         deployAllGoals: input.deployAllGoals === true,
       })
       const proof = await runAdobeHealRuntimeProof({
         projectId: input.projectId,
-        projectData: scopedProjectData as Record<string, unknown>,
+        projectData: scopedProjectData,
         healRows: buildHealRowsForRuntimeProof(input.beforeSnapshots),
         libraryBuildSkipped: input.libraryBuildSkipped,
       })
@@ -360,7 +360,7 @@ export async function runAdobePostHealVerification(input: {
         } else if (proof.reason !== "no_contracts") {
           results = downgradeVerifiedWithoutProof(
             results,
-            `Analytics runtime proof unavailable (${proof.reason || "skipped"}).`
+            `Analytics runtime proof unavailable (${proof.reason ?? "skipped"}).`
           )
         }
       } else if (proof.row_results && Object.keys(proof.row_results).length > 0) {
@@ -437,15 +437,15 @@ export function applyAdobeHealVerificationToAuditView(input: {
 
   Object.values(input.rowResults).forEach((result) => {
     if (!isHealVerificationSuccessful(result)) return
-    const scenarioId = String(result.scenarioId || "").trim().toLowerCase()
-    const url = String(result.url || "").trim().toLowerCase()
-    const afterStatus = String(result.afterStatus || "").trim()
+    const scenarioId = String(result.scenarioId ?? "").trim().toLowerCase()
+    const url = String(result.url ?? "").trim().toLowerCase()
+    const afterStatus = String(result.afterStatus ?? "").trim()
     if (!scenarioId || !afterStatus || afterStatus === "UNKNOWN") return
 
     updatedScenarios.forEach((scenario, index) => {
-      const sid = String(scenario.scenario_id || "").trim().toLowerCase()
+      const sid = String(scenario.scenario_id ?? "").trim().toLowerCase()
       if (sid !== scenarioId) return
-      const source = String(scenario.source_url || "").trim().toLowerCase()
+      const source = String(scenario.source_url ?? "").trim().toLowerCase()
       if (url && source && source !== url) return
       updatedScenarios[index] = {
         ...scenario,
@@ -460,14 +460,14 @@ export function applyAdobeHealVerificationToAuditView(input: {
   })
 
   const passed = updatedScenarios.filter(
-    (scenario) => String(scenario.status || "").toUpperCase() === "PASS"
+    (scenario) => String(scenario.status ?? "").toUpperCase() === "PASS"
   ).length
   const failed = updatedScenarios.filter((scenario) => {
-    const status = String(scenario.status || "").toUpperCase()
+    const status = String(scenario.status ?? "").toUpperCase()
     return status === "FAIL" || status === "ORPHAN"
   }).length
   const warning = updatedScenarios.filter(
-    (scenario) => String(scenario.status || "").toUpperCase() === "WARN"
+    (scenario) => String(scenario.status ?? "").toUpperCase() === "WARN"
   ).length
 
   let audit: AnalyticsPresenceAudit = {
@@ -489,7 +489,7 @@ export function applyAdobeHealVerificationToAuditView(input: {
           score_delta:
             input.scoreDelta ??
             input.afterHealthScore - input.beforeHealthScore,
-          after_category_scores: input.afterCategoryScores || {},
+          after_category_scores: input.afterCategoryScores ?? {},
         }
       : undefined
 
@@ -546,27 +546,27 @@ export function buildHealVerificationResultsFromRecords(
   Object.entries(healRecords).forEach(([storageKey, record]) => {
     if (!record || record.rolledBack || !record.implementationId) return
 
-    const verificationStatus = String(record.verificationStatus || "").trim().toLowerCase()
+    const verificationStatus = String(record.verificationStatus ?? "").trim().toLowerCase()
     if (verificationStatus !== "verified" && verificationStatus !== "partial") return
 
-    const latestHealed = [...(record.history || [])]
+    const latestHealed = [...(record.history ?? [])]
       .reverse()
       .find((event) => event.action === "healed")
     if (!latestHealed) return
 
     const scenarioId = String(
-      latestHealed.scenarioId || record.scenarioIds?.[0] || ""
+      latestHealed.scenarioId ?? record.scenarioIds?.[0] ?? ""
     ).trim()
-    const beforeStatus = String(latestHealed.beforeStatus || "").trim()
+    const beforeStatus = String(latestHealed.beforeStatus ?? "").trim()
     const afterStatus =
-      String(latestHealed.afterStatus || "").trim() ||
+      String(latestHealed.afterStatus ?? "").trim() ||
       (verificationStatus === "verified" && beforeStatus ? "PASS" : "")
     if (!scenarioId || !beforeStatus || !afterStatus) return
 
     results[storageKey] = {
       scenarioId,
-      url: String(record.url || "").trim(),
-      category: record.category || latestHealed.category,
+      url: String(record.url ?? "").trim(),
+      category: record.category ?? latestHealed.category,
       beforeStatus,
       afterStatus,
       verificationStatus: verificationStatus as HealVerificationStatus,
@@ -606,10 +606,10 @@ export function buildBeforeSnapshotsFromHealRows(input: {
     const row = input.rows[index]
     const url = parsed.url || (input.healUrl !== "__all__" ? input.healUrl : "")
     snapshots[key] = {
-      scenarioId: String(row?.scenario_id || "").trim(),
-      status: String(row?.status || "").trim(),
+      scenarioId: String(row?.scenario_id ?? "").trim(),
+      status: String(row?.status ?? "").trim(),
       url,
-      category: String(row?.category || "").trim() || undefined,
+      category: String(row?.category ?? "").trim() || undefined,
     }
   })
   return snapshots

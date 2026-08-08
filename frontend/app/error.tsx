@@ -7,7 +7,7 @@ interface ErrorProps {
   reset: () => void
 }
 
-export default function Error({ error, reset }: ErrorProps) {
+export default function AppError({ error, reset }: ErrorProps) {
   useEffect(() => {
     // Log error for debugging
     console.error('Application error:', error)

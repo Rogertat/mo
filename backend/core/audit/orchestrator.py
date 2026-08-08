@@ -1103,7 +1103,7 @@ class ComprehensiveAuditService:
                     if self.is_audit_cancelled(audit_session_id):
                         audit_logger.info(f"Audit cancelled by user. Stopping at batch {batch_start//batch_size + 1}")
                         # Validate progress calculation for cancellation
-                        if total_urls > 0 and len(completed_urls) >= 0 and len(completed_urls) <= total_urls:
+                        if total_urls > 0 and len(completed_urls) <= total_urls:
                             progress = int((len(completed_urls) / total_urls) * 100)
                         else:
                             progress = 0

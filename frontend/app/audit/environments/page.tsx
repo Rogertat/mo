@@ -63,7 +63,7 @@ interface EnvironmentRow {
 }
 
 const isNoAnalyticsImplemented = (analyticsTool?: string): boolean => {
-  const tool = (analyticsTool || "").trim().toLowerCase()
+  const tool = (analyticsTool ?? "").trim().toLowerCase()
   return (
     tool.includes("no analytics") ||
     tool.includes("not detected") ||
@@ -184,9 +184,9 @@ export default function EnvironmentDetailsPage() {
         url: getUrl(project.project_domain_url),
         projectId: project.id,
         projectName: project.title || project.project_name,
-        projectAnalyticsTool: project.project_analytics_tool || 'Not specified',
-        projectPlatform: project.project_platform || 'Web',
-        projectCreatedDate: project.created_date || ''
+        projectAnalyticsTool: project.project_analytics_tool ?? 'Not specified',
+        projectPlatform: project.project_platform ?? 'Web',
+        projectCreatedDate: project.created_date ?? ''
       },
       {
         id: 'dev',
@@ -194,9 +194,9 @@ export default function EnvironmentDetailsPage() {
         url: getUrl(project.project_dev_url),
         projectId: project.id,
         projectName: project.title || project.project_name,
-        projectAnalyticsTool: project.project_analytics_tool || 'Not specified',
-        projectPlatform: project.project_platform || 'Web',
-        projectCreatedDate: project.created_date || ''
+        projectAnalyticsTool: project.project_analytics_tool ?? 'Not specified',
+        projectPlatform: project.project_platform ?? 'Web',
+        projectCreatedDate: project.created_date ?? ''
       },
       {
         id: 'qa',
@@ -204,9 +204,9 @@ export default function EnvironmentDetailsPage() {
         url: getUrl(project.project_qa_url),
         projectId: project.id,
         projectName: project.title || project.project_name,
-        projectAnalyticsTool: project.project_analytics_tool || 'Not specified',
-        projectPlatform: project.project_platform || 'Web',
-        projectCreatedDate: project.created_date || ''
+        projectAnalyticsTool: project.project_analytics_tool ?? 'Not specified',
+        projectPlatform: project.project_platform ?? 'Web',
+        projectCreatedDate: project.created_date ?? ''
       }
     ]
     
@@ -461,7 +461,7 @@ export default function EnvironmentDetailsPage() {
 
   const resolveWizardBaseUrl = (): string => {
     if (selectedEnvironment?.url) return selectedEnvironment.url
-    return project?.project_domain_url || ""
+    return project?.project_domain_url ?? ""
   }
 
   const handleDownloadReport = async (environment: EnvironmentRow, format: 'csv' | 'xlsx' | 'pdf' = 'csv') => {
@@ -705,10 +705,10 @@ export default function EnvironmentDetailsPage() {
                           </Badge>
                         ) : (
                           <Badge 
-                            className={getStatusColor((env.latest_status || 'Yet to start').toString())} 
+                            className={getStatusColor((env.latest_status ?? 'Yet to start').toString())} 
                             variant="secondary"
                           >
-                            {(env.latest_status || 'Yet to start').toString()}
+                            {(env.latest_status ?? 'Yet to start').toString()}
                           </Badge>
                         )}
                       </TableCell>
@@ -853,7 +853,7 @@ export default function EnvironmentDetailsPage() {
           onClose={() => setShowEditUrlsDialog(false)}
           onSuccess={handleUrlsUpdated}
           projectId={project.id}
-          projectName={project.title || project.project_name || ''}
+          projectName={project.title ?? project.project_name ?? ''}
           currentProdUrl={project.project_domain_url}
           currentDevUrl={project.project_dev_url}
           currentQaUrl={project.project_qa_url}
@@ -873,7 +873,7 @@ export default function EnvironmentDetailsPage() {
             <AlertDialogTitle>Cancel Diagnosis</AlertDialogTitle>
             <AlertDialogDescription>
               Stop the running diagnosis for{" "}
-              {envToCancel?.projectName || "this project"}
+              {envToCancel?.projectName ?? "this project"}
               {envToCancel?.name ? ` (${envToCancel.name})` : ""}? Progress will be lost.
             </AlertDialogDescription>
           </AlertDialogHeader>

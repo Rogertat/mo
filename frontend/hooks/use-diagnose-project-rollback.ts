@@ -60,7 +60,7 @@ export function useDiagnoseProjectRollback(options: UseDiagnoseProjectRollbackOp
 
   const handleDuplicateAcknowledge = useCallback(() => {
     if (!depthDialogOpenRef.current) {
-      void rollbackIfNeeded()
+      rollbackIfNeeded().catch(() => {})
     }
   }, [rollbackIfNeeded])
 

@@ -100,14 +100,14 @@ export class ProjectsApi {
     const params: Record<string, string | number | boolean | undefined> =
       typeof ownerOrParams === "string"
         ? { owner: ownerOrParams }
-        : { ...(ownerOrParams || {}) }
+        : { ...(ownerOrParams ?? {}) }
 
     const response = await ApiClient.get<ProjectsApiResponse>(
       '/projects',
       params,
       { timeoutMs: API_TIMEOUT_PROFILES.projectRead },
     );
-    return response.projects || [];
+    return response.projects ?? [];
   }
 
   static async getProjectsPaginated(params: ProjectListParams = {}): Promise<PaginatedProjects> {
@@ -121,7 +121,7 @@ export class ProjectsApi {
     const count = Number(response.count ?? 0)
     const resolvedPageSize = Number(response.page_size ?? pageSize) || pageSize
     return {
-      projects: response.projects || [],
+      projects: response.projects ?? [],
       count,
       page: Number(response.page ?? page) || page,
       pageSize: resolvedPageSize,
@@ -141,7 +141,7 @@ export class ProjectsApi {
   static async createProject(projectData: CreateProjectData): Promise<Project> {
     const getStoredUser = (): { email?: string; name?: string } | null => {
       try {
-        const raw = sessionStorage.getItem("user") || localStorage.getItem("user");
+        const raw = sessionStorage.getItem("user") ?? localStorage.getItem("user");
         if (!raw) return null;
         return JSON.parse(raw);
       } catch {
@@ -150,7 +150,7 @@ export class ProjectsApi {
     };
 
     const currentUser = getStoredUser();
-    const ownerValue = (currentUser?.email || currentUser?.name || "Admin").trim();
+    const ownerValue = (currentUser?.email ?? currentUser?.name ?? "Admin").trim();
 
     // Helper to convert empty strings to undefined
     const cleanUrl = (url: string | undefined): string | undefined => {
@@ -164,7 +164,7 @@ export class ProjectsApi {
       created_date: new Date().toISOString(),
       xdr_status: 40,
       tagxpert_status: 40,
-      project_type: projectData.platform || "Web",
+      project_type: projectData.platform ?? "Web",
       project_name: projectData.projectName,
       project_description: projectData.description,
       project_industry: projectData.industry,
@@ -414,25 +414,25 @@ export class ReferenceDataApi {
   // Fetch analytics tools
   static async getAnalyticsTools(): Promise<any[]> {
     const response = await ApiClient.get<ApiResponse<any[]>>('/analytics-tools');
-    return response.data || [];
+    return response.data ?? [];
   }
 
   // Fetch environments
   static async getEnvironments(): Promise<any[]> {
     const response = await ApiClient.get<ApiResponse<any[]>>('/environments');
-    return response.data || [];
+    return response.data ?? [];
   }
 
   // Fetch platforms
   static async getPlatforms(): Promise<any[]> {
     const response = await ApiClient.get<ApiResponse<any[]>>('/platforms');
-    return response.data || [];
+    return response.data ?? [];
   }
 
   // Fetch industries
   static async getIndustries(): Promise<any[]> {
     const response = await ApiClient.get<ApiResponse<any[]>>('/industries');
-    return response.data || [];
+    return response.data ?? [];
   }
 }
 

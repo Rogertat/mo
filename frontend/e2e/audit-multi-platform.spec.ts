@@ -118,7 +118,7 @@ function buildAudit(sessionId: string, auditId: number, auditType: "launch" | "g
 }
 
 function scenariosFor(sessionOrAuditKey: string) {
-  const key = String(sessionOrAuditKey || "")
+  const key = String(sessionOrAuditKey ?? "")
   const isLaunch =
     key === LAUNCH_SESSION ||
     key === String(LAUNCH_AUDIT_ID) ||
@@ -427,7 +427,7 @@ async function installMultiPlatformMocks(page: Page, mode: MpMode = "completed")
 
     if (/\/analytics-presence-audit\/[^/]+\/(status|logs)$/.test(path) && method === "GET") {
       const sessionId = path.split("/").slice(-2)[0]
-      const status = statusBySession[sessionId] || "RUNNING"
+      const status = statusBySession[sessionId] ?? "RUNNING"
       if (path.endsWith("/logs")) {
         return fulfill(route, {
           logs: [{ message: status, timestamp: new Date().toISOString() }],
@@ -448,7 +448,7 @@ async function installMultiPlatformMocks(page: Page, mode: MpMode = "completed")
     }
 
     if (/\/analytics-presence-audit\/[^/?]+$/.test(path) && method === "GET") {
-      const sessionId = path.split("/").pop() || ""
+      const sessionId = path.split("/").pop() ?? ""
       if (sessionId === GTM_SESSION || sessionId.includes("gtm")) {
         return fulfill(
           route,
@@ -563,7 +563,9 @@ test.describe("Audit E — Multi-platform results", () => {
       timeout: 30_000,
     })
     await expect(page).toHaveURL(/\/audit\/?$/)
-    expect(state.cancelCalls.sort()).toEqual([GTM_SESSION, LAUNCH_SESSION].sort())
+    expect(state.cancelCalls.sort((a, b) => a.localeCompare(b))).toEqual(
+      [GTM_SESSION, LAUNCH_SESSION].sort((a, b) => a.localeCompare(b))
+    )
   })
 
   test("heal on GTM tab does not mutate Launch session scenarios", async ({ page }) => {

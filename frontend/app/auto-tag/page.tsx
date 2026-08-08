@@ -3,6 +3,7 @@
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { asString } from "@/lib/as-string"
 import {
   Table,
   TableBody,
@@ -95,7 +96,7 @@ const getStageColor = (stage: ProjectStage) => {
 };
 
 const displayAnalyticsToolLabel = (toolRaw: unknown): string => {
-  const tool = String(toolRaw ?? "").trim();
+  const tool = asString(toolRaw);
   const lower = tool.toLowerCase();
   if (
     lower === "adobe experience platform web sdk" ||
@@ -136,8 +137,8 @@ const createFullProjectDetails = (project: Project, details: any) => {
     project_platform: project.platform,
     project_domain: project.domain,
     details,
-    created_date: formatDate(project.createdDate || ""),
-    updated_date: formatDate(project.createdDate || ""),
+    created_date: formatDate(project.createdDate ?? ""),
+    updated_date: formatDate(project.createdDate ?? ""),
   };
 };
 
@@ -195,13 +196,13 @@ export default function AutoTagPage() {
     setIsProjectsLoading(true);
     try {
       const result = await getProjectsPage({
-        q: debouncedSearch || undefined,
-        industry: filterIndustry || undefined,
-        platform: filterPlatform || undefined,
-        analyticsTool: filterTool || undefined,
-        stage: filterStage || undefined,
+        q: debouncedSearch ?? undefined,
+        industry: filterIndustry ?? undefined,
+        platform: filterPlatform ?? undefined,
+        analyticsTool: filterTool ?? undefined,
+        stage: filterStage ?? undefined,
         excludeStages: isNonAdminUser ? undefined : "Design",
-        sort: sortOrder || "newest",
+        sort: sortOrder ?? "newest",
         page: currentPage,
         pageSize,
       });
@@ -252,7 +253,7 @@ export default function AutoTagPage() {
     if (userData) {
       try {
         const parsed = JSON.parse(userData);
-        const role = String(parsed?.role || "").toLowerCase();
+        const role = asString(parsed?.role).toLowerCase();
         setIsNonAdminUser(role.length > 0 && role !== "admin");
       } catch {
         setIsNonAdminUser(false);
@@ -278,11 +279,11 @@ export default function AutoTagPage() {
   }, [setCurrentMainStep, setCurrentSubStep]);
 
   useEffect(() => {
-    void fetchProjectsPage();
+    fetchProjectsPage().catch(() => {});
   }, [fetchProjectsPage]);
 
   useEffect(() => {
-    void fetchEligibleProjectIds();
+    fetchEligibleProjectIds().catch(() => {});
   }, [fetchEligibleProjectIds]);
 
   const refreshActiveImplementations = useCallback(async () => {
@@ -296,7 +297,7 @@ export default function AutoTagPage() {
   }, []);
 
   useEffect(() => {
-    void refreshActiveImplementations();
+    refreshActiveImplementations().catch(() => {});
   }, [refreshActiveImplementations]);
 
   useEffect(() => {
@@ -321,10 +322,10 @@ export default function AutoTagPage() {
     const channel = new BroadcastChannel("project-updates");
     channel.onmessage = (event) => {
       if (event.data.type === "PROJECT_STATUS_UPDATED") {
-        void fetchProjectsPage();
-        void fetchEligibleProjectIds();
-        void getAutotagStats().then(setAutotagStats);
-        void refreshActiveImplementations();
+        fetchProjectsPage().catch(() => {});
+        fetchEligibleProjectIds().catch(() => {});
+        getAutotagStats().then(setAutotagStats).catch(() => {});
+        refreshActiveImplementations().catch(() => {});
       }
     };
 

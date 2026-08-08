@@ -57,9 +57,9 @@ function healSelectionIncludesInfrastructure(
   const infrastructure = getLaunchInfrastructureScenarioIds()
   const keys = [
     ...scenarioIds,
-    ...healRows.map((row) => String(row.scenario_id || "")),
+    ...healRows.map((row) => String(row.scenario_id ?? "")),
   ]
-    .map((value) => String(value || "").trim().toLowerCase())
+    .map((value) => String(value ?? "").trim().toLowerCase())
     .filter(Boolean)
   return keys.some((scenarioId) => infrastructure.has(scenarioId))
 }
@@ -110,8 +110,8 @@ function relationshipMetricToSpec(
     goalName: context.goalName,
     kpiCategoryName: context.kpiCategoryName,
     kpiName: context.kpiName,
-    metricId: Number(metric.metric_id || 0),
-    metricName: String(metric.metric_name || "").trim(),
+    metricId: Number(metric.metric_id ?? 0),
+    metricName: String(metric.metric_name ?? "").trim(),
     eventName,
     dimensions: context.dimensions.filter((dimension) => dimension.name),
     eventPaths,
@@ -135,26 +135,26 @@ function buildKpiDetailsForHeal(
   const kpi = kpis.find((entry) => entry.kpi_id === kpiId)
   if (!kpi) return null
 
-  const kpiName = String(kpi.kpi_name || "")
+  const kpiName = String(kpi.kpi_name ?? "")
   const kpiDimensions = dimensions
     .filter((dimension) => dimension.kpi_id === kpiId)
     .map((dimension) => ({
-      name: String(dimension.dimension_name || "").trim(),
-      datalayerPaths: (dimension.evars || []).flatMap((evar) => readDataLayerPaths(evar)),
+      name: String(dimension.dimension_name ?? "").trim(),
+      datalayerPaths: (dimension.evars ?? []).flatMap((evar) => readDataLayerPaths(evar)),
     }))
 
   const selectedMetrics = metrics
     .filter((metric) => metric.kpi_id === kpiId)
-    .filter((metric) => deployAllGoals || allowedMetricIds.has(Number(metric.metric_id || 0)))
+    .filter((metric) => deployAllGoals ?? allowedMetricIds.has(Number(metric.metric_id ?? 0)))
     .map((metric) => ({
       metric_id: metric.metric_id,
       metric_name: metric.metric_name,
-      events: (metric.events || []).map((event) => ({
+      events: (metric.events ?? []).map((event) => ({
         event_id: event.id,
         event_name: event.name,
-        event_scope: event.event_scope || "Global",
+        event_scope: event.event_scope ?? "Global",
         event_trigger_type: event.event_trigger_type,
-        datalayer_path: event.datalayer_path || [],
+        datalayer_path: event.datalayer_path ?? [],
         datalayer_event_name: event.datalayer_event_name,
         aep_xdm_path: event.aep_xdm_path ?? undefined,
       })),
@@ -171,12 +171,12 @@ function buildKpiDetailsForHeal(
       .map((dimension) => ({
         dimension_id: dimension.dimension_id,
         dimension_name: dimension.dimension_name,
-        evars: (dimension.evars || []).map((evar) => ({
+        evars: (dimension.evars ?? []).map((evar) => ({
           evar_id: evar.id,
           evar_name: evar.name,
-          data_layer_path: evar.datalayer_path || [],
+          data_layer_path: evar.datalayer_path ?? [],
         })),
-        properties: (dimension.properties || []).map((property) => ({
+        properties: (dimension.properties ?? []).map((property) => ({
           property_id: property.id,
           property_name: property.name,
         })),
@@ -225,8 +225,8 @@ async function loadIndustryGoalMetricSpecs(input: {
 
   const kpiIds = visibleKpis.map((kpi) => kpi.kpi_id)
   const relationships = await getKpiRelationships(kpiIds)
-  const metrics = (relationships.metrics || []) as RelationshipMetric[]
-  const dimensions = (relationships.dimensions || []) as RelationshipDimension[]
+  const metrics = (relationships.metrics ?? []) as RelationshipMetric[]
+  const dimensions = (relationships.dimensions ?? []) as RelationshipDimension[]
 
   const allMetricSpecs: GoalMetricSpec[] = metrics.map((metric) => {
     const kpi = visibleKpis.find((entry) => entry.kpi_id === metric.kpi_id)
@@ -239,19 +239,19 @@ async function loadIndustryGoalMetricSpecs(input: {
     const kpiDimensions = dimensions
       .filter((dimension) => dimension.kpi_id === metric.kpi_id)
       .map((dimension) => ({
-        name: String(dimension.dimension_name || "").trim(),
-        datalayerPaths: (dimension.evars || []).flatMap((evar) => readDataLayerPaths(evar)),
+        name: String(dimension.dimension_name ?? "").trim(),
+        datalayerPaths: (dimension.evars ?? []).flatMap((evar) => readDataLayerPaths(evar)),
       }))
     return relationshipMetricToSpec(metric, {
-      goalName: String(goal?.name || goal?.goal_name || ""),
-      kpiCategoryName: String(category?.kpi_category_name || ""),
-      kpiName: String(kpi?.kpi_name || ""),
+      goalName: String(goal?.name ?? goal?.goal_name ?? ""),
+      kpiCategoryName: String(category?.kpi_category_name ?? ""),
+      kpiName: String(kpi?.kpi_name ?? ""),
       dimensions: kpiDimensions,
     })
   })
 
   if (input.deployAllGoals) {
-    return allMetricSpecs.filter((metric) => String(metric.eventName || "").trim())
+    return allMetricSpecs.filter((metric) => String(metric.eventName ?? "").trim())
   }
 
   const allowedMetricIds = collectAllowedHealMetricIds(
@@ -259,7 +259,7 @@ async function loadIndustryGoalMetricSpecs(input: {
     input.healRows,
     false
   )
-  return allMetricSpecs.filter((metric) => allowedMetricIds.has(Number(metric.metricId || 0)))
+  return allMetricSpecs.filter((metric) => allowedMetricIds.has(Number(metric.metricId ?? 0)))
 }
 
 export function goalsAutoSelectableFromMergedMetrics(
@@ -390,7 +390,7 @@ export async function resolveGoalMetricsForHealValidation(input: {
     const mergedReady = listHealReadyGoalMetrics(mergedMetrics)
     const industryReady = listHealReadyGoalMetrics(industrySpecs)
     industryAutoSelectable =
-      healRowsCoveredByMetrics(mergedReady, healRows, input.scenarioIds) ||
+      healRowsCoveredByMetrics(mergedReady, healRows, input.scenarioIds) ??
       healRowsCoveredByMetrics(industryReady, healRows, input.scenarioIds)
 
     if (healRowsCoveredByMetrics(mergedReady, healRows, input.scenarioIds)) {
@@ -572,8 +572,8 @@ async function buildIndustryGoalDetails(input: {
 
   const kpiIds = visibleKpis.map((kpi) => kpi.kpi_id)
   const relationships = await getKpiRelationships(kpiIds)
-  const metrics = (relationships.metrics || []) as RelationshipMetric[]
-  const dimensions = (relationships.dimensions || []) as RelationshipDimension[]
+  const metrics = (relationships.metrics ?? []) as RelationshipMetric[]
+  const dimensions = (relationships.dimensions ?? []) as RelationshipDimension[]
 
   const allMetricSpecs: GoalMetricSpec[] = metrics.map((metric) => {
     const kpi = visibleKpis.find((entry) => entry.kpi_id === metric.kpi_id)
@@ -586,13 +586,13 @@ async function buildIndustryGoalDetails(input: {
     const kpiDimensions = dimensions
       .filter((dimension) => dimension.kpi_id === metric.kpi_id)
       .map((dimension) => ({
-        name: String(dimension.dimension_name || "").trim(),
-        datalayerPaths: (dimension.evars || []).flatMap((evar) => readDataLayerPaths(evar)),
+        name: String(dimension.dimension_name ?? "").trim(),
+        datalayerPaths: (dimension.evars ?? []).flatMap((evar) => readDataLayerPaths(evar)),
       }))
     return relationshipMetricToSpec(metric, {
-      goalName: String(goal?.name || goal?.goal_name || ""),
-      kpiCategoryName: String(category?.kpi_category_name || ""),
-      kpiName: String(kpi?.kpi_name || ""),
+      goalName: String(goal?.name ?? goal?.goal_name ?? ""),
+      kpiCategoryName: String(category?.kpi_category_name ?? ""),
+      kpiName: String(kpi?.kpi_name ?? ""),
       dimensions: kpiDimensions,
     })
   })
@@ -629,7 +629,7 @@ async function buildIndustryGoalDetails(input: {
           const category = visibleCategories.find(
             (entry) =>
               entry.kpi_category_id === categoryId && entry.associated_goal_id === goalId
-          ) as KpiCategory | undefined
+          )
           if (!category) return null
 
           const kpisForCategory = kpiIdsForCategory
@@ -866,12 +866,12 @@ async function ensureProjectGoalsForHeal(input: {
   if (goalsChanged) {
     const project = await ProjectsApi.getProjectById(input.projectId)
     const saveResult = await saveProjectCompleteDetailsAction(input.projectId, {
-      project_title: project.title || project.project_name || `Project ${input.projectId}`,
+      project_title: project.title ?? project.project_name ?? `Project ${input.projectId}`,
       goals: projectData.goals,
     })
     if (!saveResult.success) {
       throw new Error(
-        saveResult.message || "Failed to save merged Define Goals for Auto Heal."
+        saveResult.message ?? "Failed to save merged Define Goals for Auto Heal."
       )
     }
   }
@@ -898,9 +898,9 @@ export async function loadProjectGoalsState(
   const goalsConfigured = resolveGoalsConfiguredFromProjectData(res)
 
   let goalsAutoSelectable = false
-  const scenarioIds = options?.scenarioIds || []
-  const rows = options?.rows || []
-  const auditCategories = options?.auditCategories || []
+  const scenarioIds = options?.scenarioIds ?? []
+  const rows = options?.rows ?? []
+  const auditCategories = options?.auditCategories ?? []
   const deployAllGoals = options?.deployAllGoals === true
 
   if (!goalsConfigured) {

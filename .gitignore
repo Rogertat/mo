@@ -114,3 +114,5 @@ Dockerfile
 docs/v1/audit-results-table/*
 docs/v1/audit-results-table.zip
 docs/v2/audit-issues-tickets/*
+# Local Sonar pull artifacts
+tmp_sonar_pull/

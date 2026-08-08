@@ -9,6 +9,7 @@ import { MultiPlatformAuditResults } from "@/components/multi-platform-audit-res
 import { AuditDepthDialog, type AuditDepthConfirmPayload } from "@/components/audit-depth-dialog"
 import { ProjectSelectionDialog } from "@/components/project-selection-dialog"
 import { auditWebSocket } from "@/services/audit-websocket"
+import { asString, firstString } from "@/lib/as-string"
 import {
   AuditApiService,
   resolveDiscoveryModeForApi,
@@ -58,7 +59,7 @@ function normalizeProjectProductionUrl(project: {
   project_domain_url?: string
   project_url?: string
 }): string | null {
-  const raw = String(project.project_domain_url || project.project_url || "").trim()
+  const raw = firstString(project.project_domain_url, project.project_url)
   if (!raw) return null
   const withScheme = raw.startsWith("http://") || raw.startsWith("https://") ? raw : `https://${raw}`
   try {
@@ -107,7 +108,7 @@ export default function AuditPage() {
     if (fromUrl) {
       return fromUrl.split(",").map((v) => v.trim()).filter(Boolean)
     }
-    return readActiveAuditSession()?.interactionScope || []
+    return readActiveAuditSession()?.interactionScope ?? []
   })
   const [chosenAuditType, setChosenAuditType] = useState<AuditType>("adobe_launch")
   const [auditGroupId, setAuditGroupId] = useState<string | null>(initialAuditGroupId)
@@ -124,12 +125,12 @@ export default function AuditPage() {
       "adobe_launch"
     )
   })
-  const [auditDepth, setAuditDepth] = useState<string>(initialDepth || "10") // Use depth from URL if available
+  const [auditDepth, setAuditDepth] = useState<string>(initialDepth ?? "10") // Use depth from URL if available
   const [currentAuditId, setCurrentAuditId] = useState<number | null>(
     initialAuditId ? parseInt(initialAuditId) : null
   )
   const [currentAuditSessionId, setCurrentAuditSessionId] = useState<string | null>(
-    initialAuditSessionId || null
+    initialAuditSessionId ?? null
   )
   const [projects, setProjects] = useState<any[]>([])
   const [isProjectsLoading, setIsProjectsLoading] = useState(true)
@@ -211,7 +212,7 @@ export default function AuditPage() {
 
   // Load projects on component mount
   useEffect(() => {
-    void loadProjects()
+    loadProjects().catch(() => {})
   }, [loadProjects])
 
   useEffect(() => {
@@ -273,7 +274,7 @@ export default function AuditPage() {
       setCurrentAuditId(stored.auditId ?? null)
       setCurrentAuditSessionId(stored.auditSessionId)
       setAuditDepth(stored.auditDepth)
-      setChosenAuditType((stored.auditType as AuditType) || "adobe_launch")
+      setChosenAuditType((stored.auditType as AuditType) ?? "adobe_launch")
       setAuditGroupId(stored.auditGroupId ?? null)
       if (stored.sessions) {
         setCurrentAuditSessions(mapStoredSessionsToAuditSessionMap(stored.sessions))
@@ -304,7 +305,7 @@ export default function AuditPage() {
           if (audit.id) setCurrentAuditId(audit.id)
           setCurrentAuditSessionId(stored.auditSessionId)
           setAuditDepth(stored.auditDepth)
-          setChosenAuditType((stored.auditType as AuditType) || "adobe_launch")
+          setChosenAuditType((stored.auditType as AuditType) ?? "adobe_launch")
           const synced: Parameters<typeof buildAuditPageSearchParams>[0] = {
             ...stored,
             auditId: audit.id ?? stored.auditId,
@@ -346,11 +347,11 @@ export default function AuditPage() {
         setCurrentAuditSessions(sessions)
 
         const platformFromUrl =
-          normalizeAuditTypeValue(initialActivePlatform) ||
-          normalizeAuditTypeValue(searchParams.get("auditType")) ||
+          normalizeAuditTypeValue(initialActivePlatform) ??
+          normalizeAuditTypeValue(searchParams.get("auditType")) ??
           platforms[0]
-        const resolvedPlatform = platforms.includes(platformFromUrl as AuditType)
-          ? (platformFromUrl as AuditType)
+        const resolvedPlatform = platforms.includes(platformFromUrl)
+          ? platformFromUrl
           : platforms[0]
         setActivePlatform(resolvedPlatform)
 
@@ -585,11 +586,11 @@ export default function AuditPage() {
           if (latestSessionId) {
             const latestAudit = await AuditApiService.getAuditBySessionId(latestSessionId)
             const requestedUrls = Array.isArray((latestAudit as any)?.technical_details?.requested_urls)
-              ? (latestAudit as any).technical_details.requested_urls.map((u: unknown) => String(u || "").trim()).filter(Boolean)
+              ? (latestAudit as any).technical_details.requested_urls.map((u: unknown) => asString(u)).filter(Boolean)
               : []
             const sessionPreferredType =
-              normalizeAuditTypeValue((latestAudit as any)?.technical_details?.audit_type) ||
-              normalizeAuditTypeValue((latestAudit as any)?.analytics_tool) ||
+              normalizeAuditTypeValue((latestAudit as any)?.technical_details?.audit_type) ??
+              normalizeAuditTypeValue((latestAudit as any)?.analytics_tool) ??
               undefined
             const { alignedReAuditType, resolvedAllowedTypes } = resolveReAuditDialogTypesFromProject({
               id: project.id,
@@ -712,7 +713,7 @@ export default function AuditPage() {
         showInfrastructureIssues: input.showInfrastructureIssues,
       })
 
-      void loadProjects()
+      loadProjects().catch(() => {})
       hasSwitchedToResultsRef.current = false
       setView("loading")
 
@@ -724,7 +725,7 @@ export default function AuditPage() {
         interactionScope: input.interactionScope,
       })
       if (input.manualUrlCount != null) {
-        auditPageUrl += `&manualUrlCount=${encodeURIComponent(String(input.manualUrlCount))}`
+        auditPageUrl += `&manualUrlCount=${encodeURIComponent(asString(input.manualUrlCount))}`
       }
       navigate(auditPageUrl)
     },
@@ -742,9 +743,9 @@ export default function AuditPage() {
     if (!selectedProject || auditTypes.length === 0) return
 
     try {
-      const cleanDepth = String(depth).trim()
+      const cleanDepth = asString(depth)
       const auditUrl =
-        selectedProject.project_domain_url || selectedProject.project_url || "https://example.com"
+        selectedProject.project_domain_url ?? selectedProject.project_url ?? "https://example.com"
 
       const start = await startAnalyticsPresenceAudit({
         projectId: selectedProject.id,
@@ -783,7 +784,7 @@ export default function AuditPage() {
     try {
       const cleanAuditDepth = auditDepth === "entire" ? "all" : auditDepth
       const auditUrl =
-        selectedProject.project_domain_url || selectedProject.project_url || "https://example.com"
+        selectedProject.project_domain_url ?? selectedProject.project_url ?? "https://example.com"
       const start = await startAnalyticsPresenceAudit({
         projectId: selectedProject.id,
         url: auditUrl,
@@ -833,7 +834,7 @@ export default function AuditPage() {
       try {
         await persistProjectSelectedTool(selectedProject.id, analyticsTool)
         setSelectedProject({ ...selectedProject, project_analytics_tool: analyticsTool })
-        void loadProjects()
+        loadProjects().catch(() => {})
       } catch (error) {
         if (handleConflict(error)) {
           setShowDepthDialog(true)
@@ -857,7 +858,7 @@ export default function AuditPage() {
     }
 
     const cleanDepth =
-      payload.depth === "manual_entry" ? "single" : String(payload.depth).trim()
+      payload.depth === "manual_entry" ? "single" : asString(payload.depth)
 
     await doRunAudit(
       cleanDepth,
@@ -882,7 +883,7 @@ export default function AuditPage() {
     setActivePlatform("adobe_launch")
     clearActiveAuditSession()
     navigate("/audit", { replace: true })
-    void loadProjects()
+    loadProjects().catch(() => {})
   }
 
   const handleCompletionNavigation = useCallback(
@@ -894,7 +895,7 @@ export default function AuditPage() {
       if (firstTransition) {
         playCompletionSound()
       }
-      void loadProjects()
+      loadProjects().catch(() => {})
     },
     [switchToResultsOnce, loadProjects]
   )
@@ -932,7 +933,7 @@ export default function AuditPage() {
     setCurrentAuditSessions({})
     setActivePlatform("adobe_launch")
     navigate("/audit", { replace: true })
-    void loadProjects()
+    loadProjects().catch(() => {})
   }, [loadProjects, navigate])
 
   // Transition to results view when status polling detects completion
@@ -1081,9 +1082,9 @@ export default function AuditPage() {
         {view === "loading" && (
           <AuditLoading
             depth={auditDepth}
-            auditSessionId={currentAuditSessionId || undefined}
-            auditId={currentAuditId || undefined}
-            auditType={chosenAuditType || activePlatform || undefined}
+            auditSessionId={currentAuditSessionId ?? undefined}
+            auditId={currentAuditId ?? undefined}
+            auditType={chosenAuditType ?? activePlatform ?? undefined}
             interactionScope={diagnosisInteractionScope}
             onViewLiveResults={currentAuditSessionId ? handleViewLiveResults : undefined}
             onBack={handleBackToDashboard}
@@ -1105,8 +1106,8 @@ export default function AuditPage() {
         {view === "results" && !isMultiPlatformView ? (
           <AuditResults
             onBack={isLiveResults ? handleBackToProgress : handleBackToDashboard}
-            auditId={currentAuditId || undefined}
-            auditSessionId={currentAuditSessionId || undefined}
+            auditId={currentAuditId ?? undefined}
+            auditSessionId={currentAuditSessionId ?? undefined}
             projectId={resolvedProjectId}
             isLive={isLiveResults}
             onRunFinished={handleCompletionNavigation}
@@ -1128,7 +1129,7 @@ export default function AuditPage() {
         initialInteractionScope={diagnosisInteractionScope}
         startStep={1}
         skipReviewStep
-        baseUrl={selectedProject?.project_domain_url || selectedProject?.project_url || ""}
+        baseUrl={selectedProject?.project_domain_url ?? selectedProject?.project_url ?? ""}
         allowAnyDomain={canAuditAnySiteUser}
         maxManualUrls={100}
         initialManualUrls={wizardInitialManualUrls}
@@ -1164,8 +1165,8 @@ function useAuditStatusPolling(
       return true
     }
     
-    if ((audit as any).status && completedStatuses.includes((audit as any).status)) {
-      console.log('Audit completed - detected via status field:', (audit as any).status)
+    if (audit.status && completedStatuses.includes(audit.status)) {
+      console.log('Audit completed - detected via status field:', audit.status)
       return true
     }
     
@@ -1316,10 +1317,10 @@ function useAuditGroupStatusPolling(
           sessionIds.map(async (sessionId) => {
             try {
               const audit = await AuditApiService.getAuditBySessionId(sessionId)
-              return String(audit?.overall_status || audit?.status || "").toUpperCase()
+              return firstString(audit?.overall_status, audit?.status).toUpperCase()
             } catch {
               const status = await AuditApiService.getAuditStatus(sessionId)
-              return String(status?.status || "").toUpperCase()
+              return asString(status?.status).toUpperCase()
             }
           })
         )

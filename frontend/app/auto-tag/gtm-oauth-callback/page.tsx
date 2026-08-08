@@ -45,7 +45,7 @@ export default function GtmOAuthCallbackPage() {
     };
 
     if (error) {
-      const desc = params.get("error_description") || error;
+      const desc = params.get("error_description") ?? error;
       setMessage(`Google OAuth error: ${desc}`);
       sessionStorage.removeItem(STORAGE_RETURN_PROJECT);
       sessionStorage.removeItem(STORAGE_RETURN_INTEGRATION);

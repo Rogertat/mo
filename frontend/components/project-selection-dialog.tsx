@@ -69,7 +69,7 @@ export function ProjectSelectionDialog({ open, onClose, onConfirm, projects }: P
                 <Label htmlFor={`project-${project.id}`} className="flex-1 cursor-pointer">
                   <div className="space-y-1">
                     <div className="font-medium text-gray-900">
-                      {project.title || project.project_name || `Project ${project.id}`}
+                      {project.title ?? project.project_name ?? `Project ${project.id}`}
                     </div>
                     <div className="text-sm text-gray-500">
                       {project.project_url && (
