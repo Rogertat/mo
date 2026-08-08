@@ -18,6 +18,61 @@ import {
 import { isImplementationDeployComplete } from "@/lib/implementation-deploy-status"
 import { playCompletionSound } from "@/lib/play-completion-sound"
 
+function deployDialogTitle(opts: {
+  failed: boolean
+  showCancelled: boolean
+  showSuccess: boolean
+  noChangesMessage: string | null
+  platformLabel: string
+}): string {
+  if (opts.failed) return `${opts.platformLabel} Deploy Failed`
+  if (opts.showCancelled) return "Auto Heal Cancelled"
+  if (opts.showSuccess) {
+    if (opts.noChangesMessage) return "No New Changes to Publish"
+    return `${opts.platformLabel} Deploy Complete`
+  }
+  return `${opts.platformLabel} Deploy in Progress`
+}
+
+function deployDialogDescription(opts: {
+  failed: boolean
+  showCancelled: boolean
+  showSuccess: boolean
+  noChangesMessage: string | null
+}): string {
+  if (opts.failed) {
+    return "The deploy did not complete. Review the error below and fix the issue before retrying."
+  }
+  if (opts.showCancelled) {
+    return "Auto Heal stopped at a safe checkpoint before publishing."
+  }
+  if (opts.showSuccess) {
+    if (opts.noChangesMessage) {
+      return "The heal deploy finished without publishing a new library. See details below for why nothing changed."
+    }
+    return "Deploy completed. Tracking has not been runtime-verified yet."
+  }
+  return "Deploying tags for the selected Auto Heal issues. This may take a minute."
+}
+
+function stepStatusIcon(isDone: boolean, isErr: boolean, isRunning: boolean) {
+  if (isDone) return CheckCircle
+  if (isErr) return AlertCircle
+  if (isRunning) return RefreshCw
+  return Clock
+}
+
+function stepStatusIconClass(
+  isDone: boolean,
+  isErr: boolean,
+  isRunning: boolean
+): string {
+  if (isDone) return "text-green-500"
+  if (isErr) return "text-red-500"
+  if (isRunning) return "text-blue-500 animate-spin"
+  return "text-gray-400"
+}
+
 export type DeployProgressSnapshot = {
   progress: number
   done: boolean
@@ -126,7 +181,8 @@ type LibraryBuildStepResult = {
 
 function buildNoChangesExplanation(result: LibraryBuildStepResult): string {
   const stats = result.deploy_stats
-  const base = result.message?.trim() || LIBRARY_BUILD_NO_CHANGES_MESSAGE
+  const trimmedMessage = result.message?.trim()
+  const base = trimmedMessage ? trimmedMessage : LIBRARY_BUILD_NO_CHANGES_MESSAGE
   const hints: string[] = []
 
   if (stats && (stats.rules_extracted ?? 0) === 0 && (stats.data_elements_touched ?? 0) > 0) {
@@ -338,26 +394,21 @@ export function GtmDeployProgressDialog({
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>
-            {failed
-              ? `${platformLabel} Deploy Failed`
-              : showCancelled
-                ? "Auto Heal Cancelled"
-              : showSuccess
-                ? noChangesMessage
-                  ? "No New Changes to Publish"
-                  : `${platformLabel} Deploy Complete`
-                : `${platformLabel} Deploy in Progress`}
+            {deployDialogTitle({
+              failed,
+              showCancelled,
+              showSuccess,
+              noChangesMessage,
+              platformLabel,
+            })}
           </DialogTitle>
           <DialogDescription>
-            {failed
-              ? "The deploy did not complete. Review the error below and fix the issue before retrying."
-              : showCancelled
-                ? "Auto Heal stopped at a safe checkpoint before publishing."
-              : showSuccess
-                ? noChangesMessage
-                  ? "The heal deploy finished without publishing a new library. See details below for why nothing changed."
-                  : "Deploy completed. Tracking has not been runtime-verified yet."
-                : "Deploying tags for the selected Auto Heal issues. This may take a minute."}
+            {deployDialogDescription({
+              failed,
+              showCancelled,
+              showSuccess,
+              noChangesMessage,
+            })}
           </DialogDescription>
         </DialogHeader>
 
@@ -380,14 +431,8 @@ export function GtmDeployProgressDialog({
                 const isDone = step.status === "completed"
                 const isErr = step.status === "error"
                 const isRunning = step.status === "running"
-                const Icon = isDone ? CheckCircle : isErr ? AlertCircle : isRunning ? RefreshCw : Clock
-                const iconClass = isDone
-                  ? "text-green-500"
-                  : isErr
-                    ? "text-red-500"
-                    : isRunning
-                      ? "text-blue-500 animate-spin"
-                      : "text-gray-400"
+                const Icon = stepStatusIcon(isDone, isErr, isRunning)
+                const iconClass = stepStatusIconClass(isDone, isErr, isRunning)
                 return (
                   <div key={step.id || step.name} className="flex items-start gap-2 text-sm">
                     <Icon className={`mt-0.5 h-4 w-4 shrink-0 ${iconClass}`} />

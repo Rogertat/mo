@@ -5,6 +5,9 @@ from pathlib import Path
 from datetime import datetime
 import json
 
+
+LOG_FORMAT_STANDARD = "%(asctime)s - %(name)s - %(levelname)s - %(message)s"
+
 # Set ENABLE_LOGS=true to emit logs to console and a per-run text file (default: false).
 # Set INTERACTION_LOG=true (with ENABLE_LOGS) to emit crawl/heal .txt run files (default: false).
 # Set ENABLE_RESPONSE_LOGS=true to dump HTTP responses under logs/responses/ (default: false).
@@ -214,7 +217,7 @@ def attach_celery_file_handler(logger: logging.Logger | None = None) -> Path | N
     handler.setLevel(logging.INFO)
     handler.setFormatter(
         logging.Formatter(
-            "%(asctime)s - %(name)s - %(levelname)s - %(message)s",
+            LOG_FORMAT_STANDARD,
             datefmt="%Y-%m-%d %H:%M:%S",
         )
     )
@@ -399,7 +402,7 @@ def _configure_root_logging(
     root_logger.setLevel(logging.INFO)
 
     text_formatter = logging.Formatter(
-        "%(asctime)s - %(name)s - %(levelname)s - %(message)s",
+        LOG_FORMAT_STANDARD,
         datefmt="%Y-%m-%d %H:%M:%S",
     )
 
@@ -407,7 +410,7 @@ def _configure_root_logging(
     console_handler.setLevel(logging.INFO)
     console_handler.setFormatter(
         ColoredFormatter(
-            "%(asctime)s - %(name)s - %(levelname)s - %(message)s",
+            LOG_FORMAT_STANDARD,
             datefmt="%Y-%m-%d %H:%M:%S",
         )
     )

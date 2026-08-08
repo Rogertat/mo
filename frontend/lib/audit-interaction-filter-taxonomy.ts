@@ -87,6 +87,27 @@ export function resolveInteractionFilterKeySync(
   const sid = asString(scenarioId).toLowerCase()
   const meta = elementMetadata ?? {}
 
+  const fromMeta = resolveFilterKeyFromElementMeta(filters, meta)
+  if (fromMeta) return fromMeta
+
+  if (sid && filters.scenarioFilterKey[sid]) {
+    return filters.scenarioFilterKey[sid]
+  }
+
+  const fromPrefix = resolveFilterKeyFromScenarioPrefix(filters, sid)
+  if (fromPrefix) return fromPrefix
+
+  const defaultClick = asString(filters.defaultClickFilterKey)
+  if (defaultClick && /^(aep_cta_|gtm_cta_)/.test(sid)) {
+    return defaultClick
+  }
+  return null
+}
+
+function resolveFilterKeyFromElementMeta(
+  filters: ReturnType<typeof getAuditInteractionFilters>,
+  meta: Record<string, unknown>
+): string | null {
   const linkKind = asString(meta.link_kind).toLowerCase()
   if (linkKind && filters.linkKindFilterKey[linkKind]) {
     return filters.linkKindFilterKey[linkKind]
@@ -110,11 +131,13 @@ export function resolveInteractionFilterKeySync(
   if (placementId && filters.placementFilterKey[placementId]) {
     return filters.placementFilterKey[placementId]
   }
+  return null
+}
 
-  if (sid && filters.scenarioFilterKey[sid]) {
-    return filters.scenarioFilterKey[sid]
-  }
-
+function resolveFilterKeyFromScenarioPrefix(
+  filters: ReturnType<typeof getAuditInteractionFilters>,
+  sid: string
+): string | null {
   const prefixes = Object.entries(filters.scenarioFilterKeyPrefix).sort(
     (a, b) => b[0].length - a[0].length
   )
@@ -123,11 +146,5 @@ export function resolveInteractionFilterKeySync(
       return key
     }
   }
-
-  const defaultClick = asString(filters.defaultClickFilterKey)
-  if (defaultClick && /^(aep_cta_|gtm_cta_)/.test(sid)) {
-    return defaultClick
-  }
-
   return null
 }

@@ -8,6 +8,9 @@ from core.heal.interaction_config import get_heal_interaction_mappings
 from core.heal.mappings import HealInteractionMappings
 
 
+
+LABEL_PAGE_LOAD = "Page Load"
+
 def _mappings() -> HealInteractionMappings:
     return get_heal_interaction_mappings()
 
@@ -132,8 +135,8 @@ def derive_metric_interaction_type(spec: Dict[str, Any]) -> str:
     if "click" in trigger_types and "pageload" not in trigger_types:
         return "Click"
     if "pageload" in trigger_types or spec.get("has_pageload_trigger"):
-        return "Page Load"
-    return "Page Load"
+        return LABEL_PAGE_LOAD
+    return LABEL_PAGE_LOAD
 
 
 def _path_roots_match_interaction(roots: Set[str], interaction: str) -> bool:
@@ -199,7 +202,7 @@ def derive_interaction_type(row: Dict[str, Any]) -> str:
         return "Form"
 
     if scenario_id in launch_infrastructure_scenario_ids():
-        return "Page Load"
+        return LABEL_PAGE_LOAD
 
     return derive_coarse_interaction(
         category=category,

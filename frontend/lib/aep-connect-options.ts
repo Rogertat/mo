@@ -26,23 +26,32 @@ export type AepSetupResult = {
   propertyDatastreams: AepPropertyDatastream[]
 }
 
+function parseObjectArray<T>(
+  rawList: unknown,
+  mapRow: (row: Record<string, unknown>) => T | null
+): T[] {
+  if (!Array.isArray(rawList)) return []
+  const out: T[] = []
+  for (const raw of rawList) {
+    if (!raw || typeof raw !== "object") continue
+    const mapped = mapRow(raw as Record<string, unknown>)
+    if (mapped) out.push(mapped)
+  }
+  return out
+}
+
 export function parseAepSandboxesResponse(res: unknown): AepSandboxesResult {
   const body = (res ?? {}) as { sandboxes?: unknown }
-  const sandboxes: AepSandboxOption[] = []
-  if (Array.isArray(body.sandboxes)) {
-    for (const raw of body.sandboxes) {
-      if (!raw || typeof raw !== "object") continue
-      const row = raw as { name?: unknown; title?: unknown; state?: unknown; type?: unknown }
-      const name = asString(row.name)
-      if (!name) continue
-      sandboxes.push({
-        name,
-        title: asString(row.title) || name,
-        state: asString(row.state),
-        type: asString(row.type),
-      })
+  const sandboxes = parseObjectArray(body.sandboxes, (row) => {
+    const name = asString(row.name)
+    if (!name) return null
+    return {
+      name,
+      title: asString(row.title) || name,
+      state: asString(row.state),
+      type: asString(row.type),
     }
-  }
+  })
   return { sandboxes }
 }
 
@@ -61,20 +70,15 @@ export function parseAepSchemasResponse(res: unknown): AepSchemasResult {
     sandbox_name?: unknown
     schemas?: unknown
   }
-  const schemas: AepSchemaOption[] = []
-  if (Array.isArray(body.schemas)) {
-    for (const raw of body.schemas) {
-      if (!raw || typeof raw !== "object") continue
-      const row = raw as { id?: unknown; title?: unknown; version?: unknown }
-      const id = asString(row.id)
-      if (!id) continue
-      schemas.push({
-        id,
-        title: asString(row.title) || id,
-        version: asString(row.version) || "1.0",
-      })
+  const schemas = parseObjectArray(body.schemas, (row) => {
+    const id = asString(row.id)
+    if (!id) return null
+    return {
+      id,
+      title: asString(row.title) || id,
+      version: asString(row.version) || "1.0",
     }
-  }
+  })
   return {
     tenantId: asString(body.tenant_id),
     sandboxName: asString(body.sandbox_name),
@@ -84,23 +88,42 @@ export function parseAepSchemasResponse(res: unknown): AepSchemasResult {
 
 export function parseAepDatastreamsResponse(res: unknown): AepDatastreamsResult {
   const body = (res ?? {}) as { sandbox_name?: unknown; datastreams?: unknown }
-  const datastreams: AepDatastreamOption[] = []
-  if (Array.isArray(body.datastreams)) {
-    for (const raw of body.datastreams) {
-      if (!raw || typeof raw !== "object") continue
-      const row = raw as { id?: unknown; name?: unknown }
-      const id = asString(row.id)
-      if (!id) continue
-      datastreams.push({
-        id,
-        name: asString(row.name) || id,
-      })
+  const datastreams = parseObjectArray(body.datastreams, (row) => {
+    const id = asString(row.id)
+    if (!id) return null
+    return {
+      id,
+      name: asString(row.name) || id,
     }
-  }
+  })
   return {
     sandboxName: asString(body.sandbox_name),
     datastreams,
   }
+}
+
+function parseAepEnvironments(rawList: unknown): AepEnvironmentOption[] {
+  return parseObjectArray(rawList, (row) => {
+    const id = asString(row.id)
+    if (!id) return null
+    return {
+      id,
+      stage: asString(row.stage),
+      name: asString(row.name),
+      archive: asString(row.archive),
+    }
+  })
+}
+
+function parseAepPropertyDatastreams(rawList: unknown): AepPropertyDatastream[] {
+  return parseObjectArray(rawList, (row) => {
+    const id = asString(row.id)
+    if (!id) return null
+    return {
+      scope: asString(row.scope) || "production",
+      id,
+    }
+  })
 }
 
 export function parseAepSetupResponse(res: unknown): AepSetupResult {
@@ -112,40 +135,12 @@ export function parseAepSetupResponse(res: unknown): AepSetupResult {
       datastreams?: unknown
     }
   }
-  const environments: AepEnvironmentOption[] = []
-  if (Array.isArray(body.environments)) {
-    for (const raw of body.environments) {
-      if (!raw || typeof raw !== "object") continue
-      const row = raw as { id?: unknown; stage?: unknown; name?: unknown; archive?: unknown }
-      const id = asString(row.id)
-      if (!id) continue
-      environments.push({
-        id,
-        stage: asString(row.stage),
-        name: asString(row.name),
-        archive: asString(row.archive),
-      })
-    }
-  }
   const websdk = body.websdk ?? {}
-  const propertyDatastreams: AepPropertyDatastream[] = []
-  if (Array.isArray(websdk.datastreams)) {
-    for (const raw of websdk.datastreams) {
-      if (!raw || typeof raw !== "object") continue
-      const row = raw as { scope?: unknown; id?: unknown }
-      const id = asString(row.id)
-      if (!id) continue
-      propertyDatastreams.push({
-        scope: asString(row.scope) || "production",
-        id,
-      })
-    }
-  }
   return {
-    environments,
+    environments: parseAepEnvironments(body.environments),
     websdkInstalled: Boolean(websdk.installed),
     instanceName: asString(websdk.instance_name) || "alloy",
-    propertyDatastreams,
+    propertyDatastreams: parseAepPropertyDatastreams(websdk.datastreams),
   }
 }
 
@@ -207,6 +202,27 @@ export function extractPropertyNameTokens(propertyName: string): string[] {
   return [...tokens].filter((token) => token.length >= 2)
 }
 
+function tokenMatchesStream(streamNorm: string, tokens: string[]): boolean {
+  if (!streamNorm) return false
+  return tokens.some((token) => {
+    if (token.length < 3) return streamNorm === token
+    return streamNorm.includes(token) || token.includes(streamNorm)
+  })
+}
+
+function findStrongTokenMatch(
+  tokenMatches: AepDatastreamOption[],
+  tokens: string[]
+): string {
+  if (tokenMatches.length === 1) return tokenMatches[0].id
+  if (tokenMatches.length <= 1) return ""
+  const strong = tokenMatches.filter((stream) => {
+    const streamNorm = normalizeMatchName(stream.name)
+    return tokens.some((token) => token.length >= 3 && streamNorm === token)
+  })
+  return strong.length === 1 ? strong[0].id : ""
+}
+
 /** Match a sandbox datastream to a Launch property name. Returns id or "". */
 export function matchDatastreamForPropertyName(
   propertyName: string,
@@ -220,23 +236,11 @@ export function matchDatastreamForPropertyName(
   if (exact.length === 1) return exact[0].id
 
   const tokens = extractPropertyNameTokens(name)
-  const tokenMatches = datastreams.filter((stream) => {
-    const streamNorm = normalizeMatchName(stream.name)
-    if (!streamNorm) return false
-    return tokens.some((token) => {
-      if (token.length < 3) return streamNorm === token
-      return streamNorm.includes(token) || token.includes(streamNorm)
-    })
-  })
-  if (tokenMatches.length === 1) return tokenMatches[0].id
-
-  if (tokenMatches.length > 1) {
-    const strong = tokenMatches.filter((stream) => {
-      const streamNorm = normalizeMatchName(stream.name)
-      return tokens.some((token) => token.length >= 3 && streamNorm === token)
-    })
-    if (strong.length === 1) return strong[0].id
-  }
+  const tokenMatches = datastreams.filter((stream) =>
+    tokenMatchesStream(normalizeMatchName(stream.name), tokens)
+  )
+  const strongId = findStrongTokenMatch(tokenMatches, tokens)
+  if (strongId) return strongId
 
   return autoSelectDatastreamId(datastreams)
 }

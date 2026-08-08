@@ -39,7 +39,7 @@ export function canDownloadAuditReport(role: string): boolean {
 export function getStoredUserRole(): string {
   if (typeof window === "undefined") return ""
   try {
-    const raw = sessionStorage.getItem("user") || localStorage.getItem("user")
+    const raw = sessionStorage.getItem("user") ?? localStorage.getItem("user")
     if (!raw) return ""
     const parsed = JSON.parse(raw) as { role?: string }
     return normalizeRole(parsed?.role) || asString(parsed?.role).toLowerCase()

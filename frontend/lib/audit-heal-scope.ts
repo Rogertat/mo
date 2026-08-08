@@ -18,8 +18,12 @@ export function computeHealScopeCoverage(
 ): HealScopeCoverage {
   const safeSelected = Math.max(0, selectedCount)
   const safeTotal = Math.max(0, eligibleTotal)
-  const coverageRatio =
-    safeTotal > 0 ? Math.min(1, safeSelected / safeTotal) : safeSelected > 0 ? 1 : 0
+  let coverageRatio = 0
+  if (safeTotal > 0) {
+    coverageRatio = Math.min(1, safeSelected / safeTotal)
+  } else if (safeSelected > 0) {
+    coverageRatio = 1
+  }
   const isPartialSelection = safeSelected > 0 && safeTotal > 0 && safeSelected < safeTotal
   const shouldWarnScope =
     isPartialSelection && coverageRatio < HEAL_SCOPE_WARN_COVERAGE_RATIO

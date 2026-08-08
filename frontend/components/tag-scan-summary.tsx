@@ -112,11 +112,11 @@ export function TagScanSummary({
               Promise.resolve(onSaveDraftBlueprint()).catch(() => {})
             }}
           >
-            {savingDraftBlueprint
-              ? "Saving draft…"
-              : `Save draft blueprint${
-                  draftMetricCount > 0 ? ` (${draftMetricCount})` : ""
-                }`}
+            {(() => {
+              if (savingDraftBlueprint) return "Saving draft…"
+              const countSuffix = draftMetricCount > 0 ? ` (${draftMetricCount})` : ""
+              return `Save draft blueprint${countSuffix}`
+            })()}
           </Button>
           <span className="text-xs text-amber-900/80">
             Imports observed container rules into Define Goals for this project.

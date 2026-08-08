@@ -12,6 +12,9 @@ from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 from core.audit.cdp_slice.beacon import classify_platform
 from core.audit.sendbeacon_hook import SENDBEACON_AND_FETCH_HOOK
 
+
+REDACTED_PLACEHOLDER = "[REDACTED]"
+
 _REDACT_KEY_RE = re.compile(
     r"(?:password|passwd|secret|token|authorization|cookie|email|phone|ssn|"
     r"credit.?card|account.?number|api[_-]?key|access[_-]?key)",
@@ -36,7 +39,7 @@ _CACHEBUSTER_KEYS = frozenset(
 
 def redact_sensitive_value(key: str, value: Any) -> Any:
     if _REDACT_KEY_RE.search(str(key or "")):
-        return "[REDACTED]"
+        return REDACTED_PLACEHOLDER
     return value
 
 
@@ -60,7 +63,7 @@ def redact_url(url: str) -> str:
         parsed = urlparse(str(url or ""))
         pairs = []
         for key, value in parse_qsl(parsed.query, keep_blank_values=True):
-            pairs.append((key, "[REDACTED]" if _REDACT_KEY_RE.search(key) else value))
+            pairs.append((key, REDACTED_PLACEHOLDER if _REDACT_KEY_RE.search(key) else value))
         return urlunparse(parsed._replace(query=urlencode(pairs, doseq=True)))
     except Exception:
         return str(url or "")
@@ -75,7 +78,7 @@ def redact_body(body: str) -> str:
         try:
             pairs = []
             for key, value in parse_qsl(text, keep_blank_values=True):
-                pairs.append((key, "[REDACTED]" if _REDACT_KEY_RE.search(key) else value))
+                pairs.append((key, REDACTED_PLACEHOLDER if _REDACT_KEY_RE.search(key) else value))
             return urlencode(pairs, doseq=True)
         except Exception:
             return text[:4000]

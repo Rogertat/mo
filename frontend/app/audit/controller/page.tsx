@@ -68,12 +68,12 @@ function isPastDateTimeInput(value: string): boolean {
 
 function getScheduleTimingLabel(schedule: AuditSchedule): string {
   if (schedule.schedule_type === "interval_days") {
-    return `Next run: ${formatControllerDateTime(schedule.next_run_at || schedule.run_at)}`
+    return `Next run: ${formatControllerDateTime(schedule.next_run_at ?? schedule.run_at)}`
   }
   if (schedule.last_run_at) {
     return `Ran at: ${formatControllerDateTime(schedule.last_run_at)}`
   }
-  return `Scheduled at: ${formatControllerDateTime(schedule.run_at || schedule.next_run_at)}`
+  return `Scheduled at: ${formatControllerDateTime(schedule.run_at ?? schedule.next_run_at)}`
 }
 
 function formatStatusLabel(schedule: AuditSchedule): string {
@@ -579,17 +579,21 @@ export default function AuditControllerPage() {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {isLoading ? (
+                {isLoading && (
                   <TableRow>
                     <TableCell colSpan={4} className="text-sm text-muted-foreground">
                       Loading schedules...
                     </TableCell>
                   </TableRow>
-                ) : schedules.length > 0 ? (
+                )}
+                {!isLoading && schedules.length > 0 &&
                   schedules.map((schedule) => (
                     (() => {
                       const normalizedStatus = asString(schedule.last_status).toLowerCase()
                       const isScheduleRunning = ["running", "triggered", "manual_triggered"].includes(normalizedStatus)
+                      let scheduleStatusLabel = "Inactive"
+                      if (isScheduleRunning) scheduleStatusLabel = "Running"
+                      else if (schedule.is_active) scheduleStatusLabel = "Active"
                       return (
                     <TableRow key={schedule.id}>
                       <TableCell className="font-medium text-xs">
@@ -615,14 +619,15 @@ export default function AuditControllerPage() {
                       <TableCell className="text-xs">{formatStatusLabel(schedule)}</TableCell>
                       <TableCell>
                         <div className="flex justify-end gap-1">
-                          {isViewerUser ? (
+                          {isViewerUser && (
                             <span
                               className="text-xs text-muted-foreground"
                               title="Viewers have read-only access"
                             >
-                              {isScheduleRunning ? "Running" : schedule.is_active ? "Active" : "Inactive"}
+                              {scheduleStatusLabel}
                             </span>
-                          ) : isScheduleRunning ? (
+                          )}
+                          {!isViewerUser && isScheduleRunning && (
                             <>
                               <Button size="sm" variant="outline" disabled>
                                 Running
@@ -631,7 +636,8 @@ export default function AuditControllerPage() {
                                 Stop
                               </Button>
                             </>
-                          ) : schedule.is_active ? (
+                          )}
+                          {!isViewerUser && !isScheduleRunning && schedule.is_active && (
                             <>
                               <Button
                                 size="sm"
@@ -644,7 +650,8 @@ export default function AuditControllerPage() {
                                 Stop
                               </Button>
                             </>
-                          ) : (
+                          )}
+                          {!isViewerUser && !isScheduleRunning && !schedule.is_active && (
                             <Badge variant="secondary">Inactive</Badge>
                           )}
                         </div>
@@ -652,8 +659,8 @@ export default function AuditControllerPage() {
                     </TableRow>
                       )
                     })()
-                  ))
-                ) : (
+                  ))}
+                {!isLoading && schedules.length === 0 && (
                   <TableRow>
                     <TableCell colSpan={4} className="text-sm text-muted-foreground">
                       No schedules configured.

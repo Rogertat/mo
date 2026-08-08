@@ -84,12 +84,14 @@ export function RecentProjectsSummary({
   const fetchProjectsPage = useCallback(async () => {
     setIsLoading(true);
     try {
-      const stageParam =
-        filterStage !== "all"
-          ? filterStage
-          : filterStatus === "Completed"
-            ? "Complete"
-            : undefined;
+      let stageParam: string | undefined
+      if (filterStage !== "all") {
+        stageParam = filterStage
+      } else if (filterStatus === "Completed") {
+        stageParam = "Complete"
+      } else {
+        stageParam = undefined
+      }
       const excludeStages =
         filterStage === "all" && filterStatus === "In Progress" ? "Complete" : undefined;
 
@@ -314,9 +316,10 @@ export function RecentProjectsSummary({
         </div>
       </div>
 
-      {isLoading ? (
+      {isLoading && (
         <div className="py-12 text-center text-sm text-[#5F6368]">Loading projects...</div>
-      ) : totalCount === 0 ? (
+      )}
+      {!isLoading && totalCount === 0 && (
         <div className="py-12 text-center">
           <p className="text-sm text-[#5F6368]">
             {hasActiveFilters ? "No projects match your filters" : "No projects found"}
@@ -332,7 +335,8 @@ export function RecentProjectsSummary({
             </Button>
           )}
         </div>
-      ) : (
+      )}
+      {!isLoading && totalCount > 0 && (
         <>
           <div className="overflow-x-auto rounded-lg border border-[#D1D5DB]">
             <table className="w-full min-w-[960px] border-collapse">

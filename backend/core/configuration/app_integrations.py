@@ -23,6 +23,10 @@ from db.query import app_integration_queries as q
 from models import UserDB
 from models.app_integration import AppIntegrationConnectionDB
 
+
+SCHEME_HTTPS = "https://"
+SCHEME_HTTP = "http://"
+
 logger = logging.getLogger(__name__)
 
 
@@ -418,7 +422,7 @@ def connect_drupal(
     pwd = str(password or "")
     if not url or not uname or not pwd:
         raise AppIntegrationError("Login URL, username, and password are required.")
-    if not url.lower().startswith(("http://", "https://")):
+    if not url.lower().startswith((SCHEME_HTTP, SCHEME_HTTPS)):
         raise AppIntegrationError("Login URL must be an http(s) URL.")
 
     q.add_log(session, integration_key=key, level="info", message="Saving Drupal credentials…", user_id=user_id)
@@ -448,7 +452,7 @@ def connect_truenas(
     token = str(api_key or "").strip()
     if not url or not token:
         raise AppIntegrationError("Base URL and API key are required.")
-    if not url.lower().startswith(("http://", "https://")):
+    if not url.lower().startswith((SCHEME_HTTP, SCHEME_HTTPS)):
         raise AppIntegrationError("Base URL must be an http(s) URL.")
 
     q.add_log(session, integration_key=key, level="info", message="Saving TrueNAS credentials…", user_id=user_id)
@@ -478,7 +482,7 @@ def connect_prometheus(
     token = str(api_key or "").strip() or None
     if not url:
         raise AppIntegrationError("Prometheus base URL is required.")
-    if not url.lower().startswith(("http://", "https://")):
+    if not url.lower().startswith((SCHEME_HTTP, SCHEME_HTTPS)):
         raise AppIntegrationError("Base URL must be an http(s) URL.")
 
     creds: Dict[str, Any] = {"baseUrl": url}

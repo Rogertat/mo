@@ -156,7 +156,9 @@ const getBaseUrl = (): string => resolveApiBaseUrl();
 const getPythonApiUrl = (): string => {
   const pythonRoot = normalizePythonApiRoot(getBaseUrl());
   if (typeof window !== 'undefined' && import.meta.env.DEV && import.meta.env.VITE_DEBUG_API) {
-    const source = getRuntimeApiUrl() ? 'env.js' : import.meta.env.VITE_API_URL ? 'VITE_API_URL' : 'environment config';
+    let source = 'environment config'
+    if (getRuntimeApiUrl()) source = 'env.js'
+    else if (import.meta.env.VITE_API_URL) source = 'VITE_API_URL'
     console.log(`🐍 Python API URL (${source}): ${pythonRoot}`);
   }
   return pythonRoot;

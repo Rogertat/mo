@@ -1,3 +1,8 @@
+/** Format a count with singular/plural unit labels. */
+function formatUnit(count: number, one: string, many: string): string {
+  return count === 1 ? one : `${count} ${many}`
+}
+
 /** Format audit elapsed time for Diagnosis On (e.g. 30s, 2 mins 20 seconds, 2 hr 2 minutes 35 seconds). */
 export function formatAuditElapsedLabel(totalSeconds: number): string {
   const secondsTotal = Math.max(0, Math.round(Number(totalSeconds)))
@@ -13,17 +18,17 @@ export function formatAuditElapsedLabel(totalSeconds: number): string {
   if (hours > 0) {
     parts.push(`${hours} hr`)
     if (minutes > 0) {
-      parts.push(minutes === 1 ? "1 minute" : `${minutes} minutes`)
+      parts.push(formatUnit(minutes, "1 minute", "minutes"))
     }
     if (seconds > 0) {
-      parts.push(seconds === 1 ? "1 second" : `${seconds} seconds`)
+      parts.push(formatUnit(seconds, "1 second", "seconds"))
     }
     return parts.join(" ")
   }
 
-  parts.push(minutes === 1 ? "1 min" : `${minutes} mins`)
+  parts.push(formatUnit(minutes, "1 min", "mins"))
   if (seconds > 0) {
-    parts.push(seconds === 1 ? "1 second" : `${seconds} seconds`)
+    parts.push(formatUnit(seconds, "1 second", "seconds"))
   }
   return parts.join(" ")
 }
@@ -50,13 +55,7 @@ function secondsFromStage(stage?: {
   return null
 }
 
-/**
- * Resolve audit elapsed seconds from performance metrics, evidence scanning_time,
- * or created/updated timestamps.
- *
- * Prefer wall-clock total (or diagnosis+audit), never the short setup-only audit stage alone.
- */
-export function resolveAuditElapsedSeconds(audit: {
+type AuditElapsedSource = {
   created_date?: string | null
   updated_date?: string | null
   evidence_summary?: {
@@ -72,67 +71,103 @@ export function resolveAuditElapsedSeconds(audit: {
       includes_auto_heal?: boolean
     } | null
   } | null
-} | null | undefined): number | null {
-  if (!audit) return null
+}
 
-  const evidenceDuration = audit.evidence_summary?.duration_seconds
-  if (evidenceDuration != null && Number.isFinite(Number(evidenceDuration)) && Number(evidenceDuration) > 0) {
-    return Number(evidenceDuration)
-  }
-
-  const total = audit.performance_metrics?.total
-  const fromTotal = secondsFromStage(total)
-  // Prefer full-run total even when auto-heal was later appended — Diagnosis On is audit runtime.
-  if (fromTotal != null && fromTotal > 0) {
-    // If total includes auto-heal and diagnosis/audit stages exist, prefer stage sum when larger
-    // enough to represent the audit itself; otherwise use total wall clock.
-    if (total?.includes_auto_heal === true) {
-      const auditSec = secondsFromStage(audit.performance_metrics?.audit) ?? 0
-      const diagnosisSec = secondsFromStage(audit.performance_metrics?.diagnosis) ?? 0
-      const stageSum = auditSec + diagnosisSec
-      if (stageSum > 0) return stageSum
-    }
-    return fromTotal
-  }
-
+function stageSumSeconds(audit: AuditElapsedSource): number {
   const auditSec = secondsFromStage(audit.performance_metrics?.audit) ?? 0
   const diagnosisSec = secondsFromStage(audit.performance_metrics?.diagnosis) ?? 0
-  const stageSum = auditSec + diagnosisSec
-  if (stageSum > 0) return stageSum
+  return auditSec + diagnosisSec
+}
 
-  const scanningTime = String(audit.evidence_summary?.scanning_time ?? "").trim()
-  if (scanningTime) {
-    const parsed = parseScanningTimeToSeconds(scanningTime)
-    // Ignore placeholder-looking tiny values only when we have no other source;
-    // still accept genuine short scans.
-    if (parsed != null && parsed >= 0) return parsed
+function resolveFromPerformanceTotal(audit: AuditElapsedSource): number | null {
+  const total = audit.performance_metrics?.total
+  const fromTotal = secondsFromStage(total)
+  if (fromTotal == null || fromTotal <= 0) return null
+  // Prefer full-run total even when auto-heal was later appended — Diagnosis On is audit runtime.
+  if (total?.includes_auto_heal === true) {
+    const stageSum = stageSumSeconds(audit)
+    if (stageSum > 0) return stageSum
   }
+  return fromTotal
+}
 
+function resolveFromWallClock(audit: AuditElapsedSource): number | null {
   const start = parseIsoDate(audit.created_date)
   const end = parseIsoDate(audit.updated_date)
   if (start && end && end.getTime() >= start.getTime()) {
     return (end.getTime() - start.getTime()) / 1000
   }
-
   return null
+}
+
+function evidenceDurationSeconds(audit: AuditElapsedSource): number | null {
+  const evidenceDuration = audit.evidence_summary?.duration_seconds
+  if (evidenceDuration == null) return null
+  if (!Number.isFinite(Number(evidenceDuration))) return null
+  if (Number(evidenceDuration) <= 0) return null
+  return Number(evidenceDuration)
+}
+
+function scanningTimeSeconds(audit: AuditElapsedSource): number | null {
+  const scanningTime = String(audit.evidence_summary?.scanning_time ?? "").trim()
+  if (!scanningTime) return null
+  const parsed = parseScanningTimeToSeconds(scanningTime)
+  if (parsed == null || parsed < 0) return null
+  return parsed
+}
+
+/**
+ * Resolve audit elapsed seconds from performance metrics, evidence scanning_time,
+ * or created/updated timestamps.
+ *
+ * Prefer wall-clock total (or diagnosis+audit), never the short setup-only audit stage alone.
+ */
+export function resolveAuditElapsedSeconds(
+  audit: AuditElapsedSource | null | undefined
+): number | null {
+  if (!audit) return null
+
+  const fromEvidence = evidenceDurationSeconds(audit)
+  if (fromEvidence != null) return fromEvidence
+
+  const fromTotal = resolveFromPerformanceTotal(audit)
+  if (fromTotal != null) return fromTotal
+
+  const stageSum = stageSumSeconds(audit)
+  if (stageSum > 0) return stageSum
+
+  const fromScanning = scanningTimeSeconds(audit)
+  if (fromScanning != null) return fromScanning
+
+  return resolveFromWallClock(audit)
+}
+
+function matchDurationPart(value: string, pattern: RegExp): number | null {
+  const match = value.match(pattern)
+  return match ? Number(match[1]) : null
+}
+
+function parseCompactSecondsOnly(value: string): number | null {
+  if (!/^\d+(\.\d+)?s$/.test(value)) return null
+  return Number(value.replace(/s$/, ""))
 }
 
 /** Parse compact labels like "30s", "2m 15s", "1h 2m 5s". */
 export function parseScanningTimeToSeconds(raw: string): number | null {
   const value = String(raw ?? "").trim().toLowerCase()
   if (!value) return null
-  if (/^\d+(\.\d+)?s$/.test(value)) {
-    return Number(value.replace(/s$/, ""))
-  }
 
-  const hourMatch = value.match(/(\d+(?:\.\d+)?)\s*h(?:r|ours?)?/)
-  const minMatch = value.match(/(\d+(?:\.\d+)?)\s*m(?:in(?:ute)?s?)?/)
-  const secMatch = value.match(/(\d+(?:\.\d+)?)\s*s(?:ec(?:ond)?s?)?/)
-  if (!hourMatch && !minMatch && !secMatch) return null
+  const secondsOnly = parseCompactSecondsOnly(value)
+  if (secondsOnly != null) return secondsOnly
 
-  const hours = hourMatch ? Number(hourMatch[1]) : 0
-  const minutes = minMatch ? Number(minMatch[1]) : 0
-  const seconds = secMatch ? Number(secMatch[1]) : 0
-  if (![hours, minutes, seconds].every((n) => Number.isFinite(n))) return null
-  return hours * 3600 + minutes * 60 + seconds
+  const hours = matchDurationPart(value, /(\d+(?:\.\d+)?)\s*h(?:r|ours?)?/)
+  const minutes = matchDurationPart(value, /(\d+(?:\.\d+)?)\s*m(?:in(?:ute)?s?)?/)
+  const seconds = matchDurationPart(value, /(\d+(?:\.\d+)?)\s*s(?:ec(?:ond)?s?)?/)
+  if (hours == null && minutes == null && seconds == null) return null
+
+  const h = hours ?? 0
+  const m = minutes ?? 0
+  const s = seconds ?? 0
+  if (!Number.isFinite(h) || !Number.isFinite(m) || !Number.isFinite(s)) return null
+  return h * 3600 + m * 60 + s
 }

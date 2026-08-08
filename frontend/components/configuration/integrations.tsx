@@ -197,8 +197,11 @@ export function Integrations({
           ? String(lastUpdated).replace("T", " ").slice(0, 19)
           : "—",
         records: "—",
-        health:
-          status === "connected" ? "Healthy" : status === "disabled" ? "Disabled" : "Pending",
+        health: (() => {
+          if (status === "connected") return "Healthy"
+          if (status === "disabled") return "Disabled"
+          return "Pending"
+        })(),
         status,
       })
     }
@@ -562,7 +565,7 @@ export function Integrations({
         </>
       )}
 
-      {marketingDialog.integrationId === "adobe_experience_platform" ? (
+      {marketingDialog.integrationId === "adobe_experience_platform" && (
         <AepIntegrationConnectDialog
           open={marketingDialog.open}
           onOpenChange={(open) => setMarketingDialog((prev) => ({ ...prev, open }))}
@@ -574,7 +577,8 @@ export function Integrations({
           onConnect={onConnectMarketing}
           onDisconnect={onDisconnectMarketing}
         />
-      ) : marketingDialog.integrationId === "gtm" ? (
+      )}
+      {marketingDialog.integrationId === "gtm" && (
         <GtmIntegrationConnectDialog
           open={marketingDialog.open}
           onOpenChange={(open) => setMarketingDialog((prev) => ({ ...prev, open }))}
@@ -586,7 +590,8 @@ export function Integrations({
           onConnect={onConnectMarketing}
           onDisconnect={onDisconnectMarketing}
         />
-      ) : marketingDialog.integrationId === "adobe_launch" ? (
+      )}
+      {marketingDialog.integrationId === "adobe_launch" && (
         <LaunchIntegrationConnectDialog
           open={marketingDialog.open}
           onOpenChange={(open) => setMarketingDialog((prev) => ({ ...prev, open }))}
@@ -598,7 +603,10 @@ export function Integrations({
           onConnect={onConnectMarketing}
           onDisconnect={onDisconnectMarketing}
         />
-      ) : (
+      )}
+      {marketingDialog.integrationId !== "adobe_experience_platform" &&
+        marketingDialog.integrationId !== "gtm" &&
+        marketingDialog.integrationId !== "adobe_launch" && (
         <IntegrationConnectDialog
           open={marketingDialog.open}
           onOpenChange={(open) => setMarketingDialog((prev) => ({ ...prev, open }))}

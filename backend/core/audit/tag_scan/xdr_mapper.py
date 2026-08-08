@@ -48,6 +48,9 @@ from core.audit.coverage.completeness_gate import (
     determine_tag_scan_completeness_status,
 )
 
+
+LABEL_PAGE_LOAD_LOWER = "page load"
+
 _LAUNCH_PLATFORMS = frozenset({"adobe_launch", "adobe_dtm", "launch"})
 _GTM_PLATFORMS = frozenset({"gtm"})
 _AEP_PLATFORMS = frozenset({"aep", "aep_websdk", "aep_launch_hosted", "aep_standalone"})
@@ -1292,7 +1295,7 @@ def _infer_rule_trigger_kinds(rule: LaunchRuleDetail) -> Set[str]:
             if event_key in {
                 "pageload",
                 "page_load",
-                "page load",
+                LABEL_PAGE_LOAD_LOWER,
                 "pageview",
                 "page_view",
             }:
@@ -1879,7 +1882,7 @@ def _infer_aep_marker_trigger_kinds(marker: AepEventMarker) -> Set[str]:
         kinds.add("custom_code")
     if datalayer:
         kinds.add("datalayer")
-        if datalayer in {"pageload", "page_load", "page load", "pageview"}:
+        if datalayer in {"pageload", "page_load", LABEL_PAGE_LOAD_LOWER, "pageview"}:
             kinds.add("pageload")
     if marker.source == "launch_rule" and datalayer == "pageload":
         kinds.add("pageload")
@@ -1892,7 +1895,7 @@ def _marker_is_page_view(marker: AepEventMarker) -> bool:
     datalayer = (marker.datalayer_event_name or "").lower()
     if any(hint in xdm for hint in _PAGE_VIEW_XDM_HINTS):
         return True
-    if datalayer in {"pageload", "page_load", "page load", "pageview"}:
+    if datalayer in {"pageload", "page_load", LABEL_PAGE_LOAD_LOWER, "pageview"}:
         return True
     return "page view" in name or "pageview" in name
 

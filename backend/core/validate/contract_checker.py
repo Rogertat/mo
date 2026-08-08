@@ -24,6 +24,12 @@ from core.validate.common import (  # noqa: F401
 )
 from core.validate.exact_validation_result import ExactValidationResult
 
+
+LABEL_EVENT_NAME_IS_MISSING_FOR_S = "Event name is missing for %s"
+LABEL_DIMENSION_VALUES_IS_MISSING_FOR_S = "Dimension values is missing for %s"
+MSG_DIMENSION_IS_MISSING_FROM_THE_WEBSITE_SINCE_DIMENSION_IS_IN = "Dimension is missing from the Website Since dimension is in the Data layer %s"
+MSG_DIMENSION_IS_MISSING_FROM_THE_DATALAYER_SINCE_DIMENSION_IS_I = "Dimension is missing from the Datalayer Since dimension is in the Website %s"
+
 _LEGACY_OUTPUT_LOCK = threading.Lock()
 _SUMMARY_REPORT_FILENAME = "summary_report.json"
 _ERROR_LOG_FILENAME = "final_Error_log1.json"
@@ -524,10 +530,10 @@ class ExactValidationService:
                                             # Event found in tracking - validation successful
                                             continue
                                         else:
-                                            data = {"url": key, "issue": "Event name is missing for %s" % console_data_value['event']}
+                                            data = {"url": key, "issue": LABEL_EVENT_NAME_IS_MISSING_FOR_S % console_data_value['event']}
                                             self.negative_log.append(data)
                             else:
-                                data = {"url": key, "issue": "Dimension values is missing for %s" % console_data_value['event']}
+                                data = {"url": key, "issue": LABEL_DIMENSION_VALUES_IS_MISSING_FOR_S % console_data_value['event']}
                                 self.negative_log.append(data)
                         else:
                             data = {"url": key, "issue": "Dimension is missing from the Website Since dimension is in the Data layer for %s" % xdr_data_vaue['event']}
@@ -554,16 +560,16 @@ class ExactValidationService:
                                             # Event found in tracking - validation successful
                                             continue
                                         else:
-                                            data = {"url": key, "issue": "Event name is missing for %s" % console_data_value['event']}
+                                            data = {"url": key, "issue": LABEL_EVENT_NAME_IS_MISSING_FOR_S % console_data_value['event']}
                                             self.negative_log.append(data)
                             else:
-                                data = {"url": key, "issue": "Dimension values is missing for %s" % console_data_value['event']}
+                                data = {"url": key, "issue": LABEL_DIMENSION_VALUES_IS_MISSING_FOR_S % console_data_value['event']}
                                 self.negative_log.append(data)
                         else:
-                            data = {"url": key, "issue": "Dimension is missing from the Website Since dimension is in the Data layer %s" % xdr_data_vaue['event']}
+                            data = {"url": key, "issue": MSG_DIMENSION_IS_MISSING_FROM_THE_WEBSITE_SINCE_DIMENSION_IS_IN % xdr_data_vaue['event']}
                             self.negative_log.append(data)
                     else:
-                        data = {"url": key, "issue": "Dimension is missing from the Datalayer Since dimension is in the Website %s" % xdr_data_vaue['event']}
+                        data = {"url": key, "issue": MSG_DIMENSION_IS_MISSING_FROM_THE_DATALAYER_SINCE_DIMENSION_IS_I % xdr_data_vaue['event']}
                         self.negative_log.append(data)
         else:
             data = {"url": key, "issue": "FormStart is missing since it is form page"}
@@ -588,13 +594,13 @@ class ExactValidationService:
                                                 data = {"url": key, "issue": "Event name is missing for CTA:%s" % str(internal_click)}
                                                 self.negative_log.append(data)
                                 else:
-                                    data = {"url": key, "issue": "Dimension values is missing for %s" % str(internal_click)}
+                                    data = {"url": key, "issue": LABEL_DIMENSION_VALUES_IS_MISSING_FOR_S % str(internal_click)}
                                     self.negative_log.append(data)
                             else:
-                                data = {"url": key, "issue": "Dimension is missing from the Website Since dimension is in the Data layer %s" % str(internal_click)}
+                                data = {"url": key, "issue": MSG_DIMENSION_IS_MISSING_FROM_THE_WEBSITE_SINCE_DIMENSION_IS_IN % str(internal_click)}
                                 self.negative_log.append(data)
                         else:
-                            data = {"url": key, "issue": "Dimension is missing from the Datalayer Since dimension is in the Website %s" % str(internal_click)}
+                            data = {"url": key, "issue": MSG_DIMENSION_IS_MISSING_FROM_THE_DATALAYER_SINCE_DIMENSION_IS_I % str(internal_click)}
                             self.negative_log.append(data)
         else:
             data = {"url": key, "issue": "Internal campaign clicks is missing in the datalayer"}
@@ -639,16 +645,16 @@ class ExactValidationService:
                                             # Event found in tracking - validation successful
                                             continue
                                         else:
-                                            data = {"url": key, "issue": "Event name is missing for %s" % console_data_value['event']}
+                                            data = {"url": key, "issue": LABEL_EVENT_NAME_IS_MISSING_FOR_S % console_data_value['event']}
                                             self.negative_log.append(data)
                             else:
-                                data = {"url": key, "issue": "Dimension values is missing for %s" % console_data_value['pageInfo']}
+                                data = {"url": key, "issue": LABEL_DIMENSION_VALUES_IS_MISSING_FOR_S % console_data_value['pageInfo']}
                                 self.negative_log.append(data)
                         else:
-                            data = {"url": key, "issue": "Dimension is missing from the Website Since dimension is in the Data layer %s" % console_data_value['pageInfo']}
+                            data = {"url": key, "issue": MSG_DIMENSION_IS_MISSING_FROM_THE_WEBSITE_SINCE_DIMENSION_IS_IN % console_data_value['pageInfo']}
                             self.negative_log.append(data)
                     else:
-                        data = {"url": key, "issue": "Dimension is missing from the Datalayer Since dimension is in the Website %s" % console_data_value['pageInfo']}
+                        data = {"url": key, "issue": MSG_DIMENSION_IS_MISSING_FROM_THE_DATALAYER_SINCE_DIMENSION_IS_I % console_data_value['pageInfo']}
                         self.negative_log.append(data)
         else:
             data = {"url": key, "issue": "PageLoad is missing in the Url"}

@@ -555,6 +555,313 @@ function healChannelTextClass(label: string): string {
   return "text-amber-800"
 }
 
+const CATEGORY_DISPLAY_TITLES: Record<string, string> = {
+  "Interaction Tracking Audit": "Interaction tracking not configured properly",
+  "Form & Engagement Tracking Audit":
+    "Form and engagement tracking not configured properly",
+  "Internal Search Audit": "Internal search tracking not configured properly",
+  "Error Detection": "Error page tagging not configured properly",
+  "Tag Firing Behavior": "Tag firing behavior issues detected",
+  "Library Validation": "Library validation issues detected",
+  "Tag Presence Audit": "Tag presence issues detected",
+  "Tracking Stability Audit": "Tracking stability issues detected",
+}
+
+function categoryDisplayTitle(category: string): string {
+  return CATEGORY_DISPLAY_TITLES[category] ?? "Analytics issues detected"
+}
+
+function healthScoreStrokeColor(score: number): string {
+  if (score >= 90) return "#22c55e"
+  if (score >= 75) return "#84cc16"
+  if (score >= 60) return "#eab308"
+  if (score >= 40) return "#f97316"
+  return "#ef4444"
+}
+
+type ScoreStatusDisplay = {
+  label: string
+  color: string
+  bgColor: string
+  textColor: string
+  description: string
+}
+
+const COMPLETED_AUDIT_STATUSES = new Set([
+  "COMPLETED",
+  "PASS",
+  "WARN",
+  "FAIL",
+  "ORPHAN",
+  "POOR",
+  "EXCELLENT",
+  "GOOD",
+  "FAIR",
+  "CRITICAL",
+  "FAILED",
+])
+
+function scoreBandStatus(
+  score: number,
+  auditData?: { status_label?: string | null; status_description?: string | null } | null
+): ScoreStatusDisplay {
+  if (score >= 90) {
+    return {
+      label: auditData?.status_label ?? "Excellent",
+      color: "text-green-600",
+      bgColor: "bg-green-100",
+      textColor: "text-green-800",
+      description:
+        auditData?.status_description ??
+        "All core analytics components implemented successfully",
+    }
+  }
+  if (score >= 75) {
+    return {
+      label: auditData?.status_label ?? "Good",
+      color: "text-green-500",
+      bgColor: "bg-green-50",
+      textColor: "text-green-700",
+      description:
+        auditData?.status_description ?? "Minor gaps or isolated missing elements",
+    }
+  }
+  if (score >= 60) {
+    return {
+      label: auditData?.status_label ?? "Fair",
+      color: "text-yellow-600",
+      bgColor: "bg-yellow-100",
+      textColor: "text-yellow-800",
+      description:
+        auditData?.status_description ?? "Key areas incomplete or partially configured",
+    }
+  }
+  if (score >= 40) {
+    return {
+      label: auditData?.status_label ?? "Poor",
+      color: "text-orange-600",
+      bgColor: "bg-orange-100",
+      textColor: "text-orange-800",
+      description:
+        auditData?.status_description ?? "Several components missing or misfiring",
+    }
+  }
+  return {
+    label: auditData?.status_label ?? "Critical",
+    color: "text-red-600",
+    bgColor: "bg-red-100",
+    textColor: "text-red-800",
+    description:
+      auditData?.status_description ?? "Major tracking failure; analytics unreliable",
+  }
+}
+
+function resolveAuditScoreStatus(
+  score: number,
+  auditData?: {
+    overall_status?: string | null
+    status_label?: string | null
+    status_description?: string | null
+  } | null
+): ScoreStatusDisplay {
+  if (auditData?.overall_status === "CANCELLED") {
+    return {
+      label: "Cancelled",
+      color: "text-orange-600",
+      bgColor: "bg-orange-100",
+      textColor: "text-orange-800",
+      description: "Audit was cancelled by user before completion",
+    }
+  }
+
+  if (isAuditLivePartial(auditData)) {
+    return {
+      label: "In Progress",
+      color: "text-blue-600",
+      bgColor: "bg-blue-100",
+      textColor: "text-blue-800",
+      description: "Audit is still running; scores update as each page completes",
+    }
+  }
+
+  const status = auditData?.overall_status?.toUpperCase()
+  if (status && COMPLETED_AUDIT_STATUSES.has(status)) {
+    return {
+      label: "Completed",
+      color: "text-green-600",
+      bgColor: "bg-green-100",
+      textColor: "text-green-800",
+      description: "Audit completed successfully",
+    }
+  }
+
+  if (
+    auditData?.overall_status === "TECHNICAL_FAILURE" ||
+    auditData?.overall_status === "ERROR"
+  ) {
+    return {
+      label: "Failed",
+      color: "text-red-600",
+      bgColor: "bg-red-100",
+      textColor: "text-red-800",
+      description: "Audit failed to complete successfully",
+    }
+  }
+
+  return scoreBandStatus(score, auditData)
+}
+
+function busyIdleEditorLabel(
+  busy: boolean,
+  isEditor: boolean,
+  labels: {
+    busyEditor: string
+    busyOther: string
+    idleEditor: string
+    idleOther: string
+  }
+): string {
+  if (busy) return isEditor ? labels.busyEditor : labels.busyOther
+  return isEditor ? labels.idleEditor : labels.idleOther
+}
+
+function projectOrEditorTitle(
+  hasProject: boolean,
+  isEditor: boolean,
+  editorTitle: string,
+  otherTitle: string
+): string {
+  if (!hasProject) return "Project is required"
+  return isEditor ? editorTitle : otherTitle
+}
+
+function connectOrEmptyTitle(
+  deployConfigured: boolean,
+  connectTitle: string,
+  isEmpty: boolean,
+  emptyTitle: string
+): string | undefined {
+  if (!deployConfigured) return connectTitle
+  if (isEmpty) return emptyTitle
+  return undefined
+}
+
+function healPublishEnvironmentHint(
+  environment: string
+): string {
+  if (environment === "production") {
+    return "Production publishes through Adobe’s full approval flow (dev → staging → production). Use only when the live site embed loads the production library."
+  }
+  if (environment === "development") {
+    return "Development builds the library in the dev environment only — fastest for testing with a dev embed script."
+  }
+  return "Staging is the default for heal deploys. Use when the site loads the staging Launch embed."
+}
+
+function healVerifyBannerClass(
+  hasError: boolean,
+  hasScoreDelta: boolean
+): string {
+  if (hasError) return "border-amber-200 bg-amber-50 text-amber-950"
+  if (hasScoreDelta) return "border-emerald-200 bg-emerald-50 text-emerald-950"
+  return "border-indigo-200 bg-indigo-50 text-indigo-950"
+}
+
+function healVerifyRunningMessage(platform: string): string {
+  if (platform === "aep_websdk") {
+    return "Verifying healed interactions — checking Edge /interact beacons…"
+  }
+  if (platform === "gtm") {
+    return "Verifying healed interactions — checking GTM / GA4 / dataLayer…"
+  }
+  return "Re-auditing healed URLs to verify Adobe Launch fixes…"
+}
+
+function healVerificationStatusClass(status: string | undefined): string {
+  if (status === "verified") return "text-emerald-800"
+  if (status === "failed") return "text-red-700"
+  if (status === "inconclusive" || status === "partial") return "text-amber-700"
+  return "text-blue-800"
+}
+
+function rowActionTitle(opts: {
+  isRowSelected: boolean
+  selectFirstMessage: string
+  isEditor: boolean
+  editorMessage: string
+  deployConfigured: boolean
+  connectTitle: string
+  hasProject: boolean
+  actionMessage: string
+}): string {
+  if (!opts.isRowSelected) return opts.selectFirstMessage
+  if (opts.isEditor) return opts.editorMessage
+  if (!opts.deployConfigured) return opts.connectTitle
+  if (!opts.hasProject) return "Project is required"
+  return opts.actionMessage
+}
+
+function deployProgressUi(opts: {
+  failed: boolean
+  cancelled: boolean
+  done: boolean
+  progress: number
+}): { label: string; borderClass: string; fillClass: string } {
+  if (opts.failed) {
+    return {
+      label: "Failed",
+      borderClass: "border-red-500 text-red-700",
+      fillClass: "bg-red-100",
+    }
+  }
+  if (opts.cancelled) {
+    return {
+      label: "Cancelled",
+      borderClass: "border-slate-400 text-slate-700",
+      fillClass: "bg-slate-100",
+    }
+  }
+  if (opts.done) {
+    return {
+      label: "Done",
+      borderClass: "border-emerald-600 text-emerald-700",
+      fillClass: "bg-emerald-100",
+    }
+  }
+  return {
+    label: `${opts.progress}%`,
+    borderClass: "border-green-600 text-green-700",
+    fillClass: "bg-green-100",
+  }
+}
+
+function rollbackProgressUi(opts: {
+  failed: boolean
+  done: boolean
+  progress: number
+  hasSnapshot: boolean
+}): { label: string; borderClass: string; fillClass: string } {
+  if (opts.failed) {
+    return {
+      label: "Failed",
+      borderClass: "border-red-500 text-red-700",
+      fillClass: "bg-red-100",
+    }
+  }
+  if (opts.done) {
+    return {
+      label: "Done",
+      borderClass: "border-emerald-600 text-emerald-700",
+      fillClass: "bg-emerald-100",
+    }
+  }
+  return {
+    label: opts.hasSnapshot ? `${opts.progress}%` : "Rolling back…",
+    borderClass: "border-amber-600 text-amber-800",
+    fillClass: "bg-amber-100",
+  }
+}
+
 const AUTO_HEAL_BUTTON_CLASS =
   "h-7 max-w-full border-green-600 px-2 text-[11px] font-medium text-green-600 hover:bg-green-50 hover:text-green-700 disabled:opacity-50"
 
@@ -1739,12 +2046,15 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         typeof healImpact?.before_health_score === "number"
           ? healImpact.before_health_score
           : undefined,
-      afterHealthScore:
-        typeof healImpact?.after_health_score === "number"
-          ? healImpact.after_health_score
-          : typeof auditData.health_score === "number"
-            ? auditData.health_score
-            : undefined,
+      afterHealthScore: (() => {
+        if (typeof healImpact?.after_health_score === "number") {
+          return healImpact.after_health_score
+        }
+        if (typeof auditData.health_score === "number") {
+          return auditData.health_score
+        }
+        return undefined
+      })(),
       afterCategoryScores:
         (healImpact?.after_category_scores as Record<string, number> | undefined) ||
         (auditData.evidence_summary?.category_scores as Record<string, number> | undefined),
@@ -1897,99 +2207,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
   const normalizeUrl = normalizeAuditUrl
 
   // PRD-based scoring function with detailed interpretation
-  const getScoreStatus = (score: number) => {
-    // Check for cancelled status first
-    if (auditData?.overall_status === "CANCELLED") {
-      return {
-        label: "Cancelled",
-        color: "text-orange-600",
-        bgColor: "bg-orange-100",
-        textColor: "text-orange-800",
-        description: "Audit was cancelled by user before completion"
-      }
-    }
-
-    if (isAuditLivePartial(auditData)) {
-      return {
-        label: "In Progress",
-        color: "text-blue-600",
-        bgColor: "bg-blue-100",
-        textColor: "text-blue-800",
-        description: "Audit is still running; scores update as each page completes"
-      }
-    }
-    
-    // Check for completed status - use same logic as audit page
-    const status = auditData?.overall_status?.toUpperCase()
-    if (status === 'COMPLETED' || 
-        status === 'PASS' || status === 'WARN' || status === 'FAIL' || status === 'ORPHAN' ||
-        status === 'POOR' || status === 'EXCELLENT' || status === 'GOOD' || 
-        status === 'FAIR' || status === 'CRITICAL' || status === 'FAILED') {
-      return {
-        label: "Completed",
-        color: "text-green-600",
-        bgColor: "bg-green-100",
-        textColor: "text-green-800",
-        description: "Audit completed successfully"
-      }
-    }
-    
-    // Check for technical failure (only if status is explicitly "TECHNICAL_FAILURE" or similar)
-    if (auditData?.overall_status === "TECHNICAL_FAILURE" || auditData?.overall_status === "ERROR") {
-      return {
-        label: "Failed",
-        color: "text-red-600",
-        bgColor: "bg-red-100",
-        textColor: "text-red-800",
-        description: "Audit failed to complete successfully"
-      }
-    }
-    
-    // Use PRD scoring ranges from requirements
-    if (score >= 90) {
-      return {
-        label: auditData?.status_label ?? "Excellent",
-        color: "text-green-600",
-        bgColor: "bg-green-100",
-        textColor: "text-green-800",
-        description: auditData?.status_description ?? "All core analytics components implemented successfully"
-      }
-    }
-    if (score >= 75) {
-      return {
-        label: auditData?.status_label ?? "Good",
-        color: "text-green-500",
-        bgColor: "bg-green-50",
-        textColor: "text-green-700",
-        description: auditData?.status_description ?? "Minor gaps or isolated missing elements"
-      }
-    }
-    if (score >= 60) {
-      return {
-        label: auditData?.status_label ?? "Fair",
-        color: "text-yellow-600",
-        bgColor: "bg-yellow-100",
-        textColor: "text-yellow-800",
-        description: auditData?.status_description ?? "Key areas incomplete or partially configured"
-      }
-    }
-    if (score >= 40) {
-      return {
-        label: auditData?.status_label ?? "Poor",
-        color: "text-orange-600",
-        bgColor: "bg-orange-100",
-        textColor: "text-orange-800",
-        description: auditData?.status_description ?? "Several components missing or misfiring"
-      }
-    }
-    return {
-      label: auditData?.status_label ?? "Critical",
-      color: "text-red-600",
-      bgColor: "bg-red-100",
-      textColor: "text-red-800",
-      description: auditData?.status_description ?? "Major tracking failure; analytics unreliable"
-    }
-  }
+  const getScoreStatus = (score: number) => resolveAuditScoreStatus(score, auditData)
 
 
   const navigate = useNavigate()
@@ -2153,24 +2371,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         return (statusPriority[s] ?? 0) > (statusPriority[acc] ?? 0) ? s : acc;
       }, 'PASS');
 
-      const displayTitle =
-        category === 'Interaction Tracking Audit'
-          ? 'Interaction tracking not configured properly'
-          : category === 'Form & Engagement Tracking Audit'
-            ? 'Form and engagement tracking not configured properly'
-            : category === 'Internal Search Audit'
-              ? 'Internal search tracking not configured properly'
-            : category === 'Error Detection'
-              ? 'Error page tagging not configured properly'
-              : category === 'Tag Firing Behavior'
-                ? 'Tag firing behavior issues detected'
-                : category === 'Library Validation'
-                  ? 'Library validation issues detected'
-                  : category === 'Tag Presence Audit'
-                    ? 'Tag presence issues detected'
-                    : category === 'Tracking Stability Audit'
-                      ? 'Tracking stability issues detected'
-                      : 'Analytics issues detected';
+      const displayTitle = categoryDisplayTitle(category)
 
       return {
         category,
@@ -2348,12 +2549,14 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       ? technicalDetails.requested_urls
       : [];
     const auditRootUrl = String(auditData?.url ?? "").trim();
-    const urlsToSeed =
-      requestedUrls.length > 0
-        ? [...requestedUrls]
-        : auditRootUrl
-          ? [auditRootUrl]
-          : [];
+    let urlsToSeed: string[]
+    if (requestedUrls.length > 0) {
+      urlsToSeed = [...requestedUrls]
+    } else if (auditRootUrl) {
+      urlsToSeed = [auditRootUrl]
+    } else {
+      urlsToSeed = []
+    }
     const normalizedRequestedUrls = urlsToSeed
       .map((rawUrl: string) => normalizeUrl(rawUrl))
       .filter(Boolean);
@@ -3115,7 +3318,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         rows: rowsForTypes.map((row) => ({
           ...row,
           source_url:
-            row.source_url || (url !== "__all__" ? url : undefined),
+            row.source_url ?? (url !== "__all__" ? url : undefined),
         })),
         rowKeys,
         scenarioIds,
@@ -3243,7 +3446,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         logAdobeHealValidationToBackend({
           projectId: effectiveProjectId,
           originalAuditId: auditData?.id,
-          auditSessionId: auditSessionId || auditData?.audit_session_id,
+          auditSessionId: auditSessionId ?? auditData?.audit_session_id,
           healUrl: url,
           scenarioIds,
           goalsLoaded: definedSignals.loaded,
@@ -3271,7 +3474,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
             logAdobeHealValidationToBackend({
               projectId: effectiveProjectId,
               originalAuditId: auditData?.id,
-              auditSessionId: auditSessionId || auditData?.audit_session_id,
+              auditSessionId: auditSessionId ?? auditData?.audit_session_id,
               healUrl: url,
               scenarioIds,
               goalsLoaded: definedSignals.loaded,
@@ -3476,7 +3679,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
             healUrl: pendingHeal.url !== "__all__" ? pendingHeal.url : undefined,
             publishEnvironment: healPublishEnvironment,
             originalAuditId: auditData?.id,
-            auditSessionId: auditSessionId || auditData?.audit_session_id,
+            auditSessionId: auditSessionId ?? auditData?.audit_session_id,
             defineGoalsContractConfirmed: resolveAdobeDefineGoalsContractConfirmed({
               deployPlatform,
               goalsConfigured: definedSignals.goalsConfigured,
@@ -3523,7 +3726,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
           healUrl: pendingHeal.url !== "__all__" ? pendingHeal.url : undefined,
           publishEnvironment: healPublishEnvironment,
           originalAuditId: auditData?.id,
-          auditSessionId: auditSessionId || auditData?.audit_session_id,
+          auditSessionId: auditSessionId ?? auditData?.audit_session_id,
           defineGoalsContractConfirmed: resolveAdobeDefineGoalsContractConfirmed({
             deployPlatform,
             goalsConfigured: definedSignals.goalsConfigured,
@@ -4104,12 +4307,14 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     const pid = effectiveProjectId ?? projectId
     if (!pid || rollingBackRowKey || activeRollbackRowKeys.length > 0) return
 
-    const storageKeys =
-      pendingBulkRollbackKeys && pendingBulkRollbackKeys.length > 0
-        ? pendingBulkRollbackKeys
-        : pendingRollbackKey
-          ? [pendingRollbackKey]
-          : []
+    let storageKeys: string[]
+    if (pendingBulkRollbackKeys && pendingBulkRollbackKeys.length > 0) {
+      storageKeys = pendingBulkRollbackKeys
+    } else if (pendingRollbackKey) {
+      storageKeys = [pendingRollbackKey]
+    } else {
+      storageKeys = []
+    }
     if (storageKeys.length === 0) return
 
     const implGroups = new Map<
@@ -4239,7 +4444,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
               }
               if (result.db_save_status === "failed") {
                 warnings.push(
-                  result.warning ||
+                  result.warning ??
                     "Adobe Launch rollback completed, but saving status to the app failed for one or more issues."
                 )
               }
@@ -4407,7 +4612,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
             finalizeRollbackBatchUi(pid, implementationId)
             if (result.db_save_status === "failed") {
               warnings.push(
-                result.warning ||
+                result.warning ??
                   "GTM rollback completed, but saving status to the app failed for one or more issues."
               )
             }
@@ -4957,11 +5162,13 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                       const lead = isEditorUser
                         ? "Once an admin approves and runs this request, we will"
                         : "We will"
-                      return deployPlatform === "adobe_launch"
-                        ? `${lead} remove the Adobe Launch rules and data elements created by Auto Heal for this issue, then build and publish an updated ${launchPublishEnvironmentLabel(healPublishEnvironment).toLowerCase()} library.`
-                        : deployPlatform === "aep_websdk"
-                          ? `${lead} remove the Web SDK send-event rule(s) created for the selected issue(s) and republish the library — other healed issues stay active. The shared XDM data element is removed only when the last healed issue is rolled back.`
-                          : `${lead} remove the GTM tags, triggers, and variables created by Auto Heal for this issue and publish an updated container version.`
+                      if (deployPlatform === "adobe_launch") {
+                        return `${lead} remove the Adobe Launch rules and data elements created by Auto Heal for this issue, then build and publish an updated ${launchPublishEnvironmentLabel(healPublishEnvironment).toLowerCase()} library.`
+                      }
+                      if (deployPlatform === "aep_websdk") {
+                        return `${lead} remove the Web SDK send-event rule(s) created for the selected issue(s) and republish the library — other healed issues stay active. The shared XDM data element is removed only when the last healed issue is rolled back.`
+                      }
+                      return `${lead} remove the GTM tags, triggers, and variables created by Auto Heal for this issue and publish an updated container version.`
                     })()}
                   </div>
                   {pendingRollback?.scenarioTitle ? (
@@ -5027,13 +5234,12 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                 handleRollbackProceed().catch(() => {})
               }}
             >
-              {rollingBackRowKey
-                ? isEditorUser
-                  ? "Sending…"
-                  : "Rolling back…"
-                : isEditorUser
-                  ? "Send request"
-                  : "Rollback"}
+              {busyIdleEditorLabel(Boolean(rollingBackRowKey), isEditorUser, {
+                busyEditor: "Sending…",
+                busyOther: "Rolling back…",
+                idleEditor: "Send request",
+                idleOther: "Rollback",
+              })}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -5122,13 +5328,18 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                           ? `${lead} deploy Web SDK send-event rule(s) and the shared XDM data element for the selected issue(s), then republish the library.`
                           : "Nothing is written to Adobe until you press Confirm & Apply — Cancel leaves everything untouched."
                       }
-                      return pendingHeal?.deployAllGoals
-                        ? `${lead} deploy Adobe Launch rules and data elements mapped to your selected issues.`
-                        : healGoalsSource?.fromBlueprint
-                          ? "Define Goals are not saved yet. Auto Heal will create metrics from the audit tracking contracts (blueprint-generated), save them to the project, then deploy Adobe Launch rules."
-                          : healGoalsSource?.fromIndustry
-                            ? `${lead} auto-select industry KPI metrics for the selected issues, then deploy Adobe Launch configuration.`
-                            : `${lead} auto-select related goals and deploy Adobe Launch configuration for the selected issue.`
+                      return (() => {
+                        if (pendingHeal?.deployAllGoals) {
+                          return `${lead} deploy Adobe Launch rules and data elements mapped to your selected issues.`
+                        }
+                        if (healGoalsSource?.fromBlueprint) {
+                          return "Define Goals are not saved yet. Auto Heal will create metrics from the audit tracking contracts (blueprint-generated), save them to the project, then deploy Adobe Launch rules."
+                        }
+                        if (healGoalsSource?.fromIndustry) {
+                          return `${lead} auto-select industry KPI metrics for the selected issues, then deploy Adobe Launch configuration.`
+                        }
+                        return `${lead} auto-select related goals and deploy Adobe Launch configuration for the selected issue.`
+                      })()
                     })()}
                   </div>
                   {adobeHealValidation?.healScope?.warningMessage ? (
@@ -5183,7 +5394,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                       </ul>
                     </div>
                   ) : null}
-                  {deployPlatform === "adobe_launch" || deployPlatform === "aep_websdk" ? (
+                  {(deployPlatform === "adobe_launch" || deployPlatform === "aep_websdk") && (
                     <div className="mt-4 rounded-md border bg-background px-4 py-3">
                       <label
                         htmlFor="heal-publish-environment"
@@ -5208,14 +5419,11 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                         ))}
                       </select>
                       <p className="mt-2 text-xs text-muted-foreground">
-                        {healPublishEnvironment === "production"
-                          ? "Production publishes through Adobe’s full approval flow (dev → staging → production). Use only when the live site embed loads the production library."
-                          : healPublishEnvironment === "development"
-                            ? "Development builds the library in the dev environment only — fastest for testing with a dev embed script."
-                            : "Staging is the default for heal deploys. Use when the site loads the staging Launch embed."}
+                        {healPublishEnvironmentHint(healPublishEnvironment)}
                       </p>
                     </div>
-                  ) : deployPlatform === "gtm" ? (
+                  )}
+                  {deployPlatform === "gtm" && (
                     <div className="mt-4 rounded-md border bg-background px-4 py-3">
                       <div className="mb-1 text-xs font-semibold uppercase tracking-wide text-foreground">
                         Publish container
@@ -5225,7 +5433,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                         account, container, and workspace from Configuration → App Integrations.
                       </p>
                     </div>
-                  ) : null}
+                  )}
                   {healDeployError ? (
                     <div className="mt-3 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
                       {healDeployError}
@@ -5290,15 +5498,14 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                   handleAutoHealProceed().catch(() => {})
                 }}
               >
-                {healDeploying
-                  ? isEditorUser
-                    ? "Sending…"
-                    : "Starting deploy…"
-                  : isEditorUser
-                    ? "Send request"
-                    : deployPlatform === "aep_websdk"
-                      ? "Confirm & Apply"
-                      : "Proceed"}
+                {(() => {
+                  if (healDeploying) {
+                    return isEditorUser ? "Sending…" : "Starting deploy…"
+                  }
+                  if (isEditorUser) return "Send request"
+                  if (deployPlatform === "aep_websdk") return "Confirm & Apply"
+                  return "Proceed"
+                })()}
               </AlertDialogAction>
             </div>
           </AlertDialogFooter>
@@ -5404,23 +5611,16 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         deployPlatform === "gtm") &&
         (healVerifyRunning || healVerifyError || healScoreDeltaBanner)) ? (
         <div
-          className={`mb-4 rounded-lg border px-4 py-3 text-sm ${
-            healVerifyError
-              ? "border-amber-200 bg-amber-50 text-amber-950"
-              : healScoreDeltaBanner
-                ? "border-emerald-200 bg-emerald-50 text-emerald-950"
-                : "border-indigo-200 bg-indigo-50 text-indigo-950"
-          }`}
+          className={`mb-4 rounded-lg border px-4 py-3 text-sm ${healVerifyBannerClass(
+            Boolean(healVerifyError),
+            Boolean(healScoreDeltaBanner)
+          )}`}
         >
           {healVerifyRunning ? (
             <div className="flex items-center gap-2">
               <div className="h-4 w-4 shrink-0 animate-spin rounded-full border-2 border-indigo-700 border-t-transparent" />
               <span>
-                {deployPlatform === "aep_websdk"
-                  ? "Verifying healed interactions — checking Edge /interact beacons…"
-                  : deployPlatform === "gtm"
-                    ? "Verifying healed interactions — checking GTM / GA4 / dataLayer…"
-                    : "Re-auditing healed URLs to verify Adobe Launch fixes…"}
+                {healVerifyRunningMessage(deployPlatform)}
               </span>
             </div>
           ) : null}
@@ -5501,13 +5701,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                       <path
                         d={getArcPath(0, scoreAngle)}
                         fill="none"
-                        stroke={
-                          overallScore >= 90 ? "#22c55e" :
-                          overallScore >= 75 ? "#84cc16" :
-                          overallScore >= 60 ? "#eab308" :
-                          overallScore >= 40 ? "#f97316" :
-                          "#ef4444"
-                        }
+                        stroke={healthScoreStrokeColor(overallScore)}
                         strokeWidth="20"
                         strokeLinecap="round"
                       />
@@ -5778,13 +5972,12 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
               onCollapseAll={toggleAllUrls}
               selectAllLabel={allHealableRowsSelected ? "Deselect All" : "Select All"}
               selectAllDisabled={selectableForAutoHealEntries.length === 0}
-              selectAllTitle={
-                !deployConfigured
-                  ? healConnectDisabledTitle
-                  : selectableForAutoHealEntries.length === 0
-                    ? "No issues available for Auto Heal (already healed rows are excluded)"
-                    : undefined
-              }
+              selectAllTitle={connectOrEmptyTitle(
+                deployConfigured,
+                healConnectDisabledTitle,
+                selectableForAutoHealEntries.length === 0,
+                "No issues available for Auto Heal (already healed rows are excluded)"
+              )}
               onSelectAll={() => {
                 if (!deployConfigured) {
                   openConnectForHeal()
@@ -5815,13 +6008,12 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                   : undefined
               }
               selectHealedDisabled={rollbackReadyEntries.length === 0}
-              selectHealedTitle={
-                !deployConfigured
-                  ? healConnectDisabledTitle
-                  : rollbackReadyEntries.length === 0
-                    ? "No auto-healed issues available to roll back"
-                    : undefined
-              }
+              selectHealedTitle={connectOrEmptyTitle(
+                deployConfigured,
+                healConnectDisabledTitle,
+                rollbackReadyEntries.length === 0,
+                "No auto-healed issues available to roll back"
+              )}
               allRowsSelected={allHealableRowsSelected}
               showRunActions={showRunActionsButton && !isViewerUser}
               selectedCount={selectedHealCount}
@@ -5844,21 +6036,19 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                 handleRunActions()
               }}
               autoHealDisabled={!effectiveProjectId}
-              autoHealTitle={
-                !effectiveProjectId
-                  ? "Project is required"
-                  : isEditorUser
-                    ? "Request a heal for all goals mapped to every selected issue"
-                    : "Deploy all goals mapped to every selected issue"
-              }
+              autoHealTitle={projectOrEditorTitle(
+                Boolean(effectiveProjectId),
+                isEditorUser,
+                "Request a heal for all goals mapped to every selected issue",
+                "Deploy all goals mapped to every selected issue"
+              )}
               runActionsDisabled={!effectiveProjectId}
-              runActionsTitle={
-                !effectiveProjectId
-                  ? "Project is required"
-                  : isEditorUser
-                    ? `Request auto heal for ${selectedHealCount} selected issues`
-                    : `Run auto heal for ${selectedHealCount} selected issues`
-              }
+              runActionsTitle={projectOrEditorTitle(
+                Boolean(effectiveProjectId),
+                isEditorUser,
+                `Request auto heal for ${selectedHealCount} selected issues`,
+                `Run auto heal for ${selectedHealCount} selected issues`
+              )}
               showAutoHealShimmer={deployConfigured && allHealableRowsSelected}
               showRollBackActions={showRollBackActionsButton && !isViewerUser}
               rollbackSelectedCount={selectedRollbackCount}
@@ -5870,13 +6060,12 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                 handleToolbarRollBack()
               }}
               rollBackActionsDisabled={!effectiveProjectId}
-              rollBackActionsTitle={
-                !effectiveProjectId
-                  ? "Project is required"
-                  : isEditorUser
-                    ? `Request rollback for ${selectedRollbackCount} selected issues`
-                    : `Roll back ${selectedRollbackCount} selected issues`
-              }
+              rollBackActionsTitle={projectOrEditorTitle(
+                Boolean(effectiveProjectId),
+                isEditorUser,
+                `Request rollback for ${selectedRollbackCount} selected issues`,
+                `Roll back ${selectedRollbackCount} selected issues`
+              )}
               allRollbackRowsSelected={allRollbackRowsSelected}
               onRollBackAll={
                 isViewerUser
@@ -5890,13 +6079,12 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                     }
               }
               rollBackAllDisabled={!effectiveProjectId}
-              rollBackAllTitle={
-                !effectiveProjectId
-                  ? "Project is required"
-                  : isEditorUser
-                    ? "Request rollback for all selected auto-healed issues"
-                    : "Roll back all selected auto-healed issues"
-              }
+              rollBackAllTitle={projectOrEditorTitle(
+                Boolean(effectiveProjectId),
+                isEditorUser,
+                "Request rollback for all selected auto-healed issues",
+                "Roll back all selected auto-healed issues"
+              )}
               showRollBackAllShimmer={deployConfigured && allRollbackRowsSelected}
               runActionsLabel={isEditorUser ? "Request Auto Heal" : undefined}
               rollBackActionsLabel={isEditorUser ? "Request Rollback" : undefined}
@@ -6070,11 +6258,15 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                 {allRows.length === 0 ? (
                                   <tr>
                                     <td colSpan={9} className="px-4 py-6 text-center text-sm text-gray-500">
-                                      {allRowsUnfiltered.length === 0
-                                        ? urlStillScanning
-                                          ? "This page is still being audited. Results will appear here when it finishes."
-                                          : "No scenario rows found for this URL."
-                                        : "No rows match the current filters."}
+                                      {(() => {
+                                        if (allRowsUnfiltered.length === 0) {
+                                          if (urlStillScanning) {
+                                            return "This page is still being audited. Results will appear here when it finishes."
+                                          }
+                                          return "No scenario rows found for this URL."
+                                        }
+                                        return "No rows match the current filters."
+                                      })()}
                                     </td>
                                   </tr>
                                 ) : null}
@@ -6388,7 +6580,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                           return (
                                             <span
                                               className={`inline-flex max-w-[160px] items-center rounded border px-2 py-0.5 text-[0.6rem] leading-tight ${
-                                                requestChipToneClasses[description.tone] ||
+                                                requestChipToneClasses[description.tone] ??
                                                 requestChipToneClasses.muted
                                               }`}
                                               title={description.comment || description.label}
@@ -6424,39 +6616,23 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                             deploySnapshot?.cancelled
                                           )
                                           const done = Boolean(deploySnapshot?.done)
-                                          const label = failed
-                                            ? "Failed"
-                                            : cancelled
-                                              ? "Cancelled"
-                                              : done
-                                                ? "Done"
-                                                : `${progress}%`
+                                          const { label, borderClass, fillClass } =
+                                            deployProgressUi({
+                                              failed,
+                                              cancelled,
+                                              done,
+                                              progress,
+                                            })
                                           return (
                                             <button
                                               type="button"
                                               onClick={() => setDeployDialogOpen(true)}
                                               title="Click to view deployment details"
-                                              className={`relative h-7 w-full max-w-[7.75rem] overflow-hidden rounded-md border text-xs font-medium tabular-nums transition-colors ${
-                                                failed
-                                                  ? "border-red-500 text-red-700"
-                                                  : cancelled
-                                                    ? "border-slate-400 text-slate-700"
-                                                    : done
-                                                      ? "border-emerald-600 text-emerald-700"
-                                                      : "border-green-600 text-green-700"
-                                              }`}
+                                              className={`relative h-7 w-full max-w-[7.75rem] overflow-hidden rounded-md border text-xs font-medium tabular-nums transition-colors ${borderClass}`}
                                             >
                                               <span
                                                 aria-hidden
-                                                className={`absolute inset-y-0 left-0 transition-[width] duration-300 ${
-                                                  failed
-                                                    ? "bg-red-100"
-                                                    : cancelled
-                                                      ? "bg-slate-100"
-                                                      : done
-                                                        ? "bg-emerald-100"
-                                                        : "bg-green-100"
-                                                }`}
+                                                className={`absolute inset-y-0 left-0 transition-[width] duration-300 ${fillClass}`}
                                                 style={{
                                                   width: `${Math.min(
                                                     100,
@@ -6480,13 +6656,13 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                           )
                                           const failed = Boolean(rollbackSnapshot?.failed)
                                           const done = Boolean(rollbackSnapshot?.done)
-                                          const label = failed
-                                            ? "Failed"
-                                            : done
-                                              ? "Done"
-                                              : rollbackSnapshot
-                                                ? `${progress}%`
-                                                : "Rolling back…"
+                                          const { label, borderClass, fillClass } =
+                                            rollbackProgressUi({
+                                              failed,
+                                              done,
+                                              progress,
+                                              hasSnapshot: Boolean(rollbackSnapshot),
+                                            })
                                           return (
                                             <button
                                               type="button"
@@ -6498,23 +6674,11 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                                 }
                                               }}
                                               title="Click to view rollback details"
-                                              className={`relative h-7 w-full max-w-[7.75rem] overflow-hidden rounded-md border text-xs font-medium tabular-nums transition-colors ${
-                                                failed
-                                                  ? "border-red-500 text-red-700"
-                                                  : done
-                                                    ? "border-emerald-600 text-emerald-700"
-                                                    : "border-amber-600 text-amber-800"
-                                              }`}
+                                              className={`relative h-7 w-full max-w-[7.75rem] overflow-hidden rounded-md border text-xs font-medium tabular-nums transition-colors ${borderClass}`}
                                             >
                                               <span
                                                 aria-hidden
-                                                className={`absolute inset-y-0 left-0 transition-[width] duration-300 ${
-                                                  failed
-                                                    ? "bg-red-100"
-                                                    : done
-                                                      ? "bg-emerald-100"
-                                                      : "bg-amber-100"
-                                                }`}
+                                                className={`absolute inset-y-0 left-0 transition-[width] duration-300 ${fillClass}`}
                                                 style={{
                                                   width: `${Math.min(
                                                     100,
@@ -6551,20 +6715,11 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                                   <span className="text-blue-700">Verifying…</span>
                                                 ) : (
                                                   <span
-                                                    className={
-                                                      healRecord.verificationStatus === "verified"
-                                                        ? "text-emerald-800"
-                                                        : healRecord.verificationStatus === "failed"
-                                                          ? "text-red-700"
-                                                          : healRecord.verificationStatus ===
-                                                                "inconclusive" ||
-                                                              healRecord.verificationStatus ===
-                                                                "partial"
-                                                            ? "text-amber-700"
-                                                            : "text-blue-800"
-                                                    }
+                                                    className={healVerificationStatusClass(
+                                                      healRecord.verificationStatus
+                                                    )}
                                                   >
-                                                    {healVerificationSummary(healRecord) ||
+                                                    {healVerificationSummary(healRecord) ??
                                                       "Published — verification pending"}
                                                   </span>
                                                 )}
@@ -6587,17 +6742,19 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                                   activeRollbackRowKeys.length > 0 ||
                                                   (deployConfigured && !effectiveProjectId)
                                                 }
-                                                title={
-                                                  !isRowSelected
-                                                    ? "Select this issue first to enable Rollback"
-                                                    : isEditorUser
-                                                    ? "Ask an admin to remove the Adobe Launch rules created by Auto Heal for this issue"
-                                                    : !deployConfigured
-                                                      ? healConnectDisabledTitle
-                                                      : !effectiveProjectId
-                                                        ? "Project is required"
-                                                        : "Remove Adobe Launch rules and data elements created by Auto Heal for this issue"
-                                                }
+                                                title={rowActionTitle({
+                                                  isRowSelected,
+                                                  selectFirstMessage:
+                                                    "Select this issue first to enable Rollback",
+                                                  isEditor: isEditorUser,
+                                                  editorMessage:
+                                                    "Ask an admin to remove the Adobe Launch rules created by Auto Heal for this issue",
+                                                  deployConfigured,
+                                                  connectTitle: healConnectDisabledTitle,
+                                                  hasProject: Boolean(effectiveProjectId),
+                                                  actionMessage:
+                                                    "Remove Adobe Launch rules and data elements created by Auto Heal for this issue",
+                                                })}
                                                 onClick={() => {
                                                   if (!isRowSelected) return
                                                   if (
@@ -6609,13 +6766,16 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                                   openRollbackConfirm(healStorageKey)
                                                 }}
                                               >
-                                                {rollingBackRowKey === healStorageKey
-                                                  ? isEditorUser
-                                                    ? "Requesting…"
-                                                    : "Rolling back…"
-                                                  : isEditorUser
-                                                    ? "Request Rollback"
-                                                    : "Rollback"}
+                                                {busyIdleEditorLabel(
+                                                  rollingBackRowKey === healStorageKey,
+                                                  isEditorUser,
+                                                  {
+                                                    busyEditor: "Requesting…",
+                                                    busyOther: "Rolling back…",
+                                                    idleEditor: "Request Rollback",
+                                                    idleOther: "Rollback",
+                                                  }
+                                                )}
                                               </Button>
                                             </div>
                                           )
@@ -6638,19 +6798,21 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                                 activeRollbackRowKeys.length > 0 ||
                                                 (deployConfigured && !effectiveProjectId)
                                               }
-                                              title={
-                                                !isRowSelected
-                                                  ? "Select this issue first to enable Rollback"
-                                                  : isEditorUser
-                                                  ? "Ask an admin to remove what Auto Heal created for this issue"
-                                                  : !deployConfigured
-                                                    ? healConnectDisabledTitle
-                                                    : !effectiveProjectId
-                                                      ? "Project is required"
-                                                      : deployPlatform === "aep_websdk"
-                                                        ? "Remove the Web SDK send-event rule and XDM data element created by Auto Heal for this issue"
-                                                        : "Remove GTM tags, triggers, and variables created by Auto Heal for this issue"
-                                              }
+                                              title={rowActionTitle({
+                                                isRowSelected,
+                                                selectFirstMessage:
+                                                  "Select this issue first to enable Rollback",
+                                                isEditor: isEditorUser,
+                                                editorMessage:
+                                                  "Ask an admin to remove what Auto Heal created for this issue",
+                                                deployConfigured,
+                                                connectTitle: healConnectDisabledTitle,
+                                                hasProject: Boolean(effectiveProjectId),
+                                                actionMessage:
+                                                  deployPlatform === "aep_websdk"
+                                                    ? "Remove the Web SDK send-event rule and XDM data element created by Auto Heal for this issue"
+                                                    : "Remove GTM tags, triggers, and variables created by Auto Heal for this issue",
+                                              })}
                                               onClick={() => {
                                                 if (!isRowSelected) return
                                                 if (
@@ -6662,13 +6824,16 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                                 openRollbackConfirm(healStorageKey)
                                               }}
                                             >
-                                              {rollingBackRowKey === healStorageKey
-                                                ? isEditorUser
-                                                  ? "Requesting…"
-                                                  : "Rolling back…"
-                                                : isEditorUser
-                                                  ? "Request Rollback"
-                                                  : "Rollback"}
+                                              {busyIdleEditorLabel(
+                                                rollingBackRowKey === healStorageKey,
+                                                isEditorUser,
+                                                {
+                                                  busyEditor: "Requesting…",
+                                                  busyOther: "Rolling back…",
+                                                  idleEditor: "Request Rollback",
+                                                  idleOther: "Rollback",
+                                                }
+                                              )}
                                             </Button>
                                           )
                                         }
@@ -6693,17 +6858,18 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                               !isRowSelected ||
                                               (deployConfigured && !effectiveProjectId)
                                             }
-                                            title={
-                                              !isRowSelected
-                                                ? "Select this issue first to enable Auto Heal"
-                                                : isEditorUser
-                                                ? "File an Auto Heal request — an admin reviews, approves and runs it"
-                                                : !deployConfigured
-                                                  ? healConnectDisabledTitle
-                                                  : !effectiveProjectId
-                                                    ? "Project is required"
-                                                    : `Open goals for this issue category: ${row.category ?? "—"}`
-                                            }
+                                            title={rowActionTitle({
+                                              isRowSelected,
+                                              selectFirstMessage:
+                                                "Select this issue first to enable Auto Heal",
+                                              isEditor: isEditorUser,
+                                              editorMessage:
+                                                "File an Auto Heal request — an admin reviews, approves and runs it",
+                                              deployConfigured,
+                                              connectTitle: healConnectDisabledTitle,
+                                              hasProject: Boolean(effectiveProjectId),
+                                              actionMessage: `Open goals for this issue category: ${row.category ?? "—"}`,
+                                            })}
                                             onClick={() => {
                                               if (!isRowSelected) return
                                               if (!deployConfigured && !isEditorUser) {

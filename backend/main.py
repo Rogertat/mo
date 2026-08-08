@@ -114,6 +114,9 @@ else:
 
 import importlib
 
+BACKEND_MAIN_PY_ROUTERS_IMPORT = "backend/main.py:routers_import"
+
+
 def _import_controller(module_name: str):
     try:
         return importlib.import_module(f"controllers.{module_name}")
@@ -127,7 +130,7 @@ def _import_controller(module_name: str):
         )
         _agent_dbg(
             "H1",
-            "backend/main.py:routers_import",
+            BACKEND_MAIN_PY_ROUTERS_IMPORT,
             "Controller import failed",
             {"module": module_name, "error": str(e), "sys_executable": sys.executable, "pid": os.getpid()},
         )
@@ -153,14 +156,14 @@ routers_available = base_routes is not None
 if routers_available:
     _agent_dbg(
         "H1",
-        "backend/main.py:routers_import",
+        BACKEND_MAIN_PY_ROUTERS_IMPORT,
         "Routers import ok",
         {"routers_available": True, "sys_executable": sys.executable, "pid": os.getpid()},
     )
 else:
     _agent_dbg(
         "H1",
-        "backend/main.py:routers_import",
+        BACKEND_MAIN_PY_ROUTERS_IMPORT,
         "Routers import failed",
         {"error": "base_controller unavailable", "sys_executable": sys.executable, "pid": os.getpid()},
     )
@@ -977,6 +980,9 @@ app.add_middleware(
 
 from middleware.request_logging import ApiRequestLoggingMiddleware
 
+LABEL_NOVNC_IS_NOT_AVAILABLE_ON_WINDOWS_HOSTS = "noVNC is not available on Windows hosts"
+API_V1_NOVNC_STATUS = "/api/v1/novnc/status"
+
 app.add_middleware(ApiRequestLoggingMiddleware)
 
 # Add Session middleware (required for SQLAdmin authentication)
@@ -1380,7 +1386,7 @@ async def start_novnc_endpoint():
     if not _novnc_linux_supported():
         return {
             "success": False,
-            "message": "noVNC is not available on Windows hosts",
+            "message": LABEL_NOVNC_IS_NOT_AVAILABLE_ON_WINDOWS_HOSTS,
             "status": _novnc_unavailable_status(),
             "linux_commands_used": False,
         }
@@ -1405,7 +1411,7 @@ async def restart_novnc_endpoint():
     if not _novnc_linux_supported():
         return {
             "success": False,
-            "message": "noVNC is not available on Windows hosts",
+            "message": LABEL_NOVNC_IS_NOT_AVAILABLE_ON_WINDOWS_HOSTS,
             "status": _novnc_unavailable_status(),
             "linux_commands_used": False,
         }
@@ -1428,7 +1434,7 @@ async def stop_novnc_endpoint():
     if not _novnc_linux_supported():
         return {
             "success": False,
-            "message": "noVNC is not available on Windows hosts",
+            "message": LABEL_NOVNC_IS_NOT_AVAILABLE_ON_WINDOWS_HOSTS,
             "status": _novnc_unavailable_status(),
             "linux_commands_used": False,
         }
@@ -1441,7 +1447,7 @@ async def stop_novnc_endpoint():
     }
 
 
-@app.get("/api/v1/novnc/status", tags=["🖥️ noVNC Management"])
+@app.get(API_V1_NOVNC_STATUS, tags=["🖥️ noVNC Management"])
 async def novnc_status_endpoint():
     """📊 Get noVNC environment status"""
     if not _novnc_linux_supported():
@@ -1469,7 +1475,7 @@ async def novnc_info_endpoint():
             "start": "/api/v1/novnc/start",
             "restart": "/api/v1/novnc/restart",
             "stop": "/api/v1/novnc/stop",
-            "status": "/api/v1/novnc/status",
+            "status": API_V1_NOVNC_STATUS,
             "info": "/api/v1/novnc/info",
             "connect": "/api/v1/novnc/connect"
         }
@@ -1541,7 +1547,7 @@ def read_root():
         "validation_test": "/api/v1/analytics/validation-test" if analytics_status == "active" else None,
         "debug_validation": "/api/v1/analytics/debug-validation" if analytics_status == "active" else None,
         "xrapper_validation": "/api/validation" if validation_status == "active" else None,
-        "novnc_management": "/api/v1/novnc/status",
+        "novnc_management": API_V1_NOVNC_STATUS,
         "remote_desktop": NOVNC_URL if novnc_status == "active" else None,
         "status": "running",
         "linux_commands_integration": True,
@@ -1561,7 +1567,7 @@ def read_root():
             "analytics_results": "/api/validation/results",
             "analytics_enhanced": "/api/v1/analytics/enhanced-test",
             "analytics_debug": "/api/v1/analytics/debug-validation",
-            "novnc_control": "/api/v1/novnc/status",
+            "novnc_control": API_V1_NOVNC_STATUS,
             "health_check": "/health"
         }
     }

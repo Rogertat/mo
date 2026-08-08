@@ -71,6 +71,302 @@ const isNoAnalyticsImplemented = (analyticsTool?: string): boolean => {
   )
 }
 
+function getUrl(urlValue: string | undefined | null): string | undefined {
+  if (urlValue === null || urlValue === undefined || urlValue === "") {
+    return undefined
+  }
+  if (typeof urlValue === "string") {
+    const trimmed = urlValue.trim()
+    return trimmed.length > 0 ? trimmed : undefined
+  }
+  return undefined
+}
+
+function mapAuditTypeToClean(
+  auditType: AuditType
+): "aep_websdk" | "gtm" | "launch" {
+  if (auditType === "aep_websdk") return "aep_websdk"
+  if (auditType === "gtm") return "gtm"
+  return "launch"
+}
+
+function envBadgeClass(envId: string): string {
+  if (envId === "prod") return "bg-blue-50 text-blue-700 border-blue-200"
+  if (envId === "dev") return "bg-green-50 text-green-700 border-green-200"
+  return "bg-yellow-50 text-yellow-700 border-yellow-200"
+}
+
+function downloadReportTitle(noAnalytics: boolean, latestStatus?: string): string {
+  if (noAnalytics) {
+    return "No analytics implementation detected for this site"
+  }
+  if (latestStatus === "Yet to start") {
+    return "No audit data available to download"
+  }
+  return "Download audit report"
+}
+
+type EnvironmentActionsProps = {
+  env: EnvironmentRow
+  isViewerUser: boolean
+  canDownloadReport: boolean
+  cancellingDiagnosis: boolean
+  envToCancel: EnvironmentRow | null
+  onStartAudit: (env: EnvironmentRow) => void
+  onCancel: (env: EnvironmentRow) => void
+  onDownload: (env: EnvironmentRow, format: "csv" | "xlsx" | "pdf") => void
+}
+
+function EnvironmentRowActions({
+  env,
+  isViewerUser,
+  canDownloadReport,
+  cancellingDiagnosis,
+  envToCancel,
+  onStartAudit,
+  onCancel,
+  onDownload,
+}: EnvironmentActionsProps) {
+  const noAnalytics = isNoAnalyticsImplemented(env.projectAnalyticsTool)
+  const isAuditDisabled = noAnalytics || (env.id === "prod" && !env.url)
+  const isDownloadDisabled = noAnalytics || env.latest_status === "Yet to start"
+  const downloadTitle = downloadReportTitle(noAnalytics, env.latest_status)
+  const auditTitle = noAnalytics
+    ? "No analytics implementation detected for this site"
+    : undefined
+  const showCancel =
+    env.latest_status === "In Progress" || isRunningDbStatus(env.latest_status)
+
+  return (
+    <div className="flex gap-2">
+      {!isViewerUser ? (
+        <Button
+          size="sm"
+          variant="outline"
+          className="w-[120px] justify-center"
+          onClick={() => onStartAudit(env)}
+          disabled={isAuditDisabled || showCancel}
+          title={showCancel ? "Diagnosis is already in progress" : auditTitle}
+        >
+          <RefreshCw className="h-4 w-4 mr-1" />
+          {env.latest_status === "Yet to start" ? "Audit" : "Re-Audit"}
+        </Button>
+      ) : null}
+      {!isViewerUser && showCancel ? (
+        <Button
+          size="sm"
+          variant="destructive"
+          className="w-[120px] justify-center"
+          onClick={() => onCancel(env)}
+          disabled={cancellingDiagnosis}
+          title="Cancel diagnosis"
+        >
+          {cancellingDiagnosis && envToCancel?.id === env.id ? (
+            <RefreshCw className="h-4 w-4 mr-1 animate-spin" />
+          ) : (
+            <X className="h-4 w-4 mr-1" />
+          )}
+          Cancel
+        </Button>
+      ) : null}
+      {canDownloadReport ? (
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button
+              size="sm"
+              variant="outline"
+              className={`w-[120px] justify-center gap-1 ${
+                isDownloadDisabled
+                  ? "opacity-50 cursor-not-allowed"
+                  : "hover:bg-gray-50"
+              }`}
+              disabled={isDownloadDisabled}
+              title={downloadTitle}
+            >
+              <FileDown className="h-4 w-4" />
+              Download
+              <ChevronDown className="h-3 w-3" />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            <DropdownMenuItem onClick={() => onDownload(env, "csv")}>
+              <FileDown className="mr-2 h-4 w-4" />
+              Download as CSV
+            </DropdownMenuItem>
+            <DropdownMenuItem onClick={() => onDownload(env, "xlsx")}>
+              <FileDown className="mr-2 h-4 w-4" />
+              Download as Excel
+            </DropdownMenuItem>
+            <DropdownMenuItem onClick={() => onDownload(env, "pdf")}>
+              <FileDown className="mr-2 h-4 w-4" />
+              Download as PDF
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      ) : null}
+    </div>
+  )
+}
+
+function envHealthScore(env: EnvironmentRow): number {
+  const hasAuditData = env.latest_status && env.latest_status !== "Yet to start"
+  if (!hasAuditData) return -1
+  const score = Number(env.latest_health_score ?? -1)
+  return Number.isFinite(score) ? score : -1
+}
+
+function sortEnvironmentRows(
+  rows: EnvironmentRow[],
+  healthSort: "asc" | "desc" | "none"
+): EnvironmentRow[] {
+  if (healthSort === "none") return [...rows]
+  return [...rows].sort((a, b) => {
+    const sa = envHealthScore(a)
+    const sb = envHealthScore(b)
+    if (sa === -1 && sb === -1) return 0
+    if (sa === -1) return 1
+    if (sb === -1) return -1
+    return healthSort === "asc" ? sa - sb : sb - sa
+  })
+}
+
+function reportBlobForFormat(
+  format: "csv" | "xlsx" | "pdf",
+  exportData: Parameters<typeof generateCSVReport>[0]
+): Promise<Blob> | Blob {
+  if (format === "csv") return generateCSVReport(exportData)
+  if (format === "xlsx") return generateXLSXReport(exportData)
+  return generatePDFReport(exportData)
+}
+
+async function downloadEnvironmentAuditReport(
+  environment: EnvironmentRow,
+  format: "csv" | "xlsx" | "pdf"
+): Promise<void> {
+  if (!environment.url) {
+    alert(`${environment.name} URL is not configured.`)
+    return
+  }
+
+  try {
+    const projectAudits = await AuditApiService.getProjectAudits(environment.projectId)
+    if (projectAudits.audits.length === 0) {
+      alert("No audit data available for this environment")
+      return
+    }
+
+    const latestAudit = projectAudits.audits[0]
+    const scenarios = await AuditApiService.getAuditScenarios(latestAudit.id)
+    const scenarioIndex = new Map<typeof scenarios[number], number>()
+    scenarios.forEach((scenario, index) => {
+      scenarioIndex.set(scenario, index)
+    })
+
+    const getSourceUrlForScenario = (scenario: typeof scenarios[number], index: number) =>
+      resolveScenarioSourceUrl(latestAudit, scenario, scenarioIndex.get(scenario) ?? index)
+
+    const metrics = computeAuditExportMetrics(latestAudit, scenarios, getSourceUrlForScenario)
+    const exportData = transformAuditData(
+      latestAudit,
+      scenarios,
+      [],
+      getSourceUrlForScenario,
+      metrics.totalPagesScanned,
+      metrics.totalIssuesFound
+    )
+
+    const blob = await reportBlobForFormat(format, exportData)
+    const filename = generateFilename(environment.url, format)
+    downloadFile(blob, filename)
+  } catch (error) {
+    console.error(`Error generating ${format.toUpperCase()} report:`, error)
+    alert(`Failed to download ${format.toUpperCase()} report`)
+  }
+}
+
+function buildEnvironmentBaseRows(project: {
+  id: number
+  title?: string
+  project_name?: string
+  project_analytics_tool?: string
+  project_platform?: string
+  created_date?: string
+  project_domain_url?: string
+  project_dev_url?: string
+  project_qa_url?: string
+}): EnvironmentRow[] {
+  const sharedMeta = {
+    projectId: project.id,
+    projectName: project.title || project.project_name || "",
+    projectAnalyticsTool: project.project_analytics_tool ?? "Not specified",
+    projectPlatform: project.project_platform ?? "Web",
+    projectCreatedDate: project.created_date ?? "",
+  }
+  return [
+    { id: "prod", name: "Production", url: getUrl(project.project_domain_url), ...sharedMeta },
+    { id: "dev", name: "Development", url: getUrl(project.project_dev_url), ...sharedMeta },
+    { id: "qa", name: "QA", url: getUrl(project.project_qa_url), ...sharedMeta },
+  ]
+}
+
+async function enrichEnvironmentRow(
+  env: EnvironmentRow,
+  project: { id: number; xdr_status?: number }
+): Promise<EnvironmentRow> {
+  if (!env.url && (env.id === "dev" || env.id === "qa")) {
+    return { ...env, latest_status: "Yet to start" }
+  }
+  try {
+    const projAudits = await AuditApiService.getProjectAudits(project.id)
+    const audits = Array.isArray(projAudits?.audits) ? projAudits.audits : []
+    const latest = audits.length > 0 ? audits[0] : null
+    const { cleanStatus, healthScore } = enrichProjectFromAudits(
+      latest,
+      audits,
+      project.xdr_status,
+      project.id
+    )
+    return {
+      ...env,
+      latest_health_score: healthScore ?? undefined,
+      latest_status: cleanStatus,
+    }
+  } catch {
+    return { ...env, latest_status: "Yet to start" }
+  }
+}
+
+async function cancelRunningProjectSessions(projectId: number): Promise<{
+  outcome: "none" | "all_failed" | "partial" | "ok"
+  sessionCount: number
+  failedCount: number
+}> {
+  const projectAudits = await AuditApiService.getProjectAudits(projectId)
+  const audits = Array.isArray(projectAudits?.audits) ? projectAudits.audits : []
+  const sessionIds = audits
+    .filter(
+      (audit: { overall_status?: string; audit_session_id?: string }) =>
+        isRunningDbStatus(audit?.overall_status) && audit?.audit_session_id
+    )
+    .map((audit: { audit_session_id: string }) => String(audit.audit_session_id))
+
+  if (sessionIds.length === 0) {
+    return { outcome: "none", sessionCount: 0, failedCount: 0 }
+  }
+
+  const results = await Promise.allSettled(
+    sessionIds.map((id: string) => AuditApiService.cancelAudit(id))
+  )
+  const failedCount = results.filter((r) => r.status === "rejected").length
+  if (failedCount === results.length) {
+    return { outcome: "all_failed", sessionCount: sessionIds.length, failedCount }
+  }
+  if (failedCount > 0) {
+    return { outcome: "partial", sessionCount: results.length, failedCount }
+  }
+  return { outcome: "ok", sessionCount: sessionIds.length, failedCount: 0 }
+}
+
 export default function EnvironmentDetailsPage() {
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
@@ -152,7 +448,6 @@ export default function EnvironmentDetailsPage() {
   const loadEnvironmentsData = async () => {
     if (!project) return
 
-    // Debug logging
     console.log("=== Loading Environments Data ===")
     console.log("Project object:", project)
     console.log("project.project_dev_url (raw):", project.project_dev_url)
@@ -160,124 +455,20 @@ export default function EnvironmentDetailsPage() {
     console.log("project.project_dev_url type:", typeof project.project_dev_url)
     console.log("project.project_qa_url type:", typeof project.project_qa_url)
 
-    const rows: EnvironmentRow[] = []
-    
-    // Helper function to safely extract URL
-    // Handles null, undefined, empty strings, and whitespace
-    const getUrl = (urlValue: string | undefined | null): string | undefined => {
-      // Handle null, undefined, or falsy values
-      if (urlValue === null || urlValue === undefined || urlValue === '') {
-        return undefined
-      }
-      // Handle string values - trim whitespace
-      if (typeof urlValue === 'string') {
-        const trimmed = urlValue.trim()
-        return trimmed.length > 0 ? trimmed : undefined
-      }
-      return undefined
-    }
-    
-    const envs = [
-      {
-        id: 'prod',
-        name: 'Production',
-        url: getUrl(project.project_domain_url),
-        projectId: project.id,
-        projectName: project.title || project.project_name,
-        projectAnalyticsTool: project.project_analytics_tool ?? 'Not specified',
-        projectPlatform: project.project_platform ?? 'Web',
-        projectCreatedDate: project.created_date ?? ''
-      },
-      {
-        id: 'dev',
-        name: 'Development',
-        url: getUrl(project.project_dev_url),
-        projectId: project.id,
-        projectName: project.title || project.project_name,
-        projectAnalyticsTool: project.project_analytics_tool ?? 'Not specified',
-        projectPlatform: project.project_platform ?? 'Web',
-        projectCreatedDate: project.created_date ?? ''
-      },
-      {
-        id: 'qa',
-        name: 'QA',
-        url: getUrl(project.project_qa_url),
-        projectId: project.id,
-        projectName: project.title || project.project_name,
-        projectAnalyticsTool: project.project_analytics_tool ?? 'Not specified',
-        projectPlatform: project.project_platform ?? 'Web',
-        projectCreatedDate: project.created_date ?? ''
-      }
-    ]
-    
+    const envs = buildEnvironmentBaseRows(project)
     console.log("Environment objects created:")
-    envs.forEach(env => {
+    envs.forEach((env) => {
       console.log(`  ${env.id}: url = "${env.url}"`)
     })
 
-    // Enrich with audit data for each environment
+    const rows: EnvironmentRow[] = []
     for (const env of envs) {
-      // For Dev and QA, if no URL is configured, set status to "Yet to start" and continue
-      if (!env.url && (env.id === 'dev' || env.id === 'qa')) {
-        rows.push({
-          ...env,
-          latest_status: 'Yet to start'
-        })
-        continue
-      }
-
-      try {
-        const projAudits = await AuditApiService.getProjectAudits(project.id)
-        const audits = Array.isArray(projAudits?.audits) ? projAudits.audits : []
-        const latest = audits.length > 0 ? audits[0] : null
-
-        const { cleanStatus, healthScore } = enrichProjectFromAudits(
-          latest,
-          audits,
-          project.xdr_status,
-          project.id
-        )
-
-        rows.push({
-          ...env,
-          latest_health_score: healthScore ?? undefined,
-          latest_status: cleanStatus
-        })
-      } catch {
-        rows.push({
-          ...env,
-          latest_status: 'Yet to start'
-        })
-      }
+      rows.push(await enrichEnvironmentRow(env, project))
     }
-
     setEnvironmentRows(rows)
   }
 
-  const getFilteredRows = () => {
-    let filtered = [...environmentRows]
-
-    if (healthSort === "none") return filtered
-
-    const getHealthScore = (env: EnvironmentRow) => {
-      const hasAuditData = env.latest_status && env.latest_status !== 'Yet to start'
-      if (!hasAuditData) return -1
-      const score = Number(env.latest_health_score ?? -1)
-      return Number.isFinite(score) ? score : -1
-    }
-
-    const sorted = [...filtered];
-    sorted.sort((a, b) => {
-      const sa = getHealthScore(a)
-      const sb = getHealthScore(b)
-      if (sa === -1 && sb === -1) return 0
-      if (sa === -1) return 1
-      if (sb === -1) return -1
-      return healthSort === 'asc' ? sa - sb : sb - sa
-    })
-
-    return sorted
-  }
+  const getFilteredRows = () => sortEnvironmentRows(environmentRows, healthSort)
 
   const handleStartAudit = (environment: EnvironmentRow) => {
     setSelectedEnvironment(environment)
@@ -304,16 +495,8 @@ export default function EnvironmentDetailsPage() {
     }
     setCancellingDiagnosis(true)
     try {
-      const projectAudits = await AuditApiService.getProjectAudits(project.id)
-      const audits = Array.isArray(projectAudits?.audits) ? projectAudits.audits : []
-      const sessionIds = audits
-        .filter(
-          (audit: { overall_status?: string; audit_session_id?: string }) =>
-            isRunningDbStatus(audit?.overall_status) && audit?.audit_session_id
-        )
-        .map((audit: { audit_session_id: string }) => String(audit.audit_session_id))
-
-      if (sessionIds.length === 0) {
+      const result = await cancelRunningProjectSessions(project.id)
+      if (result.outcome === "none") {
         toast({
           title: "Cannot cancel diagnosis",
           description: "No running audit session was found.",
@@ -321,13 +504,7 @@ export default function EnvironmentDetailsPage() {
         })
         return
       }
-
-      const results = await Promise.allSettled(
-        sessionIds.map((id: string) => AuditApiService.cancelAudit(id))
-      )
-      const failedCount = results.filter((r) => r.status === "rejected").length
-
-      if (failedCount === results.length) {
+      if (result.outcome === "all_failed") {
         toast({
           title: "Failed to cancel diagnosis",
           description: "Could not stop the running diagnosis. Please try again.",
@@ -335,11 +512,10 @@ export default function EnvironmentDetailsPage() {
         })
         return
       }
-
-      if (failedCount > 0) {
+      if (result.outcome === "partial") {
         toast({
           title: "Diagnosis cancel incomplete",
-          description: `${failedCount} of ${results.length} session(s) could not be cancelled.`,
+          description: `${result.failedCount} of ${result.sessionCount} session(s) could not be cancelled.`,
           variant: "destructive",
         })
       } else {
@@ -372,8 +548,7 @@ export default function EnvironmentDetailsPage() {
     if (!selectedEnvironment) return
 
     const auditType = payload.auditType as AuditType
-    const cleanAuditType =
-      auditType === "aep_websdk" ? "aep_websdk" : auditType === "gtm" ? "gtm" : "launch"
+    const cleanAuditType = mapAuditTypeToClean(auditType)
     const cleanDepth =
       payload.depth === "manual_entry" ? "single" : String(payload.depth).trim()
     const auditUrls = payload.urls?.length ? payload.urls : undefined
@@ -464,57 +639,11 @@ export default function EnvironmentDetailsPage() {
     return project?.project_domain_url ?? ""
   }
 
-  const handleDownloadReport = async (environment: EnvironmentRow, format: 'csv' | 'xlsx' | 'pdf' = 'csv') => {
-    if (!environment.url) {
-      alert(`${environment.name} URL is not configured.`)
-      return
-    }
-
-    try {
-      const projectAudits = await AuditApiService.getProjectAudits(environment.projectId)
-      
-      if (projectAudits.audits.length === 0) {
-        alert("No audit data available for this environment")
-        return
-      }
-
-      const latestAudit = projectAudits.audits[0]
-      const scenarios = await AuditApiService.getAuditScenarios(latestAudit.id)
-
-      const scenarioIndex = new Map<typeof scenarios[number], number>()
-      scenarios.forEach((scenario, index) => {
-        scenarioIndex.set(scenario, index)
-      })
-
-      const getSourceUrlForScenario = (scenario: typeof scenarios[number], index: number) =>
-        resolveScenarioSourceUrl(latestAudit, scenario, scenarioIndex.get(scenario) ?? index)
-
-      const metrics = computeAuditExportMetrics(latestAudit, scenarios, getSourceUrlForScenario)
-
-      const exportData = transformAuditData(
-        latestAudit,
-        scenarios,
-        [],
-        getSourceUrlForScenario,
-        metrics.totalPagesScanned,
-        metrics.totalIssuesFound
-      );
-
-      let blob: Blob;
-      if (format === 'csv') {
-        blob = generateCSVReport(exportData);
-      } else if (format === 'xlsx') {
-        blob = generateXLSXReport(exportData);
-      } else {
-        blob = await generatePDFReport(exportData);
-      }
-
-      const filename = generateFilename(environment.url, format);
-      downloadFile(blob, filename);
-    } catch (error) {
-      console.error(`Error generating ${format.toUpperCase()} report:`, error);
-      alert(`Failed to download ${format.toUpperCase()} report`);
-    }
+  const handleDownloadReport = async (
+    environment: EnvironmentRow,
+    format: "csv" | "xlsx" | "pdf" = "csv"
+  ) => {
+    await downloadEnvironmentAuditReport(environment, format)
   }
 
   const getHealthColor = (score: number) => {
@@ -664,11 +793,7 @@ export default function EnvironmentDetailsPage() {
                         )}
                       </TableCell>
                       <TableCell>
-                        <Badge variant="outline" className={(() => {
-                          if (env.id === 'prod') return 'bg-blue-50 text-blue-700 border-blue-200'
-                          if (env.id === 'dev') return 'bg-green-50 text-green-700 border-green-200'
-                          return 'bg-yellow-50 text-yellow-700 border-yellow-200'
-                        })()}>
+                        <Badge variant="outline" className={envBadgeClass(env.id)}>
                           {env.name}
                         </Badge>
                       </TableCell>
@@ -713,101 +838,16 @@ export default function EnvironmentDetailsPage() {
                         )}
                       </TableCell>
                       <TableCell>
-                        <div className="flex gap-2">
-                          {(() => {
-                            const noAnalytics = isNoAnalyticsImplemented(env.projectAnalyticsTool)
-                            const isAuditDisabled = noAnalytics || (env.id === 'prod' && !env.url)
-                            const isDownloadDisabled = noAnalytics || env.latest_status === 'Yet to start'
-                            const downloadTitle = noAnalytics
-                              ? 'No analytics implementation detected for this site'
-                              : env.latest_status === 'Yet to start'
-                                ? 'No audit data available to download'
-                                : 'Download audit report'
-                            const auditTitle = noAnalytics
-                              ? 'No analytics implementation detected for this site'
-                              : undefined
-
-                            const showCancel =
-                              env.latest_status === "In Progress" ||
-                              isRunningDbStatus(env.latest_status)
-
-                            return (
-                              <>
-                          {!isViewerUser ? (
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            className="w-[120px] justify-center"
-                            onClick={() => handleStartAudit(env)}
-                            // Enable button for Dev/QA even without URL (they can enter custom URLs)
-                            // Disable only for Prod if no URL
-                            disabled={isAuditDisabled || showCancel}
-                            title={
-                              showCancel
-                                ? "Diagnosis is already in progress"
-                                : auditTitle
-                            }
-                          >
-                            <RefreshCw className="h-4 w-4 mr-1" />
-                            {env.latest_status === 'Yet to start' ? 'Audit' : 'Re-Audit'}
-                          </Button>
-                          ) : null}
-                          {!isViewerUser && showCancel ? (
-                          <Button
-                            size="sm"
-                            variant="destructive"
-                            className="w-[120px] justify-center"
-                            onClick={() => setEnvToCancel(env)}
-                            disabled={cancellingDiagnosis}
-                            title="Cancel diagnosis"
-                          >
-                            {cancellingDiagnosis && envToCancel?.id === env.id ? (
-                              <RefreshCw className="h-4 w-4 mr-1 animate-spin" />
-                            ) : (
-                              <X className="h-4 w-4 mr-1" />
-                            )}
-                            Cancel
-                          </Button>
-                          ) : null}
-                          {canDownloadReport ? (
-                          <DropdownMenu>
-                            <DropdownMenuTrigger asChild>
-                              <Button 
-                                size="sm" 
-                                variant="outline"
-                                className={`w-[120px] justify-center gap-1 ${
-                                  isDownloadDisabled
-                                    ? 'opacity-50 cursor-not-allowed' 
-                                    : 'hover:bg-gray-50'
-                                }`}
-                                disabled={isDownloadDisabled}
-                                title={downloadTitle}
-                              >
-                                <FileDown className="h-4 w-4" />
-                                Download
-                                <ChevronDown className="h-3 w-3" />
-                              </Button>
-                            </DropdownMenuTrigger>
-                            <DropdownMenuContent align="end">
-                              <DropdownMenuItem onClick={() => handleDownloadReport(env, 'csv')}>
-                                <FileDown className="mr-2 h-4 w-4" />
-                                Download as CSV
-                              </DropdownMenuItem>
-                              <DropdownMenuItem onClick={() => handleDownloadReport(env, 'xlsx')}>
-                                <FileDown className="mr-2 h-4 w-4" />
-                                Download as Excel
-                              </DropdownMenuItem>
-                              <DropdownMenuItem onClick={() => handleDownloadReport(env, 'pdf')}>
-                                <FileDown className="mr-2 h-4 w-4" />
-                                Download as PDF
-                              </DropdownMenuItem>
-                            </DropdownMenuContent>
-                          </DropdownMenu>
-                          ) : null}
-                              </>
-                            )
-                          })()}
-                        </div>
+                        <EnvironmentRowActions
+                          env={env}
+                          isViewerUser={isViewerUser}
+                          canDownloadReport={canDownloadReport}
+                          cancellingDiagnosis={cancellingDiagnosis}
+                          envToCancel={envToCancel}
+                          onStartAudit={handleStartAudit}
+                          onCancel={setEnvToCancel}
+                          onDownload={handleDownloadReport}
+                        />
                       </TableCell>
                     </TableRow>
                   ))

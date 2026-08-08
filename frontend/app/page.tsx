@@ -156,6 +156,429 @@ const getStageColor = (stage: ProjectStage) => {
   }
 };
 
+
+function isDnsDomainErrorMessage(errorMessage: string): boolean {
+  const lower = errorMessage.toLowerCase()
+  return (
+    lower.includes("name not resolved") ||
+    lower.includes("err_name_not_resolved") ||
+    (lower.includes("domain") && lower.includes("could not be found")) ||
+    lower.includes("dns")
+  )
+}
+
+function dnsErrorToastDescription(errorMessage: string): string {
+  if (errorMessage.includes("Domain")) return errorMessage
+  return "The domain could not be found. Please check that the domain name is correct and exists."
+}
+
+function resolveAuditTypesFromDetectedTool(resolvedAnalyticsTool: string, isWebSdk: boolean): {
+  detectedAuditType: "adobe_launch" | "aep_websdk" | "gtm"
+  selectedAnalyticsType: "adobe_analytics" | "aep_websdk"
+} {
+  const resolvedLower = resolvedAnalyticsTool.toLowerCase()
+  if (resolvedLower.includes("experience platform web sdk")) {
+    return { detectedAuditType: "aep_websdk", selectedAnalyticsType: "aep_websdk" }
+  }
+  if (
+    resolvedLower.includes("google tag manager") ||
+    resolvedLower === "google analytics"
+  ) {
+    return { detectedAuditType: "gtm", selectedAnalyticsType: "adobe_analytics" }
+  }
+  return {
+    detectedAuditType: isWebSdk ? "aep_websdk" : "adobe_launch",
+    selectedAnalyticsType: isWebSdk ? "aep_websdk" : "adobe_analytics",
+  }
+}
+
+type ScanToast = (opts: {
+  title: string
+  description: string
+  variant?: "default" | "destructive"
+}) => void
+
+type QuickScanResultsHandlers = {
+  projectId: number
+  results: any
+  toast: ScanToast
+  handleDiagnoseConflict: (error: unknown) => boolean
+  setDetectedAuditType: (v: "adobe_launch" | "aep_websdk" | "gtm") => void
+  setSelectedAnalyticsType: (v: "adobe_analytics" | "aep_websdk") => void
+  setCreatedProject: React.Dispatch<
+    React.SetStateAction<{
+      id: number
+      name: string
+      url: string
+      analyticsTool?: string
+      detectedTools?: string
+    } | null>
+  >
+  setProjects: React.Dispatch<React.SetStateAction<Project[]>>
+  setIsCreatingProject: (v: boolean) => void
+}
+
+async function applyMultiToolScanDetection(
+  handlers: QuickScanResultsHandlers,
+  resolvedDetectedTools: string
+): Promise<void> {
+  const { projectId, setCreatedProject, setDetectedAuditType } = handlers
+  try {
+    await ProjectsApi.updateProject(projectId, {
+      detectedTools: resolvedDetectedTools,
+    })
+  } catch (toolUpdateError) {
+    console.warn("Failed to persist detected analytics tools:", toolUpdateError)
+  }
+  setCreatedProject((prev) =>
+    prev ? { ...prev, detectedTools: resolvedDetectedTools } : prev
+  )
+  const multiToolResolution = resolveReAuditDialogTypesFromProject({
+    id: projectId,
+    project_detected_tools: resolvedDetectedTools,
+  })
+  setDetectedAuditType(multiToolResolution.alignedReAuditType)
+}
+
+async function applySingleToolScanDetection(
+  handlers: QuickScanResultsHandlers,
+  resolvedAnalyticsTool: string,
+  resolvedDetectedTools: string,
+  isWebSdk: boolean
+): Promise<"conflict" | "ok"> {
+  const {
+    projectId,
+    handleDiagnoseConflict,
+    setDetectedAuditType,
+    setSelectedAnalyticsType,
+    setCreatedProject,
+    setProjects,
+    setIsCreatingProject,
+  } = handlers
+
+  const resolvedTypes = resolveAuditTypesFromDetectedTool(resolvedAnalyticsTool, isWebSdk)
+  setDetectedAuditType(resolvedTypes.detectedAuditType)
+  setSelectedAnalyticsType(resolvedTypes.selectedAnalyticsType)
+
+  try {
+    await ProjectsApi.updateProject(projectId, {
+      analyticsTool: resolvedAnalyticsTool,
+      detectedTools: resolvedDetectedTools,
+    })
+    setCreatedProject((prev) =>
+      prev
+        ? {
+            ...prev,
+            analyticsTool: resolvedAnalyticsTool,
+            detectedTools: resolvedDetectedTools,
+          }
+        : prev
+    )
+    setProjects((prev) =>
+      prev.map((p) =>
+        p.id === projectId
+          ? { ...p, analyticsTool: resolvedAnalyticsTool, detectedTools: resolvedDetectedTools }
+          : p
+      )
+    )
+  } catch (toolUpdateError) {
+    if (handleDiagnoseConflict(toolUpdateError)) {
+      setIsCreatingProject(false)
+      return "conflict"
+    }
+    console.warn("Failed to persist detected analytics tool:", toolUpdateError)
+  }
+  return "ok"
+}
+
+async function handleQuickScanCompleted(
+  handlers: QuickScanResultsHandlers,
+  scanUrl: string,
+  persistDetectedAuditTypes: (projectId: number, results: any) => void
+): Promise<"conflict" | "ok"> {
+  const { projectId, results, toast, setIsCreatingProject } = handlers
+  persistDetectedAuditTypes(projectId, results)
+
+  const detectedTools = getDetectedTools(results)
+  const hasAnyAnalytics = detectedTools.count > 0
+  console.info("[diagnose] Quick scan completed:", {
+    projectId,
+    url: scanUrl,
+    detectedToolCount: detectedTools.count,
+    detectedTools: detectedTools.tools.map((t) => t.value),
+    raw: {
+      gtm: results?.gtm_detected,
+      ga: results?.ga_detected,
+      launch: results?.launch_container_detected,
+      websdk: results?.websdk_detected,
+      tealium: results?.tealium_detected,
+      beacons: results?.beacon_count,
+    },
+  })
+  const isWebSdk = isAepWebSdkDetectedFromScan(results)
+  const resolvedDetectedTools =
+    detectedTools.count > 0
+      ? detectedTools.tools.map((tool) => tool.value).join(", ")
+      : "No analytics implemented"
+
+  if (detectedTools.count > 1) {
+    await applyMultiToolScanDetection(handlers, resolvedDetectedTools)
+  } else {
+    const resolvedAnalyticsTool =
+      detectedTools.count === 1 && detectedTools.tools[0]?.value
+        ? detectedTools.tools[0].value
+        : "No analytics implemented"
+    const outcome = await applySingleToolScanDetection(
+      handlers,
+      resolvedAnalyticsTool,
+      resolvedDetectedTools,
+      isWebSdk
+    )
+    if (outcome === "conflict") return "conflict"
+  }
+
+  if (!hasAnyAnalytics) {
+    console.info(
+      "[diagnose] No analytics tools detected — UI will show diagnostic message and disable Audit/Download."
+    )
+    toast({
+      title: "No analytics detected",
+      description:
+        "This site has no analytics implementation. You can continue with Design, but Audit/Download will stay disabled until analytics is implemented.",
+    })
+  }
+  setIsCreatingProject(false)
+  return "ok"
+}
+
+async function handleQuickScanFailedStatus(options: {
+  errorMessage: string
+  toast: ScanToast
+  abortDiagnoseScan: (opts?: { clearDomain?: boolean }) => Promise<void>
+}): Promise<"handled" | "throw"> {
+  const { errorMessage, toast, abortDiagnoseScan } = options
+  if (!isDnsDomainErrorMessage(errorMessage)) return "throw"
+
+  toast({
+    title: "Domain Not Found",
+    description: dnsErrorToastDescription(errorMessage),
+    variant: "default",
+  })
+  await abortDiagnoseScan({ clearDomain: true })
+  return "handled"
+}
+
+async function handleMissingScanSessionWarmup(options: {
+  startTime: number
+  interval: number
+  toast: ScanToast
+  abortDiagnoseScan: (opts?: { clearDomain?: boolean }) => Promise<void>
+  scheduleScanPoll: (fn: () => void, delay: number) => void
+  poll: () => void
+  isCancelled: () => boolean
+}): Promise<"handled" | "continue"> {
+  const {
+    startTime,
+    interval,
+    toast,
+    abortDiagnoseScan,
+    scheduleScanPoll,
+    poll,
+    isCancelled,
+  } = options
+  const elapsed = Date.now() - startTime
+  const warmupWindowMs = 10_000
+  if (elapsed < warmupWindowMs) {
+    console.warn(
+      "Scan session not found yet; treating as warm-up and continuing to poll."
+    )
+    if (!isCancelled()) {
+      scheduleScanPoll(poll, interval)
+    }
+    return "handled"
+  }
+  console.warn("Scan session not found - treating as expired after warm-up window.")
+  toast({
+    title: "Scan Session Expired",
+    description:
+      "The scan session is no longer available. Please try starting a new scan.",
+    variant: "default",
+  })
+  await abortDiagnoseScan({ clearDomain: true })
+  return "handled"
+}
+
+async function handleQuickScanPollError(options: {
+  error: unknown
+  startTime: number
+  interval: number
+  toast: ScanToast
+  abortDiagnoseScan: (opts?: { clearDomain?: boolean }) => Promise<void>
+  scheduleScanPoll: (fn: () => void, delay: number) => void
+  poll: () => void
+  isCancelled: () => boolean
+}): Promise<void> {
+  const {
+    error,
+    startTime,
+    interval,
+    toast,
+    abortDiagnoseScan,
+    scheduleScanPoll,
+    poll,
+    isCancelled,
+  } = options
+  if (isCancelled()) return
+
+  const errorMessage =
+    error instanceof Error ? error.message : "Failed to complete scan"
+
+  const isMissingSession =
+    error instanceof ApiError &&
+    error.status === 404 &&
+    errorMessage.toLowerCase().includes("scan session not found")
+
+  if (isMissingSession) {
+    await handleMissingScanSessionWarmup({
+      startTime,
+      interval,
+      toast,
+      abortDiagnoseScan,
+      scheduleScanPoll,
+      poll,
+      isCancelled,
+    })
+    return
+  }
+
+  if (isDnsDomainErrorMessage(errorMessage)) {
+    toast({
+      title: "Domain Not Found",
+      description: dnsErrorToastDescription(errorMessage),
+      variant: "default",
+    })
+    await abortDiagnoseScan({ clearDomain: true })
+    return
+  }
+
+  console.error("Scan error:", error)
+  await abortDiagnoseScan()
+  toast({
+    title: "Scan Error",
+    description: errorMessage,
+    variant: "destructive",
+  })
+}
+
+function generateProjectNameFromUrl(url: string): string {
+  try {
+    let domain = url.replace(/^https?:\/\//, "").replace(/^www\./, "")
+    domain = domain.split("/")[0]
+    domain = domain.split(":")[0]
+    const parts = domain.split(".")
+    const mainPart = parts[0] || domain
+    return mainPart.charAt(0).toUpperCase() + mainPart.slice(1)
+  } catch {
+    return "New"
+  }
+}
+
+const INDUSTRY_DOMAIN_KEYWORDS: Record<string, string[]> = {
+  Banking: [
+    "bank", "banking", "financial", "finance", "credit", "loan", "mortgage",
+    "investment", "wealth", "capital", "trading", "broker", "insurance", "hlb",
+  ],
+  "E-commerce": [
+    "shop", "store", "buy", "cart", "checkout", "product", "sale", "retail",
+    "merchant", "marketplace", "ecommerce", "e-commerce",
+  ],
+  Healthcare: [
+    "health", "medical", "hospital", "clinic", "pharmacy", "doctor", "patient",
+    "care", "wellness", "therapy",
+  ],
+  Education: [
+    "school", "university", "college", "education", "learn", "course", "student",
+    "academy", "training",
+  ],
+  Technology: [
+    "tech", "software", "app", "digital", "cloud", "data", "ai", "it", "developer",
+    "code", "cyber", "security", "secure", "network", "internet", "connect",
+    "connectivity", "broadband", "telecom", "fiber", "fibre", "mssp", "viewqwest",
+    "qwest",
+  ],
+  Retail: ["retail", "shop", "store", "boutique", "outlet", "mall"],
+  Travel: ["travel", "hotel", "flight", "trip", "vacation", "booking", "resort", "tour"],
+  "Food & Beverage": [
+    "food", "restaurant", "cafe", "dining", "beverage", "bar", "kitchen",
+  ],
+  "Real Estate": ["real estate", "property", "home", "house", "apartment", "rent", "lease"],
+  Entertainment: [
+    "entertainment", "movie", "music", "game", "sport", "event", "ticket",
+  ],
+}
+
+function matchIndustryFromDomain(
+  url: string,
+  industries: Array<{ id: number; name: string }>
+): { id: number; name: string } | null {
+  if (!url || industries.length === 0) return null
+  let domain = url.replace(/^https?:\/\//, "").replace(/^www\./, "")
+  domain = domain.split("/")[0].split(":")[0].toLowerCase()
+
+  for (const [industryName, keywords] of Object.entries(INDUSTRY_DOMAIN_KEYWORDS)) {
+    const matchedKeyword = keywords.find((keyword) => domain.includes(keyword))
+    if (!matchedKeyword) continue
+    const industry = industries.find(
+      (ind) => ind.name.toLowerCase() === industryName.toLowerCase()
+    )
+    if (industry) return industry
+  }
+  return null
+}
+
+function pickDiagnoseIndustry(
+  suggested: { id: number; name: string } | null,
+  industries: Array<{ id: number; name: string }>
+): { id: number; name: string } | null {
+  const fallback =
+    industries.find((industry) => industry.name.toLowerCase() === "other") ?? industries[0]
+  const industryName = suggested?.name ?? fallback?.name ?? ""
+  const industryId = suggested?.id ?? fallback?.id
+  if (!industryName || !industryId) return null
+  return { id: industryId, name: industryName }
+}
+
+async function createDiagnoseProjectForUrl(options: {
+  url: string
+  industries: Array<{ id: number; name: string }>
+  suggestIndustry: (url: string) => Promise<{ id: number; name: string } | null>
+  isStopped: () => boolean
+}): Promise<
+  | { ok: true; project: Awaited<ReturnType<typeof ProjectsApi.createProject>>; suggestedName: string }
+  | { ok: false; reason: "no_industry" | "stopped"; message?: string }
+> {
+  const suggestedName = generateProjectNameFromUrl(options.url)
+  const suggestedIndustry = await options.suggestIndustry(options.url)
+  const industry = pickDiagnoseIndustry(suggestedIndustry, options.industries)
+  if (!industry) {
+    return {
+      ok: false,
+      reason: "no_industry",
+      message: "No industries available. Please refresh the page.",
+    }
+  }
+  if (options.isStopped()) return { ok: false, reason: "stopped" }
+
+  const project = await ProjectsApi.createProject({
+    projectName: suggestedName,
+    platform: "Web",
+    prodUrl: options.url,
+    industry: industry.name,
+    industryId: industry.id,
+  })
+  return { ok: true, project, suggestedName }
+}
+
 export default function Dashboard() {
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
   const [projects, setProjects] = useState<Project[]>([]);
@@ -206,7 +629,7 @@ export default function Dashboard() {
 
   useEffect(() => {
     if (domainUrl.trim()) return;
-    const rawUser = sessionStorage.getItem("user") || localStorage.getItem("user");
+    const rawUser = sessionStorage.getItem("user") ?? localStorage.getItem("user");
     if (!rawUser) return;
     try {
       const parsed = JSON.parse(rawUser) as { allowed_domain?: string; role?: string };
@@ -264,7 +687,7 @@ export default function Dashboard() {
 
   // Resolve role for diagnose permissions (website list lives on Audit dashboard).
   useEffect(() => {
-    const rawUser = sessionStorage.getItem("user") || localStorage.getItem("user");
+    const rawUser = sessionStorage.getItem("user") ?? localStorage.getItem("user");
     if (!rawUser) {
       setIsProjectsLoading(false);
       return;
@@ -334,72 +757,21 @@ export default function Dashboard() {
     fetchIndustries();
   }, []);
 
-  // Generate suggested project name from domain
-  const generateProjectName = (url: string): string => {
-    try {
-      // Remove protocol and www
-      let domain = url.replace(/^https?:\/\//, '').replace(/^www\./, '');
-      // Remove path and query
-      domain = domain.split('/')[0];
-      // Remove port
-      domain = domain.split(':')[0];
-      // Capitalize first letter of each part
-      const parts = domain.split('.');
-      const mainPart = parts[0] || domain;
-      return mainPart.charAt(0).toUpperCase() + mainPart.slice(1);
-    } catch {
-      return "New";
-    }
-  };
-
   // Suggest industry based on domain keywords
-  const suggestIndustryFromDomain = async (url: string): Promise<{ id: number; name: string } | null> => {
-    if (!url || industries.length === 0) return null;
-
+  const suggestIndustryFromDomain = async (
+    url: string
+  ): Promise<{ id: number; name: string } | null> => {
+    if (!url || industries.length === 0) return null
     try {
-      setIsAnalyzingIndustry(true);
-      
-      // Extract domain from URL
-      let domain = url.replace(/^https?:\/\//, '').replace(/^www\./, '');
-      domain = domain.split('/')[0].split(':')[0].toLowerCase();
-      
-      // Keyword mapping for industries
-      const industryKeywords: Record<string, string[]> = {
-        'Banking': ['bank', 'banking', 'financial', 'finance', 'credit', 'loan', 'mortgage', 'investment', 'wealth', 'capital', 'trading', 'broker', 'insurance', 'hlb'],
-        'E-commerce': ['shop', 'store', 'buy', 'cart', 'checkout', 'product', 'sale', 'retail', 'merchant', 'marketplace', 'ecommerce', 'e-commerce'],
-        'Healthcare': ['health', 'medical', 'hospital', 'clinic', 'pharmacy', 'doctor', 'patient', 'care', 'wellness', 'therapy'],
-        'Education': ['school', 'university', 'college', 'education', 'learn', 'course', 'student', 'academy', 'training'],
-        'Technology': ['tech', 'software', 'app', 'digital', 'cloud', 'data', 'ai', 'it', 'developer', 'code', 'cyber', 'security', 'secure', 'network', 'internet', 'connect', 'connectivity', 'broadband', 'telecom', 'fiber', 'fibre', 'mssp', 'viewqwest', 'qwest'],
-        'Retail': ['retail', 'shop', 'store', 'boutique', 'outlet', 'mall'],
-        'Travel': ['travel', 'hotel', 'flight', 'trip', 'vacation', 'booking', 'resort', 'tour'],
-        'Food & Beverage': ['food', 'restaurant', 'cafe', 'dining', 'beverage', 'bar', 'kitchen'],
-        'Real Estate': ['real estate', 'property', 'home', 'house', 'apartment', 'rent', 'lease'],
-        'Entertainment': ['entertainment', 'movie', 'music', 'game', 'sport', 'event', 'ticket'],
-      };
-
-      // Find matching industry
-      for (const [industryName, keywords] of Object.entries(industryKeywords)) {
-        const matchedKeyword = keywords.find(keyword => domain.includes(keyword));
-        if (matchedKeyword) {
-          const industry = industries.find(ind => 
-            ind.name.toLowerCase() === industryName.toLowerCase()
-          );
-          if (industry) {
-            return industry;
-          }
-        }
-      }
-
-      // If no direct match, try to fetch website content for better analysis
-      // This is a fallback - you could enhance this with an API call to fetch page content
-      return null;
+      setIsAnalyzingIndustry(true)
+      return matchIndustryFromDomain(url, industries)
     } catch (error) {
-      console.error("Error suggesting industry:", error);
-      return null;
+      console.error("Error suggesting industry:", error)
+      return null
     } finally {
-      setIsAnalyzingIndustry(false);
+      setIsAnalyzingIndustry(false)
     }
-  };
+  }
 
   /** Tear down an in-flight diagnose and delete the orphan project when still uncommitted. */
   const abortDiagnoseScan = useCallback(
@@ -449,100 +821,82 @@ export default function Dashboard() {
   };
 
   const handleStartSmartScan = async () => {
-    const validation = validateScanUrlInput(domainUrl);
+    const validation = validateScanUrlInput(domainUrl)
     if (!validation.ok) {
       toast({
         title: domainUrl.trim() ? "Invalid URL" : "Error",
         description: validation.error,
         variant: "destructive",
-      });
-      return;
+      })
+      return
     }
-    const url = validation.url;
+    const url = validation.url
 
-    // Clear previous scan results when starting a new scan
-    diagnoseStopRequestedRef.current = false;
-    setScanResults(null);
-    setIsCreatingProject(true);
-    console.info("[diagnose] Starting smart scan for URL:", url);
+    diagnoseStopRequestedRef.current = false
+    setScanResults(null)
+    setIsCreatingProject(true)
+    console.info("[diagnose] Starting smart scan for URL:", url)
     try {
-      // Generate suggested project name
-      const suggestedName = generateProjectName(url);
-      
-      // Suggest and auto-select industry based on domain keywords
-      const suggestedIndustry = await suggestIndustryFromDomain(url);
-      
-      // Use detected industry or safely fall back to "Other" before using the first available option.
-      const fallbackIndustry =
-        industries.find((industry) => industry.name.toLowerCase() === "other") ?? industries[0];
-      const industryName = suggestedIndustry?.name ?? fallbackIndustry?.name ?? "";
-      const industryId = suggestedIndustry?.id || fallbackIndustry?.id;
-
-      if (!industryName || !industryId) {
-        toast({
-          title: "Error",
-          description: "No industries available. Please refresh the page.",
-          variant: "destructive",
-        });
-        setIsCreatingProject(false);
-        return;
+      const created = await createDiagnoseProjectForUrl({
+        url,
+        industries,
+        suggestIndustry: suggestIndustryFromDomain,
+        isStopped: () => diagnoseStopRequestedRef.current,
+      })
+      if (!created.ok) {
+        if (created.reason === "no_industry") {
+          toast({
+            title: "Error",
+            description: created.message,
+            variant: "destructive",
+          })
+        }
+        setIsCreatingProject(false)
+        return
       }
 
-      if (diagnoseStopRequestedRef.current) {
-        setIsCreatingProject(false);
-        return;
-      }
-
-      const project = await ProjectsApi.createProject({
-        projectName: suggestedName,
-        platform: "Web",
-        prodUrl: url,
-        industry: industryName,
-        industryId: industryId,
-      });
+      const { project, suggestedName } = created
       console.info("[diagnose] Project created:", {
         projectId: project.id,
         domain: project.project_domain_url || url,
-      });
+      })
 
-      beginDiagnoseFlow(project.id);
+      beginDiagnoseFlow(project.id)
 
-      // Stop was pressed while create was in flight — roll back orphan and exit.
       if (diagnoseStopRequestedRef.current) {
-        await abortDiagnoseScan();
-        return;
+        await abortDiagnoseScan()
+        return
       }
 
       setCreatedProject({
         id: project.id,
         name: project.name ?? project.project_name ?? suggestedName,
         url: project.project_domain_url || url,
-        // Do not default analytics tool while detection is in progress.
-        // It will be persisted after scan completes (or user selects tool if multiple detected).
         analyticsTool: project.project_analytics_tool,
         detectedTools: project.project_detected_tools,
-      });
+      })
 
-      // Refresh list in background — do not block diagnose on slow remote DB
-      refreshProjectsList().catch(() => {});
-
-      // Start scanning immediately
-      setIsScanning(true);
-      setScanProgress(0);
-      setCurrentActivity("Initializing...");
-      
-      // Start the scan
-      startSmartScan(project.id, project.project_domain_url || url);
-    } catch (error: any) {
-      console.error("[diagnose] Failed to create project:", error);
+      refreshProjectsList().catch(() => {})
+      setIsScanning(true)
+      setScanProgress(0)
+      setCurrentActivity("Initializing...")
+      startSmartScan(project.id, project.project_domain_url || url)
+    } catch (error: unknown) {
+      console.error("[diagnose] Failed to create project:", error)
       toast({
         title: "Error",
-        description: error?.message ?? "Failed to create project. Please try again.",
+        description:
+          error instanceof Error ? error.message : "Failed to create project. Please try again.",
         variant: "destructive",
-      });
-      setIsCreatingProject(false);
+      })
+      setIsCreatingProject(false)
     }
-  };
+  }
+
+  const persistDetectedAuditTypes = useCallback((projectId: number, results: any) => {
+    // Shared with the create-project wizard — keeps RecentProjectsSummary + audit dashboard in sync.
+    persistDetectedAuditTypesForProject(projectId, results);
+  }, []);
 
   // Start smart scan and track progress
   const startSmartScan = async (projectId: number, url: string) => {
@@ -570,16 +924,17 @@ export default function Dashboard() {
       const maxDuration = 5 * 60 * 1000; // 5 minutes
       const startTime = Date.now();
       const interval = 500; // 500ms
+      const isCancelled = () => scanPollCancelledRef.current
 
       const poll = async () => {
-        if (scanPollCancelledRef.current) return;
+        if (isCancelled()) return;
 
         try {
           const status = await AuditApiService.getQuickScanStatus(
             scanResponse.scan_session_id
           );
 
-          if (scanPollCancelledRef.current) return;
+          if (isCancelled()) return;
 
           setScanProgress(status.progress_percentage ?? 0);
           setCurrentActivity(status.current_activity ?? "Scanning...");
@@ -594,229 +949,71 @@ export default function Dashboard() {
           }
 
           if (status.status === "COMPLETED") {
-            if (scanPollCancelledRef.current) return;
+            if (isCancelled()) return;
 
             setIsScanning(false);
             setScanProgress(100);
             setCurrentActivity("Scan complete");
             
-            // Get final results
             const results = await AuditApiService.getQuickScanResults(
               scanResponse.scan_session_id
             );
 
-            if (scanPollCancelledRef.current) return;
+            if (isCancelled()) return;
             
             setScanResults(results);
-            persistDetectedAuditTypes(projectId, results);
-
-            const detectedTools = getDetectedTools(results);
-            const hasAnyAnalytics = detectedTools.count > 0;
-            console.info("[diagnose] Quick scan completed:", {
-              projectId,
-              url: scanUrl,
-              detectedToolCount: detectedTools.count,
-              detectedTools: detectedTools.tools.map((t) => t.value),
-              raw: {
-                gtm: results?.gtm_detected,
-                ga: results?.ga_detected,
-                launch: results?.launch_container_detected,
-                websdk: results?.websdk_detected,
-                tealium: results?.tealium_detected,
-                beacons: results?.beacon_count,
+            const outcome = await handleQuickScanCompleted(
+              {
+                projectId,
+                results,
+                toast,
+                handleDiagnoseConflict,
+                setDetectedAuditType,
+                setSelectedAnalyticsType,
+                setCreatedProject,
+                setProjects,
+                setIsCreatingProject,
               },
-            });
-            const isWebSdk = isAepWebSdkDetectedFromScan(results);
-            const hasAdobe = !!results?.adobe_beacons_detected || !!results?.launch_container_detected;
-            const resolvedDetectedTools = detectedTools.count > 0
-              ? detectedTools.tools.map((tool) => tool.value).join(", ")
-              : "No analytics implemented";
-            // Multiple stacks: user picks tool in audit wizard; persist detected list now.
-            if (detectedTools.count > 1) {
-              try {
-                await ProjectsApi.updateProject(projectId, {
-                  detectedTools: resolvedDetectedTools,
-                });
-              } catch (toolUpdateError) {
-                console.warn("Failed to persist detected analytics tools:", toolUpdateError);
-              }
-              setCreatedProject((prev) =>
-                prev ? { ...prev, detectedTools: resolvedDetectedTools } : prev
-              );
-              const multiToolResolution = resolveReAuditDialogTypesFromProject({
-                id: projectId,
-                project_detected_tools: resolvedDetectedTools,
-              });
-              setDetectedAuditType(multiToolResolution.alignedReAuditType);
-            } else {
-              const resolvedAnalyticsTool =
-                detectedTools.count === 1 && detectedTools.tools[0]?.value
-                  ? detectedTools.tools[0].value
-                  : "No analytics implemented";
-
-              const resolvedLower = resolvedAnalyticsTool.toLowerCase();
-              if (resolvedLower.includes("experience platform web sdk")) {
-                setDetectedAuditType("aep_websdk");
-                setSelectedAnalyticsType("aep_websdk");
-              } else if (
-                resolvedLower.includes("google tag manager") ||
-                resolvedLower === "google analytics"
-              ) {
-                setDetectedAuditType("gtm");
-                setSelectedAnalyticsType("adobe_analytics");
-              } else {
-                setDetectedAuditType(isWebSdk ? "aep_websdk" : "adobe_launch");
-                setSelectedAnalyticsType(isWebSdk ? "aep_websdk" : "adobe_analytics");
-              }
-
-              try {
-                await ProjectsApi.updateProject(projectId, {
-                  analyticsTool: resolvedAnalyticsTool,
-                  detectedTools: resolvedDetectedTools,
-                });
-                setCreatedProject((prev) =>
-                  prev
-                    ? {
-                        ...prev,
-                        analyticsTool: resolvedAnalyticsTool,
-                        detectedTools: resolvedDetectedTools,
-                      }
-                    : prev
-                );
-                setProjects((prev) =>
-                  prev.map((p) =>
-                    p.id === projectId
-                      ? { ...p, analyticsTool: resolvedAnalyticsTool, detectedTools: resolvedDetectedTools }
-                      : p
-                  )
-                );
-              } catch (toolUpdateError) {
-                if (handleDiagnoseConflict(toolUpdateError)) {
-                  setIsCreatingProject(false);
-                  return;
-                }
-                console.warn("Failed to persist detected analytics tool:", toolUpdateError);
-              }
-            }
-
-            if (!hasAnyAnalytics) {
-              console.info(
-                "[diagnose] No analytics tools detected — UI will show diagnostic message and disable Audit/Download.",
-              );
-              toast({
-                title: "No analytics detected",
-                description:
-                  "This site has no analytics implementation. You can continue with Design, but Audit/Download will stay disabled until analytics is implemented.",
-              });
-            }
-            setIsCreatingProject(false);
+              scanUrl,
+              persistDetectedAuditTypes
+            );
+            if (outcome === "conflict") return;
             setShowAuditDepthDialog(true);
             return;
           }
 
           if (status.status === "FAILED") {
-            if (scanPollCancelledRef.current) return;
+            if (isCancelled()) return;
 
-            // Check if it's a DNS/domain error (user input issue, not system error)
             const errorMessage = status.error ?? "Scan failed";
-            const isDnsError = (
-              errorMessage.toLowerCase().includes('name not resolved') ||
-              errorMessage.toLowerCase().includes('err_name_not_resolved') ||
-              errorMessage.toLowerCase().includes('domain') && errorMessage.toLowerCase().includes('could not be found') ||
-              errorMessage.toLowerCase().includes('dns')
-            );
-
-            if (isDnsError) {
-              toast({
-                title: "Domain Not Found",
-                description: errorMessage.includes("Domain")
-                  ? errorMessage
-                  : `The domain could not be found. Please check that the domain name is correct and exists.`,
-                variant: "default",
-              });
-              await abortDiagnoseScan({ clearDomain: true });
-              return;
-            }
-
-            // For other errors, throw normally
+            const failedOutcome = await handleQuickScanFailedStatus({
+              errorMessage,
+              toast,
+              abortDiagnoseScan,
+            });
+            if (failedOutcome === "handled") return;
             throw new Error(errorMessage);
           }
 
           if (Date.now() - startTime < maxDuration) {
-            if (!scanPollCancelledRef.current) {
+            if (!isCancelled()) {
               scheduleScanPoll(poll, interval);
             }
-          } else {
-            if (scanPollCancelledRef.current) return;
-            throw new Error("Scan timeout");
-          }
-        } catch (error: any) {
-          if (scanPollCancelledRef.current) return;
-
-          const errorMessage = error?.message ?? "Failed to complete scan";
-
-          // Handle "Scan session not found" error with a short warm-up window
-          if (
-            error instanceof ApiError &&
-            error.status === 404 &&
-            errorMessage.toLowerCase().includes("scan session not found")
-          ) {
-            // During the first few seconds after starting the scan, the backend
-            // may still be initializing the session (or a different worker may
-            // not yet see it). Treat early 404s as transient and keep polling.
-            const elapsed = Date.now() - startTime;
-            const warmupWindowMs = 10_000; // 10 seconds
-
-            if (elapsed < warmupWindowMs) {
-              console.warn(
-                "Scan session not found yet; treating as warm-up and continuing to poll."
-              );
-              if (!scanPollCancelledRef.current) {
-                scheduleScanPoll(poll, interval);
-              }
-              return;
-            }
-
-            // After the warm-up window, treat 404 as an expired/missing session
-            console.warn(
-              "Scan session not found - treating as expired after warm-up window."
-            );
-            toast({
-              title: "Scan Session Expired",
-              description:
-                "The scan session is no longer available. Please try starting a new scan.",
-              variant: "default",
-            });
-            await abortDiagnoseScan({ clearDomain: true });
             return;
           }
 
-          // Handle DNS/domain errors gracefully
-          const isDnsError = (
-            errorMessage.toLowerCase().includes('name not resolved') ||
-            errorMessage.toLowerCase().includes('err_name_not_resolved') ||
-            errorMessage.toLowerCase().includes('domain') && errorMessage.toLowerCase().includes('could not be found') ||
-            errorMessage.toLowerCase().includes('dns')
-          );
-
-          if (isDnsError) {
-            toast({
-              title: "Domain Not Found",
-              description: errorMessage.includes("Domain")
-                ? errorMessage
-                : "The domain could not be found. Please check that the domain name is correct and exists.",
-              variant: "default",
-            });
-            await abortDiagnoseScan({ clearDomain: true });
-            return;
-          }
-
-          console.error("Scan error:", error);
-          await abortDiagnoseScan();
-          toast({
-            title: "Scan Error",
-            description: errorMessage,
-            variant: "destructive",
+          if (isCancelled()) return;
+          throw new Error("Scan timeout");
+        } catch (error: unknown) {
+          await handleQuickScanPollError({
+            error,
+            startTime,
+            interval,
+            toast,
+            abortDiagnoseScan,
+            scheduleScanPoll,
+            poll,
+            isCancelled,
           });
         }
       };
@@ -850,11 +1047,6 @@ export default function Dashboard() {
       });
     }
   };
-
-  const persistDetectedAuditTypes = useCallback((projectId: number, results: any) => {
-    // Shared with the create-project wizard — keeps RecentProjectsSummary + audit dashboard in sync.
-    persistDetectedAuditTypesForProject(projectId, results);
-  }, []);
 
   /** Scan results in localStorage + project tool — drives Select Audit Depth / URL list platform options */
   const dashboardAuditDialogResolution = useMemo(() => {
@@ -1574,11 +1766,11 @@ export default function Dashboard() {
         dialogTitle={urlListFromWizard ? "Manual URL entry" : "URL List Audit"}
         auditTypeLabel={
           urlListFromWizard
-            ? detectedAuditType === "gtm"
-              ? "Google Tag Manager (GTM)"
-              : detectedAuditType === "aep_websdk"
-                ? "AEP Web SDK"
-                : "Adobe Launch"
+            ? (() => {
+                if (detectedAuditType === "gtm") return "Google Tag Manager (GTM)"
+                if (detectedAuditType === "aep_websdk") return "AEP Web SDK"
+                return "Adobe Launch"
+              })()
             : undefined
         }
       />

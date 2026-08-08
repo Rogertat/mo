@@ -206,18 +206,16 @@ export function AuditDepthDialog({
 
   // Dynamic step count: Tool → Scan → [Interactions?] → [Review?]
   const interactionStepNumber = needsInteractionStep ? 3 : null
-  const reviewStepNumber = skipReviewStep
-    ? null
-    : needsInteractionStep
-      ? 4
-      : 3
-  const totalSteps = skipReviewStep
-    ? needsInteractionStep
-      ? 3
-      : 2
-    : needsInteractionStep
-      ? 4
-      : 3
+  let reviewStepNumber: number | null = null
+  if (!skipReviewStep) {
+    reviewStepNumber = needsInteractionStep ? 4 : 3
+  }
+  let totalSteps: number
+  if (skipReviewStep) {
+    totalSteps = needsInteractionStep ? 3 : 2
+  } else {
+    totalSteps = needsInteractionStep ? 4 : 3
+  }
 
   const isReviewStep = reviewStepNumber !== null && step === reviewStepNumber
   const isInteractionStep =
@@ -464,12 +462,13 @@ export function AuditDepthDialog({
     [auditType, interactionScope, selectedScanType]
   )
 
-  const confirmDisabled =
-    selectedScanType === SCAN_TYPE_TAG
-      ? false
-      : selectedScanType === SCAN_TYPE_DEEP
-        ? false
-        : interactionScope.length === 0
+  let confirmDisabled = false
+  if (
+    selectedScanType !== SCAN_TYPE_TAG &&
+    selectedScanType !== SCAN_TYPE_DEEP
+  ) {
+    confirmDisabled = interactionScope.length === 0
+  }
 
   return (
     <>
@@ -628,11 +627,15 @@ export function AuditDepthDialog({
                     <span className="font-medium text-gray-900">Scan type:</span>{" "}
                     {scanTypeLabel(selectedScanType)}
                     <p className="mt-0.5 text-xs text-gray-600">
-                      {selectedScanType === SCAN_TYPE_TAG
-                        ? "Configuration assessment of deployed tag artifacts."
-                        : selectedScanType === SCAN_TYPE_DEEP
-                          ? "Site-wide runtime audit with all interactions."
-                          : "Runtime audit of selected page(s) with chosen interactions."}
+                      {(() => {
+                        if (selectedScanType === SCAN_TYPE_TAG) {
+                          return "Configuration assessment of deployed tag artifacts."
+                        }
+                        if (selectedScanType === SCAN_TYPE_DEEP) {
+                          return "Site-wide runtime audit with all interactions."
+                        }
+                        return "Runtime audit of selected page(s) with chosen interactions."
+                      })()}
                     </p>
                   </div>
                   <button

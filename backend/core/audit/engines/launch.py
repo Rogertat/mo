@@ -78,6 +78,25 @@ from core.platform.gtm.ga4_collect_utils import (
     normalize_ga4_event_name as _normalize_ga4_cta_event_name,
 )
 
+
+SECTION_S = "Section:\\s*\"([^\"]+)\""
+SCHEME_HTTPS = "https://"
+SCHEME_HTTP = "http://"
+SCHEME_MAILTO = "mailto:"
+LABEL_ADOBE_ANALYTICS = "Adobe Analytics"
+KEY_EP_LINK_TEXT = "ep.link_text"
+MSG_CTA_CLICK_IS_CORRECTLY_TRACKED_VIA_GA4_VERIFY_REPORTING_IN_G = "CTA click is correctly tracked via GA4; verify reporting in GA4."
+LABEL_GTM_CTA_TRACKING_VIA_GA4 = "GTM CTA tracking via GA4"
+LABEL_GTM_CTA_TRACKING_NOT_CONFIGURED = "GTM CTA tracking not configured"
+PATH_AA_BEACON = "/b/ss/"
+LABEL_AUDIT_CANCELLED_DURING_USER_INTERACTIONS = "Audit cancelled during user interactions"
+LABEL_TAG_PRESENCE_AUDIT = "Tag Presence Audit"
+LABEL_LIBRARY_VALIDATION = "Library Validation"
+LABEL_TAG_FIRING_BEHAVIOR = "Tag Firing Behavior"
+LABEL_INTERACTION_TRACKING_AUDIT = "Interaction Tracking Audit"
+MSG_ERROR_DETECTION = "Error Detection"
+LABEL_FORM_ENGAGEMENT_TRACKING_AUDIT = "Form & Engagement Tracking Audit"
+
 GA4_CTA_LINK_PROOF_EVENT_NAMES = _GA4_CTA_LINK_PROOF_IMPORTED
 
 GA4_CTA_BASELINE_EVENT_NAMES = frozenset({
@@ -386,9 +405,9 @@ def normalize_book_appointment_label(text_lower: str) -> Optional[str]:
     t = re.sub(r"\s+", " ", (text_lower or "").strip().lower())
     if not t:
         return None
-    if t in ("book appointment", "book an appointment"):
+    if t in (BOOK_APPOINTMENT_LABEL_KEY, "book an appointment"):
         return BOOK_APPOINTMENT_LABEL_KEY
-    if t.startswith("book appointment"):
+    if t.startswith(BOOK_APPOINTMENT_LABEL_KEY):
         return BOOK_APPOINTMENT_LABEL_KEY
     return None
 
@@ -420,7 +439,7 @@ def cap_book_appointment_cta_candidates(
 def cta_scenario_identity_key(evidence_line: str, details: str = "") -> str:
     """Key for collapsing scenario rows — uses full CTA label including card context."""
     blob = f"{evidence_line}\n{details}"
-    sec_m = re.search(r'Section:\s*"([^"]+)"', blob, re.I)
+    sec_m = re.search(SECTION_S, blob, re.I)
     cta_m = re.search(r'\bCTA\s+"([^"]+)"', blob)
     if cta_m and cta_m.group(1).strip():
         cta_label = cta_m.group(1).strip().lower()
@@ -429,7 +448,7 @@ def cta_scenario_identity_key(evidence_line: str, details: str = "") -> str:
         if sec_m and sec_m.group(1).strip():
             return f"{cta_label}::{sec_m.group(1).strip().lower()}"
         return cta_label
-    sec = re.search(r'Section:\s*"([^"]+)"', blob, re.I)
+    sec = re.search(SECTION_S, blob, re.I)
     btn = re.search(r'\bCTA\s+"([^"]+)"', evidence_line)
     if sec and btn:
         return f"{btn.group(1).strip().lower()}::{sec.group(1).strip().lower()}"
@@ -554,7 +573,7 @@ class AdvancedAnalyticsAuditEngine:
 
     def _record_live_ss_beacon(self, url_str: str, post_data: str = "") -> None:
         """Track /b/ss/ beacons for the entire page lifetime (not only detection phase)."""
-        if "/b/ss/" not in (url_str or ""):
+        if PATH_AA_BEACON not in (url_str or ""):
             return
         if url_str not in self._live_ss_beacon_urls:
             self._live_ss_beacon_urls.append(url_str)
@@ -933,8 +952,8 @@ class AdvancedAnalyticsAuditEngine:
             raw = unquote((u or "").strip())
             if not raw:
                 return ""
-            if not raw.startswith(("http://", "https://")):
-                raw = "https://" + raw
+            if not raw.startswith((SCHEME_HTTP, SCHEME_HTTPS)):
+                raw = SCHEME_HTTPS + raw
             p = urlparse(raw)
             host = (p.hostname or "").lower()
             if host.startswith("www."):
@@ -946,8 +965,8 @@ class AdvancedAnalyticsAuditEngine:
         except Exception:
             s = (u or "").lower()
             return (
-                s.replace("https://", "")
-                .replace("http://", "")
+                s.replace(SCHEME_HTTPS, "")
+                .replace(SCHEME_HTTP, "")
                 .replace("www.", "", 1)
                 .split("?")[0]
                 .rstrip("/")
@@ -968,7 +987,7 @@ class AdvancedAnalyticsAuditEngine:
         if not h:
             return ""
         low = h.lower()
-        if low.startswith(("http://", "https://")):
+        if low.startswith((SCHEME_HTTP, SCHEME_HTTPS)):
             return h
         base = (original_url or "").strip()
         if not base.endswith("/"):
@@ -994,7 +1013,7 @@ class AdvancedAnalyticsAuditEngine:
         if not h:
             return None
         low = h.lower()
-        if low.startswith(("mailto:", "tel:", "javascript:", "#")):
+        if low.startswith((SCHEME_MAILTO, "tel:", "javascript:", "#")):
             return None
 
         norm_orig = self._normalize_url_for_cta_dr_match(original_url)
@@ -1068,7 +1087,7 @@ class AdvancedAnalyticsAuditEngine:
         self._init_classification_cache()
         self._interaction_inventory = []
         audit_logger.set_current_url(url)
-        mode_label = "GTM/GA4" if self.audit_type == "gtm" else "Adobe Analytics"
+        mode_label = "GTM/GA4" if self.audit_type == "gtm" else LABEL_ADOBE_ANALYTICS
         audit_logger.info(f"Starting {mode_label} audit for {url}")
         discovered_interactions: List[Dict[str, Any]] = []
         
@@ -1234,8 +1253,8 @@ class AdvancedAnalyticsAuditEngine:
                 attempted_404 = False
                 effective_base_url = base_url or url
                 if run_infrastructure and effective_base_url:
-                    normalized_current = url.replace('https://', '').replace('http://', '').rstrip('/')
-                    normalized_base = effective_base_url.replace('https://', '').replace('http://', '').rstrip('/')
+                    normalized_current = url.replace(SCHEME_HTTPS, '').replace(SCHEME_HTTP, '').rstrip('/')
+                    normalized_base = effective_base_url.replace(SCHEME_HTTPS, '').replace(SCHEME_HTTP, '').rstrip('/')
                     if normalized_current == normalized_base:
                         audit_logger.info("Running 404 error page tagging analysis (base URL only)...")
                         attempted_404 = True
@@ -1782,7 +1801,7 @@ class AdvancedAnalyticsAuditEngine:
             }
             
         except Exception as e:
-            mode_label = "GTM/GA4" if self.audit_type == "gtm" else "Adobe Analytics"
+            mode_label = "GTM/GA4" if self.audit_type == "gtm" else LABEL_ADOBE_ANALYTICS
             from core.audit.step_tracker import STEP_VALIDATION
 
             failing_step = audit_logger.step_tracker_for(url).current_step or STEP_VALIDATION
@@ -2497,7 +2516,7 @@ class AdvancedAnalyticsAuditEngine:
 
         inventory = list(getattr(self, "_interaction_inventory", None) or [])
         try:
-            normalize_url = lambda u: (u or "").replace("https://", "").replace("http://", "").rstrip("/").lower()
+            normalize_url = lambda u: (u or "").replace(SCHEME_HTTPS, "").replace(SCHEME_HTTP, "").rstrip("/").lower()
             if page.url and normalize_url(page.url) != normalize_url(url):
                 await page.goto(url, wait_until="domcontentloaded", timeout=45000)
                 await page.wait_for_timeout(500)
@@ -2794,7 +2813,7 @@ class AdvancedAnalyticsAuditEngine:
         def _has_valid_href(h: str) -> bool:
             try:
                 low = (h or "").strip().lower()
-                return bool(low) and not low.startswith(("mailto:", "tel:", "javascript:")) and low not in {"#"}
+                return bool(low) and not low.startswith((SCHEME_MAILTO, "tel:", "javascript:")) and low not in {"#"}
             except Exception:
                 return False
 
@@ -2813,7 +2832,7 @@ class AdvancedAnalyticsAuditEngine:
                     "ep.event_details",
                     "ep.event_detail",
                     "ep.event_label",
-                    "ep.link_text",
+                    KEY_EP_LINK_TEXT,
                     "ep.link_name",
                     "ep.cta_text",
                     "ep.cta",
@@ -3088,7 +3107,7 @@ class AdvancedAnalyticsAuditEngine:
             class_lower = (facts.get("cls") or "").lower()
             href = (facts.get("href") or "").strip()
             href_low = href.lower()
-            if href_low.startswith(("tel:", "mailto:")):
+            if href_low.startswith(("tel:", SCHEME_MAILTO)):
                 continue
             if "wa.me" in href_low or "whatsapp.com" in href_low:
                 continue
@@ -3862,7 +3881,7 @@ class AdvancedAnalyticsAuditEngine:
                 is_preferred = 1 if is_ga4_cta_preferred_click_style_event_name(nn) else 0
                 is_proof = 1 if is_ga4_cta_click_proof_event_name(nn) else 0
                 # Many sites store CTA text in custom params like ep.event_details / ep.link_text / ep.event_label
-                has_cta_details = 1 if any(k in params for k in ("ep.event_details", "ep.link_text", "ep.event_label", "ep.label")) else 0
+                has_cta_details = 1 if any(k in params for k in ("ep.event_details", KEY_EP_LINK_TEXT, "ep.event_label", "ep.label")) else 0
                 has_any_params = 1 if bool(params) else 0
                 return (is_preferred, is_proof, has_cta_details, has_any_params)
 
@@ -3887,13 +3906,13 @@ class AdvancedAnalyticsAuditEngine:
                     details = (
                         f'CTA "{label}" click produced GA4 event "{event_name}" (matched via ep.* params)'
                     )
-                    recommendation = "CTA click is correctly tracked via GA4; verify reporting in GA4."
+                    recommendation = MSG_CTA_CLICK_IS_CORRECTLY_TRACKED_VIA_GA4_VERIFY_REPORTING_IN_G
                 else:
                     details = f'CTA "{label}" click produced GA4 event "{event_name}"'
-                    recommendation = "CTA click is correctly tracked via GA4; verify reporting in GA4."
+                    recommendation = MSG_CTA_CLICK_IS_CORRECTLY_TRACKED_VIA_GA4_VERIFY_REPORTING_IN_G
                 _append_gtm_cta_scenario({
                     "scenario_id": "gtm_cta_tracking",
-                    "scenario_title": "GTM CTA tracking via GA4",
+                    "scenario_title": LABEL_GTM_CTA_TRACKING_VIA_GA4,
                     "status": status,
                     "evidence": [evidence_prefix] + (sig_lines or []),
                     "details": details,
@@ -3996,7 +4015,7 @@ class AdvancedAnalyticsAuditEngine:
                 if matched_queued:
                     _append_gtm_cta_scenario({
                         "scenario_id": "gtm_cta_tracking",
-                        "scenario_title": "GTM CTA tracking via GA4",
+                        "scenario_title": LABEL_GTM_CTA_TRACKING_VIA_GA4,
                         "status": "PASS",
                         "evidence": [
                             f'CTA "{label}" matched queued tracking evidence (no GA4 collect observed)',
@@ -4017,7 +4036,7 @@ class AdvancedAnalyticsAuditEngine:
                 if was_submit_cta and (not queued_after_click or int(queued_after_click) <= 0):
                     _append_gtm_cta_scenario({
                         "scenario_id": "gtm_cta_tracking_missing",
-                        "scenario_title": "GTM CTA tracking not configured",
+                        "scenario_title": LABEL_GTM_CTA_TRACKING_NOT_CONFIGURED,
                         "status": "FAIL",
                         "reason_code": "no_tracking_request",
                         "evidence": [
@@ -4038,7 +4057,7 @@ class AdvancedAnalyticsAuditEngine:
                 if valid_href and (not was_submit_cta) and (not saw_navigation_after_click) and (not saw_popup_after_click):
                     _append_gtm_cta_scenario({
                         "scenario_id": "gtm_cta_tracking_missing",
-                        "scenario_title": "GTM CTA tracking not configured",
+                        "scenario_title": LABEL_GTM_CTA_TRACKING_NOT_CONFIGURED,
                         "status": "FAIL",
                         "reason_code": "no_tracking_request",
                         "evidence": [
@@ -4075,7 +4094,7 @@ class AdvancedAnalyticsAuditEngine:
                     if was_submit_cta:
                         _append_gtm_cta_scenario({
                             "scenario_id": "gtm_cta_tracking_missing",
-                            "scenario_title": "GTM CTA tracking not configured",
+                            "scenario_title": LABEL_GTM_CTA_TRACKING_NOT_CONFIGURED,
                             "status": "FAIL",
                             "reason_code": "no_tracking_request",
                             "evidence": [
@@ -4088,7 +4107,7 @@ class AdvancedAnalyticsAuditEngine:
                         continue
                     _append_gtm_cta_scenario({
                         "scenario_id": "gtm_cta_tracking_missing",
-                        "scenario_title": "GTM CTA tracking not configured",
+                        "scenario_title": LABEL_GTM_CTA_TRACKING_NOT_CONFIGURED,
                         "status": "FAIL",
                         "reason_code": "no_tracking_request",
                         "evidence": [f'CTA "{label}" click produced no GA4 event'] + (sig_lines or []),
@@ -4126,7 +4145,7 @@ class AdvancedAnalyticsAuditEngine:
                 )
                 _append_gtm_cta_scenario({
                     "scenario_id": "gtm_cta_tracking_missing",
-                    "scenario_title": "GTM CTA tracking not configured",
+                    "scenario_title": LABEL_GTM_CTA_TRACKING_NOT_CONFIGURED,
                     "status": "FAIL",
                     "reason_code": miss_code,
                     "evidence": [
@@ -4158,7 +4177,7 @@ class AdvancedAnalyticsAuditEngine:
                 })
                 continue
 
-            has_label = any(k in params for k in ("ep.link_text", "ep.section", "ep.position"))
+            has_label = any(k in params for k in (KEY_EP_LINK_TEXT, "ep.section", "ep.position"))
             proof_norm = _normalize_ga4_cta_event_name(str(event_name or ""))
 
             # PASS for click-style names; WARN (Mistracked) for link-style (e.g. custom_link).
@@ -4197,12 +4216,12 @@ class AdvancedAnalyticsAuditEngine:
                 recommendation = (
                     "Add descriptive event parameters (e.g., link_text/section/position) to improve reporting."
                     if not has_label
-                    else "CTA click is correctly tracked via GA4; verify reporting in GA4."
+                    else MSG_CTA_CLICK_IS_CORRECTLY_TRACKED_VIA_GA4_VERIFY_REPORTING_IN_G
                 )
             cta_prescriptive_ctx["ga4_events"] = list(proof_hits or new_events_raw)
             _append_gtm_cta_scenario({
                 "scenario_id": "gtm_cta_tracking",
-                "scenario_title": "GTM CTA tracking via GA4",
+                "scenario_title": LABEL_GTM_CTA_TRACKING_VIA_GA4,
                 "status": status,
                 "evidence": [
                     f'CTA "{label}" click produced GA4 event "{event_name}"'
@@ -4624,7 +4643,7 @@ class AdvancedAnalyticsAuditEngine:
         self.audit_logger.info(f"Starting Adobe Analytics detection for {url}")
         
         # Ensure URL has protocol
-        if not url.startswith(('http://', 'https://')):
+        if not url.startswith((SCHEME_HTTP, SCHEME_HTTPS)):
             url = f"https://{url}"
             self.audit_logger.info(f"Added protocol to URL: {url}")
 
@@ -4815,7 +4834,7 @@ class AdvancedAnalyticsAuditEngine:
                 return found
             
             # Log Adobe Analytics related requests
-            if '/b/ss/' in url_str:
+            if PATH_AA_BEACON in url_str:
                 self.audit_logger.info(f"Adobe Analytics beacon detected: {url_str[:100]}...")
             elif 'launch-' in url_str and '.js' in url_str:
                 self.audit_logger.info(f"Adobe Launch script detected: {url_str}")
@@ -4823,7 +4842,7 @@ class AdvancedAnalyticsAuditEngine:
                 self.audit_logger.info(f"Adobe DTM script detected: {url_str}")
             
             # Check for /b/ss/ API calls (Adobe Analytics beacon ONLY)
-            if '/b/ss/' in url_str:
+            if PATH_AA_BEACON in url_str:
                 timestamp = datetime.now()
                 post_data = ""
                 try:
@@ -5028,7 +5047,7 @@ class AdvancedAnalyticsAuditEngine:
             
             # Check for cancellation after first scroll
             if self.audit_session_id and self._is_audit_cancelled(self.audit_session_id):
-                self.audit_logger.info("Audit cancelled during user interactions")
+                self.audit_logger.info(LABEL_AUDIT_CANCELLED_DURING_USER_INTERACTIONS)
                 return self._create_cancelled_result(url)
             
             await self.page.evaluate("window.scrollTo(0, document.body.scrollHeight / 2)")
@@ -5036,7 +5055,7 @@ class AdvancedAnalyticsAuditEngine:
             
             # Check for cancellation after second scroll
             if self.audit_session_id and self._is_audit_cancelled(self.audit_session_id):
-                self.audit_logger.info("Audit cancelled during user interactions")
+                self.audit_logger.info(LABEL_AUDIT_CANCELLED_DURING_USER_INTERACTIONS)
                 return self._create_cancelled_result(url)
             
             await self.page.evaluate("window.scrollTo(0, 0)")
@@ -5044,7 +5063,7 @@ class AdvancedAnalyticsAuditEngine:
             
             # Check for cancellation after third scroll
             if self.audit_session_id and self._is_audit_cancelled(self.audit_session_id):
-                self.audit_logger.info("Audit cancelled during user interactions")
+                self.audit_logger.info(LABEL_AUDIT_CANCELLED_DURING_USER_INTERACTIONS)
                 return self._create_cancelled_result(url)
             
             try:
@@ -5076,7 +5095,7 @@ class AdvancedAnalyticsAuditEngine:
             # Search through all requests for beacon patterns
             for req in all_requests:
                 req_url = req['url']
-                if '/b/ss/' in req_url and req_url not in ss_calls:
+                if PATH_AA_BEACON in req_url and req_url not in ss_calls:
                     ss_calls.append(req_url)
             
             # Determine results
@@ -5331,37 +5350,37 @@ class AdvancedAnalyticsAuditEngine:
         
         # Tag Presence Audit (1.5×)
         if id_lower in ['adobe_page_view', 'adobe_analytics_beacons', 'adobe_analytics_js', 'adobe_launch', 'gtm_tag_presence']:
-            return 'Tag Presence Audit'
+            return LABEL_TAG_PRESENCE_AUDIT
 
         # GTM / GA4 mappings
         if id_lower == 'ga4_page_view_coverage' or id_lower == 'gtm_library_validation':
-            return 'Library Validation'
+            return LABEL_LIBRARY_VALIDATION
         if id_lower == 'ga4_duplicate_events':
-            return 'Tag Firing Behavior'
+            return LABEL_TAG_FIRING_BEHAVIOR
         if id_lower == 'ga4_business_events_presence':
-            return 'Interaction Tracking Audit'
+            return LABEL_INTERACTION_TRACKING_AUDIT
         if id_lower == 'ga4_events_without_parameters':
             return 'Tracking Stability Audit'
         if id_lower == 'ga4_multiple_properties':
-            return 'Library Validation'
+            return LABEL_LIBRARY_VALIDATION
         if id_lower == 'gtm_error_detection':
-            return 'Error Detection'
+            return MSG_ERROR_DETECTION
         if id_lower.startswith('gtm_cta_') or id_lower == 'gtm_cta_tracking':
-            return 'Interaction Tracking Audit'
+            return LABEL_INTERACTION_TRACKING_AUDIT
         if id_lower.startswith('gtm_form_') or id_lower == 'gtm_form_tracking':
-            return 'Form & Engagement Tracking Audit'
+            return LABEL_FORM_ENGAGEMENT_TRACKING_AUDIT
         
         # Library Validation (1.4×)
         if id_lower in ['adobe_dtm', 'rsid_detection', 'pagename_detection']:
-            return 'Library Validation'
+            return LABEL_LIBRARY_VALIDATION
         
         # Interaction Tracking Audit (1.2×)
         if id_lower.startswith("scoped_interaction_not_found_") or id_lower.startswith(
             "aep_scoped_no_target_"
         ):
-            return "Interaction Tracking Audit"
+            return LABEL_INTERACTION_TRACKING_AUDIT
         if id_lower in {'button_click_tracking', 'button_tracking_summary'}:
-            return 'Interaction Tracking Audit'
+            return LABEL_INTERACTION_TRACKING_AUDIT
         if id_lower in {
             'click_to_phone_tracking',
             'click_to_whatsapp_tracking',
@@ -5369,25 +5388,25 @@ class AdvancedAnalyticsAuditEngine:
             'location_interaction_tracking',
             'click_to_top_tracking',
         } or id_lower.startswith('cta_interaction_'):
-            return 'Interaction Tracking Audit'
+            return LABEL_INTERACTION_TRACKING_AUDIT
         
         # Form & Engagement Tracking Audit (1.2×)
         if id_lower.startswith('form_tracking_') or id_lower == 'scroll_depth_tracking':
-            return 'Form & Engagement Tracking Audit'
+            return LABEL_FORM_ENGAGEMENT_TRACKING_AUDIT
         
         # Error Detection (1.3×)
         if id_lower == '404_tracking' or id_lower == 'page404_error_tagging' or '404' in title_lower or 'error page' in title_lower:
-            return 'Error Detection'
+            return MSG_ERROR_DETECTION
         
         # Tracking Stability Audit (1.1×) - Empty for now, but in scoring
         # No scenarios map here yet
         
         # Tag Firing Behavior (1.3×)
         if id_lower in ['multiple_server_calls', 'multiple_report_suite']:
-            return 'Tag Firing Behavior'
+            return LABEL_TAG_FIRING_BEHAVIOR
         
         # Default fallback
-        return 'Tag Presence Audit'
+        return LABEL_TAG_PRESENCE_AUDIT
     
     def _calculate_weighted_score(self, scenario_results: List[Dict[str, Any]]) -> Dict[str, Any]:
         """
@@ -5406,13 +5425,13 @@ class AdvancedAnalyticsAuditEngine:
         """
         # Category weights from PRD
         CATEGORY_WEIGHTS = {
-            'Tag Presence Audit': 1.5,
-            'Library Validation': 1.4,
-            'Interaction Tracking Audit': 1.2,
-            'Form & Engagement Tracking Audit': 1.2,
-            'Error Detection': 1.3,
+            LABEL_TAG_PRESENCE_AUDIT: 1.5,
+            LABEL_LIBRARY_VALIDATION: 1.4,
+            LABEL_INTERACTION_TRACKING_AUDIT: 1.2,
+            LABEL_FORM_ENGAGEMENT_TRACKING_AUDIT: 1.2,
+            MSG_ERROR_DETECTION: 1.3,
             'Tracking Stability Audit': 1.1,
-            'Tag Firing Behavior': 1.3
+            LABEL_TAG_FIRING_BEHAVIOR: 1.3
         }
         
         # Status to points mapping
@@ -5831,7 +5850,7 @@ class AdvancedAnalyticsAuditEngine:
                     sm = re.search(r'\[section="([^"]+)"\]', evs, re.IGNORECASE)
                     if sm and not section_label:
                         section_label = sm.group(1).strip()
-                    sm2 = re.search(r'Section:\s*"([^"]+)"', evs, re.IGNORECASE)
+                    sm2 = re.search(SECTION_S, evs, re.IGNORECASE)
                     if sm2 and not section_label:
                         section_label = sm2.group(1).strip()
                 parts = []
@@ -6224,7 +6243,7 @@ class AdvancedAnalyticsAuditEngine:
             "error_rate": 0,
             "total_events_tracked": len(detection_results['beacon_urls']) * 100,
             "missing_parameters": 0,
-            "analytics_tool": "Adobe Analytics",
+            "analytics_tool": LABEL_ADOBE_ANALYTICS,
             "tracking_id": detection_results['rsids_found'][0] if detection_results['rsids_found'] else "N/A",
             "data_layer_configured": detection_results['adobe_launch'],
             "custom_events": len(detection_results['beacon_urls']) - 1 if len(detection_results['beacon_urls']) > 1 else 0,
@@ -6319,7 +6338,7 @@ class AdvancedAnalyticsAuditEngine:
             page = self.page
             if page and url:
                 try:
-                    normalize = lambda u: (u or "").replace("https://", "").replace("http://", "").rstrip("/").lower()
+                    normalize = lambda u: (u or "").replace(SCHEME_HTTPS, "").replace(SCHEME_HTTP, "").rstrip("/").lower()
                     if normalize(page.url) != normalize(url):
                         await page.goto(url, wait_until="domcontentloaded", timeout=45000)
                         await page.wait_for_timeout(500)
@@ -6448,7 +6467,7 @@ class AdvancedAnalyticsAuditEngine:
             from core.interaction.cta_engine import run_cta_tracking_analysis
             
             # Run CTA tracking analysis
-            normalize = lambda u: (u or "").replace("https://", "").replace("http://", "").rstrip("/")
+            normalize = lambda u: (u or "").replace(SCHEME_HTTPS, "").replace(SCHEME_HTTP, "").rstrip("/")
             include_nav_ctas = normalize(url) == normalize(self.base_url or url)
             prescriptive_mode, platform = prescriptive_probe_context(
                 getattr(self, "discovery_mode", "off") or "off",
@@ -6488,14 +6507,14 @@ class AdvancedAnalyticsAuditEngine:
             from core.interaction.form_engine import run_form_tracking_analysis
             
             # Ensure URL has protocol
-            if not url.startswith(('http://', 'https://')):
+            if not url.startswith((SCHEME_HTTP, SCHEME_HTTPS)):
                 url = f"https://{url}"
             
             # Navigate page to URL if not already there
             current_url = self.page.url
             # Normalize URLs for comparison
-            normalized_current = current_url.replace('https://', '').replace('http://', '').rstrip('/')
-            normalized_target = url.replace('https://', '').replace('http://', '').rstrip('/')
+            normalized_current = current_url.replace(SCHEME_HTTPS, '').replace(SCHEME_HTTP, '').rstrip('/')
+            normalized_target = url.replace(SCHEME_HTTPS, '').replace(SCHEME_HTTP, '').rstrip('/')
             
             if normalized_current != normalized_target and not normalized_current.startswith(normalized_target):
                 self.audit_logger.info(f"Navigating to URL: {url}")
@@ -6549,7 +6568,7 @@ class AdvancedAnalyticsAuditEngine:
 
         try:
             # Ensure URL has protocol
-            if not url.startswith(('http://', 'https://')):
+            if not url.startswith((SCHEME_HTTP, SCHEME_HTTPS)):
                 url = f"https://{url}"
 
             # GTM: always reload target URL before scroll capture; same tab after CTA/form can block one-shot scroll tags.
@@ -6558,8 +6577,8 @@ class AdvancedAnalyticsAuditEngine:
                 current_url = self.page.url
             except Exception:
                 current_url = ''
-            normalized_current = current_url.replace('https://', '').replace('http://', '').rstrip('/')
-            normalized_target = url.replace('https://', '').replace('http://', '').rstrip('/')
+            normalized_current = current_url.replace(SCHEME_HTTPS, '').replace(SCHEME_HTTP, '').rstrip('/')
+            normalized_target = url.replace(SCHEME_HTTPS, '').replace(SCHEME_HTTP, '').rstrip('/')
             force_fresh_scroll_navigation = self.audit_type == "gtm"
             if force_fresh_scroll_navigation or (
                 normalized_current != normalized_target
@@ -6702,7 +6721,7 @@ class AdvancedAnalyticsAuditEngine:
         for req_url in candidate_urls:
             if not isinstance(req_url, str):
                 continue
-            if "/b/ss/" in req_url and req_url not in ss_beacons:
+            if PATH_AA_BEACON in req_url and req_url not in ss_beacons:
                 ss_beacons.append(req_url)
                 try:
                     match = re.search(r'/b/ss/([^/]+)/', req_url)
@@ -6771,7 +6790,7 @@ class AdvancedAnalyticsAuditEngine:
             from core.interaction.page404_engine import run_404_tracking_analysis
             
             # Ensure URL has protocol
-            if not base_url.startswith(('http://', 'https://')):
+            if not base_url.startswith((SCHEME_HTTP, SCHEME_HTTPS)):
                 base_url = f"https://{base_url}"
             
             # Run 404 tracking analysis (this creates its own browser instance)

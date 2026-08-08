@@ -3,8 +3,11 @@ from pydantic import BaseModel, Field, ValidationError, EmailStr, field_validato
 from datetime import datetime
 
 
+
+LABEL_PROJECT_ID = "Project ID"
+
 class AuditBase(BaseModel):
-    project_id: int = Field(..., description="Project ID")
+    project_id: int = Field(..., description=LABEL_PROJECT_ID)
     project_name: Optional[str] = Field(None, max_length=255, description="Project name")
     analytics_tool: Optional[str] = Field(None, max_length=100, description="Analytics tool used")
     platform: Optional[str] = Field(None, max_length=100, description="Platform (Web, Mobile, etc.)")
@@ -33,7 +36,7 @@ class Audit(AuditBase):
         from_attributes = True
 
 class AuditScheduleBase(BaseModel):
-    project_id: int = Field(..., description="Project ID")
+    project_id: int = Field(..., description=LABEL_PROJECT_ID)
     target_url: str = Field(..., max_length=500, description="Target URL for scheduled audit")
     target_urls: Optional[List[str]] = Field(None, description="Optional explicit URL list for scheduled re-audit")
     audit_type: str = Field("launch", max_length=50, description="Audit type: launch | aep_websdk | gtm")
@@ -80,7 +83,7 @@ class AuditSchedule(AuditScheduleBase):
         from_attributes = True
 
 class AuditLogBase(BaseModel):
-    project_id: int = Field(..., description="Project ID")
+    project_id: int = Field(..., description=LABEL_PROJECT_ID)
     project_name: Optional[str] = Field(None, max_length=255, description="Project name")
     tag_detected: Optional[str] = Field(None, max_length=1000, description="Tags detected during audit")
     issues_found: Optional[str] = Field(None, max_length=1000, description="Issues found during audit")

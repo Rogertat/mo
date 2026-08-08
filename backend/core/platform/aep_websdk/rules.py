@@ -20,6 +20,10 @@ from __future__ import annotations
 import json
 from typing import Any, Dict, List, Optional
 
+
+INPUT_TYPE_SEARCH = "input[type=\"search\"]"
+LABEL_FORM_INPUT_FORM_TEXTAREA_FORM_SELECT = "form input, form textarea, form select"
+
 XDM_DATA_ELEMENT_DELEGATE = "adobe-alloy::dataElements::xdm-object"
 SEND_EVENT_DELEGATE = "adobe-alloy::actions::send-event"
 # Custom-code data elements belong to the CORE extension (same package as the custom-code
@@ -522,7 +526,7 @@ def form_abandon_event_source(form_selector: str = "form") -> str:
     )
 
 
-def search_submit_event_source(input_selector: str = 'input[type="search"]') -> str:
+def search_submit_event_source(input_selector: str = INPUT_TYPE_SEARCH) -> str:
     """Custom-code EVENT source for standalone search boxes (no wrapping ``<form>``).
 
     Fires ``trigger()`` when the visitor presses Enter in the scoped search input — the same
@@ -531,7 +535,7 @@ def search_submit_event_source(input_selector: str = 'input[type="search"]') -> 
     Uses document-level capture delegation (not ``querySelectorAll`` at rule load) so search
     inputs revealed after a header toggle — Xerabank / Luma pattern — still receive listeners.
     """
-    sel = json.dumps(str(input_selector or 'input[type="search"]'))
+    sel = json.dumps(str(input_selector or INPUT_TYPE_SEARCH))
     return (
         "var SELECTOR = " + sel + ";\n"
         "var lastFire = 0;\n"
@@ -718,7 +722,7 @@ def event_settings_for(trigger: str, element_selector: str = "") -> Dict[str, An
         # {source}; elementSelector would be rejected — additionalProperties: false).
         return {"source": form_abandon_event_source(sel or "form")}
     if t == "searchsubmit":
-        return {"source": search_submit_event_source(sel or 'input[type="search"]')}
+        return {"source": search_submit_event_source(sel or INPUT_TYPE_SEARCH)}
     if t == "scroll":
         # custom-code event: milestones live in the source; no elementSelector allowed.
         return {"source": scroll_depth_event_source()}
@@ -770,7 +774,7 @@ def default_event_settings(trigger: str) -> Dict[str, Any]:
         # settings schema = elementSelector + bubble flags, same as click). Selector-only, like
         # submit. NOTE: fires on EVERY field focus, not once per form — Core has no frequency
         # setting on focus; multi-fire per form is a documented caveat, refine later if needed.
-        return {"elementSelector": "form input, form textarea, form select"}
+        return {"elementSelector": LABEL_FORM_INPUT_FORM_TEXTAREA_FORM_SELECT}
     if t == "dropdown":
         # Dropdown / menu: click-to-open scoped to the SAME controls dropdown_probe detects
         # (services.interaction_probes.dropdown_probe.DROPDOWN_SELECTOR). A native <select> is
@@ -798,7 +802,7 @@ def default_event_settings(trigger: str) -> Dict[str, Any]:
         # Form field-error phase: Core `change` event scoped to form fields (closest native proxy —
         # validation errors typically surface on change/blur). Best-effort, live-validate.
         return {
-            "elementSelector": "form input, form textarea, form select",
+            "elementSelector": LABEL_FORM_INPUT_FORM_TEXTAREA_FORM_SELECT,
             "bubbleFireIfParent": True,
             "bubbleFireIfChildFired": True,
         }
@@ -1098,7 +1102,7 @@ def default_event_settings(trigger: str) -> Dict[str, Any]:
         # fires on a scoped form-field click (overlaps form-start). True abandon needs the site's data
         # layer / custom code — flagged for live validation.
         return {
-            "elementSelector": "form input, form textarea, form select",
+            "elementSelector": LABEL_FORM_INPUT_FORM_TEXTAREA_FORM_SELECT,
             "bubbleFireIfParent": True,
             "bubbleFireIfChildFired": True,
         }

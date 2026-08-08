@@ -208,12 +208,16 @@ export default function AutoTagProcessPage() {
           const st = (s.status ?? "pending") as string;
           const isDone = st === "completed";
           const isErr = st === "error";
-          const Icon = isDone ? CheckCircle : isErr ? AlertTriangle : Clock;
-          const iconClass = isDone
-            ? "text-green-500"
-            : isErr
-            ? "text-red-500"
-            : "text-gray-400";
+          const Icon = (() => {
+            if (isDone) return CheckCircle
+            if (isErr) return AlertTriangle
+            return Clock
+          })()
+          const iconClass = (() => {
+            if (isDone) return "text-green-500"
+            if (isErr) return "text-red-500"
+            return "text-gray-400"
+          })()
           return (
             <div key={s.id || s.name} className="flex items-center gap-2">
               <Icon className={`h-5 w-5 ${iconClass}`} />
@@ -922,30 +926,10 @@ export default function AutoTagProcessPage() {
             </div>
 
             <div className="space-y-4">
-              {isGtmImplementation ? (
-                gtmStepsFromApi ? (
-                  renderBackendSteps()
-                ) : isServerGtmImplementation ? (
-                  renderBackendSteps() ?? (
-                    <p className="text-sm text-gray-500">Waiting for deployment steps...</p>
-                  )
-                ) : (
-                  gtmStagesFallback.map((label, idx) => {
-                    const done = completedSteps >= idx + 1;
-                    return (
-                      <div key={label} className="flex items-center gap-2">
-                        {done ? (
-                          <CheckCircle className="h-5 w-5 text-green-500" />
-                        ) : (
-                          <Clock className="h-5 w-5 text-gray-400" />
-                        )}
-                        <span>{label}</span>
-                      </div>
-                    );
-                  })
-                )
-              ) : (
-                renderBackendSteps() || (
+              {(() => {
+                if (!isGtmImplementation) {
+                  return (
+                    renderBackendSteps() || (
                   <>
                     <div className="flex items-center gap-2">
                       {status.steps.property_created ? (
@@ -983,8 +967,31 @@ export default function AutoTagProcessPage() {
                       <span>Rules Created</span>
                     </div>
                   </>
-                )
-              )}
+                    )
+                  )
+                }
+                if (gtmStepsFromApi) return renderBackendSteps()
+                if (isServerGtmImplementation) {
+                  return (
+                    renderBackendSteps() ?? (
+                      <p className="text-sm text-gray-500">Waiting for deployment steps...</p>
+                    )
+                  )
+                }
+                return gtmStagesFallback.map((label, idx) => {
+                  const done = completedSteps >= idx + 1;
+                  return (
+                    <div key={label} className="flex items-center gap-2">
+                      {done ? (
+                        <CheckCircle className="h-5 w-5 text-green-500" />
+                      ) : (
+                        <Clock className="h-5 w-5 text-gray-400" />
+                      )}
+                      <span>{label}</span>
+                    </div>
+                  );
+                })
+              })()}
             </div>
 
             {error && (

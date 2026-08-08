@@ -23,14 +23,13 @@ function normalizeCategoryScoreValue(value: unknown): number | undefined {
   if (typeof value === "number" && Number.isFinite(value)) {
     return roundScore(value <= 1 && value >= 0 ? value * 100 : value)
   }
-  if (value && typeof value === "object") {
-    const obj = value as { score_percentage?: number; score?: number }
-    if (typeof obj.score_percentage === "number" && Number.isFinite(obj.score_percentage)) {
-      return roundScore(obj.score_percentage)
-    }
-    if (typeof obj.score === "number" && Number.isFinite(obj.score)) {
-      return roundScore(obj.score <= 1 && obj.score >= 0 ? obj.score * 100 : obj.score)
-    }
+  if (!value || typeof value !== "object") return undefined
+  const obj = value as { score_percentage?: number; score?: number }
+  if (typeof obj.score_percentage === "number" && Number.isFinite(obj.score_percentage)) {
+    return roundScore(obj.score_percentage)
+  }
+  if (typeof obj.score === "number" && Number.isFinite(obj.score)) {
+    return roundScore(obj.score <= 1 && obj.score >= 0 ? obj.score * 100 : obj.score)
   }
   return undefined
 }

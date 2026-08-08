@@ -28,6 +28,9 @@ from core.heal.launch.core.gap_resolver import (
 from core.contract.generator import TrackingContract
 
 
+
+LABEL_PAGE_LOAD = "Page Load"
+
 # Fields preserved when normalizing heal rows from the client.
 HEAL_ROW_CONTRACT_FIELDS = (
     "scenario_id",
@@ -194,7 +197,7 @@ def _resolve_interaction_filter_key_for_row(row: Dict[str, Any]) -> str:
             if suffix in {"page_load", "page_view", "pageload", "pageview"}:
                 return "page_load"
             break
-    if derive_interaction_type(row) == "Page Load":
+    if derive_interaction_type(row) == LABEL_PAGE_LOAD:
         return "page_load"
     return ""
 
@@ -235,9 +238,9 @@ def _trigger_and_beacon_for_spec(
         PAGELOAD_CANONICAL in trigger_types
         or bool(spec.get("has_pageload_trigger"))
         or filter_key == "page_load"
-        or metric_interaction == "Page Load"
+        or metric_interaction == LABEL_PAGE_LOAD
     ):
-        return "Page Load", "page"
+        return LABEL_PAGE_LOAD, "page"
     if metric_interaction == "Form":
         return "Focus", "link"
     if metric_interaction == "Scroll":

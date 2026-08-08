@@ -28,6 +28,9 @@ from core.audit.page_scan.cdp_runner import (
     persist_page_result_to_db as _persist_page_result_to_db,
 )
 
+
+MSG_FAILED_TO_RECORD_DLQ_ENTRY_S = "Failed to record DLQ entry: %s"
+
 logger = logging.getLogger(__name__)
 
 
@@ -640,7 +643,7 @@ def scan_page_task(
                         task_id=str(getattr(self.request, "id", "") or ""),
                     )
                 except Exception as dlq_err:
-                    logger.warning("Failed to record DLQ entry: %s", dlq_err)
+                    logger.warning(MSG_FAILED_TO_RECORD_DLQ_ENTRY_S, dlq_err)
             return {
                 "ok": False,
                 "reason": "collection_failed",
@@ -680,7 +683,7 @@ def scan_page_task(
                     task_id=str(getattr(self.request, "id", "") or ""),
                 )
             except Exception as dlq_err:
-                logger.warning("Failed to record DLQ entry: %s", dlq_err)
+                logger.warning(MSG_FAILED_TO_RECORD_DLQ_ENTRY_S, dlq_err)
         try:
             from core.audit.coverage.interaction_recorder import persist_slice_interactions_to_db
 
@@ -732,7 +735,7 @@ def scan_page_task(
                     task_id=str(getattr(self.request, "id", "") or ""),
                 )
             except Exception as dlq_err:
-                logger.warning("Failed to record DLQ entry: %s", dlq_err)
+                logger.warning(MSG_FAILED_TO_RECORD_DLQ_ENTRY_S, dlq_err)
             return {
                 "ok": False,
                 "reason": "lease_mismatch",

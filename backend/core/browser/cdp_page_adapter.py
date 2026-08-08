@@ -20,6 +20,9 @@ from typing import Any, Awaitable, Callable, Dict, List, Optional, Union
 from core.browser.cdp_browser_supervisor import CdpBrowserSupervisor
 from core.browser.nodriver_pool import NodriverBrowserLease, nodriver_enabled
 
+
+URL_ABOUT_BLANK = "about:blank"
+
 logger = logging.getLogger(__name__)
 
 EventHandler = Callable[..., Any]
@@ -387,7 +390,7 @@ class CdpPageAdapter:
         timeout: float = 45000,
     ) -> Optional[_ResponseLike]:
         _ = wait_until
-        current = self.url or "about:blank"
+        current = self.url or URL_ABOUT_BLANK
         return await self.goto(current, timeout=timeout)
 
     async def wait_for_timeout(self, timeout_ms: float) -> None:
@@ -485,7 +488,7 @@ class CdpBrowserSession:
     async def new_page(self) -> CdpPageAdapter:
         if self.lease is None:
             raise RuntimeError("CDP browser session is not started")
-        tab = await self.supervisor.open_tab(self.lease, "about:blank")
+        tab = await self.supervisor.open_tab(self.lease, URL_ABOUT_BLANK)
         page = CdpPageAdapter(tab, lease=self.lease, supervisor=self.supervisor, owns_lease=False)
         await page.ensure_network()
         return page
@@ -503,7 +506,7 @@ async def open_cdp_page():
         raise RuntimeError("open_cdp_page requires AUDIT_BROWSER_ENGINE=nodriver|cdp")
     supervisor = CdpBrowserSupervisor()
     lease = await supervisor.checkout()
-    tab = await supervisor.open_tab(lease, "about:blank")
+    tab = await supervisor.open_tab(lease, URL_ABOUT_BLANK)
     page = CdpPageAdapter(tab, lease=lease, supervisor=supervisor, owns_lease=False)
     await page.ensure_network()
     try:
@@ -523,7 +526,7 @@ async def acquire_cdp_quick_scan_page() -> CdpPageAdapter:
     """Checkout a CDP page for Quick Scan (caller must ``await page.close()`` then checkin via owns)."""
     supervisor = CdpBrowserSupervisor()
     lease = await supervisor.checkout()
-    tab = await supervisor.open_tab(lease, "about:blank")
+    tab = await supervisor.open_tab(lease, URL_ABOUT_BLANK)
     page = CdpPageAdapter(tab, lease=lease, supervisor=supervisor, owns_lease=True)
     await page.ensure_network()
     return page

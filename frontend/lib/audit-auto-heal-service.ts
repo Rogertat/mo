@@ -299,6 +299,43 @@ export type AepHealPreview = {
   grouped_scenarios: string[]
 }
 
+function mapAepHealRowForRequest(
+  row: HealScenarioRow,
+  options?: AuditAutoHealOptions
+): Record<string, unknown> {
+  return {
+    scenario_id: row.scenario_id,
+    category: row.category,
+    scenario_title: row.scenario_title,
+    // Phase 3 (per-element heal): the audited element's address rides with the row
+    // so the backend can deploy one scoped rule per element (parity with the
+    // adobe_launch branch, which always sent element_metadata).
+    row_key: row.row_key,
+    source_url: row.source_url,
+    interaction_filter_key: row.interaction_filter_key,
+    element_metadata: enrichAepHealRowElementMetadata(row),
+    expected_contract: row.expected_contract,
+    observed_contract: row.observed_contract,
+    contract_provenance: row.contract_provenance,
+    audit_id: options?.originalAuditId,
+    audit_session_id: options?.auditSessionId,
+    discovery_id:
+      row.discovery_id ??
+      (row.element_metadata as { discovery_id?: string } | undefined)?.discovery_id,
+  }
+}
+
+function resolveAepHealUrl(
+  options: AuditAutoHealOptions | undefined,
+  healRows: HealScenarioRow[]
+): string | undefined {
+  return (
+    options?.healUrl ??
+    healRows.find((row) => row.source_url)?.source_url ??
+    undefined
+  )
+}
+
 /**
  * The exact request body of the AEP heal trigger — built by ONE function so the preview
  * and the trigger send byte-identical selections (the backend's fingerprint match, and
@@ -312,49 +349,54 @@ function buildAepHealRequestBody(
   options?: AuditAutoHealOptions
 ): Record<string, unknown> {
   const healRows = options?.rows ?? []
-  const mergedIssueTypes = collectIssueTypesFromHealContext(
-    issueTypes,
-    options?.scenarioIds ?? []
-  )
   return {
     config_id: configId,
     project_id: projectId,
-    issue_types: mergedIssueTypes,
+    issue_types: collectIssueTypesFromHealContext(issueTypes, options?.scenarioIds ?? []),
     categories: auditCategories,
     scenario_ids: options?.scenarioIds ?? [],
     row_keys: options?.rowKeys ?? [],
-    heal_rows: healRows.map((row) => ({
-      scenario_id: row.scenario_id,
-      category: row.category,
-      scenario_title: row.scenario_title,
-      // Phase 3 (per-element heal): the audited element's address rides with the row
-      // so the backend can deploy one scoped rule per element (parity with the
-      // adobe_launch branch, which always sent element_metadata).
-      row_key: row.row_key,
-      source_url: row.source_url,
-      interaction_filter_key: row.interaction_filter_key,
-      element_metadata: enrichAepHealRowElementMetadata(row),
-      expected_contract: row.expected_contract,
-      observed_contract: row.observed_contract,
-      contract_provenance: row.contract_provenance,
-      audit_id: options?.originalAuditId,
-      audit_session_id: options?.auditSessionId,
-      discovery_id:
-        row.discovery_id ||
-        (row.element_metadata as { discovery_id?: string } | undefined)?.discovery_id,
-    })),
+    heal_rows: healRows.map((row) => mapAepHealRowForRequest(row, options)),
     publish_environment: options?.publishEnvironment ?? "staging",
     original_audit_id: options?.originalAuditId,
     // The audited page this heal targets. The backend persists it as
-    // completion_details.heal_url, which the scheduled re-check's runtime proof needs in
-    // order to know WHICH page to re-visit — without it every AEP re-check records
-    // "unverifiable: no target URL stored" (found live, WBS 5.1).
-    heal_url:
-      options?.healUrl ??
-      healRows.find((row) => row.source_url)?.source_url ??
-      undefined,
+    // completion_details.heal_url, which the scheduled re-check's runtime proof needs.
+    heal_url: resolveAepHealUrl(options, healRows),
     auto_verify: shouldRequestHealProof("aep_websdk"),
   }
+}
+
+const GTM_CONFIG_MISSING_ERROR =
+  "GTM configuration not found. Connect GTM under Configuration → App Integrations before Auto Heal."
+
+async function ensureGtmHealConfigFromIntegrations(projectId: number): Promise<number> {
+  logHealConnection("gtm", "no complete project config — ensuring from App Integrations", {
+    projectId,
+  })
+  try {
+    return await ensureGtmHealConfigFromIntegrationsInner(projectId)
+  } catch (error) {
+    logHealConnection("gtm", "ensure heal config failed", {
+      error: error instanceof Error ? error.message : asString(error),
+    })
+    if (error instanceof Error && error.message.trim()) throw error
+    return 0
+  }
+}
+
+async function ensureGtmHealConfigFromIntegrationsInner(projectId: number): Promise<number> {
+  const ensured = await ensureHealAutotagConfig({
+    projectId,
+    platform: "gtm",
+  })
+  const autotagRes = await getAutotagByProject(projectId)
+  const selected = selectGtmHealAutotagConfiguration(autotagRes?.configurations)
+  const configId = Number(
+    selected?.id ?? autotagRes?.configurations?.[0]?.id ?? ensured?.config_id ?? 0
+  )
+  if (configId <= 0) return 0
+  logHealConnection("gtm", "ensured project heal config", { configId })
+  return configId
 }
 
 /**
@@ -363,11 +405,9 @@ function buildAepHealRequestBody(
  * App Integrations GTM is connected, create one from those credentials.
  */
 async function resolveGtmHealConfigId(projectId: number): Promise<number> {
-  let autotagRes = await getAutotagByProject(projectId)
-  let selected = selectGtmHealAutotagConfiguration(autotagRes?.configurations)
-  if (selected?.id) {
-    return Number(selected.id)
-  }
+  const autotagRes = await getAutotagByProject(projectId)
+  const selected = selectGtmHealAutotagConfiguration(autotagRes?.configurations)
+  if (selected?.id) return Number(selected.id)
 
   const existingId = Number(autotagRes?.configurations?.[0]?.id ?? 0)
   const platformStatus = await fetchPlatformIntegrationStatus().catch(() => null)
@@ -376,56 +416,26 @@ async function resolveGtmHealConfigId(projectId: number): Promise<number> {
     projectId,
     connected: gtmConnected,
     status: platformStatus?.platforms?.gtm?.status ?? null,
-    existingConfigId: existingId ?? null,
+    existingConfigId: existingId || null,
   })
 
-  if (!gtmConnected && existingId <= 0) {
-    throw new Error(
-      "GTM configuration not found. Connect GTM under Configuration → App Integrations before Auto Heal."
-    )
+  if (!gtmConnected) {
+    throw new Error(GTM_CONFIG_MISSING_ERROR)
   }
 
-  // Prefer ensuring a project run-config from App Integrations when missing.
-  if (gtmConnected) {
-    logHealConnection("gtm", "no complete project config — ensuring from App Integrations", {
-      projectId,
-    })
-    try {
-      const ensured = await ensureHealAutotagConfig({
-        projectId,
-        platform: "gtm",
-      })
-      autotagRes = await getAutotagByProject(projectId)
-      selected = selectGtmHealAutotagConfiguration(autotagRes?.configurations)
-      const configId = Number(
-        selected?.id ?? autotagRes?.configurations?.[0]?.id ?? ensured?.config_id ?? 0
-      )
-      if (configId > 0) {
-        logHealConnection("gtm", "ensured project heal config", { configId })
-        return configId
-      }
-    } catch (error) {
-      logHealConnection("gtm", "ensure heal config failed", {
-        error: error instanceof Error ? error.message : asString(error),
-      })
-      if (error instanceof Error && error.message.trim()) {
-        throw error
-      }
-    }
-  }
+  const ensuredId = await ensureGtmHealConfigFromIntegrations(projectId)
+  if (ensuredId > 0) return ensuredId
 
   // Incomplete project schema is still usable when App Integrations is connected —
   // the backend merges GTM credentials from App Integrations at execute time.
-  if (gtmConnected && existingId > 0) {
+  if (existingId > 0) {
     logHealConnection("gtm", "using existing project config with App Integrations credentials", {
       configId: existingId,
     })
     return existingId
   }
 
-  throw new Error(
-    "GTM configuration not found. Connect GTM under Configuration → App Integrations before Auto Heal."
-  )
+  throw new Error(GTM_CONFIG_MISSING_ERROR)
 }
 
 /**
@@ -513,7 +523,7 @@ export async function previewAepAutoHeal(
   if (!resp.ok) {
     const errorData = await resp.json().catch(() => ({}))
     throw new ApiError(
-      (errorData as { detail?: string }).detail ||
+      (errorData as { detail?: string }).detail ??
         `Failed to preview Auto Heal: ${resp.status}`,
       resp.status,
       errorData
@@ -543,7 +553,7 @@ export async function submitAuditAutoHealRequest(
     )
   }
   const healUrl =
-    options?.healUrl || options?.rows?.find((row) => row.source_url)?.source_url
+    options?.healUrl ?? options?.rows?.find((row) => row.source_url)?.source_url
   return submitDeployRequest({
     projectId,
     configId: await resolveRequestConfigId(projectId),
@@ -678,9 +688,8 @@ export async function runAuditAutoHealDeploy(
 
     const savedPublishEnvironment = firstString(healableConfig.schema?.launch_embed_environment, healableConfig.schema?.launchEmbedEnvironment)
     const publishEnvironment =
-      options?.publishEnvironment ||
-      savedPublishEnvironment ||
-      "staging"
+      options?.publishEnvironment ??
+      (savedPublishEnvironment || "staging")
 
     const triggerResp = await fetch(
       `${API_CONFIG.AUTOTAG_API_BASE}/adobe/trigger-implementation`,
@@ -711,7 +720,7 @@ export async function runAuditAutoHealDeploy(
             audit_id: options?.originalAuditId,
             audit_session_id: options?.auditSessionId,
             discovery_id:
-              row.discovery_id ||
+              row.discovery_id ??
               (row.element_metadata as { discovery_id?: string } | undefined)?.discovery_id,
             element_context: row.element_context,
             element_metadata: row.element_metadata,
@@ -724,7 +733,7 @@ export async function runAuditAutoHealDeploy(
           original_audit_id: options?.originalAuditId,
           audit_session_id: options?.auditSessionId,
           define_goals_contract_confirmed: options?.defineGoalsContractConfirmed === true,
-          heal_url: options?.healUrl || healRows.find((row) => row.source_url)?.source_url,
+          heal_url: options?.healUrl ?? healRows.find((row) => row.source_url)?.source_url,
           deploy_request_id: options?.deployRequestId,
         }),
       }
@@ -733,7 +742,7 @@ export async function runAuditAutoHealDeploy(
     if (!triggerResp.ok) {
       const errorData = await triggerResp.json().catch(() => ({}))
       throw new ApiError(
-        (errorData as { detail?: string }).detail ||
+        (errorData as { detail?: string }).detail ??
           `Failed to start Adobe Launch Auto-Heal: ${triggerResp.status}`,
         triggerResp.status,
         errorData
@@ -885,12 +894,9 @@ export async function runAuditAutoHealDeploy(
     latestConfig = { id: gtmConfigId, auto_tag_project_details: undefined }
   }
   if (!latestConfig?.id) {
-    const label =
-      deployPlatform === "gtm"
-        ? "GTM"
-        : deployPlatform === "aep_websdk"
-          ? "AEP Web SDK"
-          : "Adobe Launch"
+    let label = "Adobe Launch"
+    if (deployPlatform === "gtm") label = "GTM"
+    else if (deployPlatform === "aep_websdk") label = "AEP Web SDK"
     logHealConnection(deployPlatform, "heal blocked — no configuration", {
       projectId,
     })
@@ -954,8 +960,8 @@ export async function runAuditAutoHealDeploy(
           scoped_project_data: scopedProjectData,
           original_audit_id: options?.originalAuditId,
           heal_url:
-            options?.healUrl ||
-            healRows.find((row) => row.source_url)?.source_url ||
+            options?.healUrl ??
+            healRows.find((row) => row.source_url)?.source_url ??
             undefined,
           auto_verify: shouldRequestHealProof("gtm"),
           deploy_request_id: options?.deployRequestId,
@@ -966,7 +972,7 @@ export async function runAuditAutoHealDeploy(
     if (!triggerResp.ok) {
       const errorData = await triggerResp.json().catch(() => ({}))
       throw new Error(
-        (errorData as { detail?: string }).detail ||
+        (errorData as { detail?: string }).detail ??
           `Failed to start GTM deploy: ${triggerResp.status}`
       )
     }
@@ -1014,7 +1020,7 @@ export async function runAuditAutoHealDeploy(
       const errorData = await triggerResp.json().catch(() => ({}))
       // ApiError (not bare Error) so callers can act on the status (e.g. 409 plan drift).
       throw new ApiError(
-        (errorData as { detail?: string }).detail ||
+        (errorData as { detail?: string }).detail ??
           `Failed to start AEP Web SDK Auto-Heal: ${triggerResp.status}`,
         triggerResp.status,
         errorData

@@ -315,7 +315,11 @@ export function InteractionFormDialog({
             disabled={isSubmitting}
             onClick={() => void handleSubmit()}
           >
-            {isSubmitting ? "Saving..." : mode === "edit" ? "Save changes" : "Add interaction"}
+            {(() => {
+              if (isSubmitting) return "Saving..."
+              if (mode === "edit") return "Save changes"
+              return "Add interaction"
+            })()}
           </Button>
         </DialogFooter>
       </DialogContent>

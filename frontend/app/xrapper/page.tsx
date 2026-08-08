@@ -943,19 +943,21 @@ export default function XrapperPage() {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {isProjectsLoading ? (
+              {isProjectsLoading && (
                 <TableRow>
                   <TableCell colSpan={8} className="text-center py-8 text-muted-foreground">
                     Loading projects...
                   </TableCell>
                 </TableRow>
-              ) : projects.length === 0 ? (
+              )}
+              {!isProjectsLoading && projects.length === 0 && (
                 <TableRow>
                   <TableCell colSpan={8} className="text-center py-8 text-muted-foreground">
                     No projects found
                   </TableCell>
                 </TableRow>
-              ) : (
+              )}
+              {!isProjectsLoading && projects.length > 0 &&
                 projects.map((project) => (
                   <TableRow key={project.id} className="border-b border-[#E8ECEF] hover:bg-[#F8F9FA]">
                     <TableCell className="px-5 py-3.5 font-medium text-[#202124]">{project.name}</TableCell>
@@ -1037,8 +1039,7 @@ export default function XrapperPage() {
                       )}
                     </TableCell>
                   </TableRow>
-                ))
-              )}
+                ))}
             </TableBody>
           </Table>
         </div>

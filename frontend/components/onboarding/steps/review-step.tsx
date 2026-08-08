@@ -126,13 +126,11 @@ export function OnboardingReviewStep() {
                         <TableCell>
                           <Badge
                             variant="secondary"
-                            className={
-                              status.tone === "ok"
-                                ? "bg-emerald-50 text-emerald-700"
-                                : status.tone === "pending"
-                                  ? "bg-amber-50 text-amber-800"
-                                  : "bg-slate-100 text-slate-600"
-                            }
+                            className={(() => {
+                              if (status.tone === "ok") return "bg-emerald-50 text-emerald-700"
+                              if (status.tone === "pending") return "bg-amber-50 text-amber-800"
+                              return "bg-slate-100 text-slate-600"
+                            })()}
                           >
                             {status.label}
                           </Badge>

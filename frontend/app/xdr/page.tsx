@@ -461,19 +461,22 @@ export default function DesignPage() {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {isProjectsLoading ? (
+              {isProjectsLoading && (
                 <TableRow>
                   <TableCell colSpan={6} className="text-center py-8 text-muted-foreground">
                     Loading projects...
                   </TableCell>
                 </TableRow>
-              ) : projects.length === 0 ? (
+              )}
+              {!isProjectsLoading && projects.length === 0 && (
                 <TableRow>
                   <TableCell colSpan={6} className="text-center py-8 text-muted-foreground">
                     No projects found
                   </TableCell>
                 </TableRow>
-              ) : (
+              )}
+              {!isProjectsLoading &&
+                projects.length > 0 &&
                 projects.map((project) => (
                   <TableRow key={project.id}>
                     <TableCell className="font-medium pl-7">{project.name}</TableCell>
@@ -495,8 +498,7 @@ export default function DesignPage() {
                       </div>
                     </TableCell>
                   </TableRow>
-                ))
-              )}
+                ))}
             </TableBody>
           </Table>
         </div>

@@ -29,6 +29,9 @@ from core.audit.deep_scan.link_extractor import (
 )
 from core.audit.deep_scan.url_policy import DEFAULT_URL_POLICY, UrlPolicy
 
+
+URL_ABOUT_BLANK = "about:blank"
+
 logger = logging.getLogger(__name__)
 
 
@@ -162,7 +165,7 @@ async def run_cdp_bfs_discovery(
     last_progress_count = 0
     last_progress_mono = 0.0
     try:
-        tab = await supervisor.open_tab(lease, "about:blank")
+        tab = await supervisor.open_tab(lease, URL_ABOUT_BLANK)
         visited = 0
 
         async def _emit_progress(*, force: bool = False) -> None:
@@ -254,7 +257,7 @@ async def run_cdp_bfs_discovery(
                 await _emit_progress()
                 if supervisor.should_recycle(lease):
                     lease = await supervisor.recycle_if_needed(lease)
-                    tab = await supervisor.open_tab(lease, "about:blank")
+                    tab = await supervisor.open_tab(lease, URL_ABOUT_BLANK)
             except PageStepTimeout as nav_timeout:
                 logger.warning(
                     "CDP BFS nav timeout on %s: %s — recording failed and continuing",
@@ -279,7 +282,7 @@ async def run_cdp_bfs_discovery(
                 fr.mark_failed(current, str(page_err))
                 try:
                     lease = await supervisor.recover_from_crash(lease, page_err)
-                    tab = await supervisor.open_tab(lease, "about:blank")
+                    tab = await supervisor.open_tab(lease, URL_ABOUT_BLANK)
                 except Exception:
                     pass
                 await _emit_progress()

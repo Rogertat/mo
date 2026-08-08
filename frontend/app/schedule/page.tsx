@@ -505,12 +505,11 @@ export default function SchedulePage() {
         scan_type: scanType,
         interaction_scope: scopeToSend?.length ? scopeToSend : undefined,
         schedule_type: scheduleType,
-        run_at:
-          scheduleType === "once"
-            ? new Date(runAt).toISOString()
-            : runAt
-              ? new Date(runAt).toISOString()
-              : undefined,
+          run_at: (() => {
+            if (scheduleType === "once") return new Date(runAt).toISOString()
+            if (runAt) return new Date(runAt).toISOString()
+            return undefined
+          })(),
         interval_days: scheduleType === "interval_days" ? intervalDays : undefined,
       })
       toast({
@@ -863,11 +862,13 @@ export default function SchedulePage() {
         <CardContent>
           {isLoading ? (
             <p className="text-sm text-muted-foreground py-8 text-center">Loading schedules...</p>
-          ) : schedules.length === 0 ? (
+          ) : null}
+          {!isLoading && schedules.length === 0 ? (
             <p className="text-sm text-muted-foreground py-8 text-center">
               No schedules yet. Create one to run audits automatically.
             </p>
-          ) : (
+          ) : null}
+          {!isLoading && schedules.length > 0 && (
             <div className="rounded-md border overflow-x-auto">
               <Table>
                 <TableHeader>

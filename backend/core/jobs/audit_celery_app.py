@@ -34,6 +34,10 @@ from core.jobs.audit_task_config import (  # noqa: E402
 )
 from monitoring.logging_config import attach_celery_file_handler  # noqa: E402
 
+
+TASK_AUDIT_WATCHDOG = "audit.watchdog"
+TASK_AUDIT_SWEEP_DUE = "audit.sweep_due_schedules"
+
 load_backend_dotenv()
 
 
@@ -59,13 +63,13 @@ audit_celery_app = Celery(
 _beat_schedule = {}
 if schedule_beat_enabled():
     _beat_schedule["audit-sweep-due-schedules"] = {
-        "task": "audit.sweep_due_schedules",
+        "task": TASK_AUDIT_SWEEP_DUE,
         "schedule": celery_schedule(run_every=float(schedule_beat_interval_seconds())),
         "options": {"queue": "audit-orchestrator"},
     }
 if durable_orchestration_enabled():
     _beat_schedule["audit-durable-watchdog"] = {
-        "task": "audit.watchdog",
+        "task": TASK_AUDIT_WATCHDOG,
         "schedule": celery_schedule(run_every=float(audit_watchdog_interval_seconds())),
         "options": {"queue": "audit-orchestrator"},
     }
@@ -81,8 +85,8 @@ audit_celery_app.conf.update(
     task_default_queue=AUDIT_QUEUES[0],
     task_create_missing_queues=True,
     task_routes={
-        "audit.sweep_due_schedules": {"queue": "audit-orchestrator"},
-        "audit.watchdog": {"queue": "audit-orchestrator"},
+        TASK_AUDIT_SWEEP_DUE: {"queue": "audit-orchestrator"},
+        TASK_AUDIT_WATCHDOG: {"queue": "audit-orchestrator"},
         "audit.orchestrate_page_scan": {"queue": "audit-orchestrator"},
         "audit.orchestrate_deep_scan": {"queue": "audit-orchestrator"},
         "audit.discover_urls": {"queue": "audit-discovery"},
@@ -90,11 +94,11 @@ audit_celery_app.conf.update(
         "audit.aggregate_scan": {"queue": "audit-aggregate"},
     },
     task_annotations={
-        "audit.sweep_due_schedules": {
+        TASK_AUDIT_SWEEP_DUE: {
             "soft_time_limit": 120,
             "time_limit": 180,
         },
-        "audit.watchdog": {
+        TASK_AUDIT_WATCHDOG: {
             "soft_time_limit": 120,
             "time_limit": 180,
         },

@@ -277,14 +277,10 @@ function normalizeStatus(status: string | undefined): string {
 }
 
 function rowHasAdobeDataLayerPushes(row: AdobeHealValidationRow): boolean {
-  const record = row as Record<string, unknown>
-  const sources = [record, record.element_metadata as Record<string, unknown> | undefined].filter(
-    (value): value is Record<string, unknown> => Boolean(value && typeof value === "object")
-  )
-  for (const source of sources) {
+  for (const source of observedContractSources(row)) {
     const observed = source.observed_contract
-    if (!observed || typeof observed !== "object" || Array.isArray(observed)) continue
-    const pushes = (observed as Record<string, unknown>).datalayer_pushes
+    if (!isPlainObject(observed)) continue
+    const pushes = observed.datalayer_pushes
     if (Array.isArray(pushes) && pushes.length > 0) {
       return true
     }
@@ -292,30 +288,58 @@ function rowHasAdobeDataLayerPushes(row: AdobeHealValidationRow): boolean {
   return false
 }
 
-function rowsHaveGa4OnlyBeacons(rows: AdobeHealValidationRow[]): boolean {
-  let sawGa4 = false
-  let sawAdobeBeacon = false
+function observedContractSources(row: AdobeHealValidationRow): Record<string, unknown>[] {
+  const record = row as Record<string, unknown>
+  return [record, record.element_metadata as Record<string, unknown> | undefined].filter(
+    (value): value is Record<string, unknown> => Boolean(value && typeof value === "object")
+  )
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value)
+}
+
+function beaconEntryUrl(beacon: unknown): string {
+  return firstString(
+    (beacon as Record<string, unknown>)?.url,
+    typeof beacon === "string" ? beacon : ""
+  ).toLowerCase()
+}
+
+function applyBeaconUrlHints(
+  beacons: unknown[],
+  hints: { sawGa4: boolean; sawAdobeBeacon: boolean }
+): void {
+  for (const beacon of beacons) {
+    const url = beaconEntryUrl(beacon)
+    if (url.includes("google-analytics.com/g/collect")) hints.sawGa4 = true
+    if (url.includes("/b/ss/")) hints.sawAdobeBeacon = true
+  }
+}
+
+function scanSourceBeaconHints(
+  source: Record<string, unknown>,
+  hints: { sawGa4: boolean; sawAdobeBeacon: boolean }
+): void {
+  const observed = source.observed_contract
+  if (!isPlainObject(observed)) return
+  const beacons = observed.beacons
+  if (!Array.isArray(beacons)) return
+  applyBeaconUrlHints(beacons, hints)
+}
+
+function beaconUrlHints(rows: AdobeHealValidationRow[]): { sawGa4: boolean; sawAdobeBeacon: boolean } {
+  const hints = { sawGa4: false, sawAdobeBeacon: false }
   for (const row of rows) {
-    const record = row as Record<string, unknown>
-    const sources = [record, record.element_metadata as Record<string, unknown> | undefined].filter(
-      (value): value is Record<string, unknown> => Boolean(value && typeof value === "object")
-    )
-    for (const source of sources) {
-      const observed = source.observed_contract
-      if (!observed || typeof observed !== "object" || Array.isArray(observed)) continue
-      const beacons = (observed as Record<string, unknown>).beacons
-      if (!Array.isArray(beacons)) continue
-      for (const beacon of beacons) {
-        const url = firstString((beacon as Record<string, unknown>)?.url, (typeof beacon === "string" ? beacon : "")).toLowerCase()
-        if (url.includes("google-analytics.com/g/collect")) {
-          sawGa4 = true
-        }
-        if (url.includes("/b/ss/")) {
-          sawAdobeBeacon = true
-        }
-      }
+    for (const source of observedContractSources(row)) {
+      scanSourceBeaconHints(source, hints)
     }
   }
+  return hints
+}
+
+function rowsHaveGa4OnlyBeacons(rows: AdobeHealValidationRow[]): boolean {
+  const { sawGa4, sawAdobeBeacon } = beaconUrlHints(rows)
   return sawGa4 && !sawAdobeBeacon
 }
 
@@ -445,6 +469,225 @@ function scopeMetricsForHealSelection(
   return Array.from(matched.values())
 }
 
+const DATA_LAYER_CHECK_ID = "data_layer_values_missing"
+const DATA_LAYER_CHECK_LABEL = "Required data layer values (Define Goals)"
+
+function dataLayerCheck(passed: boolean, message: string): AdobeHealValidationCheck {
+  return {
+    id: DATA_LAYER_CHECK_ID,
+    label: DATA_LAYER_CHECK_LABEL,
+    passed,
+    message,
+  }
+}
+
+function checkGoalsUnavailable(
+  rows: AdobeHealValidationRow[]
+): AdobeHealValidationCheck {
+  if (healRowsHaveAdobeDataLayerEvidence(rows)) {
+    return dataLayerCheck(
+      true,
+      "Observed adobeDataLayer pushes were captured during audit. Auto Heal will generate goals from the site payload when you proceed."
+    )
+  }
+  const hasErrorPageHeal = rows.some(
+    (row) => asString(row.scenario_id).toLowerCase() === "page404_error_tagging"
+  )
+  return dataLayerCheck(
+    false,
+    hasErrorPageHeal
+      ? "No industry Page Load metric is available for Error page heals. Add a 404 Page View KPI with page.* paths and pageload trigger in Define Goals, or configure it on the project industry template."
+      : "No Define Goals are available for this project. Link the audit to a project with an industry, then open Define Goals or retry Auto Heal to auto-select KPIs for the selected scenarios."
+  )
+}
+
+function checkUnconfiguredMergedCoverage(options: {
+  rows: AdobeHealValidationRow[]
+  requiresSiteDataLayerPush: boolean
+  defineGoalsContractConfirmed: boolean
+}): AdobeHealValidationCheck {
+  const { rows, requiresSiteDataLayerPush, defineGoalsContractConfirmed } = options
+  if (requiresSiteDataLayerPush && !healRowsHaveAdobeDataLayerEvidence(rows)) {
+    if (defineGoalsContractConfirmed) {
+      return dataLayerCheck(
+        true,
+        "Auto-selected KPI contracts are confirmed. Auto Heal will authorize inject tracking for clicks with no site data-layer event."
+      )
+    }
+    return dataLayerCheck(
+      false,
+      "Selected clicks have no site data-layer event. Confirm the auto-selected KPI contracts below, or save Define Goals with a datalayer_event_name (for example clickInteraction) so Auto Heal can inject tracking."
+    )
+  }
+  return dataLayerCheck(
+    true,
+    "Define Goals are not saved yet. Auto Heal will auto-select industry or blueprint KPI metrics for the selected scenarios when you proceed."
+  )
+}
+
+function checkUnconfiguredAutoSelectable(options: {
+  rows: AdobeHealValidationRow[]
+  scenarioIds: string[]
+  requiresDataLayer: boolean
+  requiresSiteDataLayerPush: boolean
+  defineGoalsContractConfirmed: boolean
+  mergedMetricsCoverSelection: boolean
+  deployReadyMetrics: GoalMetricSpec[]
+}): AdobeHealValidationCheck {
+  const {
+    rows,
+    scenarioIds,
+    requiresDataLayer,
+    requiresSiteDataLayerPush,
+    defineGoalsContractConfirmed,
+    mergedMetricsCoverSelection,
+    deployReadyMetrics,
+  } = options
+
+  if (!requiresDataLayer) {
+    return dataLayerCheck(
+      true,
+      "Define Goals are not saved yet. Auto Heal will auto-select industry KPI metrics for the selected Launch or library scenarios when you proceed."
+    )
+  }
+
+  if (!requiresSiteDataLayerPush) {
+    return dataLayerCheck(
+      true,
+      "Define Goals are not saved yet. Auto Heal will auto-select pageload KPI metrics and authorize page-load contracts from those goals when you proceed."
+    )
+  }
+
+  if (!healRowsHaveAdobeDataLayerEvidence(rows)) {
+    return unconfiguredInjectPathCheck(
+      defineGoalsContractConfirmed && mergedMetricsCoverSelection
+    )
+  }
+
+  return unconfiguredObservedPushCheck(deployReadyMetrics, rows, scenarioIds)
+}
+
+function unconfiguredInjectPathCheck(confirmedAndCovered: boolean): AdobeHealValidationCheck {
+  if (confirmedAndCovered) {
+    return dataLayerCheck(
+      true,
+      "Auto-selected KPI contracts are confirmed. Auto Heal will authorize inject tracking for interactions with no site data-layer event."
+    )
+  }
+  return dataLayerCheck(
+    false,
+    "Selected interactions have no site data-layer event. Confirm the auto-selected KPI contracts below, or save Define Goals with datalayer_event_name and data layer paths."
+  )
+}
+
+function unconfiguredObservedPushCheck(
+  deployReadyMetrics: GoalMetricSpec[],
+  rows: AdobeHealValidationRow[],
+  scenarioIds: string[]
+): AdobeHealValidationCheck {
+  const metricsToCheck = scopeMetricsForHealSelection(deployReadyMetrics, rows, scenarioIds)
+  const contractsOk =
+    metricsToCheck.length > 0 &&
+    metricsToCheck.every((metric) => metricMeetsHealContract(metric, rows, scenarioIds))
+  if (contractsOk) {
+    return dataLayerCheck(
+      true,
+      "Define Goals are not saved yet. Auto Heal will auto-select industry or blueprint KPI metrics for the selected scenarios when you proceed."
+    )
+  }
+  return dataLayerCheck(
+    false,
+    "Interaction heals require saved Define Goals with datalayer_event_name and data layer paths. Open Define Goals and save those fields, or heal Launch/library scenarios first."
+  )
+}
+
+function checkConfiguredNonDataLayer(
+  deployReadyMetrics: GoalMetricSpec[],
+  rows: AdobeHealValidationRow[],
+  scenarioIds: string[],
+  goalsAutoSelectable: boolean
+): AdobeHealValidationCheck {
+  const metricsToCheck = scopeMetricsForHealSelection(deployReadyMetrics, rows, scenarioIds)
+  if (metricsToCheck.length === 0 && !goalsAutoSelectable) {
+    return dataLayerCheck(
+      false,
+      "Define Goals are saved but no pageload metrics match the selected Page Load / infrastructure issues. Add a Page View metric with Pageload trigger and datalayer_event_name, or retry Auto Heal to generate blueprint Page Load goals."
+    )
+  }
+  if (metricsToCheck.length === 0 && goalsAutoSelectable) {
+    return dataLayerCheck(
+      true,
+      "Saved Define Goals do not include pageload metrics for the selected infrastructure issues. Auto Heal will generate blueprint Page Load goals when you proceed."
+    )
+  }
+  return dataLayerCheck(
+    true,
+    "Selected issues are Launch or library configuration fixes. Saved or auto-selected Define Goals will be used without requiring site data layer pushes for this heal."
+  )
+}
+
+function healRowsForSelection(
+  rows: AdobeHealValidationRow[],
+  scenarioIds: string[]
+): AdobeHealValidationRow[] {
+  if (rows.length > 0) return rows
+  return scenarioIds.map((scenario_id) => ({ scenario_id }))
+}
+
+function selectionCoveredByMetrics(
+  deployReadyMetrics: GoalMetricSpec[],
+  rows: AdobeHealValidationRow[],
+  scenarioIds: string[]
+): boolean {
+  const healRows = healRowsForSelection(rows, scenarioIds)
+  if (healRows.length === 0) return false
+  return healRows.every(
+    (row) => findMatchingGoalMetricForHeal(deployReadyMetrics, row) !== null
+  )
+}
+
+function checkUnconfiguredGoalsBranch(options: {
+  rows: AdobeHealValidationRow[]
+  scenarioIds: string[]
+  requiresDataLayer: boolean
+  requiresSiteDataLayerPush: boolean
+  defineGoalsContractConfirmed: boolean
+  mergedMetricsCoverSelection: boolean
+  goalsAutoSelectable: boolean
+  deployReadyMetrics: GoalMetricSpec[]
+}): AdobeHealValidationCheck | null {
+  const {
+    rows,
+    scenarioIds,
+    requiresDataLayer,
+    requiresSiteDataLayerPush,
+    defineGoalsContractConfirmed,
+    mergedMetricsCoverSelection,
+    goalsAutoSelectable,
+    deployReadyMetrics,
+  } = options
+
+  if (mergedMetricsCoverSelection) {
+    return checkUnconfiguredMergedCoverage({
+      rows,
+      requiresSiteDataLayerPush,
+      defineGoalsContractConfirmed,
+    })
+  }
+  if (goalsAutoSelectable) {
+    return checkUnconfiguredAutoSelectable({
+      rows,
+      scenarioIds,
+      requiresDataLayer,
+      requiresSiteDataLayerPush,
+      defineGoalsContractConfirmed,
+      mergedMetricsCoverSelection,
+      deployReadyMetrics,
+    })
+  }
+  return null
+}
+
 function checkDataLayerValuesDefined(
   goalMetrics: GoalMetricSpec[],
   goalsLoaded: boolean,
@@ -457,256 +700,163 @@ function checkDataLayerValuesDefined(
   const requiresDataLayer = healSelectionRequiresDataLayerContract(rows, scenarioIds)
   const requiresSiteDataLayerPush = healSelectionRequiresSiteDataLayerPush(rows, scenarioIds)
   const deployReadyMetrics = listDeployReadyMetricsForHeal(goalMetrics, rows, scenarioIds)
-  const healRows: AdobeHealValidationRow[] =
-    rows.length > 0 ? rows : scenarioIds.map((scenario_id) => ({ scenario_id }))
-  const mergedMetricsCoverSelection =
-    healRows.length > 0 &&
-    healRows.every(
-      (row) => findMatchingGoalMetricForHeal(deployReadyMetrics, row) !== null
-    )
+  const mergedMetricsCoverSelection = selectionCoveredByMetrics(
+    deployReadyMetrics,
+    rows,
+    scenarioIds
+  )
   const goalsAvailable =
     goalsConfigured || goalsAutoSelectable || mergedMetricsCoverSelection
 
   if (!goalsLoaded) {
-    return {
-      id: "data_layer_values_missing",
-      label: "Required data layer values (Define Goals)",
-      passed: false,
-      message:
-        "Define Goals data is still loading. Wait for the project contract to finish loading before Auto Heal.",
-    }
+    return dataLayerCheck(
+      false,
+      "Define Goals data is still loading. Wait for the project contract to finish loading before Auto Heal."
+    )
   }
 
   if (!goalsAvailable) {
-    const hasErrorPageHeal = rows.some(
-      (row) => asString(row.scenario_id).toLowerCase() === "page404_error_tagging"
-    )
-    if (healRowsHaveAdobeDataLayerEvidence(rows)) {
-      return {
-        id: "data_layer_values_missing",
-        label: "Required data layer values (Define Goals)",
-        passed: true,
-        message:
-          "Observed adobeDataLayer pushes were captured during audit. Auto Heal will generate goals from the site payload when you proceed.",
-      }
-    }
-    return {
-      id: "data_layer_values_missing",
-      label: "Required data layer values (Define Goals)",
-      passed: false,
-      message: hasErrorPageHeal
-        ? "No industry Page Load metric is available for Error page heals. Add a 404 Page View KPI with page.* paths and pageload trigger in Define Goals, or configure it on the project industry template."
-        : "No Define Goals are available for this project. Link the audit to a project with an industry, then open Define Goals or retry Auto Heal to auto-select KPIs for the selected scenarios.",
-    }
+    return checkGoalsUnavailable(rows)
   }
 
-  if (!goalsConfigured && mergedMetricsCoverSelection) {
-    // Click/form heals with no site push need inject. Blueprint auto-select
-    // alone cannot approve inject (P2-REQ-002) — require explicit confirmation.
-    if (requiresSiteDataLayerPush && !healRowsHaveAdobeDataLayerEvidence(rows)) {
-      if (defineGoalsContractConfirmed) {
-        return {
-          id: "data_layer_values_missing",
-          label: "Required data layer values (Define Goals)",
-          passed: true,
-          message:
-            "Auto-selected KPI contracts are confirmed. Auto Heal will authorize inject tracking for clicks with no site data-layer event.",
-        }
-      }
-      return {
-        id: "data_layer_values_missing",
-        label: "Required data layer values (Define Goals)",
-        passed: false,
-        message:
-          "Selected clicks have no site data-layer event. Confirm the auto-selected KPI contracts below, or save Define Goals with a datalayer_event_name (for example clickInteraction) so Auto Heal can inject tracking.",
-      }
-    }
-    return {
-      id: "data_layer_values_missing",
-      label: "Required data layer values (Define Goals)",
-      passed: true,
-      message:
-        "Define Goals are not saved yet. Auto Heal will auto-select industry or blueprint KPI metrics for the selected scenarios when you proceed.",
-    }
-  }
-
-  if (!goalsConfigured && goalsAutoSelectable && !requiresDataLayer) {
-    return {
-      id: "data_layer_values_missing",
-      label: "Required data layer values (Define Goals)",
-      passed: true,
-      message:
-        "Define Goals are not saved yet. Auto Heal will auto-select industry KPI metrics for the selected Launch or library scenarios when you proceed.",
-    }
-  }
-
-  if (!goalsConfigured && goalsAutoSelectable && requiresSiteDataLayerPush) {
-    // Missing site pushes require inject → saved or confirmed Define Goals event approval.
-    if (!healRowsHaveAdobeDataLayerEvidence(rows)) {
-      if (defineGoalsContractConfirmed && mergedMetricsCoverSelection) {
-        return {
-          id: "data_layer_values_missing",
-          label: "Required data layer values (Define Goals)",
-          passed: true,
-          message:
-            "Auto-selected KPI contracts are confirmed. Auto Heal will authorize inject tracking for interactions with no site data-layer event.",
-        }
-      }
-      return {
-        id: "data_layer_values_missing",
-        label: "Required data layer values (Define Goals)",
-        passed: false,
-        message:
-          "Selected interactions have no site data-layer event. Confirm the auto-selected KPI contracts below, or save Define Goals with datalayer_event_name and data layer paths.",
-      }
-    }
-    const metricsToCheck = scopeMetricsForHealSelection(deployReadyMetrics, rows, scenarioIds)
-    if (
-      metricsToCheck.length > 0 &&
-      metricsToCheck.every((metric) => metricMeetsHealContract(metric, rows, scenarioIds))
-    ) {
-      return {
-        id: "data_layer_values_missing",
-        label: "Required data layer values (Define Goals)",
-        passed: true,
-        message:
-          "Define Goals are not saved yet. Auto Heal will auto-select industry or blueprint KPI metrics for the selected scenarios when you proceed.",
-      }
-    }
-    return {
-      id: "data_layer_values_missing",
-      label: "Required data layer values (Define Goals)",
-      passed: false,
-      message:
-        "Interaction heals require saved Define Goals with datalayer_event_name and data layer paths. Open Define Goals and save those fields, or heal Launch/library scenarios first.",
-    }
-  }
-
-  if (!goalsConfigured && goalsAutoSelectable && requiresDataLayer && !requiresSiteDataLayerPush) {
-    return {
-      id: "data_layer_values_missing",
-      label: "Required data layer values (Define Goals)",
-      passed: true,
-      message:
-        "Define Goals are not saved yet. Auto Heal will auto-select pageload KPI metrics and authorize page-load contracts from those goals when you proceed.",
-    }
+  if (!goalsConfigured) {
+    const unconfigured = checkUnconfiguredGoalsBranch({
+      rows,
+      scenarioIds,
+      requiresDataLayer,
+      requiresSiteDataLayerPush,
+      defineGoalsContractConfirmed,
+      mergedMetricsCoverSelection,
+      goalsAutoSelectable,
+      deployReadyMetrics,
+    })
+    if (unconfigured) return unconfigured
   }
 
   if (!requiresDataLayer) {
-    const metricsToCheck = scopeMetricsForHealSelection(deployReadyMetrics, rows, scenarioIds)
-    if (metricsToCheck.length === 0 && !goalsAutoSelectable) {
-      return {
-        id: "data_layer_values_missing",
-        label: "Required data layer values (Define Goals)",
-        passed: false,
-        message:
-          "Define Goals are saved but no pageload metrics match the selected Page Load / infrastructure issues. Add a Page View metric with Pageload trigger and datalayer_event_name, or retry Auto Heal to generate blueprint Page Load goals.",
-      }
-    }
-    if (metricsToCheck.length === 0 && goalsAutoSelectable) {
-      return {
-        id: "data_layer_values_missing",
-        label: "Required data layer values (Define Goals)",
-        passed: true,
-        message:
-          "Saved Define Goals do not include pageload metrics for the selected infrastructure issues. Auto Heal will generate blueprint Page Load goals when you proceed.",
-      }
-    }
-    return {
-      id: "data_layer_values_missing",
-      label: "Required data layer values (Define Goals)",
-      passed: true,
-      message:
-        "Selected issues are Launch or library configuration fixes. Saved or auto-selected Define Goals will be used without requiring site data layer pushes for this heal.",
-    }
+    return checkConfiguredNonDataLayer(
+      deployReadyMetrics,
+      rows,
+      scenarioIds,
+      goalsAutoSelectable
+    )
   }
 
+  return checkConfiguredDataLayerMetrics({
+    deployReadyMetrics,
+    rows,
+    scenarioIds,
+    goalsAutoSelectable,
+    requiresSiteDataLayerPush,
+  })
+}
+
+function checkConfiguredDataLayerMetrics(options: {
+  deployReadyMetrics: GoalMetricSpec[]
+  rows: AdobeHealValidationRow[]
+  scenarioIds: string[]
+  goalsAutoSelectable: boolean
+  requiresSiteDataLayerPush: boolean
+}): AdobeHealValidationCheck {
+  const {
+    deployReadyMetrics,
+    rows,
+    scenarioIds,
+    goalsAutoSelectable,
+    requiresSiteDataLayerPush,
+  } = options
+
   if (deployReadyMetrics.length === 0) {
-    return {
-      id: "data_layer_values_missing",
-      label: "Required data layer values (Define Goals)",
-      passed: false,
-      message:
-        requiresSiteDataLayerPush
-          ? "Define Goals are saved but no metrics include a datalayer_event_name for the selected Adobe Launch fixes. Complete Define Goals for the interaction KPIs you want to heal."
-          : "Define Goals are saved but no metrics include both a datalayer_event_name and at least one data layer path. Complete those fields for interaction KPIs you want to heal.",
-    }
+    return dataLayerCheck(
+      false,
+      emptyDeployReadyMetricsMessage(requiresSiteDataLayerPush)
+    )
   }
 
   const metricsToCheck = scopeMetricsForHealSelection(deployReadyMetrics, rows, scenarioIds)
   if (metricsToCheck.length === 0) {
-    if (goalsAutoSelectable) {
-      return {
-        id: "data_layer_values_missing",
-        label: "Required data layer values (Define Goals)",
-        passed: true,
-        message:
-          "Saved Define Goals do not include metrics for the selected scenarios. Auto Heal will use industry KPI templates (for example Internal Campaign Click) when you proceed.",
-      }
-    }
-    return {
-      id: "data_layer_values_missing",
-      label: "Required data layer values (Define Goals)",
-      passed: false,
-      message:
-        "No heal-ready Define Goals metrics match the selected audit rows. Add or update metrics in Define Goals for these scenarios, including datalayer_event_name and data layer paths.",
-    }
+    return emptyScopedMetricsCheck(goalsAutoSelectable)
   }
 
   const missingContract = metricsToCheck.filter(
     (metric) => !metricMeetsHealContract(metric, rows, scenarioIds)
   )
   if (missingContract.length > 0) {
-    const sample = missingContract
-      .slice(0, 3)
-      .map((metric) => metric.metricName)
-      .join(", ")
-    return {
-      id: "data_layer_values_missing",
-      label: "Required data layer values (Define Goals)",
-      passed: false,
-      message: requiresSiteDataLayerPush
-        ? `Define Goals metrics are incomplete for Adobe Launch fixes: ${sample}${
-            missingContract.length > 3 ? ", …" : ""
-          }. Each selected metric needs a datalayer_event_name. Site data layer pushes are optional.`
-        : `Required data layer values are incomplete in Define Goals for: ${sample}${
-            missingContract.length > 3 ? ", …" : ""
-          }. Each heal metric needs datalayer_event_name and at least one data layer path.`,
-    }
+    return incompleteContractCheck(missingContract, requiresSiteDataLayerPush)
   }
 
   if (requiresSiteDataLayerPush) {
-    return {
-      id: "data_layer_values_missing",
-      label: "Required data layer values (Define Goals)",
-      passed: true,
-      message:
-        "Adobe Launch metrics are configured. Auto Heal will deploy tracking rules on the Adobe side; site data layer pushes are optional for verification.",
-    }
+    return dataLayerCheck(
+      true,
+      "Adobe Launch metrics are configured. Auto Heal will deploy tracking rules on the Adobe side; site data layer pushes are optional for verification."
+    )
   }
 
-  const missingPaths = metricsToCheck.filter((metric) => collectMetricDataLayerPaths(metric).length === 0)
-  if (missingPaths.length > 0) {
-    const sample = missingPaths
-      .slice(0, 3)
-      .map((metric) => metric.metricName)
-      .join(", ")
-    return {
-      id: "data_layer_values_missing",
-      label: "Required data layer values (Define Goals)",
-      passed: false,
-      message: `Data layer paths are missing in Define Goals for: ${sample}${
-        missingPaths.length > 3 ? ", …" : ""
-      }. Add data_layer_path values on metric events or dimension eVars.`,
-    }
-  }
+  return checkMissingDataLayerPaths(metricsToCheck)
+}
 
-  return {
-    id: "data_layer_values_missing",
-    label: "Required data layer values (Define Goals)",
-    passed: true,
-    message: "Define Goals includes data layer event names and paths for the selected audit rows.",
+function emptyDeployReadyMetricsMessage(requiresSiteDataLayerPush: boolean): string {
+  if (requiresSiteDataLayerPush) {
+    return "Define Goals are saved but no metrics include a datalayer_event_name for the selected Adobe Launch fixes. Complete Define Goals for the interaction KPIs you want to heal."
   }
+  return "Define Goals are saved but no metrics include both a datalayer_event_name and at least one data layer path. Complete those fields for interaction KPIs you want to heal."
+}
+
+function emptyScopedMetricsCheck(goalsAutoSelectable: boolean): AdobeHealValidationCheck {
+  if (goalsAutoSelectable) {
+    return dataLayerCheck(
+      true,
+      "Saved Define Goals do not include metrics for the selected scenarios. Auto Heal will use industry KPI templates (for example Internal Campaign Click) when you proceed."
+    )
+  }
+  return dataLayerCheck(
+    false,
+    "No heal-ready Define Goals metrics match the selected audit rows. Add or update metrics in Define Goals for these scenarios, including datalayer_event_name and data layer paths."
+  )
+}
+
+function incompleteContractCheck(
+  missingContract: GoalMetricSpec[],
+  requiresSiteDataLayerPush: boolean
+): AdobeHealValidationCheck {
+  const sample = missingContract
+    .slice(0, 3)
+    .map((metric) => metric.metricName)
+    .join(", ")
+  const moreSuffix = missingContract.length > 3 ? ", …" : ""
+  if (requiresSiteDataLayerPush) {
+    return dataLayerCheck(
+      false,
+      `Define Goals metrics are incomplete for Adobe Launch fixes: ${sample}${moreSuffix}. Each selected metric needs a datalayer_event_name. Site data layer pushes are optional.`
+    )
+  }
+  return dataLayerCheck(
+    false,
+    `Required data layer values are incomplete in Define Goals for: ${sample}${moreSuffix}. Each heal metric needs datalayer_event_name and at least one data layer path.`
+  )
+}
+
+function checkMissingDataLayerPaths(
+  metricsToCheck: GoalMetricSpec[]
+): AdobeHealValidationCheck {
+  const missingPaths = metricsToCheck.filter(
+    (metric) => collectMetricDataLayerPaths(metric).length === 0
+  )
+  if (missingPaths.length === 0) {
+    return dataLayerCheck(
+      true,
+      "Define Goals includes data layer event names and paths for the selected audit rows."
+    )
+  }
+  const sample = missingPaths
+    .slice(0, 3)
+    .map((metric) => metric.metricName)
+    .join(", ")
+  const moreSuffix = missingPaths.length > 3 ? ", …" : ""
+  return dataLayerCheck(
+    false,
+    `Data layer paths are missing in Define Goals for: ${sample}${moreSuffix}. Add data_layer_path values on metric events or dimension eVars.`
+  )
 }
 
 function checkInjectEventApproved(
@@ -964,32 +1114,35 @@ export function validateAdobeHealPrerequisites(input: {
   const blockers = checks.filter((check) => !check.passed)
   const { siteBlockers, launchBlockers } = partitionHealBlockers(blockers)
 
-  const selectedCount = input.healScopeSelectedCount
-  const eligibleTotal = input.healScopeEligibleTotal
-  const healScope =
-    typeof selectedCount === "number" &&
-    typeof eligibleTotal === "number" &&
-    eligibleTotal > 0
-      ? computeHealScopeCoverage(selectedCount, eligibleTotal)
-      : undefined
-
   return {
     checks,
     blockers,
     hasBlockers: blockers.length > 0,
     siteBlockers,
     launchBlockers,
-    healScope: healScope
-      ? {
-          selectedCount: healScope.selectedCount,
-          eligibleTotal: healScope.eligibleTotal,
-          coveragePercent: healScope.coveragePercent,
-          shouldWarnScope: healScope.shouldWarnScope,
-          warningMessage: healScope.warningMessage,
-        }
-      : undefined,
+    healScope: buildHealScopeResult(
+      input.healScopeSelectedCount,
+      input.healScopeEligibleTotal
+    ),
     selectorWarnings: collectWeakSelectorWarnings(input.rows),
     canConfirmAutoSelectedContract,
+  }
+}
+
+function buildHealScopeResult(
+  selectedCount: number | undefined,
+  eligibleTotal: number | undefined
+): AdobeHealValidationResult["healScope"] {
+  if (typeof selectedCount !== "number") return undefined
+  if (typeof eligibleTotal !== "number") return undefined
+  if (eligibleTotal <= 0) return undefined
+  const healScope = computeHealScopeCoverage(selectedCount, eligibleTotal)
+  return {
+    selectedCount: healScope.selectedCount,
+    eligibleTotal: healScope.eligibleTotal,
+    coveragePercent: healScope.coveragePercent,
+    shouldWarnScope: healScope.shouldWarnScope,
+    warningMessage: healScope.warningMessage,
   }
 }
 

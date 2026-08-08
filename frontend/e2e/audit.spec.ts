@@ -1,6 +1,10 @@
 import { test, expect, type Page, type Route } from "@playwright/test"
 import { buildTestJwt, TEST_USER } from "./fixtures/auth"
 import { mockVendorApis } from "./fixtures/vendor-api"
+import {
+  dispatchMockRoutes,
+  type MockRouteHandler,
+} from "./fixtures/mock-route-dispatch"
 import { asString, firstString } from "@/lib/as-string"
 
 /**
@@ -357,28 +361,31 @@ async function installAuditMocks(page: Page, options: AuditMockOptions = {}) {
     return list
   }
 
-  const sessionAudit = (sessionId: string) => {
-    const rt = ensureRuntime(sessionId)
-    for (const p of state.projects) {
-      const hit = p.audits.find((a) => a.audit_session_id === sessionId)
-      if (hit) {
-        return {
-          ...hit,
-          overall_status: rt.overall_status,
-          status: rt.overall_status === "PASS" ? "COMPLETED" : rt.overall_status,
-          project_id: p.id,
-          url: p.project_domain_url,
-          evidence_summary: {
-            total_pages_scanned: 2,
-            completed_urls: rt.overall_status === "PASS" ? 2 : 1,
-            total_urls: 2,
-            scanning_time: "1s",
-            total_issues_found: 0,
-          },
-          technical_details: hit.technical_details || { audit_type: "gtm" },
-        }
-      }
-    }
+  const auditPayloadFromRuntime = (
+    sessionId: string,
+    hit: Record<string, unknown>,
+    project: { id: number; project_domain_url?: string },
+    rt: ReturnType<typeof ensureRuntime>
+  ) => ({
+    ...hit,
+    overall_status: rt.overall_status,
+    status: rt.overall_status === "PASS" ? "COMPLETED" : rt.overall_status,
+    project_id: project.id,
+    url: project.project_domain_url,
+    evidence_summary: {
+      total_pages_scanned: 2,
+      completed_urls: rt.overall_status === "PASS" ? 2 : 1,
+      total_urls: 2,
+      scanning_time: "1s",
+      total_issues_found: 0,
+    },
+    technical_details: hit.technical_details || { audit_type: "gtm" },
+  })
+
+  const activeSessionAudit = (
+    sessionId: string,
+    rt: ReturnType<typeof ensureRuntime>
+  ) => {
     if (options.activeSession?.auditSessionId === sessionId) {
       return {
         id: options.activeSession.auditId ?? 1003,
@@ -396,30 +403,49 @@ async function installAuditMocks(page: Page, options: AuditMockOptions = {}) {
         technical_details: { audit_type: "gtm", scan_type: "page_scan" },
       }
     }
-    // Multi-platform sibling sessions from activeSession.sessions
     const slots = options.activeSession?.sessions
-    if (slots) {
-      for (const [platform, slot] of Object.entries(slots)) {
-        if (slot.sessionId === sessionId) {
-          return {
-            id: slot.auditId ?? 2000,
-            audit_session_id: sessionId,
-            audit_group_id: options.activeSession?.auditGroupId,
-            project_id: options.activeSession?.projectId ?? 101,
-            url: "https://completed.example.com/",
-            overall_status: rt.overall_status,
-            status: rt.overall_status === "PASS" ? "COMPLETED" : rt.overall_status,
-            health_score: rt.overall_status === "PASS" ? 80 : 0,
-            technical_details: {
-              audit_type: platform === "adobe_launch" ? "launch" : platform,
-              scan_type: "tag_scan",
-              audit_group_id: options.activeSession?.auditGroupId,
-            },
-          }
-        }
+    if (!slots) return null
+    for (const [platform, slot] of Object.entries(slots)) {
+      if (slot.sessionId !== sessionId) continue
+      return {
+        id: slot.auditId ?? 2000,
+        audit_session_id: sessionId,
+        audit_group_id: options.activeSession?.auditGroupId,
+        project_id: options.activeSession?.projectId ?? 101,
+        url: "https://completed.example.com/",
+        overall_status: rt.overall_status,
+        status: rt.overall_status === "PASS" ? "COMPLETED" : rt.overall_status,
+        health_score: rt.overall_status === "PASS" ? 80 : 0,
+        technical_details: {
+          audit_type: platform === "adobe_launch" ? "launch" : platform,
+          scan_type: "tag_scan",
+          audit_group_id: options.activeSession?.auditGroupId,
+        },
       }
     }
     return null
+  }
+
+  const sessionAudit = (sessionId: string) => {
+    const rt = ensureRuntime(sessionId)
+    for (const p of state.projects) {
+      const hit = p.audits.find((a) => a.audit_session_id === sessionId)
+      if (hit) {
+        return auditPayloadFromRuntime(
+          sessionId,
+          hit as Record<string, unknown>,
+          p,
+          rt
+        )
+      }
+    }
+    return activeSessionAudit(sessionId, rt)
+  }
+
+  const STATUS_FILTERS: Record<string, string> = {
+    completed: "Completed",
+    "yet-to-start": "Yet to start",
+    cancelled: "Cancelled",
   }
 
   const filterProjects = (url: URL) => {
@@ -436,46 +462,138 @@ async function installAuditMocks(page: Page, options: AuditMockOptions = {}) {
       )
     }
     if (actionNeeded) {
-      list = list.filter((p) => rowStatus(p) === "Completed" && Number(p.audits[0]?.health_score ?? 100) < 70)
-    } else if (status && status !== "all" && status !== "all-status") {
-      if (status === "completed") list = list.filter((p) => rowStatus(p) === "Completed")
-      else if (status === "yet-to-start") list = list.filter((p) => rowStatus(p) === "Yet to start")
-      else if (status === "cancelled") list = list.filter((p) => rowStatus(p) === "Cancelled")
+      return list.filter(
+        (p) =>
+          rowStatus(p) === "Completed" && Number(p.audits[0]?.health_score ?? 100) < 70
+      )
     }
-    return list
+    const wanted = STATUS_FILTERS[status]
+    if (!wanted) return list
+    return list.filter((p) => rowStatus(p) === wanted)
   }
 
-  const apiHandler = async (route: Route) => {
-    const req = route.request()
-    const method = req.method()
-    const url = new URL(req.url())
-    const path = url.pathname
-
-    if (path.includes(".") && !path.includes("/api/")) {
-      return route.continue()
+  const startMultiPlatformRun = (
+    project: (typeof state.projects)[number] | undefined,
+    auditTypes: string[],
+    body: Record<string, unknown>
+  ) => {
+    const groupId = `group-e2e-${state.runCalls}`
+    const platforms = auditTypes.map((auditType, index) => {
+      const sessionId = `sess-new-${auditType}-${Date.now()}-${index}`
+      const auditId = 9100 + state.runCalls * 10 + index
+      return {
+        audit_type: auditType,
+        audit_session_id: sessionId,
+        audit_id: auditId,
+        status: "RUNNING",
+      }
+    })
+    if (project) {
+      project.audits = platforms.map((slot) => ({
+        id: slot.audit_id,
+        audit_session_id: slot.audit_session_id,
+        audit_group_id: groupId,
+        overall_status: "RUNNING",
+        status: "RUNNING",
+        health_score: 0,
+        created_date: new Date().toISOString(),
+        technical_details: {
+          audit_type: slot.audit_type,
+          scan_type: body.scan_type ?? "tag_scan",
+          audit_group_id: groupId,
+        },
+      }))
     }
+    return { groupId, platforms }
+  }
 
-    if (path.includes("/diagnosis/capabilities") && method === "GET") {
-      return fulfill(route, {
+  const startSinglePlatformRun = (
+    project: (typeof state.projects)[number] | undefined,
+    auditTypes: string[],
+    body: Record<string, unknown>,
+    projectId: number
+  ) => {
+    const sessionId = `sess-new-${Date.now()}`
+    const auditId = 9000 + state.runCalls
+    if (project) {
+      project.audits = [
+        {
+          id: auditId,
+          audit_session_id: sessionId,
+          overall_status: "RUNNING",
+          status: "RUNNING",
+          health_score: 0,
+          created_date: new Date().toISOString(),
+          technical_details: {
+            audit_type: auditTypes[0] ?? "launch",
+            scan_type: body.scan_type ?? "tag_scan",
+          },
+        },
+      ]
+    }
+    return { sessionId, auditId, projectId }
+  }
+
+  const resolveRunAuditTypes = (body: Record<string, unknown>): string[] => {
+    if (Array.isArray(body.audit_types)) return body.audit_types as string[]
+    if (body.audit_type) return [asString(body.audit_type)]
+    return ["launch"]
+  }
+
+  const auditsMatchingGroup = (groupId: string) => {
+    const platforms: Array<Record<string, unknown>> = []
+    for (const p of state.projects) {
+      for (const a of p.audits) {
+        const td = a.technical_details as
+          | { audit_group_id?: string; audit_type?: string }
+          | undefined
+        const matches =
+          asString(a.audit_group_id) === groupId ||
+          asString(td?.audit_group_id) === groupId
+        if (!matches) continue
+        platforms.push({
+          audit_type: td?.audit_type ?? "launch",
+          audit_session_id: a.audit_session_id,
+          audit_id: a.id,
+          status: a.overall_status,
+        })
+      }
+    }
+    return platforms
+  }
+
+  const handlers: MockRouteHandler[] = [
+    async ({ route, path }) => {
+      if (!(path.includes(".") && !path.includes("/api/"))) return false
+      await route.continue()
+      return true
+    },
+    async ({ route, path, method }) => {
+      if (!(path.includes("/diagnosis/capabilities") && method === "GET")) return false
+      await fulfill(route, {
         supported_interaction_keys: ["page_load", "click", "form_submit"],
       })
-    }
-
-    if (path.includes("/audit/interaction-filters") && method === "GET") {
-      return fulfill(route, INTERACTION_FILTERS_PAYLOAD)
-    }
-
-    if (path.includes("/analytics-presence-audit/dashboard") && method === "GET") {
+      return true
+    },
+    async ({ route, path, method }) => {
+      if (!(path.includes("/audit/interaction-filters") && method === "GET")) return false
+      await fulfill(route, INTERACTION_FILTERS_PAYLOAD)
+      return true
+    },
+    async ({ route, path, method, url }) => {
+      if (!(path.includes("/analytics-presence-audit/dashboard") && method === "GET")) {
+        return false
+      }
       state.dashboardCalls += 1
       state.lastDashboardQuery = url.search
       const list = filterProjects(url)
       const allDash = dashboardProjects()
-      return fulfill(route, {
+      await fulfill(route, {
         count: list.length,
         total_records: list.length,
         total_pages: 1,
         page: 1,
-        page_size: Number(url.searchParams.get("page_size") || 10),
+        page_size: Number(url.searchParams.get("page_size") ?? 10),
         projects: list,
         summary: {
           completed: allDash.filter((p) => rowStatus(p) === "Completed").length,
@@ -486,9 +604,12 @@ async function installAuditMocks(page: Page, options: AuditMockOptions = {}) {
           action_needed: 0,
         },
       })
-    }
-
-    if (/\/analytics-presence-audit\/[^/]+\/cancel$/.test(path) && method === "POST") {
+      return true
+    },
+    async ({ route, path, method }) => {
+      if (!(/\/analytics-presence-audit\/[^/]+\/cancel$/.test(path) && method === "POST")) {
+        return false
+      }
       const sessionId = path.split("/").slice(-2)[0]
       state.cancelCalls.push(sessionId)
       const rt = ensureRuntime(sessionId)
@@ -502,56 +623,55 @@ async function installAuditMocks(page: Page, options: AuditMockOptions = {}) {
           }
         }
       }
-      return fulfill(route, {
+      await fulfill(route, {
         audit_session_id: sessionId,
         status: "CANCELLED",
         message: "cancelled",
       })
-    }
-
-    if (/\/analytics-presence-audit\/[^/]+\/retry-failed-pages$/.test(path) && method === "POST") {
+      return true
+    },
+    async ({ route, path, method }) => {
+      if (
+        !(/\/analytics-presence-audit\/[^/]+\/retry-failed-pages$/.test(path) &&
+          method === "POST")
+      ) {
+        return false
+      }
       const sessionId = path.split("/").slice(-2)[0]
       state.retryCalls.push(sessionId)
       const rt = ensureRuntime(sessionId)
-      const count = Math.max(1, rt.pages_needing_retry || options.pagesNeedingRetry || 1)
+      const count = Math.max(1, rt.pages_needing_retry ?? options.pagesNeedingRetry ?? 1)
       rt.pages_needing_retry = 0
-      return fulfill(route, {
+      await fulfill(route, {
         audit_session_id: sessionId,
         status: "ok",
         message: "requeued",
         count,
         requeued: Array.from({ length: count }, (_, i) => `https://example.com/p${i + 1}`),
       })
-    }
-
-    if (path.includes("/analytics-presence-audit/by-group/") && method === "GET") {
-      const groupId = decodeURIComponent(path.split("/").pop() ?? "")
-      const platforms: Array<Record<string, unknown>> = []
-      for (const p of state.projects) {
-        for (const a of p.audits) {
-          if (asString(a.audit_group_id) === groupId || asString((a.technical_details as { audit_group_id?: string } | undefined)?.audit_group_id) === groupId) {
-            platforms.push({
-              audit_type: (a.technical_details as { audit_type?: string })?.audit_type ?? "launch",
-              audit_session_id: a.audit_session_id,
-              audit_id: a.id,
-              status: a.overall_status,
-            })
-          }
-        }
+      return true
+    },
+    async ({ route, path, method }) => {
+      if (!(path.includes("/analytics-presence-audit/by-group/") && method === "GET")) {
+        return false
       }
-      return fulfill(route, {
+      const groupId = decodeURIComponent(path.split("/").pop() ?? "")
+      await fulfill(route, {
         audit_group_id: groupId,
         project_id: options.activeSession?.projectId ?? 101,
-        platforms,
+        platforms: auditsMatchingGroup(groupId),
       })
-    }
-
-    if (/\/analytics-presence-audit\/[^/]+\/(status|logs)$/.test(path) && method === "GET") {
+      return true
+    },
+    async ({ route, path, method }) => {
+      if (!(/\/analytics-presence-audit\/[^/]+\/(status|logs)$/.test(path) && method === "GET")) {
+        return false
+      }
       const sessionId = path.split("/").slice(-2)[0]
       const rt = advanceRuntime(sessionId)
       const audit = sessionAudit(sessionId)
       if (path.endsWith("/logs")) {
-        return fulfill(route, {
+        await fulfill(route, {
           logs: [
             {
               message: rt.overall_status === "PASS" ? "Audit complete" : "Scanning pages…",
@@ -559,15 +679,16 @@ async function installAuditMocks(page: Page, options: AuditMockOptions = {}) {
             },
           ],
         })
+        return true
       }
       const finished = rt.overall_status === "PASS" || rt.overall_status === "CANCELLED"
-      return fulfill(route, {
+      let status = "RUNNING"
+      if (finished) {
+        status = rt.overall_status === "PASS" ? "COMPLETED" : "CANCELLED"
+      }
+      await fulfill(route, {
         audit_session_id: sessionId,
-        status: finished
-          ? rt.overall_status === "PASS"
-            ? "COMPLETED"
-            : "CANCELLED"
-          : "RUNNING",
+        status,
         progress_percentage: finished ? 100 : 42,
         progress: finished ? 100 : 42,
         current_activity: finished ? "Completed" : "Checking pages",
@@ -577,14 +698,17 @@ async function installAuditMocks(page: Page, options: AuditMockOptions = {}) {
         total_urls: 3,
         completed_urls: finished ? 3 : 1,
         notes: "e2e progress",
-        overall_status: audit?.overall_status || rt.overall_status,
+        overall_status: audit?.overall_status ?? rt.overall_status,
       })
-    }
-
-    if (/\/analytics-presence-audit\/[^/]+\/scenarios$/.test(path) && method === "GET") {
+      return true
+    },
+    async ({ route, path, method }) => {
+      if (!(/\/analytics-presence-audit\/[^/]+\/scenarios$/.test(path) && method === "GET")) {
+        return false
+      }
       const auditIdMatch = path.match(/\/analytics-presence-audit\/(\d+)\/scenarios/)
       const auditId = auditIdMatch ? Number(auditIdMatch[1]) : 0
-      return fulfill(route, [
+      await fulfill(route, [
         {
           id: 1,
           audit_id: auditId || 1003,
@@ -597,118 +721,82 @@ async function installAuditMocks(page: Page, options: AuditMockOptions = {}) {
           recommendation: "",
         },
       ])
-    }
-
-    if (path.includes("/analytics-presence-audit/by-id/") && method === "GET") {
+      return true
+    },
+    async ({ route, path, method }) => {
+      if (!(path.includes("/analytics-presence-audit/by-id/") && method === "GET")) return false
       const id = Number(path.split("/").pop())
       for (const p of state.projects) {
         const hit = p.audits.find((a) => Number(a.id) === id)
         if (hit) {
-          return fulfill(route, { ...hit, project_id: p.id, url: p.project_domain_url })
+          await fulfill(route, { ...hit, project_id: p.id, url: p.project_domain_url })
+          return true
         }
       }
-      return fulfill(route, { detail: "not found" }, 404)
-    }
-
-    if (path.includes("/analytics-presence-audit/run") && method === "POST") {
+      await fulfill(route, { detail: "not found" }, 404)
+      return true
+    },
+    async ({ route, path, method, request }) => {
+      if (!(path.includes("/analytics-presence-audit/run") && method === "POST")) return false
       state.runCalls += 1
-      state.lastRunBody = req.postDataJSON()
+      state.lastRunBody = request.postDataJSON()
       if (options.runFail) {
-        return fulfill(route, { detail: "Failed to start audit" }, 500)
+        await fulfill(route, { detail: "Failed to start audit" }, 500)
+        return true
       }
       const body = (state.lastRunBody ?? {}) as Record<string, unknown>
       const projectId = Number(body.project_id || 102)
-      const auditTypes = Array.isArray(body.audit_types)
-        ? (body.audit_types as string[])
-        : body.audit_type
-          ? [asString(body.audit_type)]
-          : ["launch"]
+      const auditTypes = resolveRunAuditTypes(body)
       const project = state.projects.find((p) => p.id === projectId)
-
       if (auditTypes.length > 1) {
-        const groupId = `group-e2e-${state.runCalls}`
-        const platforms = auditTypes.map((auditType, index) => {
-          const sessionId = `sess-new-${auditType}-${Date.now()}-${index}`
-          const auditId = 9100 + state.runCalls * 10 + index
-          return {
-            audit_type: auditType,
-            audit_session_id: sessionId,
-            audit_id: auditId,
-            status: "RUNNING",
-          }
-        })
-        if (project) {
-          project.audits = platforms.map((slot) => ({
-            id: slot.audit_id,
-            audit_session_id: slot.audit_session_id,
-            audit_group_id: groupId,
-            overall_status: "RUNNING",
-            status: "RUNNING",
-            health_score: 0,
-            created_date: new Date().toISOString(),
-            technical_details: {
-              audit_type: slot.audit_type,
-              scan_type: body.scan_type ?? "tag_scan",
-              audit_group_id: groupId,
-            },
-          }))
-        }
-        return fulfill(route, {
+        const { groupId, platforms } = startMultiPlatformRun(project, auditTypes, body)
+        await fulfill(route, {
           audit_group_id: groupId,
           platforms,
           message: "Multi-platform audit started",
         })
+        return true
       }
-
-      const sessionId = `sess-new-${Date.now()}`
-      const auditId = 9000 + state.runCalls
-      if (project) {
-        project.audits = [
-          {
-            id: auditId,
-            audit_session_id: sessionId,
-            overall_status: "RUNNING",
-            status: "RUNNING",
-            health_score: 0,
-            created_date: new Date().toISOString(),
-            technical_details: {
-              audit_type: auditTypes[0] ?? "launch",
-              scan_type: body.scan_type ?? "tag_scan",
-            },
-          },
-        ]
-      }
-      return fulfill(route, {
-        audit_id: auditId,
-        audit_session_id: sessionId,
+      const started = startSinglePlatformRun(project, auditTypes, body, projectId)
+      await fulfill(route, {
+        audit_id: started.auditId,
+        audit_session_id: started.sessionId,
         status: "RUNNING",
-        project_id: projectId,
+        project_id: started.projectId,
       })
-    }
-
-    if (/\/projects\/\d+\/analytics-presence-audits/.test(path) && method === "GET") {
+      return true
+    },
+    async ({ route, path, method }) => {
+      if (!(/\/projects\/\d+\/analytics-presence-audits/.test(path) && method === "GET")) {
+        return false
+      }
       const id = Number(path.match(/\/projects\/(\d+)\//)?.[1])
       const project = state.projects.find((p) => p.id === id)
-      return fulfill(route, {
+      await fulfill(route, {
         project_id: id,
         project_name: project?.title ?? "Unknown",
         count: project?.audits.length ?? 0,
         audits: project?.audits ?? [],
       })
-    }
-
-    if (/\/analytics-presence-audit\/[^/?]+$/.test(path) && method === "GET") {
+      return true
+    },
+    async ({ route, path, method }) => {
+      if (!(/\/analytics-presence-audit\/[^/?]+$/.test(path) && method === "GET")) return false
       const sessionId = path.split("/").pop() ?? ""
       advanceRuntime(sessionId)
       const audit = sessionAudit(sessionId)
-      if (!audit) return fulfill(route, { detail: "not found" }, 404)
-      return fulfill(route, audit)
-    }
-
-    if (/\/projects\/\d+$/.test(path) && method === "PUT") {
+      if (!audit) {
+        await fulfill(route, { detail: "not found" }, 404)
+        return true
+      }
+      await fulfill(route, audit)
+      return true
+    },
+    async ({ route, path, method, request }) => {
+      if (!(/\/projects\/\d+$/.test(path) && method === "PUT")) return false
       state.updateProjectCalls += 1
       if (options.conflictOnUpdate) {
-        return fulfill(
+        await fulfill(
           route,
           {
             detail:
@@ -716,41 +804,53 @@ async function installAuditMocks(page: Page, options: AuditMockOptions = {}) {
           },
           409
         )
+        return true
       }
       const id = Number(path.split("/").pop())
-      const body = req.postDataJSON() as Record<string, unknown>
+      const body = request.postDataJSON() as Record<string, unknown>
       const project = state.projects.find((p) => p.id === id)
       if (project && (body?.project_analytics_tool || body?.analytics_tool)) {
-        project.project_analytics_tool = firstString(body.project_analytics_tool, body.analytics_tool)
+        project.project_analytics_tool = firstString(
+          body.project_analytics_tool,
+          body.analytics_tool
+        )
       }
-      return fulfill(route, { id, ...(project ?? {}), ...(body ?? {}) })
-    }
-
-    if (/\/projects\/\d+$/.test(path) && method === "GET") {
+      await fulfill(route, { id, ...(project ?? {}), ...(body ?? {}) })
+      return true
+    },
+    async ({ route, path, method }) => {
+      if (!(/\/projects\/\d+$/.test(path) && method === "GET")) return false
       const id = Number(path.split("/").pop())
       const project = state.projects.find((p) => p.id === id)
-      return fulfill(route, project || { id })
-    }
-
-    if ((path === "/api/projects" || path.endsWith("/projects")) && method === "GET") {
-      return fulfill(route, {
+      await fulfill(route, project || { id })
+      return true
+    },
+    async ({ route, path, method }) => {
+      if (!((path === "/api/projects" || path.endsWith("/projects")) && method === "GET")) {
+        return false
+      }
+      await fulfill(route, {
         projects: state.projects,
         count: state.projects.length,
         page: 1,
         page_size: state.projects.length,
         total_pages: 1,
       })
-    }
-
-    if (path.includes("/heal/interaction-mappings")) {
-      return fulfill(route, {
+      return true
+    },
+    async ({ route, path }) => {
+      if (!path.includes("/heal/interaction-mappings")) return false
+      await fulfill(route, {
         issue_type_to_interaction: {},
         path_roots_by_interaction: {},
       })
-    }
-
-    if (path.includes("/login") || path.includes("/me") || path.includes("/users/me")) {
-      return fulfill(route, {
+      return true
+    },
+    async ({ route, path }) => {
+      if (!(path.includes("/login") || path.includes("/me") || path.includes("/users/me"))) {
+        return false
+      }
+      await fulfill(route, {
         access_token: "unused",
         user: {
           id: 1,
@@ -759,9 +859,13 @@ async function installAuditMocks(page: Page, options: AuditMockOptions = {}) {
           role: options.role ?? "admin",
         },
       })
-    }
+      return true
+    },
+  ]
 
-    return fulfill(route, { ok: true })
+  const apiHandler = async (route: Route) => {
+    if (await dispatchMockRoutes(route, handlers)) return
+    await fulfill(route, { ok: true })
   }
 
   await page.route("http://localhost:8000/api/**", apiHandler)
@@ -1399,16 +1503,15 @@ async function installAuditResultsMocks(page: Page, options: ResultsMockOptions 
   }
 
   const projectId = 101
-  const auditId =
-    mode === "tag_draft" ? 91 : mode === "page_partial" ? 88 : mode === "live" ? 1003 : 1001
-  const sessionId =
-    mode === "tag_draft"
-      ? "sess-tag-draft-91"
-      : mode === "page_partial"
-        ? "sess-page-partial-88"
-        : mode === "live"
-          ? "sess-running-103"
-          : "sess-results-1001"
+  let auditId = 1001
+  if (mode === "tag_draft") auditId = 91
+  else if (mode === "page_partial") auditId = 88
+  else if (mode === "live") auditId = 1003
+
+  let sessionId = "sess-results-1001"
+  if (mode === "tag_draft") sessionId = "sess-tag-draft-91"
+  else if (mode === "page_partial") sessionId = "sess-page-partial-88"
+  else if (mode === "live") sessionId = "sess-running-103"
 
   const baseScenarios = [
     {
@@ -1448,12 +1551,36 @@ async function installAuditResultsMocks(page: Page, options: ResultsMockOptions 
     },
   ]
 
+  const coverageSummaryForMode = () => {
+    if (mode === "tag_draft") {
+      return {
+        scan_type: "tag_scan",
+        completeness_status: "partial",
+        draft_metric_count: 2,
+      }
+    }
+    if (mode === "page_partial") {
+      return {
+        scan_type: "page_scan",
+        completeness_status: "partial",
+        urls_declared: 2,
+        urls_checked: 1,
+        urls_failed: 1,
+      }
+    }
+    return undefined
+  }
+
   const buildAudit = () => {
     const finished = mode !== "live"
     const polls = state.scenarioPolls
-    const completedUrls = mode === "live" ? (polls >= 2 ? 2 : 1) : 2
-    const overall =
-      mode === "live" ? "RUNNING" : mode === "tag_draft" || mode === "page_partial" ? "COMPLETED" : "PASS"
+    let completedUrls = 2
+    if (mode === "live") {
+      completedUrls = polls >= 2 ? 2 : 1
+    }
+    let overall = "PASS"
+    if (mode === "live") overall = "RUNNING"
+    else if (mode === "tag_draft" || mode === "page_partial") overall = "COMPLETED"
 
     const technical: Record<string, unknown> = {
       audit_type: mode === "tag_draft" ? "launch" : "gtm",
@@ -1513,22 +1640,7 @@ async function installAuditResultsMocks(page: Page, options: ResultsMockOptions 
           mode === "page_partial"
             ? "Runtime browser assessment of the pages you selected only."
             : undefined,
-        coverage_summary:
-          mode === "tag_draft"
-            ? {
-                scan_type: "tag_scan",
-                completeness_status: "partial",
-                draft_metric_count: 2,
-              }
-            : mode === "page_partial"
-              ? {
-                  scan_type: "page_scan",
-                  completeness_status: "partial",
-                  urls_declared: 2,
-                  urls_checked: 1,
-                  urls_failed: 1,
-                }
-              : undefined,
+        coverage_summary: coverageSummaryForMode(),
       },
       technical_details: technical,
     }
@@ -1562,22 +1674,22 @@ async function installAuditResultsMocks(page: Page, options: ResultsMockOptions 
     return baseScenarios
   }
 
-  const apiHandler = async (route: Route) => {
-    const req = route.request()
-    const method = req.method()
-    const url = new URL(req.url())
-    const path = url.pathname
-
-    if (path.includes(".") && !path.includes("/api/")) {
-      return route.continue()
-    }
-
-    if (path.includes("/audit/interaction-filters") && method === "GET") {
-      return fulfill(route, INTERACTION_FILTERS_PAYLOAD)
-    }
-
-    if (path.includes("/configuration/integrations/platform-status") && method === "GET") {
-      return fulfill(route, {
+  const resultsHandlers: MockRouteHandler[] = [
+    async ({ route, path }) => {
+      if (!(path.includes(".") && !path.includes("/api/"))) return false
+      await route.continue()
+      return true
+    },
+    async ({ route, path, method }) => {
+      if (!(path.includes("/audit/interaction-filters") && method === "GET")) return false
+      await fulfill(route, INTERACTION_FILTERS_PAYLOAD)
+      return true
+    },
+    async ({ route, path, method }) => {
+      if (!(path.includes("/configuration/integrations/platform-status") && method === "GET")) {
+        return false
+      }
+      await fulfill(route, {
         platforms: {
           gtm: {
             integration: "gtm",
@@ -1596,13 +1708,15 @@ async function installAuditResultsMocks(page: Page, options: ResultsMockOptions 
           },
         },
       })
-    }
-
-    if (path.includes("/autotag/by-project/") && method === "GET") {
+      return true
+    },
+    async ({ route, path, method }) => {
+      if (!(path.includes("/autotag/by-project/") && method === "GET")) return false
       if (!deployConnected) {
-        return fulfill(route, { detail: "not found" }, 404)
+        await fulfill(route, { detail: "not found" }, 404)
+        return true
       }
-      return fulfill(route, {
+      await fulfill(route, {
         project_id: projectId,
         configurations: [
           {
@@ -1612,12 +1726,15 @@ async function installAuditResultsMocks(page: Page, options: ResultsMockOptions 
           },
         ],
       })
-    }
-
-    if (path.includes("/complete-details/from-tag-scan-draft") && method === "POST") {
+      return true
+    },
+    async ({ route, path, method, request }) => {
+      if (!(path.includes("/complete-details/from-tag-scan-draft") && method === "POST")) {
+        return false
+      }
       state.draftSaveCalls += 1
-      state.lastDraftBody = req.postDataJSON()
-      return fulfill(route, {
+      state.lastDraftBody = request.postDataJSON()
+      await fulfill(route, {
         message: "Tag Scan draft blueprint saved as project complete details",
         project_id: projectId,
         goals_count: 1,
@@ -1625,10 +1742,13 @@ async function installAuditResultsMocks(page: Page, options: ResultsMockOptions 
         xdr_status_updated: true,
         source: "tag_scan_draft",
       })
-    }
-
-    if (path.includes("/analytics-presence-audit/dashboard") && method === "GET") {
-      return fulfill(route, {
+      return true
+    },
+    async ({ route, path, method }) => {
+      if (!(path.includes("/analytics-presence-audit/dashboard") && method === "GET")) {
+        return false
+      }
+      await fulfill(route, {
         count: 1,
         total_records: 1,
         total_pages: 1,
@@ -1655,10 +1775,13 @@ async function installAuditResultsMocks(page: Page, options: ResultsMockOptions 
           action_needed: 0,
         },
       })
-    }
-
-    if ((path === "/api/projects" || path.endsWith("/projects")) && method === "GET") {
-      return fulfill(route, {
+      return true
+    },
+    async ({ route, path, method }) => {
+      if (!((path === "/api/projects" || path.endsWith("/projects")) && method === "GET")) {
+        return false
+      }
+      await fulfill(route, {
         projects: [
           {
             id: projectId,
@@ -1673,47 +1796,62 @@ async function installAuditResultsMocks(page: Page, options: ResultsMockOptions 
         ],
         count: 1,
       })
-    }
-
-    if (/\/projects\/\d+$/.test(path) && method === "GET") {
-      return fulfill(route, {
+      return true
+    },
+    async ({ route, path, method }) => {
+      if (!(/\/projects\/\d+$/.test(path) && method === "GET")) return false
+      await fulfill(route, {
         id: projectId,
         title: "Completed Site",
         project_domain_url: "https://results.example.com/",
       })
-    }
-
-    if (path.includes("/analytics-presence-audit/by-id/") && method === "GET") {
-      return fulfill(route, buildAudit())
-    }
-
-    if (/\/analytics-presence-audit\/[^/]+\/scenarios$/.test(path) && method === "GET") {
-      return fulfill(route, scenariosForPoll())
-    }
-
-    if (/\/analytics-presence-audit\/[^/]+\/(status|logs)$/.test(path) && method === "GET") {
-      if (path.endsWith("/logs")) {
-        return fulfill(route, { logs: [{ message: "live", timestamp: new Date().toISOString() }] })
+      return true
+    },
+    async ({ route, path, method }) => {
+      if (!(path.includes("/analytics-presence-audit/by-id/") && method === "GET")) return false
+      await fulfill(route, buildAudit())
+      return true
+    },
+    async ({ route, path, method }) => {
+      if (!(/\/analytics-presence-audit\/[^/]+\/scenarios$/.test(path) && method === "GET")) {
+        return false
       }
-      return fulfill(route, {
+      await fulfill(route, scenariosForPoll())
+      return true
+    },
+    async ({ route, path, method }) => {
+      if (!(/\/analytics-presence-audit\/[^/]+\/(status|logs)$/.test(path) && method === "GET")) {
+        return false
+      }
+      if (path.endsWith("/logs")) {
+        await fulfill(route, { logs: [{ message: "live", timestamp: new Date().toISOString() }] })
+        return true
+      }
+      await fulfill(route, {
         status: mode === "live" ? "RUNNING" : "COMPLETED",
         progress_percentage: mode === "live" ? 50 : 100,
         current_activity: mode === "live" ? "Auditing" : "Completed",
       })
-    }
-
-    if (/\/analytics-presence-audit\/[^/?]+$/.test(path) && method === "GET") {
-      return fulfill(route, buildAudit())
-    }
-
-    if (path.includes("/heal/interaction-mappings")) {
-      return fulfill(route, {
+      return true
+    },
+    async ({ route, path, method }) => {
+      if (!(/\/analytics-presence-audit\/[^/?]+$/.test(path) && method === "GET")) return false
+      await fulfill(route, buildAudit())
+      return true
+    },
+    async ({ route, path }) => {
+      if (!path.includes("/heal/interaction-mappings")) return false
+      await fulfill(route, {
         issue_type_to_interaction: {},
         path_roots_by_interaction: {},
       })
-    }
+      return true
+    },
+  ]
 
-    return fulfill(route, { ok: true })
+  const apiHandler = async (route: Route) => {
+    if (await dispatchMockRoutes(route, resultsHandlers)) return
+    await fulfill(route, { ok: true })
   }
 
   await page.route("http://localhost:8000/api/**", apiHandler)

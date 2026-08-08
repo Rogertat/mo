@@ -321,12 +321,9 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
         }
       }
 
-      const cleanAuditType =
-        payload.auditType === "aep_websdk"
-          ? "aep_websdk"
-          : payload.auditType === "gtm"
-            ? "gtm"
-            : "launch"
+      let cleanAuditType: "aep_websdk" | "gtm" | "launch" = "launch"
+      if (payload.auditType === "aep_websdk") cleanAuditType = "aep_websdk"
+      else if (payload.auditType === "gtm") cleanAuditType = "gtm"
       const discoveryMode = resolveDiscoveryModeForApi(payload.discoveryMode)
 
       const auditUrl = ensureScanUrl(createdProject.url)

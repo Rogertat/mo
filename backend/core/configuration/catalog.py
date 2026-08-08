@@ -4,6 +4,9 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
 
+
+LABEL_TAG_MANAGEMENT = "Tag Management"
+
 # Status vocabulary used across catalog + connections.
 STATUS_AVAILABLE = "available"
 STATUS_CONNECTED = "connected"
@@ -51,7 +54,7 @@ INTEGRATION_CATALOG: List[Dict[str, Any]] = [
             {
                 "id": "adobe_launch",
                 "name": "Adobe Launch",
-                "category": "Tag Management",
+                "category": LABEL_TAG_MANAGEMENT,
                 "auth": "API key auth",
                 "desc": "Manage and deploy tracking tags across digital properties without code changes using Adobe Experience Platform Launch.",
                 "logoBg": "#E62D1D",
@@ -59,7 +62,7 @@ INTEGRATION_CATALOG: List[Dict[str, Any]] = [
             {
                 "id": "tealium",
                 "name": "Tealium iQ",
-                "category": "Tag Management",
+                "category": LABEL_TAG_MANAGEMENT,
                 "auth": "OAuth 2.0",
                 "desc": "Deploy and manage marketing tags enterprise-wide with Tealium iQ's universal data layer and real-time control.",
                 "logoBg": "#0076C0",
@@ -67,7 +70,7 @@ INTEGRATION_CATALOG: List[Dict[str, Any]] = [
             {
                 "id": "gtm",
                 "name": "Google Tag Manager",
-                "category": "Tag Management",
+                "category": LABEL_TAG_MANAGEMENT,
                 "auth": "Google OAuth",
                 "desc": "Centrally manage all your website tags and tracking scripts through Google Tag Manager without editing code.",
                 "logoBg": "#4285F4",

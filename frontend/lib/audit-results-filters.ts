@@ -234,7 +234,7 @@ export function buildUrlGroupTableRows(
           it.prescriptive_mode ?? elementMetadata?.prescriptive_mode ?? false
         )
         const resolvedFilterKey =
-          interactionFilterKey ||
+          interactionFilterKey ??
           resolveInteractionFilterKeySync(scenarioId, elementMetadata)
         const gapDetails = readGapDetails({
           gap_details: it.gap_details as unknown[] | undefined,
@@ -392,6 +392,66 @@ function historyMatchesUser(
   })
 }
 
+function matchesHealChannelFilter(
+  row: AuditTableRow,
+  healChannels: string[]
+): boolean {
+  if (!ENV_CLASSIFY_LABEL || healChannels.length === 0) return true
+  const channelLabel = row.healChannelLabel
+  return Boolean(channelLabel && healChannels.includes(channelLabel))
+}
+
+function matchesHealStatusFilter(
+  healStatus: string,
+  healState: RowHealState,
+  history: HealStatusEvent[]
+): boolean {
+  if (healStatus === "all") return true
+  if (healStatus === "none") return healState === "none"
+  if (healStatus === "active") return healState === "active"
+  if (healStatus === "rolled_back") return healState === "rolled_back"
+  if (healStatus === "healed") {
+    return history.some((event) => event.action === "healed")
+  }
+  return true
+}
+
+function matchesHealHistoryFilters(
+  filters: AuditResultsRowFilters,
+  history: HealStatusEvent[]
+): boolean {
+  if (filters.healUser === "all" && !filters.healFrom && !filters.healTo) {
+    return true
+  }
+  const { healFrom, healTo } = normalizeHealDateRange(
+    filters.healFrom,
+    filters.healTo
+  )
+  return historyMatchesUser(history, filters.healUser, healFrom, healTo)
+}
+
+function matchesAuditRowSearch(
+  row: AuditTableRow,
+  searchText: string
+): boolean {
+  const search = searchText.trim().toLowerCase()
+  if (!search) return true
+  const haystack = [
+    row.details,
+    row.raw_details,
+    row.scenario_title,
+    row.scenario_id,
+    row.category,
+    row.interaction,
+    row.metadata,
+    row.issueTypeLabel,
+    row.healChannelLabel,
+  ]
+    .map((value) => asString(value).toLowerCase())
+    .join(" ")
+  return haystack.includes(search)
+}
+
 export function rowMatchesAuditResultsFilters(
   row: AuditTableRow,
   filters: AuditResultsRowFilters,
@@ -401,61 +461,21 @@ export function rowMatchesAuditResultsFilters(
   if (filters.issueType !== "all" && row.issueTypeLabel !== filters.issueType) {
     return false
   }
-
-  if (ENV_CLASSIFY_LABEL && filters.healChannels.length > 0) {
-    const channelLabel = row.healChannelLabel
-    if (!channelLabel || !filters.healChannels.includes(channelLabel)) {
-      return false
-    }
-  }
-
-  if (filters.interactionTypes.length > 0) {
-    if (!filters.interactionTypes.includes(row.interactionType)) {
-      return false
-    }
+  if (!matchesHealChannelFilter(row, filters.healChannels)) return false
+  if (
+    filters.interactionTypes.length > 0 &&
+    !filters.interactionTypes.includes(row.interactionType)
+  ) {
+    return false
   }
 
   const record = getRowHealRecord(healRecords, url, row.key)
   const healState = getRowHealState(record)
   const history = record?.history ?? []
 
-  if (filters.healStatus !== "all") {
-    if (filters.healStatus === "none" && healState !== "none") return false
-    if (filters.healStatus === "active" && healState !== "active") return false
-    if (filters.healStatus === "rolled_back" && healState !== "rolled_back") return false
-    if (filters.healStatus === "healed" && !history.some((event) => event.action === "healed")) {
-      return false
-    }
-  }
-
-  if (filters.healUser !== "all" || filters.healFrom || filters.healTo) {
-    const { healFrom, healTo } = normalizeHealDateRange(
-      filters.healFrom,
-      filters.healTo
-    )
-    if (!historyMatchesUser(history, filters.healUser, healFrom, healTo)) {
-      return false
-    }
-  }
-
-  const search = filters.searchText.trim().toLowerCase()
-  if (search) {
-    const haystack = [
-      row.details,
-      row.raw_details,
-      row.scenario_title,
-      row.scenario_id,
-      row.category,
-      row.interaction,
-      row.metadata,
-      row.issueTypeLabel,
-      row.healChannelLabel,
-    ]
-      .map((value) => asString(value).toLowerCase())
-      .join(" ")
-    if (!haystack.includes(search)) return false
-  }
-
+  if (!matchesHealStatusFilter(filters.healStatus, healState, history)) return false
+  if (!matchesHealHistoryFilters(filters, history)) return false
+  if (!matchesAuditRowSearch(row, filters.searchText)) return false
   return true
 }
 

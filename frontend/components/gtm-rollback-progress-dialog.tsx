@@ -195,14 +195,17 @@ export function GtmRollbackProgressDialog({
     })
   }, [activeStepIndex, phase, rollbackSteps])
 
-  const progress =
-    phase === "success"
-      ? 100
-      : phase === "error"
-        ? Math.round((activeStepIndex / rollbackSteps.length) * 100)
-        : Math.round(
-            ((activeStepIndex + (phase === "running" ? 0.35 : 0)) / rollbackSteps.length) * 100
-          )
+  let progress: number
+  if (phase === "success") {
+    progress = 100
+  } else if (phase === "error") {
+    progress = Math.round((activeStepIndex / rollbackSteps.length) * 100)
+  } else {
+    const partial = phase === "running" ? 0.35 : 0
+    progress = Math.round(
+      ((activeStepIndex + partial) / rollbackSteps.length) * 100
+    )
+  }
 
   useEffect(() => {
     if (phase === "idle") return
@@ -248,14 +251,18 @@ export function GtmRollbackProgressDialog({
               const isDone = step.status === "completed"
               const isErr = step.status === "error"
               const isRunning = step.status === "running"
-              const Icon = isDone ? CheckCircle : isErr ? AlertCircle : isRunning ? RefreshCw : Clock
-              const iconClass = isDone
-                ? "text-green-500"
-                : isErr
-                  ? "text-red-500"
-                  : isRunning
-                    ? "text-blue-500 animate-spin"
-                    : "text-gray-400"
+              const Icon = (() => {
+                if (isDone) return CheckCircle
+                if (isErr) return AlertCircle
+                if (isRunning) return RefreshCw
+                return Clock
+              })()
+              const iconClass = (() => {
+                if (isDone) return "text-green-500"
+                if (isErr) return "text-red-500"
+                if (isRunning) return "text-blue-500 animate-spin"
+                return "text-gray-400"
+              })()
               return (
                 <div key={step.id} className="flex items-start gap-2 text-sm">
                   <Icon className={`mt-0.5 h-4 w-4 shrink-0 ${iconClass}`} />

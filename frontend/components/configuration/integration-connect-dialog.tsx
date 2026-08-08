@@ -34,7 +34,7 @@ function validateRequiredFields(
     if (!field.key || !field.required || field.type === "section") continue
     const val = values[field.key]
     if (typeof val === "boolean") continue
-    if (!asString(val)) missing.push(field.label || field.key)
+    if (!asString(val)) missing.push(field.label ? field.label : field.key)
   }
   return missing
 }
@@ -277,7 +277,7 @@ export function IntegrationConnectDialog({
           <div className="mb-4 grid grid-cols-1 gap-3.5 md:grid-cols-2">
             {(formConfig.fields ?? []).map((field) => (
               <IntegrationField
-                key={field.key || field.title}
+                key={field.key ? field.key : field.title}
                 field={field}
                 value={field.key ? values[field.key] : undefined}
                 onChange={setField}

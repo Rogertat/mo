@@ -29,6 +29,8 @@ except ImportError as import_error:
     CRAWL4AI_AVAILABLE = False
     CRAWL4AI_IMPORT_ERROR = str(import_error)
 
+USER_AGENT_CHROME_WIN = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+
 logger = logging.getLogger(__name__)
 
 ProgressCallback = Callable[..., Awaitable[None]]
@@ -184,8 +186,7 @@ def _read_text_url(url: str, timeout_sec: int = 12, accept: Optional[str] = None
     """Fetch URL content as text (best effort). Uses a browser-like User-Agent so fewer sites block discovery."""
     headers = {
         "User-Agent": (
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-            "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+            USER_AGENT_CHROME_WIN
         ),
         "Accept": accept or "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
         "Accept-Language": "en-US,en;q=0.9",
@@ -214,8 +215,7 @@ async def _read_text_url_async(url: str, timeout_sec: int = 12, accept: Optional
     """Fetch URL content as text asynchronously using aiohttp. Avoids thread deadlock issues on Windows."""
     headers = {
         "User-Agent": (
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-            "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+            USER_AGENT_CHROME_WIN
         ),
         "Accept": accept or "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
         "Accept-Language": "en-US,en;q=0.9",
@@ -652,8 +652,7 @@ async def crawl_page(
             nonlocal navigation_failures
             headers = {
                 "User-Agent": (
-                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-                    "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+                    USER_AGENT_CHROME_WIN
                 )
             }
             async with sem:

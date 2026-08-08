@@ -384,18 +384,18 @@ export function readDeepScanVerificationSummary(
     audit?.evidence_summary?.exact_validation_run === true
   const passRaw =
     coverage?.exact_validation_pass ?? audit?.evidence_summary?.exact_validation_pass
-  const exactValidationPass =
-    passRaw === true ? true : passRaw === false ? false : null
+  let exactValidationPass: boolean | null = null
+  if (passRaw === true) exactValidationPass = true
+  else if (passRaw === false) exactValidationPass = false
   const cache = readDeepScanInventoryCache(audit)
   let inventoryCacheLine: string | null = null
   if (cache) {
-    inventoryCacheLine = cache.hit
-      ? `URL inventory cache reused (${cache.seededUrls} seeded URL${
-          cache.seededUrls === 1 ? "" : "s"
-        }). New pages are still discovered via rendered crawl.`
-      : cache.invalidationReason
-        ? `URL inventory cache missed (${cache.invalidationReason}).`
-        : null
+    if (cache.hit) {
+      const plural = cache.seededUrls === 1 ? "" : "s"
+      inventoryCacheLine = `URL inventory cache reused (${cache.seededUrls} seeded URL${plural}). New pages are still discovered via rendered crawl.`
+    } else if (cache.invalidationReason) {
+      inventoryCacheLine = `URL inventory cache missed (${cache.invalidationReason}).`
+    }
   }
   const inventoryTruncated =
     audit?.evidence_summary?.inventory_truncated === true ||
@@ -427,12 +427,15 @@ export function buildDeepScanExportSummary(
   const verification = readDeepScanVerificationSummary(audit)
   const coverage = verification.coverage
   const cache = readDeepScanInventoryCache(audit)
-  const partialWarning = verification.isPartial
-    ? verification.coverage?.inventory_truncated === true ||
+  let partialWarning: string | null = null
+  if (verification.isPartial) {
+    const truncated =
+      verification.coverage?.inventory_truncated === true ||
       audit?.evidence_summary?.inventory_truncated === true
+    partialWarning = truncated
       ? "PARTIAL RESULTS — inventory was capped; this export does not claim whole-site coverage."
       : "PARTIAL RESULTS — this export does not claim full site coverage."
-    : null
+  }
   return {
     completenessStatus: verification.completenessStatus,
     completenessLabel: verification.completenessLabel,

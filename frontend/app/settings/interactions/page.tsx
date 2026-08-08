@@ -35,9 +35,10 @@ export default function SettingsInteractionsPage() {
         </div>
       </div>
 
-      {role === null ? null : isAdmin ? (
+      {role !== null && isAdmin && (
         <InteractionManagementPage />
-      ) : (
+      )}
+      {role !== null && !isAdmin && (
         <div className="rounded-lg border bg-card p-8 text-sm text-muted-foreground">
           Interaction Management is available to administrators only.
         </div>

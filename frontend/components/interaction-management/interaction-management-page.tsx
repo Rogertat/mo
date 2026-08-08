@@ -122,7 +122,10 @@ function SortableHeader({
   className?: string
 }) {
   const active = sortColumn === column
-  const Icon = !active ? ArrowUpDown : sortDirection === "asc" ? ArrowUp : ArrowDown
+  const Icon = (() => {
+    if (!active) return ArrowUpDown
+    return sortDirection === "asc" ? ArrowUp : ArrowDown
+  })()
   return (
     <TableHead className={className}>
       <button
@@ -345,13 +348,12 @@ export function InteractionManagementPage() {
     }
   }
 
+  const industryNote = selectedDomain?.industry
+    ? ` Industry type: ${selectedDomain.industry}.`
+    : ""
   const futureNote =
     profileType === "domain"
-      ? `Select a real domain (e.g. XeraBank), then Tier 1/2/3. Interactions inside each tier are grouped by Category.${
-          selectedDomain?.industry
-            ? ` Industry type: ${selectedDomain.industry}.`
-            : ""
-        }`
+      ? `Select a real domain (e.g. XeraBank), then Tier 1/2/3. Interactions inside each tier are grouped by Category.${industryNote}`
       : null
 
   const slugifyDomain = (value: string) =>

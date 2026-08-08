@@ -21,6 +21,10 @@ if str(_ARCH_DIR) not in sys.path:
 
 from fixture_server import start_fixture_server, stop_fixture_server
 
+
+URL_ABOUT_BLANK = "about:blank"
+PLACEHOLDER_SEL = "%SEL%"
+
 SENDBEACON_HOOK = r"""
 (() => {
   if (window.__cdpPocBeaconPatched) return true;
@@ -258,7 +262,7 @@ class CdpPocRunner:
         self.browser = await uc.start(headless=True)
         self.browser_launch_count = 1
         self.nodriver_version = importlib.metadata.version("nodriver")
-        self.anchor_tab = await self.browser.get("about:blank")
+        self.anchor_tab = await self.browser.get(URL_ABOUT_BLANK)
         assert self.metrics_lock is not None
         async with self.metrics_lock:
             self.contexts_created += 1
@@ -276,8 +280,8 @@ class CdpPocRunner:
             self.proxy_health = {"checked": False, "healthy": True, "duration_ms": 0}
             return
         started = time.perf_counter()
-        health_url = str(proxy.get("health_check_url") or self.input_data.get("entry_url") or "about:blank")
-        tab = await self.open_isolated_tab("about:blank")
+        health_url = str(proxy.get("health_check_url") or self.input_data.get("entry_url") or URL_ABOUT_BLANK)
+        tab = await self.open_isolated_tab(URL_ABOUT_BLANK)
         await tab.get(health_url)
         await self.wait_for_dom_content_loaded(tab, float(self.timeouts.get("navigation_seconds") or 30))
         await self.close_tab(tab)
@@ -443,7 +447,7 @@ class CdpPocRunner:
                 self.crawl_active -= 1
 
     async def crawl_url(self, url: str) -> dict[str, object]:
-        tab = await self.open_isolated_tab("about:blank")
+        tab = await self.open_isolated_tab(URL_ABOUT_BLANK)
         outcome = await asyncio.gather(self.crawl_url_body(tab, url), return_exceptions=True)
         await self.close_tab(tab)
         item = outcome[0]
@@ -468,17 +472,17 @@ class CdpPocRunner:
         return {"url": url, "links": links, "scroll": scroll_meta, "beacons": len(bucket)}
 
     async def element_exists(self, tab: Any, selector: str) -> bool:
-        script = ELEMENT_EXISTS_JS.replace("%SEL%", json.dumps(selector))
+        script = ELEMENT_EXISTS_JS.replace(PLACEHOLDER_SEL, json.dumps(selector))
         raw = await tab.evaluate(script)
         return bool(raw)
 
     async def click_selector(self, tab: Any, selector: str) -> bool:
-        script = CLICK_SELECTOR_JS.replace("%SEL%", json.dumps(selector))
+        script = CLICK_SELECTOR_JS.replace(PLACEHOLDER_SEL, json.dumps(selector))
         raw = await tab.evaluate(script)
         return bool(raw)
 
     async def fill_selector(self, tab: Any, selector: str, value: str) -> bool:
-        script = FILL_SELECTOR_JS.replace("%SEL%", json.dumps(selector)).replace(
+        script = FILL_SELECTOR_JS.replace(PLACEHOLDER_SEL, json.dumps(selector)).replace(
             "%VALUE%", json.dumps(value)
         )
         raw = await tab.evaluate(script)
@@ -571,7 +575,7 @@ class CdpPocRunner:
 
     async def process_page(self, url: str) -> dict[str, object]:
         started = time.perf_counter()
-        tab = await self.open_isolated_tab("about:blank")
+        tab = await self.open_isolated_tab(URL_ABOUT_BLANK)
         outcome = await asyncio.gather(self.process_page_body(tab, url), return_exceptions=True)
         await self.close_tab(tab)
         item = outcome[0]
@@ -872,7 +876,7 @@ class CdpPocRunner:
         started = time.perf_counter()
         name = str(journey.get("name") or "journey")
         expected_beacon = str(journey.get("expected_beacon") or "").lower()
-        tab = await self.open_isolated_tab("about:blank")
+        tab = await self.open_isolated_tab(URL_ABOUT_BLANK)
         outcome = await asyncio.gather(
             self.execute_journey_body(tab, journey, expected_beacon),
             return_exceptions=True,

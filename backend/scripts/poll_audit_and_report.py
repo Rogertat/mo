@@ -9,6 +9,9 @@ import sys
 import time
 from pathlib import Path
 
+
+CURL_EXE = "curl.exe"
+
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
 try:
     from dotenv import load_dotenv
@@ -24,7 +27,7 @@ audit_id = sys.argv[2]
 max_wait = int(sys.argv[3]) if len(sys.argv) > 3 else 600
 
 login = subprocess.check_output(
-    ["curl.exe", "-sS", "-X", "POST", f"{base}/api/login", "-H", "Content-Type: application/json", "-d", json.dumps({"email": email, "password": password})],
+    [CURL_EXE, "-sS", "-X", "POST", f"{base}/api/login", "-H", "Content-Type: application/json", "-d", json.dumps({"email": email, "password": password})],
     text=True, encoding="utf-8", errors="replace",
 )
 token = json.loads(login)["access_token"]
@@ -33,7 +36,7 @@ deadline = time.time() + max_wait
 data: dict = {}
 while time.time() < deadline:
     out = subprocess.check_output(
-        ["curl.exe", "-sS", f"{base}/api/analytics-presence-audit/{session}", "-H", f"Authorization: Bearer {token}"],
+        [CURL_EXE, "-sS", f"{base}/api/analytics-presence-audit/{session}", "-H", f"Authorization: Bearer {token}"],
         text=True, encoding="utf-8", errors="replace",
     )
     data = json.loads(out)
@@ -48,7 +51,7 @@ while time.time() < deadline:
     time.sleep(15)
 
 sc_out = subprocess.check_output(
-    ["curl.exe", "-sS", f"{base}/api/analytics-presence-audit/{audit_id}/scenarios", "-H", f"Authorization: Bearer {token}"],
+    [CURL_EXE, "-sS", f"{base}/api/analytics-presence-audit/{audit_id}/scenarios", "-H", f"Authorization: Bearer {token}"],
     text=True, encoding="utf-8", errors="replace",
 )
 scenarios = json.loads(sc_out)
