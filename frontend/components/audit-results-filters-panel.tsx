@@ -32,7 +32,7 @@ import {
 import { ENV_CLASSIFY_LABEL } from "@/lib/audit-heal-channel"
 import { Calendar, ChevronDown, Filter, Search, X } from "lucide-react"
 
-type AuditResultsFiltersPanelProps = {
+type AuditResultsFiltersPanelProps = Readonly<{
   filters: AuditResultsRowFilters
   onChange: (next: AuditResultsRowFilters) => void
   issueTypes: string[]
@@ -79,7 +79,7 @@ type AuditResultsFiltersPanelProps = {
   rollBackActionsLabel?: string
   autoHealAllLabel?: string
   rollBackAllLabel?: string
-}
+}>
 
 const HEAL_STATUS_OPTIONS = [
   { value: "all", label: "All heal statuses" },

@@ -18,14 +18,14 @@ import type {
   AdobeHealValidationResult,
 } from "@/lib/audit-adobe-heal-validation"
 
-type AuditAdobeHealBlockersDialogProps = {
+type AuditAdobeHealBlockersDialogProps = Readonly<{
   open: boolean
   validation: AdobeHealValidationResult | null
   onOpenChange: (open: boolean) => void
   onProceed: (defineGoalsContractConfirmed: boolean) => void
   /** Used for platform-specific copy (Launch / GTM / AEP). */
   deployPlatform?: string
-}
+}>
 
 function platformHealLabel(platform?: string): string {
   const normalized = String(platform ?? "").trim().toLowerCase()
@@ -39,12 +39,12 @@ function BlockerSection({
   description,
   checks,
   emptyMessage,
-}: {
+}: Readonly<{
   title: string
   description: string
   checks: AdobeHealValidationCheck[]
   emptyMessage?: string
-}) {
+}>) {
   if (checks.length === 0) {
     if (!emptyMessage) return null
     return (

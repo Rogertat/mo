@@ -240,6 +240,17 @@ def redispatch_queued_pages(
     ledger = get_page_ledger(audit_session_id)
     recovered = ledger.reconcile_stale_leases()
     pending = ledger.queued_for_redispatch(cooldown_s=cooldown)
+    if not pending:
+        snap_pre = ledger.snapshot()
+        deferred = int(getattr(snap_pre, "deferred_count", 0) or 0)
+        if (
+            snap_pre.queued_count == 0
+            and snap_pre.leased_count == 0
+            and deferred > 0
+            and hasattr(ledger, "promote_deferred_pages")
+        ):
+            ledger.promote_deferred_pages()
+            pending = ledger.queued_for_redispatch(cooldown_s=cooldown)
     if dispatch_fn is None:
         dispatch_fn = partial(
             _default_scan_page_dispatch,
@@ -312,6 +323,16 @@ def maybe_dispatch_aggregate(
     from core.audit.deep_scan.page_ledger import get_page_ledger
 
     ledger = get_page_ledger(audit_session_id)
+    snap = ledger.snapshot()
+    deferred = int(getattr(snap, "deferred_count", 0) or 0)
+    if snap.queued_count == 0 and snap.leased_count == 0 and deferred > 0:
+        promoted = ledger.promote_deferred_pages()
+        if promoted:
+            return {
+                "dispatched": False,
+                "reason": "promoted_deferred",
+                "promoted": len(promoted),
+            }
     if not ledger.is_drain_complete():
         return {"dispatched": False, "reason": "not_drained"}
     if getattr(ledger, "is_aggregate_dispatched", lambda: False)():
@@ -470,8 +491,18 @@ def run_watchdog_once(*, cooldown_s: Optional[float] = None) -> Dict[str, Any]:
         "aggregates": 0,
         "deadlines": 0,
         "orchestrate_failures": 0,
+        "stuck_recovered": 0,
         "errors": [],
     }
+    try:
+        from core.jobs.audit_stuck_recovery import recover_stuck_durable_audits_sync
+
+        stuck = recover_stuck_durable_audits_sync()
+        summary["stuck_recovered"] = int(stuck.get("recovered_count") or 0)
+    except Exception as stuck_exc:
+        logger.warning("watchdog durable stuck recovery failed: %s", stuck_exc)
+        summary["errors"].append({"error": f"stuck_recovery:{stuck_exc}"})
+
     with get_db_session() as session:
         # Snapshot before session close — do not retain bound ORM instances.
         audits = [

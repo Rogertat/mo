@@ -20,21 +20,21 @@ import {
   type TagScanBadgeVariant,
 } from "@/lib/tag-scan-results"
 
-export type TagScanSummaryProps = {
+export type TagScanSummaryProps = Readonly<{
   audit: TagScanAuditLike
   projectId?: number | null
   onSaveDraftBlueprint?: () => void | Promise<void>
   savingDraftBlueprint?: boolean
   draftBlueprintMessage?: string | null
-}
+}>
 
 function StatusBadge({
   label,
   variant,
-}: {
+}: Readonly<{
   label: string
   variant: TagScanBadgeVariant
-}) {
+}>) {
   return (
     <Badge variant={variant} size="sm" className="font-medium">
       {label}

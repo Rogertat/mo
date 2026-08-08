@@ -34,7 +34,7 @@ export type AdobeReactorPropertyRow = {
   domains?: string[]
 }
 
-type AdobeLaunchConfigureSectionProps = {
+type AdobeLaunchConfigureSectionProps = Readonly<{
   projectId: number
   accessToken: string
   apiKey: string
@@ -69,9 +69,9 @@ type AdobeLaunchConfigureSectionProps = {
   onReportSuiteProdBlur?: () => void
   onFetchProperties: () => void
   projectDomainHint?: string
-}
+}>
 
-function StatusBadge({ installed }: { installed: boolean }) {
+function StatusBadge({ installed }: Readonly<{ installed: boolean }>) {
   if (installed) {
     return (
       <Badge variant="outline" className="border-green-300 bg-green-50 text-green-800 gap-1">
@@ -97,28 +97,30 @@ function propertySelectPlaceholder(
   return "Select a property"
 }
 
-type PropertyConfigFieldsProps = Pick<
-  AdobeLaunchConfigureSectionProps,
-  | "organizationId"
-  | "companyId"
-  | "propertyMode"
-  | "selectedProperty"
-  | "propertyName"
-  | "domain"
-  | "existingProperties"
-  | "loadingProperties"
-  | "propertiesFetchError"
-  | "onOrganizationIdChange"
-  | "onCompanyIdChange"
-  | "onPropertyModeChange"
-  | "onSelectedPropertyChange"
-  | "onPropertyNameChange"
-  | "onDomainChange"
-  | "onOrganizationIdBlur"
-  | "onCompanyIdBlur"
-  | "onPropertyNameBlur"
-  | "onFetchProperties"
-  | "projectDomainHint"
+type PropertyConfigFieldsProps = Readonly<
+  Pick<
+    AdobeLaunchConfigureSectionProps,
+    | "organizationId"
+    | "companyId"
+    | "propertyMode"
+    | "selectedProperty"
+    | "propertyName"
+    | "domain"
+    | "existingProperties"
+    | "loadingProperties"
+    | "propertiesFetchError"
+    | "onOrganizationIdChange"
+    | "onCompanyIdChange"
+    | "onPropertyModeChange"
+    | "onSelectedPropertyChange"
+    | "onPropertyNameChange"
+    | "onDomainChange"
+    | "onOrganizationIdBlur"
+    | "onCompanyIdBlur"
+    | "onPropertyNameBlur"
+    | "onFetchProperties"
+    | "projectDomainHint"
+  >
 >
 
 function PropertyConfigFields(props: PropertyConfigFieldsProps) {
@@ -273,14 +275,14 @@ function PropertyConfigFields(props: PropertyConfigFieldsProps) {
   )
 }
 
-function ExtensionsPanel(props: {
+function ExtensionsPanel(props: Readonly<{
   propertyMode: "existing" | "new"
   setupSummary: AdobeLaunchSetupSummary | null
   setupLoading: boolean
   setupError: string | null
   canLoadSetup: boolean
   onRefresh: () => void
-}) {
+}>) {
   const { propertyMode, setupSummary, setupLoading, setupError, canLoadSetup, onRefresh } = props
   const extensions = setupSummary?.extensions ?? [
     { id: "adobe-analytics", label: "Adobe Analytics", purpose: "AppMeasurement beacons", installed: false },
@@ -343,7 +345,7 @@ function ExtensionsPanel(props: {
   )
 }
 
-function EnvironmentsPanel(props: {
+function EnvironmentsPanel(props: Readonly<{
   embedEnvironment: AdobeLaunchEmbedEnvironment
   onEmbedEnvironmentChange: (value: AdobeLaunchEmbedEnvironment) => void
   selectedEmbed: AdobeLaunchSetupSummary["environments"][number] | null
@@ -351,7 +353,7 @@ function EnvironmentsPanel(props: {
   propertyMode: "existing" | "new"
   canLoadSetup: boolean
   setupLoading: boolean
-}) {
+}>) {
   const {
     embedEnvironment,
     onEmbedEnvironmentChange,
@@ -437,9 +439,9 @@ function EnvironmentsPanel(props: {
 
 function DeployCatalogPanel({
   setupSummary,
-}: {
+}: Readonly<{
   setupSummary: AdobeLaunchSetupSummary | null
-}) {
+}>) {
   const catalog = setupSummary?.deploy_catalog
   return (
     <AccordionContent className="space-y-4 pt-2">
@@ -510,7 +512,7 @@ function DeployCatalogPanel({
   )
 }
 
-function AnalyticsIntegrationPanel(props: {
+function AnalyticsIntegrationPanel(props: Readonly<{
   reportSuiteDev: string
   reportSuiteStaging: string
   reportSuiteProd: string
@@ -521,7 +523,7 @@ function AnalyticsIntegrationPanel(props: {
   onReportSuiteDevBlur?: () => void
   onReportSuiteStagingBlur?: () => void
   onReportSuiteProdBlur?: () => void
-}) {
+}>) {
   const {
     reportSuiteDev,
     reportSuiteStaging,
@@ -601,7 +603,7 @@ function AnalyticsIntegrationPanel(props: {
   )
 }
 
-function AccordionCountHint({ text }: { text: string | null }) {
+function AccordionCountHint({ text }: Readonly<{ text: string | null }>) {
   if (!text) return null
   return <span className="ml-2 text-xs font-normal text-muted-foreground">{text}</span>
 }

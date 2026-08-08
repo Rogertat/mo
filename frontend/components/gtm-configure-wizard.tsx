@@ -56,12 +56,12 @@ function FormFieldLabel({
   children,
   required,
   optional,
-}: {
+}: Readonly<{
   htmlFor?: string;
   children: ReactNode;
   required?: boolean;
   optional?: boolean;
-}) {
+}>) {
   return (
     <Label htmlFor={htmlFor}>
       {children}
@@ -458,19 +458,19 @@ function readOAuthDraftCreds(projectId?: number, integrationMode = false) {
   }
 }
 
-export type GtmConfigureWizardProps = {
-  readonly projectId?: number;
-  readonly project?: Project | null;
-  readonly connectOnly?: boolean;
-  readonly saveMode?: "project" | "integration";
-  readonly initialSchema?: Record<string, unknown> | null;
-  readonly isConnected?: boolean;
-  readonly oauthAuditReturnUrl?: string;
-  readonly onConfigurationSaved?: () => void;
-  readonly onIntegrationConnect?: (credentials: Record<string, string>) => Promise<void>;
-  readonly onDisconnect?: () => Promise<void>;
-  readonly onSetupPhaseChange?: (phase: "credentials" | "configuration" | "saved") => void;
-};
+export type GtmConfigureWizardProps = Readonly<{
+  projectId?: number;
+  project?: Project | null;
+  connectOnly?: boolean;
+  saveMode?: "project" | "integration";
+  initialSchema?: Record<string, unknown> | null;
+  isConnected?: boolean;
+  oauthAuditReturnUrl?: string;
+  onConfigurationSaved?: () => void;
+  onIntegrationConnect?: (credentials: Record<string, string>) => Promise<void>;
+  onDisconnect?: () => Promise<void>;
+  onSetupPhaseChange?: (phase: "credentials" | "configuration" | "saved") => void;
+}>;
 
 export function GtmConfigureWizard({
   projectId,

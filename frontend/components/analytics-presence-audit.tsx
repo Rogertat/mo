@@ -37,10 +37,10 @@ import { auditWebSocket } from '@/services/audit-websocket';
 
 // Types are now imported from audit-api.ts
 
-interface AnalyticsPresenceAuditProps {
+type AnalyticsPresenceAuditProps = Readonly<{
   projectId: number
   projectName: string
-}
+}>
 
 export function AnalyticsPresenceAudit({ projectId, projectName }: AnalyticsPresenceAuditProps) {
   const [audits, setAudits] = useState<AnalyticsPresenceAudit[]>([])

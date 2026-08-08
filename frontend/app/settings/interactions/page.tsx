@@ -29,9 +29,6 @@ export default function SettingsInteractionsPage() {
         <SidebarTrigger />
         <div className="min-w-0">
           <h2 className="text-3xl font-bold tracking-tight">Interaction Management</h2>
-          <p className="text-sm text-muted-foreground">
-            Profiles · Scan types · Platforms
-          </p>
         </div>
       </div>
 

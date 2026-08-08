@@ -35,13 +35,13 @@ export type AddInteractionFilterInput = Omit<
   "sort_order" | "heal_issue_types"
 >
 
-type AddInteractionFilterDialogProps = {
+type AddInteractionFilterDialogProps = Readonly<{
   open: boolean
   onOpenChange: (open: boolean) => void
   existingKeys: readonly string[]
   categoryOptions: readonly InteractionCategoryOption[]
   onConfirm: (interaction: AddInteractionFilterInput) => void
-}
+}>
 
 const EXECUTION_PROFILES = ["light", "medium", "heavy"] as const
 

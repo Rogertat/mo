@@ -83,7 +83,7 @@ AUDIT_SCHEDULE_API_LOOP_ENABLED=0
 
 Celery worker/beat **auto-load** `backend/.env` via `load_backend_dotenv()` (no need to
 `set REDIS_URL=...` in the shell). Health output prints `broker_url` so you can confirm
-it is not `localhost:6379/1`.
+it matches your Redis instance (code default is `redis://localhost:6379/0`).
 
 | Flag | Default | Effect |
 |------|---------|--------|

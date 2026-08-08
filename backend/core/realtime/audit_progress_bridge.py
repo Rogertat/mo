@@ -163,6 +163,8 @@ def _persist_progress_to_db(audit_session_id: str, event: Dict[str, Any]) -> boo
         from database import get_db_session
         from models import AnalyticsPresenceAuditDB
         from models.base import utc_now
+        from core.audit.deep_scan.durable_status import apply_progress_event_to_evidence
+        from core.jobs.audit_task_config import load_audit_task_limits
 
         with get_db_session() as session:
             row = session.exec(
@@ -181,6 +183,19 @@ def _persist_progress_to_db(audit_session_id: str, event: Dict[str, Any]) -> boo
                 "payload": dict(event.get("payload") or {}),
             }
             row.technical_details = details
+            max_inflight = int(load_audit_task_limits().max_inflight_pages_per_audit)
+            row.evidence_summary = apply_progress_event_to_evidence(
+                row.evidence_summary if isinstance(row.evidence_summary, dict) else {},
+                event,
+                max_inflight=max_inflight,
+            )
+            try:
+                from sqlalchemy.orm.attributes import flag_modified
+
+                flag_modified(row, "technical_details")
+                flag_modified(row, "evidence_summary")
+            except Exception:
+                pass
             if hasattr(row, "last_progress_at"):
                 row.last_progress_at = utc_now()
             session.add(row)

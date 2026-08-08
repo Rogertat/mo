@@ -110,12 +110,12 @@ function FormFieldLabel({
   children,
   required,
   optional,
-}: {
+}: Readonly<{
   htmlFor?: string;
   children: ReactNode;
   required?: boolean;
   optional?: boolean;
-}) {
+}>) {
   return (
     <Label htmlFor={htmlFor}>
       {children}
@@ -134,19 +134,19 @@ interface AdobeOAuthResponse {
   expires_in: number;
 }
 
-interface AutoTagConfigureFormProps {
-  readonly projectId: number;
-  readonly onClose: () => void;
+type AutoTagConfigureFormProps = Readonly<{
+  projectId: number;
+  onClose: () => void;
   /** Pre-select deploy platform (e.g. audit Auto Heal opens GTM only). */
-  readonly defaultDeployOption?: "adobe" | "websdk" | "tealium" | "gtm";
+  defaultDeployOption?: "adobe" | "websdk" | "tealium" | "gtm";
   /** Save configuration only — hide Implement Deploy (audit Auto Heal gate). */
-  readonly connectOnly?: boolean;
-  readonly onConfigurationSaved?: () => void;
+  connectOnly?: boolean;
+  onConfigurationSaved?: () => void;
   /** Audit results URL to return to after Google OAuth (audit Auto Heal popup). */
-  readonly oauthAuditReturnUrl?: string;
+  oauthAuditReturnUrl?: string;
   /** Notifies parent when user is on credentials vs tag configuration step. */
-  readonly onSetupPhaseChange?: (phase: "credentials" | "configuration" | "saved") => void;
-}
+  onSetupPhaseChange?: (phase: "credentials" | "configuration" | "saved") => void;
+}>;
 
 interface AutotagFormData {
   name: string;

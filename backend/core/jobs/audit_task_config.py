@@ -58,6 +58,9 @@ AUDIT_QUEUES = (
     QUEUE_AGGREGATE,
 )
 
+# Match docs/v2 + backend/env.example (avoid split-brain vs historical /1 default).
+DEFAULT_AUDIT_BROKER_URL = "redis://localhost:6379/0"
+
 
 def _truthy(name: str, default: str = "") -> bool:
     return os.getenv(name, default).strip().lower() in ("1", "true", "yes", "on")
@@ -115,11 +118,12 @@ def schedule_beat_interval_seconds() -> int:
 
 
 def audit_broker_url() -> str:
+    """Resolve Celery broker URL; default Redis DB 0 (aligned with docs / env.example)."""
     return (
         (os.getenv("AUDIT_CELERY_BROKER_URL") or "").strip()
         or (os.getenv("CELERY_BROKER_URL") or "").strip()
         or (os.getenv("REDIS_URL") or "").strip()
-        or "redis://localhost:6379/1"
+        or DEFAULT_AUDIT_BROKER_URL
     )
 
 
@@ -136,12 +140,13 @@ class AuditTaskLimits:
     orchestrator_hard: int = 3600
     discovery_soft: int = 2400
     discovery_hard: int = 2700
-    # Soft/hard above CDP page budget (~180s) so Celery does not kill first.
-    page_soft: int = 195
-    page_hard: int = 210
+    # Soft/hard above CDP page budget so Celery does not kill heavy Deep Scan pages.
+    # Defaults allow ~6–7 minutes per page (was ~195/210s).
+    page_soft: int = 360
+    page_hard: int = 420
     aggregate_soft: int = 300
     aggregate_hard: int = 360
-    visibility_timeout: int = 210
+    visibility_timeout: int = 420
     worker_prefetch: int = 1
     page_max_retries: int = 1
     # Size to page-worker count for single-domain audits (Phase 13.2/13.3).
@@ -157,11 +162,11 @@ def load_audit_task_limits() -> AuditTaskLimits:
         orchestrator_hard=_int_env("AUDIT_TASK_ORCHESTRATOR_HARD", 3600),
         discovery_soft=_int_env("AUDIT_TASK_DISCOVERY_SOFT", 2400),
         discovery_hard=_int_env("AUDIT_TASK_DISCOVERY_HARD", 2700),
-        page_soft=_int_env("AUDIT_TASK_PAGE_SOFT", 195),
-        page_hard=_int_env("AUDIT_TASK_PAGE_HARD", 210),
+        page_soft=_int_env("AUDIT_TASK_PAGE_SOFT", 360),
+        page_hard=_int_env("AUDIT_TASK_PAGE_HARD", 420),
         aggregate_soft=_int_env("AUDIT_TASK_AGGREGATE_SOFT", 300),
         aggregate_hard=_int_env("AUDIT_TASK_AGGREGATE_HARD", 360),
-        visibility_timeout=_int_env("AUDIT_TASK_VISIBILITY_TIMEOUT", 210),
+        visibility_timeout=_int_env("AUDIT_TASK_VISIBILITY_TIMEOUT", 420),
         worker_prefetch=_int_env("AUDIT_TASK_WORKER_PREFETCH", 1),
         page_max_retries=_int_env("AUDIT_TASK_PAGE_MAX_RETRIES", 1),
         per_domain_concurrency=_int_env("AUDIT_TASK_PER_DOMAIN_CONCURRENCY", 2),

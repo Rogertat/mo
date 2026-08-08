@@ -6,18 +6,7 @@ from typing import Any, Dict, List, Optional
 
 from pydantic import BaseModel, Field, field_validator
 
-from models.interaction_management import (
-    DEFAULT_PLATFORMS,
-    PROFILE_TYPE_DEFAULT,
-    VALID_PLATFORMS,
-    VALID_PROFILE_TYPES,
-)
-
-
-class ScanTypesPayload(BaseModel):
-    page_scan: bool = True
-    deep_scan: bool = True
-    tag_scan: bool = True
+from models.interaction_management import PROFILE_TYPE_DEFAULT, VALID_PROFILE_TYPES
 
 
 class InteractionDomainCreatePayload(BaseModel):
@@ -42,8 +31,6 @@ class InteractionEntryCreatePayload(BaseModel):
     name: str = Field(..., min_length=1, max_length=128)
     category: Optional[str] = Field(default=None, max_length=128)
     category_key: Optional[str] = Field(default=None, max_length=64)
-    scan_types: ScanTypesPayload = Field(default_factory=ScanTypesPayload)
-    platforms: List[str] = Field(default_factory=lambda: list(DEFAULT_PLATFORMS))
     is_active: bool = True
     sort_order: int = 0
     description: Optional[str] = Field(default=None, max_length=512)
@@ -70,30 +57,14 @@ class InteractionEntryCreatePayload(BaseModel):
             raise ValueError(f"profile_type must be one of: {', '.join(sorted(VALID_PROFILE_TYPES))}")
         return cleaned
 
-    @field_validator("platforms")
-    @classmethod
-    def validate_platforms(cls, value: List[str]) -> List[str]:
-        cleaned = [str(item).strip() for item in value if str(item).strip() in VALID_PLATFORMS]
-        return cleaned or list(DEFAULT_PLATFORMS)
-
 
 class InteractionEntryPatchPayload(BaseModel):
     name: Optional[str] = Field(default=None, max_length=128)
     category: Optional[str] = Field(default=None, max_length=128)
     category_key: Optional[str] = Field(default=None, max_length=64)
-    scan_types: Optional[ScanTypesPayload] = None
-    platforms: Optional[List[str]] = None
     is_active: Optional[bool] = None
     sort_order: Optional[int] = None
     description: Optional[str] = Field(default=None, max_length=512)
-
-    @field_validator("platforms")
-    @classmethod
-    def validate_platforms(cls, value: Optional[List[str]]) -> Optional[List[str]]:
-        if value is None:
-            return None
-        cleaned = [str(item).strip() for item in value if str(item).strip() in VALID_PLATFORMS]
-        return cleaned or list(DEFAULT_PLATFORMS)
 
 
 class InteractionBulkSavePayload(BaseModel):

@@ -8,7 +8,7 @@ import {
 } from "@/components/ui/dialog"
 import { AepConfigureWizard } from "@/components/aep-configure-wizard"
 
-type AepIntegrationConnectDialogProps = {
+type AepIntegrationConnectDialogProps = Readonly<{
   open: boolean
   onOpenChange: (open: boolean) => void
   isConnected: boolean
@@ -16,7 +16,7 @@ type AepIntegrationConnectDialogProps = {
   initialValues: Record<string, string | boolean>
   onConnect: (credentials: Record<string, string | boolean>) => Promise<void>
   onDisconnect: () => Promise<void>
-}
+}>
 
 export function AepIntegrationConnectDialog({
   open,

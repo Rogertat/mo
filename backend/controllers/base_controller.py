@@ -423,6 +423,47 @@ def _normalize_schedule_audit_status(
     return None
 
 
+_AUDIT_STATUS_CANCELLED = frozenset({"CANCELLED", "CANCELED"})
+_AUDIT_STATUS_BUSINESS_DONE = frozenset(
+    {
+        "PASS",
+        "WARN",
+        "FAIL",
+        "FAILED",
+        "POOR",
+        "EXCELLENT",
+        "GOOD",
+        "FAIR",
+        "CRITICAL",
+        "COMPLETED",
+        "UNKNOWN",
+    }
+)
+
+
+def apply_realtime_overall_status(
+    real_time_status: Dict[str, Any], overall_status: Optional[str]
+) -> str:
+    """Map DB overall_status onto the pollable /status payload.
+
+    Returns the normalized realtime ``status`` value applied.
+    CANCELLED must not fall through to RUNNING — the UI polls for terminal.
+    """
+    status_value = str(overall_status or "").strip().upper()
+    if status_value in _AUDIT_STATUS_CANCELLED:
+        real_time_status["status"] = "CANCELLED"
+        real_time_status["progress_percentage"] = 100
+        real_time_status["current_activity"] = "Audit cancelled"
+        return "CANCELLED"
+    if status_value in _AUDIT_STATUS_BUSINESS_DONE:
+        real_time_status["status"] = "COMPLETED"
+        real_time_status["progress_percentage"] = 100
+        real_time_status["current_activity"] = "Audit completed"
+        return "COMPLETED"
+    real_time_status["status"] = "RUNNING"
+    return "RUNNING"
+
+
 def _schedule_status_detail(status: str, audit: Any = None) -> Optional[str]:
     """Short UI-facing explanation for schedule status badges."""
     normalized = str(status or "").strip().lower()
@@ -6009,6 +6050,32 @@ def get_audit_status(audit_session_id: str, db: Session = Depends(get_db_readonl
                 # Discovery phase: pages found but none diagnosed yet.
                 real_time_status["completed_urls"] = 0
 
+            # Durable page ledger: surface inflight/queued so large caps don't look stuck.
+            try:
+                from core.jobs.audit_task_config import (
+                    durable_orchestration_enabled,
+                    load_audit_task_limits,
+                )
+
+                if durable_orchestration_enabled():
+                    from core.audit.deep_scan.durable_status import (
+                        apply_ledger_to_realtime_status,
+                    )
+                    from core.audit.deep_scan.page_ledger import get_page_ledger
+
+                    limits = load_audit_task_limits()
+                    apply_ledger_to_realtime_status(
+                        real_time_status,
+                        get_page_ledger(audit_session_id).snapshot(),
+                        max_inflight=int(limits.max_inflight_pages_per_audit),
+                    )
+            except Exception as ledger_exc:
+                logger.debug(
+                    "durable ledger status overlay skipped for %s: %s",
+                    audit_session_id,
+                    ledger_exc,
+                )
+
         total_for_progress = real_time_status.get("total_urls")
         completed_for_progress = real_time_status.get("completed_urls")
         if (
@@ -6048,34 +6115,29 @@ def get_audit_status(audit_session_id: str, db: Session = Depends(get_db_readonl
                 # Check for completion - if audit has any business result, it's completed
                 # Business results (PASS, WARN, FAIL, etc.) indicate the audit is finished
                 # UNKNOWN is terminal for legacy / earlier tag-scan complete rows.
-                if audit.overall_status in [
-                    "PASS",
-                    "WARN",
-                    "FAIL",
-                    "FAILED",
-                    "POOR",
-                    "EXCELLENT",
-                    "GOOD",
-                    "FAIR",
-                    "CRITICAL",
-                    "COMPLETED",
-                    "UNKNOWN",
-                ]:
-                    # Audit is completed - set status to COMPLETED regardless of business result
-                    real_time_status["status"] = "COMPLETED"
-                    real_time_status["progress_percentage"] = 100
-                    real_time_status["current_activity"] = "Audit completed"
-                    logger.info(f"Audit {audit_session_id} completed with business result: {audit.overall_status}")
+                mapped = apply_realtime_overall_status(
+                    real_time_status, audit.overall_status
+                )
+                if mapped == "COMPLETED":
+                    logger.info(
+                        "Audit %s completed with business result: %s",
+                        audit_session_id,
+                        audit.overall_status,
+                    )
+                elif mapped == "CANCELLED":
+                    logger.info("Audit %s cancelled", audit_session_id)
                 else:
-                    # Still running - keep current progress
-                    real_time_status["status"] = "RUNNING"
+                    # Still running - keep current progress / activity from evidence
                     evidence = getattr(audit, "evidence_summary", None) or {}
                     if isinstance(evidence, dict):
                         activity = evidence.get("current_activity")
                         if activity:
                             real_time_status["current_activity"] = str(activity)
-                    logger.info(f"Audit {audit_session_id} still running with status: {audit.overall_status}")
-        
+                    logger.info(
+                        "Audit %s still running with status: %s",
+                        audit_session_id,
+                        audit.overall_status,
+                    )        
         return real_time_status
         
     except Exception as e:

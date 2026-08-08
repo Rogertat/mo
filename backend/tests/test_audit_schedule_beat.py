@@ -105,6 +105,76 @@ def test_try_enqueue_durable_deep_scan(monkeypatch):
 
     assert task_id == "deep-orch-9"
     mock_task.delay.assert_called_once()
+    _args, kwargs = mock_task.delay.call_args
+    assert kwargs.get("urls") is None
+    assert kwargs.get("inventory_seeds") is None
+
+
+def test_try_enqueue_durable_deep_scan_ignores_exclusive_urls(monkeypatch):
+    """Schedule URL lists become inventory_seeds — never exclusive page seeds."""
+    monkeypatch.setenv("AUDIT_DEEP_DURABLE_ORCHESTRATION", "1")
+    monkeypatch.setenv("AUDIT_SCHEDULE_USE_INPROCESS_EXECUTOR", "0")
+    from core.audit import scheduler
+    from models.analytics_presence_schemas import AnalyticsPresenceAuditRequest
+
+    req = AnalyticsPresenceAuditRequest(
+        project_id=1,
+        url="https://example.com/",
+        urls=["https://example.com/", "https://example.com/about"],
+        audit_depth="single",
+        audit_type="launch",
+        scan_type="deep_scan",
+    )
+    fake_result = SimpleNamespace(id="deep-orch-defer")
+
+    with patch(
+        "core.jobs.audit_tasks.orchestrate_deep_scan_task"
+    ) as mock_task:
+        mock_task.delay.return_value = fake_result
+        with patch.object(scheduler, "_stamp_schedule_trigger_meta"):
+            task_id = scheduler.try_enqueue_durable_scheduled_scan(
+                req, "audit_deep2", 12, schedule_id=3
+            )
+
+    assert task_id == "deep-orch-defer"
+    _args, kwargs = mock_task.delay.call_args
+    assert kwargs.get("urls") is None
+    assert kwargs.get("inventory_seeds") == [
+        "https://example.com/",
+        "https://example.com/about",
+    ]
+
+
+def test_try_enqueue_durable_deep_scan_uses_celery_despite_inprocess_flag(
+    monkeypatch,
+):
+    monkeypatch.setenv("AUDIT_DEEP_DURABLE_ORCHESTRATION", "1")
+    monkeypatch.setenv("AUDIT_SCHEDULE_USE_INPROCESS_EXECUTOR", "1")
+    from core.audit import scheduler
+    from models.analytics_presence_schemas import AnalyticsPresenceAuditRequest
+
+    req = AnalyticsPresenceAuditRequest(
+        project_id=1,
+        url="https://example.com",
+        scan_type="deep_scan",
+        audit_depth="entire",
+        audit_type="launch",
+    )
+    fake_result = SimpleNamespace(id="deep-orch-celery")
+
+    with patch(
+        "core.jobs.audit_tasks.orchestrate_deep_scan_task"
+    ) as mock_task:
+        mock_task.delay.return_value = fake_result
+        with patch.object(scheduler, "_stamp_schedule_trigger_meta"):
+            task_id = scheduler.try_enqueue_durable_scheduled_scan(
+                req, "audit_deep3", 13, schedule_id=4
+            )
+
+    assert task_id == "deep-orch-celery"
+    mock_task.delay.assert_called_once()
+    _args, kwargs = mock_task.delay.call_args
+    assert kwargs.get("urls") is None
 
 
 def test_try_enqueue_returns_none_when_durable_off(monkeypatch):

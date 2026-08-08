@@ -46,7 +46,7 @@ function mergeConfig(partial: Partial<WhiteLabelConfig> | WhiteLabelConfig): Whi
   }
 }
 
-export function WhiteLabelProvider({ children }: { children: React.ReactNode }) {
+export function WhiteLabelProvider({ children }: Readonly<{ children: React.ReactNode }>) {
   const [config, setConfigState] = useState<WhiteLabelConfig>(DEFAULT_WHITE_LABEL_CONFIG)
   const [loading, setLoading] = useState(true)
 

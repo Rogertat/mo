@@ -8,7 +8,7 @@ import {
   getAuditCoverageSummary,
 } from "@/lib/audit-coverage"
 
-export function AuditCoverageSummary({ audit }: { audit: AnalyticsPresenceAudit | null | undefined }) {
+export function AuditCoverageSummary({ audit }: Readonly<{ audit: AnalyticsPresenceAudit | null | undefined }>) {
   const summary = getAuditCoverageSummary(audit)
   if (!summary) return null
   const reasonGroups = coverageReasonGroups(audit)

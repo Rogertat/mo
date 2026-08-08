@@ -17,17 +17,10 @@ import { Textarea } from "@/components/ui/textarea"
 import type {
   InteractionEntryInput,
   InteractionManagementEntry,
-  InteractionPlatform,
   InteractionProfileType,
-  InteractionScanTypes,
-} from "@/lib/interaction-management"
-import {
-  DEFAULT_PLATFORMS,
-  DEFAULT_SCAN_TYPES,
-  PLATFORM_LABELS,
 } from "@/lib/interaction-management"
 
-type InteractionFormDialogProps = {
+type InteractionFormDialogProps = Readonly<{
   open: boolean
   onOpenChange: (open: boolean) => void
   mode: "create" | "edit"
@@ -37,8 +30,9 @@ type InteractionFormDialogProps = {
   existingKeys: readonly string[]
   initial?: InteractionManagementEntry | null
   categoryOptions: readonly string[]
+  defaultCategory?: string | null
   onSubmit: (payload: InteractionEntryInput) => Promise<void>
-}
+}>
 
 function slugify(value: string): string {
   return value
@@ -53,19 +47,15 @@ type FormState = {
   name: string
   category: string
   description: string
-  scan_types: InteractionScanTypes
-  platforms: InteractionPlatform[]
   is_active: boolean
 }
 
-function emptyForm(): FormState {
+function emptyForm(defaultCategory?: string | null): FormState {
   return {
     interaction_key: "",
     name: "",
-    category: "",
+    category: defaultCategory?.trim() || "",
     description: "",
-    scan_types: { ...DEFAULT_SCAN_TYPES },
-    platforms: [...DEFAULT_PLATFORMS],
     is_active: true,
   }
 }
@@ -76,8 +66,6 @@ function fromEntry(entry: InteractionManagementEntry): FormState {
     name: entry.name,
     category: entry.category ?? "",
     description: entry.description ?? "",
-    scan_types: { ...entry.scan_types },
-    platforms: [...entry.platforms],
     is_active: entry.is_active,
   }
 }
@@ -92,9 +80,10 @@ export function InteractionFormDialog({
   existingKeys,
   initial,
   categoryOptions,
+  defaultCategory,
   onSubmit,
 }: InteractionFormDialogProps) {
-  const [form, setForm] = useState<FormState>(emptyForm())
+  const [form, setForm] = useState<FormState>(() => emptyForm(defaultCategory))
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [keyManual, setKeyManual] = useState(false)
@@ -105,11 +94,11 @@ export function InteractionFormDialog({
       setForm(fromEntry(initial))
       setKeyManual(true)
     } else {
-      setForm(emptyForm())
+      setForm(emptyForm(defaultCategory))
       setKeyManual(false)
     }
     setErrors({})
-  }, [open, mode, initial])
+  }, [open, mode, initial, defaultCategory])
 
   const title = mode === "edit" ? "Edit Interaction" : "Add Interaction"
 
@@ -118,24 +107,14 @@ export function InteractionFormDialog({
     [categoryOptions]
   )
 
-  const togglePlatform = (platform: InteractionPlatform, checked: boolean) => {
-    setForm((prev) => {
-      const next = checked
-        ? [...new Set([...prev.platforms, platform])]
-        : prev.platforms.filter((item) => item !== platform)
-      return { ...prev, platforms: next as InteractionPlatform[] }
-    })
-  }
-
   const validate = (): boolean => {
     const next: Record<string, string> = {}
     if (!form.name.trim()) next.name = "Name is required"
     if (mode === "create") {
-      const key = form.interaction_key.trim() ?? slugify(form.name)
+      const key = form.interaction_key.trim() || slugify(form.name)
       if (!key) next.interaction_key = "Key is required"
       else if (existingKeys.includes(key)) next.interaction_key = "Key already exists"
     }
-    if (form.platforms.length === 0) next.platforms = "Select at least one platform"
     setErrors(next)
     return Object.keys(next).length === 0
   }
@@ -147,14 +126,12 @@ export function InteractionFormDialog({
       const key =
         mode === "edit"
           ? form.interaction_key
-          : form.interaction_key.trim() ?? slugify(form.name)
+          : form.interaction_key.trim() || slugify(form.name)
       await onSubmit({
         interaction_key: key,
         name: form.name.trim(),
         category: form.category.trim() || null,
         category_key: form.category.trim() ? slugify(form.category) : null,
-        scan_types: form.scan_types,
-        platforms: form.platforms,
         is_active: form.is_active,
         description: form.description.trim() || null,
         profile_type: profileType,
@@ -175,7 +152,7 @@ export function InteractionFormDialog({
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>
-            Configure how this interaction applies across Page Scan, Deep Scan, and Tag Scan.
+            Place this interaction under a category in the Category → Interaction hierarchy.
           </DialogDescription>
         </DialogHeader>
 
@@ -231,56 +208,6 @@ export function InteractionFormDialog({
                 <option key={category} value={category} />
               ))}
             </datalist>
-          </div>
-
-          <div className="space-y-2">
-            <Label>Scan Types</Label>
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-              {(
-                [
-                  ["page_scan", "Page Scan"],
-                  ["deep_scan", "Deep Scan"],
-                  ["tag_scan", "Tag Scan"],
-                ] as const
-              ).map(([key, label]) => (
-                <label
-                  key={key}
-                  className="flex items-center gap-2 rounded-md border px-3 py-2 text-sm"
-                >
-                  <Checkbox
-                    checked={form.scan_types[key]}
-                    onCheckedChange={(checked) =>
-                      setForm((prev) => ({
-                        ...prev,
-                        scan_types: { ...prev.scan_types, [key]: !!checked },
-                      }))
-                    }
-                  />
-                  {label}
-                </label>
-              ))}
-            </div>
-          </div>
-
-          <div className="space-y-2">
-            <Label>Platforms</Label>
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-              {(Object.keys(PLATFORM_LABELS) as InteractionPlatform[]).map((platform) => (
-                <label
-                  key={platform}
-                  className="flex items-center gap-2 rounded-md border px-3 py-2 text-sm"
-                >
-                  <Checkbox
-                    checked={form.platforms.includes(platform)}
-                    onCheckedChange={(checked) => togglePlatform(platform, !!checked)}
-                  />
-                  {PLATFORM_LABELS[platform]}
-                </label>
-              ))}
-            </div>
-            {errors.platforms ? (
-              <p className="text-xs text-destructive">{errors.platforms}</p>
-            ) : null}
           </div>
 
           <div className="space-y-2">

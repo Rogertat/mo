@@ -81,7 +81,7 @@ export type DeployProgressSnapshot = {
   error: string | null
 }
 
-type GtmDeployProgressDialogProps = {
+type GtmDeployProgressDialogProps = Readonly<{
   open: boolean
   implementationId: string | null
   onOpenChange: (open: boolean) => void
@@ -93,7 +93,7 @@ type GtmDeployProgressDialogProps = {
   platformLabel?: string
   /** Disable when another mounted tracker owns the completion notification. */
   playSound?: boolean
-}
+}>
 
 function computeDeployProgress(
   status: ImplementationStatus | null,

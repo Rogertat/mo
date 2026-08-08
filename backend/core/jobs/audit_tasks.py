@@ -24,6 +24,7 @@ from core.realtime.audit_progress_bridge import publish_progress_event
 from core.audit.page_scan.cdp_runner import (
     collect_page_via_cdp,
     execute_page_collection,
+    format_page_collection_error,
     persist_page_collection_to_audit as _persist_page_collection_to_audit,
     persist_page_result_to_db as _persist_page_result_to_db,
 )
@@ -32,6 +33,19 @@ from core.audit.page_scan.cdp_runner import (
 MSG_FAILED_TO_RECORD_DLQ_ENTRY_S = "Failed to record DLQ entry: %s"
 
 logger = logging.getLogger(__name__)
+
+
+def _acquire_scan_page_lease(
+    ledger: Any, *, page_id: str, url: str, worker_id: str
+) -> Any:
+    """Lease the dispatched page by id/url; FIFO only when no target is given."""
+    if page_id or url:
+        return ledger.lease_page(
+            page_id=str(page_id or ""),
+            url=str(url or ""),
+            worker_id=worker_id,
+        )
+    return ledger.lease_next(worker_id=worker_id)
 
 
 def recover_stuck_scheduled_audits_sync() -> Dict[str, Any]:
@@ -43,13 +57,13 @@ def recover_stuck_scheduled_audits_sync() -> Dict[str, Any]:
     """
 
     import os
-    from datetime import timezone
 
     from sqlmodel import Session, select
 
     from database import engine
     from models import AnalyticsPresenceAuditDB, AuditScheduleDB, utc_now
 
+    from core.jobs.audit_stuck_recovery import utc_age_seconds
     from core.jobs.audit_task_config import set_cancel_requested
 
     threshold_s = int(os.getenv("AUDIT_SCHEDULE_STUCK_AUDIT_SECONDS", "420"))
@@ -97,16 +111,8 @@ def recover_stuck_scheduled_audits_sync() -> Dict[str, Any]:
                 continue
 
             created = getattr(audit, "created_date", None)
-            if created is None:
-                skipped.append(audit.audit_session_id)
-                continue
-            if created.tzinfo is None:
-                created = created.replace(tzinfo=timezone.utc)
-            else:
-                created = created.astimezone(timezone.utc)
-
-            age_s = max(0.0, (now - created).total_seconds())
-            if age_s < threshold_s:
+            age_s = utc_age_seconds(created, now)
+            if age_s is None or age_s < threshold_s:
                 # Fresh scheduled runs are RUNNING with 0 scenarios briefly — do not
                 # set cancel flags until they exceed the stuck threshold.
                 skipped.append(audit.audit_session_id)
@@ -150,9 +156,145 @@ def recover_stuck_scheduled_audits_sync() -> Dict[str, Any]:
 
 
 def _is_retryable(exc: BaseException) -> bool:
-    text = str(exc).lower()
-    retry_tokens = ("timeout", "temporar", "connection", "websocket", "browser", "lease")
-    return any(token in text for token in retry_tokens)
+    """Retry transient browser/CDP failures, including empty-message OSError."""
+    # Connection*/BrokenPipeError are OSError subclasses on CPython.
+    if isinstance(exc, (TimeoutError, OSError)):
+        return True
+    text = format_page_collection_error(exc).lower()
+    retry_tokens = (
+        "timeout",
+        "temporar",
+        "connection",
+        "websocket",
+        "browser",
+        "lease",
+        "pipe",
+        "chrom",
+        "nodriver",
+        "page_collection_failed",
+        "empty_message",
+        "winerror",
+    )
+    if any(token in text for token in retry_tokens):
+        return True
+    # Empty ``str(exc)`` hid real OSError/pipe failures and skipped retries.
+    return not str(exc).strip()
+
+
+def _dispatch_aggregate_if_drained(audit_session_id: str, audit_id: int) -> bool:
+    """Dispatch aggregate when the page ledger is drained (any scan_page exit).
+
+    When the primary pass is empty but deferred pages remain, promote them and
+    top-up ``scan_page`` tasks instead of aggregating early.
+    """
+    try:
+        from core.jobs.audit_watchdog import maybe_dispatch_aggregate
+
+        result = maybe_dispatch_aggregate(
+            audit_session_id=audit_session_id,
+            audit_id=int(audit_id),
+        )
+        if result.get("reason") == "promoted_deferred":
+            _top_up_page_dispatches(audit_session_id, int(audit_id))
+            return False
+        return bool(result.get("dispatched"))
+    except Exception as exc:
+        logger.warning(
+            "aggregate dispatch check failed session=%s: %s",
+            audit_session_id,
+            exc,
+        )
+        return False
+
+
+def _handle_collection_failure(
+    *,
+    self,
+    ledger: Any,
+    audit_session_id: str,
+    audit_id: int,
+    page_id: str,
+    url: str,
+    attempt: int,
+    token: str,
+    exc: BaseException,
+    platforms: Optional[List[str]],
+    interaction_scope: Optional[List[str]],
+) -> Dict[str, Any]:
+    """Defer first-pass failures to end-of-queue; terminal-fail on retry wave."""
+    error_message = format_page_collection_error(exc)
+    logger.warning(
+        "scan_page collection failed url=%s attempt=%s: %s",
+        url,
+        attempt,
+        error_message,
+        exc_info=True,
+    )
+    _persist_page_result_to_db(
+        audit_id=audit_id,
+        audit_session_id=audit_session_id,
+        url=url,
+        status="failed",
+        error_message=error_message,
+    )
+    if int(attempt) <= 1 and hasattr(ledger, "defer_to_end"):
+        deferred = ledger.defer_to_end(
+            page_id,
+            lease_token=token,
+            reason=error_message or "collection_failed",
+        )
+        if deferred:
+            _top_up_page_dispatches(
+                audit_session_id,
+                audit_id,
+                platforms=platforms,
+                interaction_scope=interaction_scope,
+            )
+            _dispatch_aggregate_if_drained(audit_session_id, audit_id)
+            return {
+                "ok": False,
+                "reason": "collection_deferred",
+                "error": error_message,
+                "page_id": page_id,
+                "url": url,
+                "attempt": attempt,
+                "deferred": True,
+                "dead_lettered": False,
+            }
+
+    ledger.fail(
+        page_id,
+        lease_token=token,
+        reason=error_message or "collection_failed",
+        requeue=False,
+    )
+    try:
+        from core.jobs.audit_dead_letter import record_dead_letter
+
+        record_dead_letter(
+            audit_session_id=audit_session_id,
+            audit_id=audit_id,
+            page_id=str(page_id or ""),
+            url=url,
+            attempt=int(attempt or 0),
+            reason="collection_failed_terminal",
+            error=error_message,
+            task_id=str(getattr(self.request, "id", "") or ""),
+        )
+    except Exception as dlq_err:
+        logger.warning(MSG_FAILED_TO_RECORD_DLQ_ENTRY_S, dlq_err)
+    _dispatch_aggregate_if_drained(audit_session_id, audit_id)
+    return {
+        "ok": False,
+        "reason": "collection_failed",
+        "error": error_message,
+        "page_id": page_id,
+        "url": url,
+        "attempt": attempt,
+        "deferred": False,
+        "requeued": False,
+        "dead_lettered": True,
+    }
 
 
 def _top_up_page_dispatches(
@@ -212,6 +354,9 @@ def sweep_due_schedules_task(self) -> Dict[str, Any]:
 
     record_schedule_sweep_heartbeat()
     stuck = recover_stuck_scheduled_audits_sync()
+    from core.jobs.audit_stuck_recovery import recover_stuck_durable_audits_sync
+
+    durable_stuck = recover_stuck_durable_audits_sync()
     logger.info(
         "audit.sweep_due_schedules triggered=%s failed=%s inactive=%s",
         result.get("triggered"),
@@ -223,6 +368,7 @@ def sweep_due_schedules_task(self) -> Dict[str, Any]:
         "task_id": self.request.id,
         **result,
         "stuck_recovery": stuck,
+        "durable_stuck_recovery": durable_stuck,
     }
 
 
@@ -309,17 +455,31 @@ def orchestrate_deep_scan_task(
     if is_cancel_requested(audit_session_id):
         return {"ok": False, "reason": "cancelled", "audit_session_id": audit_session_id}
 
+    from core.audit.deep_scan.request_meta import (
+        normalize_orchestrate_seed_urls,
+        stamp_durable_deep_scan_request_meta,
+    )
+
+    seed_urls = normalize_orchestrate_seed_urls(urls, entry_url)
+    stamp_durable_deep_scan_request_meta(
+        audit_id=int(audit_id),
+        audit_session_id=audit_session_id,
+        entry_url=entry_url,
+        journeys=journeys,
+        inventory_seeds=inventory_seeds,
+    )
+    # Only seed known URLs; when None, discover_urls owns CDP BFS (no double seed).
     meta = prepare_durable_deep_scan(
         audit_session_id=audit_session_id,
-        urls=urls or ([entry_url] if entry_url else None),
+        urls=seed_urls,
     )
-    if urls:
+    if seed_urls:
         _top_up_page_dispatches(
             audit_session_id,
             audit_id,
             platforms=platforms,
             interaction_scope=interaction_scope,
-            max_new_tasks=len(urls),
+            max_new_tasks=len(seed_urls),
         )
     else:
         discover_urls_task.delay(
@@ -336,14 +496,20 @@ def orchestrate_deep_scan_task(
         durable_progress_event(
             audit_session_id,
             event="orchestrator_started",
-            payload={"audit_id": audit_id, "entry_url": entry_url, "journeys": len(journeys or [])},
+            payload={
+                "audit_id": audit_id,
+                "entry_url": entry_url,
+                "journeys": len(journeys or []),
+                "discovery_deferred": seed_urls is None,
+            },
         ),
     )
     logger.info(
-        "audit.orchestrate_deep_scan session=%s state=%s pages=%s",
+        "audit.orchestrate_deep_scan session=%s state=%s pages=%s deferred_discovery=%s",
         audit_session_id,
         meta.get("state"),
         (meta.get("page_ledger") or {}).get("page_count"),
+        seed_urls is None,
     )
     return {"ok": True, "task_id": self.request.id, **meta}
 
@@ -526,6 +692,7 @@ def scan_page_task(
     snapshot = ledger.snapshot()
     for existing in snapshot.pages:
         if existing.url == url and existing.status == "completed":
+            _dispatch_aggregate_if_drained(audit_session_id, audit_id)
             return {
                 "ok": True,
                 "task_id": self.request.id,
@@ -539,8 +706,17 @@ def scan_page_task(
 
     token = lease_token
     if not token:
-        leased = ledger.lease_next(worker_id=str(self.request.id or "eager"))
-        if leased is None or leased.url != url:
+        # Prefer exact page_id/url lease — FIFO lease_next mismatched dispatched URLs
+        # and caused silent no_lease stalls until watchdog redispatch.
+        leased = _acquire_scan_page_lease(
+            ledger,
+            page_id=str(page_id or ""),
+            url=str(url or ""),
+            worker_id=str(self.request.id or "eager"),
+        )
+        if leased is None:
+            # Another worker may have finished the last page — don't wait on Beat.
+            _dispatch_aggregate_if_drained(audit_session_id, audit_id)
             return {
                 "ok": False,
                 "reason": "no_lease",
@@ -551,9 +727,11 @@ def scan_page_task(
         page_id = leased.page_id
         token = leased.lease_token
         attempt = leased.attempt
+        url = leased.url
 
     if is_cancel_requested(audit_session_id):
         ledger.fail(page_id, lease_token=token, reason="cancelled", requeue=False)
+        _dispatch_aggregate_if_drained(audit_session_id, audit_id)
         return {
             "ok": False,
             "reason": "cancelled",
@@ -607,53 +785,19 @@ def scan_page_task(
                 interaction_scope=interaction_scope,
             )
         except Exception as exc:
-            logger.warning("scan_page collection failed url=%s: %s", url, exc)
-            requeue = _is_retryable(exc) and int(attempt) <= int(limits.page_max_retries)
-            ledger.fail(
-                page_id,
-                lease_token=token,
-                reason=str(exc),
-                requeue=requeue,
-            )
-            _persist_page_result_to_db(
-                audit_id=audit_id,
+            return _handle_collection_failure(
+                self=self,
+                ledger=ledger,
                 audit_session_id=audit_session_id,
+                audit_id=audit_id,
+                page_id=page_id,
                 url=url,
-                status="failed",
-                error_message=str(exc),
+                attempt=attempt,
+                token=token,
+                exc=exc,
+                platforms=platforms,
+                interaction_scope=interaction_scope,
             )
-            if requeue:
-                try:
-                    raise self.retry(exc=exc, countdown=2)
-                except Exception:
-                    pass
-            else:
-                # Terminal soft-fail after retries exhausted / non-retryable.
-                try:
-                    from core.jobs.audit_dead_letter import record_dead_letter
-
-                    record_dead_letter(
-                        audit_session_id=audit_session_id,
-                        audit_id=audit_id,
-                        page_id=str(page_id or ""),
-                        url=url,
-                        attempt=int(attempt or 0),
-                        reason="collection_failed_terminal",
-                        error=str(exc),
-                        task_id=str(getattr(self.request, "id", "") or ""),
-                    )
-                except Exception as dlq_err:
-                    logger.warning(MSG_FAILED_TO_RECORD_DLQ_ENTRY_S, dlq_err)
-            return {
-                "ok": False,
-                "reason": "collection_failed",
-                "error": str(exc),
-                "page_id": page_id,
-                "url": url,
-                "attempt": attempt,
-                "requeued": requeue,
-                "dead_lettered": not requeue,
-            }
 
         # Persist before ledger.complete so a DB failure leaves the page
         # retryable (Phase 12 — do not mark drained without durable rows).
@@ -736,6 +880,7 @@ def scan_page_task(
                 )
             except Exception as dlq_err:
                 logger.warning(MSG_FAILED_TO_RECORD_DLQ_ENTRY_S, dlq_err)
+            _dispatch_aggregate_if_drained(audit_session_id, audit_id)
             return {
                 "ok": False,
                 "reason": "lease_mismatch",
@@ -763,10 +908,7 @@ def scan_page_task(
                 },
             ),
         )
-        if ledger.is_drain_complete():
-            if hasattr(ledger, "mark_aggregate_dispatched"):
-                ledger.mark_aggregate_dispatched()
-            aggregate_scan_task.delay(audit_session_id, audit_id)
+        _dispatch_aggregate_if_drained(audit_session_id, audit_id)
         return {
             "ok": True,
             "task_id": self.request.id,

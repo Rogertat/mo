@@ -24,13 +24,13 @@ import {
 
 type Step = "choose" | "connect" | "connected"
 
-type AuditCmsConnectDialogProps = {
+type AuditCmsConnectDialogProps = Readonly<{
   open: boolean
   onOpenChange: (open: boolean) => void
   existingConnection: CmsConnectionState | null
   onConnected: (connection: CmsConnectionState) => void
   onDisconnect?: () => void
-}
+}>
 
 export function AuditCmsConnectDialog({
   open,

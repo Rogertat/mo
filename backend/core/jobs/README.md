@@ -8,9 +8,9 @@
 
 ```bash
 AUDIT_DEEP_DURABLE_ORCHESTRATION=1
-REDIS_URL=redis://localhost:6379/1
-# optional dedicated broker
-# AUDIT_CELERY_BROKER_URL=redis://localhost:6379/1
+REDIS_URL=redis://localhost:6379/0
+# optional dedicated broker (defaults to REDIS_URL, else redis://localhost:6379/0)
+# AUDIT_CELERY_BROKER_URL=redis://localhost:6379/0
 
 # Large-site inventory (defaults are 200 without these)
 AUDIT_DEEP_CDP_DISCOVERY_MAX_PAGES=12000
@@ -121,7 +121,9 @@ comparison table: [`OPERATOR_FASTAPI_ONLY_AUDITS.md`](../../OPERATOR_FASTAPI_ONL
 - API (`run-backend.bat`) is optional for firing; still needed for UI and WebSocket progress.
   Startup reaps orphaned `RUNNING` audits (`last_progress_at` / `orphaned_by_restart`).
 - Worker/beat load ``backend/.env`` automatically (``REDIS_URL``, durable flags). Confirm
-  health print shows your Redis host, not ``localhost:6379/1``.
+  health print shows your Redis host (code default broker is ``localhost:6379/0``).
+- Durable audits with zero progress past ``AUDIT_DURABLE_STUCK_AUDIT_SECONDS`` (default 1800)
+  are failed-loud by the watchdog / schedule sweep.
 - Durable Redis failure **aborts** the run (`redis_unavailable`) — no silent memory downgrade.
 - Cancel sets Redis key `xdr:audit:cancel:{session}` so workers stop new leases.
 - Progress events publish to `xdr:audit:progress:{session}` and are bridged to WebSockets when durable mode is on.

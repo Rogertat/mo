@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
 
+from core.interaction_management.hierarchy import HIERARCHY_DESCRIPTION, HIERARCHY_LEVELS
 from models.interaction_management import (
-    DEFAULT_PLATFORMS,
     PROFILE_TYPE_DEFAULT,
     PROFILE_TYPE_DOMAIN,
     make_domain_tier_key,
@@ -83,14 +83,8 @@ def profile_catalog(domains: Optional[List[Dict[str, Any]]] = None) -> Dict[str,
         "tiers": TIER_PROFILES,
         "industries": INDUSTRY_OPTIONS,
         "hierarchy": {
-            "description": "Default → Domain (e.g. XeraBank) → Tier → Category → Interaction",
-            "levels": [
-                {"key": "default", "name": "Default"},
-                {"key": "domain", "name": "Domain (customer/site)"},
-                {"key": "tier", "name": "Tier (within domain)"},
-                {"key": "category", "name": "Category (within tier)"},
-                {"key": "interaction", "name": "Interaction"},
-            ],
+            "description": HIERARCHY_DESCRIPTION,
+            "levels": list(HIERARCHY_LEVELS),
         },
     }
 
@@ -174,10 +168,6 @@ def seed_rows_from_filter_keys(filter_keys: List[Any]) -> List[Dict[str, Any]]:
                 "name": name,
                 "category": category,
                 "category_key": category_key,
-                "scan_page": True,
-                "scan_deep": True,
-                "scan_tag": True,
-                "platforms": list(DEFAULT_PLATFORMS),
                 "is_active": is_active,
                 "sort_order": sort_order,
                 "description": description,

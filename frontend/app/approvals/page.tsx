@@ -118,7 +118,7 @@ function emptyRequestsMessage(
   return "No requests match this filter."
 }
 
-function ConnectProjectHint({ compact }: { compact?: boolean }) {
+function ConnectProjectHint({ compact }: Readonly<{ compact?: boolean }>) {
   return (
     <span className="max-w-[230px] text-right text-xs text-amber-700">
       {compact
@@ -128,7 +128,7 @@ function ConnectProjectHint({ compact }: { compact?: boolean }) {
   )
 }
 
-function AdminRequestActions(props: {
+function AdminRequestActions(props: Readonly<{
   request: DeployRequest
   busy: boolean
   showPendingRunnable: boolean
@@ -137,7 +137,7 @@ function AdminRequestActions(props: {
   onApproveAndRun: (request: DeployRequest) => void
   onReject: (request: DeployRequest) => void
   onRunStranded: (request: DeployRequest) => void
-}) {
+}>) {
   const {
     request,
     busy,
@@ -229,7 +229,7 @@ function AdminRequestActions(props: {
   )
 }
 
-type DeployRequestCardProps = {
+type DeployRequestCardProps = Readonly<{
   request: DeployRequest
   allRequests: DeployRequest[]
   isAdmin: boolean
@@ -242,9 +242,9 @@ type DeployRequestCardProps = {
   onRunStranded: (request: DeployRequest) => void
   onCancel: (request: DeployRequest) => void
   onRequestRollback: (request: DeployRequest) => void
-}
+}>
 
-function RequestRecheckBanner({ recheck }: { recheck: DeployRecheckResponse }) {
+function RequestRecheckBanner({ recheck }: Readonly<{ recheck: DeployRecheckResponse }>) {
   const toneClass = recheck.regression_detected
     ? "border-red-200 bg-red-50 text-red-800"
     : "border-gray-200 bg-gray-50 text-gray-700"
@@ -261,13 +261,13 @@ function RequestRecheckBanner({ recheck }: { recheck: DeployRecheckResponse }) {
   )
 }
 
-function EditorRequestActions(props: {
+function EditorRequestActions(props: Readonly<{
   request: DeployRequest
   allRequests: DeployRequest[]
   busy: boolean
   onCancel: (request: DeployRequest) => void
   onRequestRollback: (request: DeployRequest) => void
-}) {
+}>) {
   const { request, allRequests, busy, onCancel, onRequestRollback } = props
   const showCancel = request.status === "pending"
   const showRollback = canRequestRollback(request, allRequests)
@@ -309,12 +309,12 @@ function EditorRequestActions(props: {
   )
 }
 
-function RequestCardSummary(props: {
+function RequestCardSummary(props: Readonly<{
   request: DeployRequest
   description: ReturnType<typeof describeDeployRequest>
   lines: string[]
   latestRecheck: DeployRecheckResponse | null
-}) {
+}>) {
   const { request, description, lines, latestRecheck } = props
   return (
     <div className="min-w-0 space-y-1">
@@ -464,7 +464,7 @@ function ApprovalsViewerNotice() {
   )
 }
 
-function RejectRequestDialog(props: {
+function RejectRequestDialog(props: Readonly<{
   rejectTarget: DeployRequest | null
   rejectReason: string
   rejectError: string | null
@@ -472,7 +472,7 @@ function RejectRequestDialog(props: {
   onReasonChange: (value: string) => void
   onClose: () => void
   onConfirm: () => void
-}) {
+}>) {
   const {
     rejectTarget,
     rejectReason,
@@ -525,7 +525,7 @@ function RejectRequestDialog(props: {
   )
 }
 
-function ApprovalsQueueBody(props: {
+function ApprovalsQueueBody(props: Readonly<{
   isAdmin: boolean
   loaded: boolean
   notice: string | null
@@ -544,7 +544,7 @@ function ApprovalsQueueBody(props: {
   onRunStranded: (request: DeployRequest) => void
   onCancel: (request: DeployRequest) => void
   onRequestRollback: (request: DeployRequest) => void
-}) {
+}>) {
   const {
     isAdmin,
     loaded,

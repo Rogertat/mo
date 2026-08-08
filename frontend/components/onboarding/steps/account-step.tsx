@@ -23,10 +23,10 @@ export type OnboardingAccountActions = {
   submit: () => Promise<boolean>
 }
 
-type OnboardingAccountStepProps = {
+type OnboardingAccountStepProps = Readonly<{
   onAccountCreated: () => void
   onBindActions?: (actions: OnboardingAccountActions) => void
-}
+}>
 
 export function OnboardingAccountStep({ onAccountCreated, onBindActions }: OnboardingAccountStepProps) {
   const [draft, setDraft] = useState<OnboardingAccountDraft>(() => loadAccountDraft())

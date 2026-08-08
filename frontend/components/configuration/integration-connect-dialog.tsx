@@ -44,12 +44,12 @@ function IntegrationField({
   value,
   onChange,
   isSecretSaved,
-}: {
+}: Readonly<{
   field: IntegrationFieldDef
   value: string | boolean | undefined
   onChange: (key: string, next: string | boolean) => void
   isSecretSaved?: boolean
-}) {
+}>) {
   if (field.type === "section") {
     return (
       <div className="col-span-2 pt-2 first:pt-0">
@@ -190,7 +190,7 @@ export function IntegrationConnectDialog({
   onConnect,
   onDisconnect,
   onValidationError,
-}: {
+}: Readonly<{
   open: boolean
   onOpenChange: (open: boolean) => void
   formConfig?: IntegrationFormConfig
@@ -200,7 +200,7 @@ export function IntegrationConnectDialog({
   onConnect: (payload: Record<string, string | boolean>) => void | Promise<void>
   onDisconnect: () => void | Promise<void>
   onValidationError?: (msg: string) => void
-}) {
+}>) {
   const defaults = useMemo(() => buildDefaultValues(formConfig), [formConfig])
   const [values, setValues] = useState<Record<string, string | boolean>>(defaults)
   const savedSecrets = useMemo(

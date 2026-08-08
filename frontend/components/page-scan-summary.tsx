@@ -17,18 +17,18 @@ import {
   type PageScanBadgeVariant,
 } from "@/lib/page-scan-results"
 
-export type PageScanSummaryProps = {
+export type PageScanSummaryProps = Readonly<{
   audit: PageScanAuditLike
   onDownloadPartial?: () => void
-}
+}>
 
 function StatusBadge({
   label,
   variant,
-}: {
+}: Readonly<{
   label: string
   variant: PageScanBadgeVariant
-}) {
+}>) {
   return (
     <Badge variant={variant} size="sm" className="font-medium">
       {label}
