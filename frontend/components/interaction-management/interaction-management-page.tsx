@@ -81,7 +81,7 @@ function formatUpdatedAt(value: string | null): string {
   })
 }
 
-function ScanTypeMarks({ entry }: { entry: InteractionManagementEntry }) {
+function ScanTypeMarks({ entry }: Readonly<{ entry: InteractionManagementEntry }>) {
   const items = [
     { on: entry.scan_types.page_scan, label: "Page" },
     { on: entry.scan_types.deep_scan, label: "Deep" },
@@ -113,14 +113,14 @@ function SortableHeader({
   sortDirection,
   onSort,
   className,
-}: {
+}: Readonly<{
   label: string
   column: SortColumn
   sortColumn: SortColumn | null
   sortDirection: SortDirection
   onSort: (column: SortColumn) => void
   className?: string
-}) {
+}>) {
   const active = sortColumn === column
   const Icon = (() => {
     if (!active) return ArrowUpDown

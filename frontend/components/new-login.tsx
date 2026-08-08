@@ -244,12 +244,12 @@ function ssoProviderTitle(provider: SsoProvider): string {
   return ""
 }
 
-function SsoProviderButtons(props: {
+function SsoProviderButtons(props: Readonly<{
   loadingSSOCheck: boolean
   ssoProviders: SsoProvider[]
   onProviderClick: (provider: SsoProvider) => void
   onOtpClick: () => void
-}) {
+}>) {
   const { loadingSSOCheck, ssoProviders, onProviderClick, onOtpClick } = props
   const buttonStyle: React.CSSProperties = {
     fontFamily: "Inter, sans-serif",
@@ -339,7 +339,7 @@ function scheduleIdle(fn: () => void, timeoutMs: number): () => void {
   return () => clearTimeout(timeoutId)
 }
 
-function OtpLoginModal(props: {
+function OtpLoginModal(props: Readonly<{
   open: boolean
   otpStep: "email" | "verify"
   otpEmail: string
@@ -351,7 +351,7 @@ function OtpLoginModal(props: {
   onCodeChange: (value: string) => void
   onSendOtp: () => void
   onVerifyOtp: () => void
-}) {
+}>) {
   const {
     open,
     otpStep,
@@ -571,11 +571,11 @@ async function verifyDemoOtp(options: {
   }
 }
 
-function LoginLeftBrandPanel(props: {
+function LoginLeftBrandPanel(props: Readonly<{
   loginBackground: string | null | undefined
   loginLogo: string
   displayBrand: string
-}) {
+}>) {
   const { loginBackground, loginLogo, displayBrand } = props
   return (
     <div

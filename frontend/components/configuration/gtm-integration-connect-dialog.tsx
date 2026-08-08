@@ -9,7 +9,7 @@ import {
 } from "@/components/ui/dialog";
 import { GtmConfigureWizard } from "@/components/gtm-configure-wizard";
 
-type GtmIntegrationConnectDialogProps = {
+type GtmIntegrationConnectDialogProps = Readonly<{
   open: boolean;
   onOpenChange: (open: boolean) => void;
   isConnected: boolean;
@@ -17,7 +17,7 @@ type GtmIntegrationConnectDialogProps = {
   initialValues: Record<string, string | boolean>;
   onConnect: (credentials: Record<string, string | boolean>) => Promise<void>;
   onDisconnect: () => Promise<void>;
-};
+}>;
 
 export function GtmIntegrationConnectDialog({
   open,

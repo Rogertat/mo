@@ -101,10 +101,10 @@ function transformToRenderableContent(content: any): RenderableContent {
 function DetailsRenderer({
   title,
   renderContent,
-}: {
+}: Readonly<{
   readonly title: string;
   renderContent: () => RenderableContent;
-}): React.ReactElement | null {
+}>): React.ReactElement | null {
   const content = useMemo(() => {
     const rawContent = renderContent();
     return transformToRenderableContent(rawContent);

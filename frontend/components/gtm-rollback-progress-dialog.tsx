@@ -119,7 +119,7 @@ function getRollbackSteps(platformLabel: string): RollbackStep[] {
   ]
 }
 
-type GtmRollbackProgressDialogProps = {
+type GtmRollbackProgressDialogProps = Readonly<{
   open: boolean
   phase: GtmRollbackPhase
   error?: string | null
@@ -127,7 +127,7 @@ type GtmRollbackProgressDialogProps = {
   onOpenChange: (open: boolean) => void
   platformLabel?: string
   onSnapshotChange?: (snapshot: RollbackProgressSnapshot | null) => void
-}
+}>
 
 type StepStatus = "pending" | "running" | "completed" | "error"
 

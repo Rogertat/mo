@@ -3,9 +3,9 @@
 import { cn } from "@/lib/utils"
 import { ONBOARDING_STEPS, type OnboardingStepId } from "@/lib/onboarding/constants"
 
-type OnboardingStepperProps = {
+type OnboardingStepperProps = Readonly<{
   currentStep: OnboardingStepId
-}
+}>
 
 export function OnboardingStepper({ currentStep }: OnboardingStepperProps) {
   return (

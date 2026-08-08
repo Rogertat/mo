@@ -15,11 +15,11 @@ import {
   type HealStatusEvent,
 } from "@/lib/audit-heal-records"
 
-type AuditHealStatusCellProps = {
+type AuditHealStatusCellProps = Readonly<{
   events: HealStatusEvent[]
   /** Prefer this event for the summary chip (active impl + record-level status). */
   displayEvent?: HealStatusEvent | null
-}
+}>
 
 type HealHistoryContextValue = {
   openHistory: (events: HealStatusEvent[]) => void
@@ -37,7 +37,7 @@ function eventActorLabel(event: HealStatusEvent): string {
   })
 }
 
-function HealHistoryEntry({ event }: { event: HealStatusEvent }) {
+function HealHistoryEntry({ event }: Readonly<{ event: HealStatusEvent }>) {
   return (
     <li className="border-b border-gray-200 pb-2 last:border-0 last:pb-0">
       <p className={healStatusToneClassName(healStatusTone(event))}>
@@ -146,7 +146,7 @@ function AuditHealHistoryFloatingPanel({
   )
 }
 
-export function AuditHealHistoryProvider({ children }: { children: React.ReactNode }) {
+export function AuditHealHistoryProvider({ children }: Readonly<{ children: React.ReactNode }>) {
   const [activeEvents, setActiveEvents] = useState<HealStatusEvent[] | null>(null)
 
   const openHistory = useCallback((events: HealStatusEvent[]) => {

@@ -60,7 +60,7 @@ const ROLLBACK_STEPS: RollbackStep[] = [
   },
 ]
 
-type AepRollbackProgressDialogProps = {
+type AepRollbackProgressDialogProps = Readonly<{
   open: boolean
   phase: AepRollbackPhase
   error?: string | null
@@ -68,7 +68,7 @@ type AepRollbackProgressDialogProps = {
   onOpenChange: (open: boolean) => void
   /** Fired when progress changes so parents can show a background % chip. */
   onSnapshotChange?: (snapshot: RollbackProgressSnapshot | null) => void
-}
+}>
 
 type StepStatus = "pending" | "running" | "completed" | "error"
 

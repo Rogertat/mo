@@ -34,10 +34,10 @@ function selectionKey(s: IdentityNamespaceSelection) {
   return flagsKey(s.group, s.code);
 }
 
-type IdentityNamespaceSelectorProps = {
+type IdentityNamespaceSelectorProps = Readonly<{
   value?: IdentityNamespaceSelection[] | null;
   onChange?: (selection: IdentityNamespaceSelection[]) => void;
-};
+}>;
 
 export function IdentityNamespaceSelector({
   value: controlledValue,

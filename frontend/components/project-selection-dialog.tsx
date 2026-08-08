@@ -23,12 +23,12 @@ interface Project {
   project_platform?: string
 }
 
-interface ProjectSelectionDialogProps {
+type ProjectSelectionDialogProps = Readonly<{
   open: boolean
   onClose: () => void
   onConfirm: (project: Project) => void
   projects: Project[]
-}
+}>
 
 export function ProjectSelectionDialog({ open, onClose, onConfirm, projects }: ProjectSelectionDialogProps) {
   const [selectedProjectId, setSelectedProjectId] = useState<string>("")

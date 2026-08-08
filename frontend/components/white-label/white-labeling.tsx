@@ -39,12 +39,12 @@ function ColorField({
   label,
   value,
   onChange,
-}: {
+}: Readonly<{
   id: string
   label: string
   value: string
   onChange: (v: string) => void
-}) {
+}>) {
   return (
     <div className="grid gap-1.5">
       <Label htmlFor={id} className="text-xs text-muted-foreground">
@@ -81,7 +81,7 @@ function BrandUploadTile({
   onReplace,
   onUseDefault,
   busy,
-}: {
+}: Readonly<{
   title: string
   hint: string
   previewUrl: string | null
@@ -90,7 +90,7 @@ function BrandUploadTile({
   onReplace: (file: File) => void
   onUseDefault: () => void
   busy?: boolean
-}) {
+}>) {
   const inputRef = useRef<HTMLInputElement>(null)
   return (
     <div className="rounded-xl border border-dashed border-border bg-background p-4">
@@ -136,7 +136,7 @@ function BrandUploadTile({
   )
 }
 
-function LivePreview({ draft }: { draft: WhiteLabelConfig }) {
+function LivePreview({ draft }: Readonly<{ draft: WhiteLabelConfig }>) {
   const theme = draft.theme
   const typography = draft.typography
   const layout = draft.layout

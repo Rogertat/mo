@@ -56,12 +56,12 @@ function FormFieldLabel({
   children,
   required,
   optional,
-}: {
+}: Readonly<{
   htmlFor?: string;
   children: ReactNode;
   required?: boolean;
   optional?: boolean;
-}) {
+}>) {
   return (
     <Label htmlFor={htmlFor}>
       {children}

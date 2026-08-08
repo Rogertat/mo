@@ -106,7 +106,7 @@ function downloadReportTitle(noAnalytics: boolean, latestStatus?: string): strin
   return "Download audit report"
 }
 
-type EnvironmentActionsProps = {
+type EnvironmentActionsProps = Readonly<{
   env: EnvironmentRow
   isViewerUser: boolean
   canDownloadReport: boolean
@@ -115,7 +115,7 @@ type EnvironmentActionsProps = {
   onStartAudit: (env: EnvironmentRow) => void
   onCancel: (env: EnvironmentRow) => void
   onDownload: (env: EnvironmentRow, format: "csv" | "xlsx" | "pdf") => void
-}
+}>
 
 function EnvironmentRowActions({
   env,

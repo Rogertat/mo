@@ -316,14 +316,14 @@ function AuditPageProgressGrid({
   inProgressPages,
   pagesCrawled,
   isCancelled,
-}: {
+}: Readonly<{
   totalPlannedPages: number
   plannedTotalResolved: boolean
   completedPages: number
   inProgressPages: number
   pagesCrawled: number
   isCancelled: boolean
-}) {
+}>) {
   return (
     <div
       className={cn(

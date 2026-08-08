@@ -27,7 +27,7 @@ import {
   PLATFORM_LABELS,
 } from "@/lib/interaction-management"
 
-type InteractionFormDialogProps = {
+type InteractionFormDialogProps = Readonly<{
   open: boolean
   onOpenChange: (open: boolean) => void
   mode: "create" | "edit"
@@ -38,7 +38,7 @@ type InteractionFormDialogProps = {
   initial?: InteractionManagementEntry | null
   categoryOptions: readonly string[]
   onSubmit: (payload: InteractionEntryInput) => Promise<void>
-}
+}>
 
 function slugify(value: string): string {
   return value

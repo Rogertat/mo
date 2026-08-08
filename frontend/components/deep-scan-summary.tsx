@@ -17,20 +17,20 @@ import {
   type DeepScanBadgeVariant,
 } from "@/lib/deep-scan-results"
 
-export type DeepScanSummaryProps = {
+export type DeepScanSummaryProps = Readonly<{
   audit: DeepScanAuditLike
   onDownloadPartial?: () => void
   onRetryFailed?: () => void
   retryingFailed?: boolean
-}
+}>
 
 function StatusBadge({
   label,
   variant,
-}: {
+}: Readonly<{
   label: string
   variant: DeepScanBadgeVariant
-}) {
+}>) {
   return (
     <Badge variant={variant} size="sm" className="font-medium">
       {label}

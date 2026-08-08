@@ -41,7 +41,7 @@ type CardItem = IntegrationCatalogItem & {
   groupLabel: string
 }
 
-function IntegrationLogo({ item }: { item: { name: string; logoBg: string } }) {
+function IntegrationLogo({ item }: Readonly<{ item: { name: string; logoBg: string } }>) {
   return (
     <div
       className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-[10px] font-bold text-white"
