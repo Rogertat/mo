@@ -107,6 +107,19 @@ class PageLedgerEntry:
         )
 
 
+def _mark_page_leased(
+    entry: PageLedgerEntry, *, worker_id: str, now: float
+) -> PageLedgerEntry:
+    """Apply lease fields in-place and return a detached copy for callers."""
+    entry.status = PAGE_LEASED
+    entry.attempt += 1
+    entry.lease_token = f"{worker_id or 'w'}:{uuid.uuid4().hex[:12]}"
+    entry.leased_at = now
+    entry.updated_at = now
+    entry.celery_task_id = ""
+    return PageLedgerEntry(**entry.__dict__)
+
+
 @dataclass
 class PageLedgerSnapshot:
     session_id: str
@@ -179,14 +192,34 @@ class MemoryPageLedger:
                 entry = self._by_id[page_id]
                 if entry.status != PAGE_QUEUED:
                     continue
-                entry.status = PAGE_LEASED
-                entry.attempt += 1
-                entry.lease_token = f"{worker_id or 'w'}:{uuid.uuid4().hex[:12]}"
-                entry.leased_at = now
-                entry.updated_at = now
-                entry.celery_task_id = ""
-                return PageLedgerEntry(**entry.__dict__)
+                return _mark_page_leased(entry, worker_id=worker_id, now=now)
             return None
+
+    def lease_page(
+        self,
+        *,
+        page_id: str = "",
+        url: str = "",
+        worker_id: str = "",
+    ) -> Optional[PageLedgerEntry]:
+        """Lease a specific queued page by ``page_id`` or ``url`` (not FIFO).
+
+        Celery ``scan_page`` tasks are dispatched for a concrete URL; leasing
+        FIFO via ``lease_next`` caused silent ``no_lease`` mismatches.
+        """
+        now = time.time()
+        with self._lock:
+            self._expire_stale_leases_unlocked(now)
+            entry: Optional[PageLedgerEntry] = None
+            pid = str(page_id or "").strip()
+            target_url = str(url or "").strip()
+            if pid:
+                entry = self._by_id.get(pid)
+            if entry is None and target_url:
+                entry = self._by_url.get(target_url)
+            if entry is None or entry.status != PAGE_QUEUED:
+                return None
+            return _mark_page_leased(entry, worker_id=worker_id, now=now)
 
     def complete(self, page_id: str, *, lease_token: str) -> bool:
         with self._lock:
@@ -376,15 +409,35 @@ class RedisPageLedger:
             entry = self._load(page_id)
             if entry is None or entry.status != PAGE_QUEUED:
                 continue
-            entry.status = PAGE_LEASED
-            entry.attempt += 1
-            entry.lease_token = f"{worker_id or 'w'}:{uuid.uuid4().hex[:12]}"
-            entry.leased_at = now
-            entry.updated_at = now
-            entry.celery_task_id = ""
+            leased = _mark_page_leased(entry, worker_id=worker_id, now=now)
             self._save(entry)
-            return entry
+            return leased
         return None
+
+    def lease_page(
+        self,
+        *,
+        page_id: str = "",
+        url: str = "",
+        worker_id: str = "",
+    ) -> Optional[PageLedgerEntry]:
+        """Lease a specific queued page by ``page_id`` or ``url`` (not FIFO)."""
+        self.reconcile_stale_leases()
+        now = time.time()
+        entry: Optional[PageLedgerEntry] = None
+        pid = str(page_id or "").strip()
+        target_url = str(url or "").strip()
+        if pid:
+            entry = self._load(pid)
+        if entry is None and target_url:
+            mapped = self._client.hget(self._key("by_url"), target_url)
+            if mapped:
+                entry = self._load(mapped)
+        if entry is None or entry.status != PAGE_QUEUED:
+            return None
+        leased = _mark_page_leased(entry, worker_id=worker_id, now=now)
+        self._save(entry)
+        return leased
 
     def complete(self, page_id: str, *, lease_token: str) -> bool:
         entry = self._load(page_id)

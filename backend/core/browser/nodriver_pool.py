@@ -150,7 +150,14 @@ class NodriverBrowserPool:
         import nodriver as uc
 
         headless = _headless_enabled()
-        browser = await uc.start(headless=headless)
+        try:
+            browser = await uc.start(headless=headless)
+        except Exception as exc:
+            detail = str(exc).strip() or repr(exc) or "empty_message"
+            raise RuntimeError(
+                f"nodriver Chromium start failed (headless={headless}): "
+                f"{type(exc).__name__}: {detail}"
+            ) from exc
         version = ""
         for attr in ("browser_version", "version", "product"):
             value = getattr(browser, attr, None)

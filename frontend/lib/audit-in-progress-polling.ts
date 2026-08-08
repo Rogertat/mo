@@ -12,6 +12,7 @@ const FINISHED_AUDIT_STATUSES = new Set([
   "CRITICAL",
   "FAILED",
   "CANCELLED",
+  "CANCELED",
   "UNKNOWN",
 ])
 
@@ -68,3 +69,9 @@ export function collectInProgressAuditSessionIds(
 
   return [...new Set(sessionIds)]
 }
+
+// Re-export cancel helpers for callers that already import this module.
+export {
+  cancelPollDecisionFromStatus,
+  isCancelledAuditStatus,
+} from "@/lib/audit-cancel-status"

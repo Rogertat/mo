@@ -2,10 +2,64 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
+import platform as py_platform
+import sys
 from typing import Any, Dict, List, Optional
 
 logger = logging.getLogger(__name__)
+
+
+def format_page_collection_error(exc: BaseException) -> str:
+    """Human-readable error for logs/DLQ when ``str(exc)`` is empty (common OSError)."""
+    text = str(exc).strip()
+    type_name = type(exc).__name__
+    errno = getattr(exc, "errno", None)
+    winerror = getattr(exc, "winerror", None)
+    parts = [type_name]
+    if text:
+        parts.append(text)
+    if errno is not None and f"errno={errno}" not in text:
+        parts.append(f"errno={errno}")
+    if winerror is not None and f"winerror={winerror}" not in text:
+        parts.append(f"winerror={winerror}")
+    if len(parts) == 1:
+        parts.append(repr(exc) or "empty_message")
+    return ": ".join(parts)
+
+
+def _new_page_collection_loop() -> asyncio.AbstractEventLoop:
+    """Create a loop that can spawn Chromium subprocesses (Windows Proactor)."""
+    if py_platform.system() == "Windows" and sys.version_info >= (3, 8):
+        return asyncio.WindowsProactorEventLoopPolicy().new_event_loop()
+    return asyncio.new_event_loop()
+
+
+def _run_pool_shutdown(loop: asyncio.AbstractEventLoop) -> None:
+    """Best-effort nodriver pool teardown on the sync-bridge loop."""
+    from core.browser.nodriver_pool import NodriverBrowserPool
+
+    if loop.is_closed() or loop.is_running():
+        return
+    loop.run_until_complete(NodriverBrowserPool.get().shutdown_all())
+
+
+def _shutdown_page_collection_loop(loop: asyncio.AbstractEventLoop) -> None:
+    """Close the sync-bridge loop and drop any nodriver leases tied to it."""
+    try:
+        _run_pool_shutdown(loop)
+    except Exception as shutdown_exc:
+        logger.debug("nodriver pool shutdown after page collection: %s", shutdown_exc)
+    try:
+        if not loop.is_closed():
+            loop.run_until_complete(loop.shutdown_asyncgens())
+    except Exception as asyncgen_exc:
+        logger.debug("asyncgen shutdown after page collection: %s", asyncgen_exc)
+    try:
+        loop.close()
+    except Exception as close_exc:
+        logger.debug("event loop close after page collection: %s", close_exc)
 
 
 async def collect_page_via_cdp(
@@ -17,9 +71,9 @@ async def collect_page_via_cdp(
     """Async CDP page collection for one URL."""
     from core.browser.nodriver_pool import nodriver_enabled
 
-    platform = "launch"
+    platform_id = "launch"
     if platforms:
-        platform = str(platforms[0] or "launch").strip().lower() or "launch"
+        platform_id = str(platforms[0] or "launch").strip().lower() or "launch"
 
     if not nodriver_enabled():
         return {
@@ -38,13 +92,13 @@ async def collect_page_via_cdp(
     try:
         scenarios = await run_cdp_interaction_slice(
             url,
-            platform,
+            platform_id,
             interaction_scope=interaction_scope,
             inventory_sink=inventory,
         )
     except PageBudgetExceeded as budget_exc:
         scenarios = page_budget_exceeded_scenarios(
-            url, timeout_s=budget_exc.timeout_s, platform_id=platform
+            url, timeout_s=budget_exc.timeout_s, platform_id=platform_id
         )
     # Collection success ≠ interaction accuracy. Scenario FAILs are accuracy gaps and
     # must not mark the URL as a failed page (that collapsed presence with accuracy and
@@ -87,16 +141,35 @@ def execute_page_collection(
     platforms: Optional[List[str]] = None,
     interaction_scope: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
-    """Sync wrapper for Celery workers. Prefer ``collect_page_via_cdp`` in async code."""
-    import asyncio
+    """Sync wrapper for Celery workers. Prefer ``collect_page_via_cdp`` in async code.
 
-    return asyncio.run(
-        collect_page_via_cdp(
-            url,
-            platforms=platforms,
-            interaction_scope=interaction_scope,
+    Uses an explicit Windows Proactor loop (same pattern as ScanRouter) and always
+    tears down nodriver browsers before closing the loop. Bare ``asyncio.run`` left
+    Chromium pipes attached to a closed loop in solo Celery workers, which surfaced
+    as empty ``OSError`` right after nodriver logged ``starting``.
+    """
+    loop = _new_page_collection_loop()
+    asyncio.set_event_loop(loop)
+    try:
+        return loop.run_until_complete(
+            collect_page_via_cdp(
+                url,
+                platforms=platforms,
+                interaction_scope=interaction_scope,
+            )
         )
-    )
+    except Exception as exc:
+        message = format_page_collection_error(exc)
+        logger.warning(
+            "execute_page_collection failed url=%s: %s",
+            url,
+            message,
+            exc_info=True,
+        )
+        raise RuntimeError(f"page_collection_failed: {message}") from exc
+    finally:
+        _shutdown_page_collection_loop(loop)
+        asyncio.set_event_loop(None)
 
 
 def persist_page_result_to_db(

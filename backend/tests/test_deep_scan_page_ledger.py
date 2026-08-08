@@ -76,6 +76,45 @@ def test_wrong_lease_token_rejected(monkeypatch):
     assert ledger.snapshot().pages[0].status == PAGE_COMPLETED
 
 
+def test_lease_page_targets_url_not_fifo(monkeypatch):
+    """scan_page dispatches a concrete URL; lease must not grab FIFO head."""
+    monkeypatch.setenv("AUDIT_DEEP_PAGE_LEDGER_REDIS", "false")
+    monkeypatch.delenv("AUDIT_DEEP_DURABLE_ORCHESTRATION", raising=False)
+    clear_page_ledger("pl-lease-url")
+    ledger = get_page_ledger("pl-lease-url", lease_ttl_seconds=60)
+    assert ledger.enqueue_urls(
+        ["https://a.example/", "https://b.example/", "https://c.example/"]
+    ) == 3
+    leased_b = ledger.lease_page(url="https://b.example/", worker_id="w-b")
+    assert leased_b is not None
+    assert leased_b.url == "https://b.example/"
+    snap = ledger.snapshot()
+    assert snap.leased_count == 1
+    assert snap.queued_count == 2
+    # Second lease of same URL must fail while leased
+    assert ledger.lease_page(url="https://b.example/", worker_id="w2") is None
+    # page_id path
+    leased_c = ledger.lease_page(
+        page_id=next(p.page_id for p in snap.pages if p.url == "https://c.example/"),
+        worker_id="w-c",
+    )
+    assert leased_c is not None
+    assert leased_c.url == "https://c.example/"
+
+
+def test_redis_lease_page_by_url():
+    store = FakeRedisClient()
+    ledger = RedisPageLedger("pl-redis-lease", client=store, lease_ttl_seconds=60)
+    assert ledger.enqueue_urls(["https://a.example/", "https://b.example/"]) == 2
+    leased = ledger.lease_page(url="https://b.example/", worker_id="w1")
+    assert leased is not None
+    assert leased.url == "https://b.example/"
+    assert ledger.lease_page(url="https://b.example/", worker_id="w2") is None
+    head = ledger.lease_next(worker_id="w3")
+    assert head is not None
+    assert head.url == "https://a.example/"
+
+
 def test_redis_page_ledger_survives_restart():
     store = FakeRedisClient()
     first = RedisPageLedger("pl-redis", client=store, lease_ttl_seconds=60)
@@ -91,3 +130,22 @@ def test_redis_page_ledger_survives_restart():
     next_page = resumed.lease_next(worker_id="w2")
     assert next_page is not None
     assert next_page.url == "https://example.com/about"
+
+
+def test_acquire_scan_page_lease_helper(monkeypatch):
+    monkeypatch.setenv("AUDIT_DEEP_PAGE_LEDGER_REDIS", "false")
+    monkeypatch.delenv("AUDIT_DEEP_DURABLE_ORCHESTRATION", raising=False)
+    from core.jobs.audit_tasks import _acquire_scan_page_lease
+
+    clear_page_ledger("pl-acquire")
+    ledger = get_page_ledger("pl-acquire")
+    ledger.enqueue_urls(["https://a.example/", "https://b.example/"])
+    targeted = _acquire_scan_page_lease(
+        ledger, page_id="", url="https://b.example/", worker_id="w"
+    )
+    assert targeted is not None
+    assert targeted.url == "https://b.example/"
+    fifo = _acquire_scan_page_lease(ledger, page_id="", url="", worker_id="w2")
+    assert fifo is not None
+    assert fifo.url == "https://a.example/"
+    clear_page_ledger("pl-acquire")

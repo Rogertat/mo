@@ -470,8 +470,18 @@ def run_watchdog_once(*, cooldown_s: Optional[float] = None) -> Dict[str, Any]:
         "aggregates": 0,
         "deadlines": 0,
         "orchestrate_failures": 0,
+        "stuck_recovered": 0,
         "errors": [],
     }
+    try:
+        from core.jobs.audit_stuck_recovery import recover_stuck_durable_audits_sync
+
+        stuck = recover_stuck_durable_audits_sync()
+        summary["stuck_recovered"] = int(stuck.get("recovered_count") or 0)
+    except Exception as stuck_exc:
+        logger.warning("watchdog durable stuck recovery failed: %s", stuck_exc)
+        summary["errors"].append({"error": f"stuck_recovery:{stuck_exc}"})
+
     with get_db_session() as session:
         # Snapshot before session close — do not retain bound ORM instances.
         audits = [

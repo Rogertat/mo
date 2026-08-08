@@ -73,6 +73,7 @@ import {
   TAG_SCAN_TECHNICAL_FIX_LABEL,
 } from "@/lib/tag-scan-results"
 import { isDeepScanAuditData } from "@/lib/deep-scan-results"
+import { isDurableOrchestrationMarked } from "@/lib/audit-durable-pages"
 import { isPageScanAuditData } from "@/lib/page-scan-results"
 import {
   enrichAuditRow,
@@ -2413,6 +2414,10 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
   )
   const isDeepScanAudit = React.useMemo(
     () => isDeepScanAuditData(auditData),
+    [auditData]
+  )
+  const canRetryDurableDeepScanPages = React.useMemo(
+    () => isDurableOrchestrationMarked(auditData),
     [auditData]
   )
   const isPageScanAudit = React.useMemo(
@@ -5039,7 +5044,11 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         <DeepScanSummary
           audit={auditData}
           onDownloadPartial={handleDownloadDeepScanPartial}
-          onRetryFailed={handleRetryDeepScanFailedPages}
+          onRetryFailed={
+            canRetryDurableDeepScanPages
+              ? handleRetryDeepScanFailedPages
+              : undefined
+          }
           retryingFailed={retryingDeepScanPages}
         />
       ) : null}

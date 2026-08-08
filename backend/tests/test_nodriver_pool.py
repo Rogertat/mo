@@ -114,3 +114,19 @@ def test_checkout_failure_releases_slot(isolated_pool, monkeypatch):
         await isolated_pool.checkin(lease)
 
     asyncio.run(_run())
+
+
+def test_launch_browser_wraps_empty_oserror(isolated_pool, monkeypatch):
+    class _FakeUc:
+        @staticmethod
+        async def start(**kwargs):
+            raise OSError()
+
+    monkeypatch.setitem(__import__("sys").modules, "nodriver", _FakeUc)
+
+    async def _run():
+        with pytest.raises(RuntimeError, match="nodriver Chromium start failed") as exc_info:
+            await isolated_pool._launch_browser()
+        assert "OSError" in str(exc_info.value)
+
+    asyncio.run(_run())

@@ -2,14 +2,6 @@ import { API_CONFIG, getAuthRequestHeaders } from "@/lib/api-config"
 
 export type InteractionProfileType = "default" | "domain"
 
-export type InteractionScanTypes = {
-  page_scan: boolean
-  deep_scan: boolean
-  tag_scan: boolean
-}
-
-export type InteractionPlatform = "adobe_launch" | "gtm" | "aep"
-
 export type InteractionDomain = {
   id?: number
   key: string
@@ -30,13 +22,19 @@ export type InteractionManagementEntry = {
   name: string
   category: string | null
   category_key: string | null
-  scan_types: InteractionScanTypes
-  platforms: InteractionPlatform[]
   is_active: boolean
   sort_order: number
   description: string | null
   updated_at: string | null
   created_at: string | null
+}
+
+export type InteractionCategoryNode = {
+  category: string
+  category_key: string
+  interaction_count: number
+  active_count: number
+  interactions: InteractionManagementEntry[]
 }
 
 export type InteractionProfileOption = {
@@ -52,6 +50,10 @@ export type InteractionManagementCatalog = {
   domains: InteractionDomain[]
   tiers: { key: string; name: string }[]
   industries?: { key: string; name: string }[]
+  hierarchy?: {
+    description?: string
+    levels?: { key: string; name: string }[]
+  }
   selected: {
     profile_type: InteractionProfileType
     profile_key: string
@@ -60,6 +62,7 @@ export type InteractionManagementCatalog = {
     profile_label: string
   }
   interactions: InteractionManagementEntry[]
+  categories?: InteractionCategoryNode[]
   total: number
 }
 
@@ -68,8 +71,6 @@ export type InteractionEntryInput = {
   name: string
   category?: string | null
   category_key?: string | null
-  scan_types?: InteractionScanTypes
-  platforms?: InteractionPlatform[]
   is_active?: boolean
   sort_order?: number
   description?: string | null
@@ -86,6 +87,63 @@ export type InteractionDomainInput = {
   description?: string | null
   is_active?: boolean
   sort_order?: number
+}
+
+const UNCATEGORIZED_KEY = "uncategorized"
+const UNCATEGORIZED_LABEL = "Uncategorized"
+
+export function categoryIdentity(entry: Pick<InteractionManagementEntry, "category" | "category_key">): {
+  key: string
+  label: string
+} {
+  const label = (entry.category || "").trim() || UNCATEGORIZED_LABEL
+  let key = (entry.category_key || "").trim()
+  if (!key) {
+    key =
+      label === UNCATEGORIZED_LABEL
+        ? UNCATEGORIZED_KEY
+        : label.toLowerCase().replace(/\s+/g, "_")
+  }
+  return { key, label }
+}
+
+/** Build Category → Interaction hierarchy from a flat interaction list. */
+export function groupInteractionsByCategory(
+  interactions: readonly InteractionManagementEntry[]
+): InteractionCategoryNode[] {
+  const buckets = new Map<string, InteractionCategoryNode>()
+  for (const entry of interactions) {
+    const { key, label } = categoryIdentity(entry)
+    let bucket = buckets.get(key)
+    if (!bucket) {
+      bucket = {
+        category: label,
+        category_key: key,
+        interactions: [],
+        interaction_count: 0,
+        active_count: 0,
+      }
+      buckets.set(key, bucket)
+    }
+    bucket.interactions.push(entry)
+    bucket.interaction_count += 1
+    if (entry.is_active) bucket.active_count += 1
+  }
+
+  const categories = [...buckets.values()]
+  categories.sort((a, b) => {
+    if (a.category_key === UNCATEGORIZED_KEY) return -1
+    if (b.category_key === UNCATEGORIZED_KEY) return 1
+    return a.category.localeCompare(b.category, undefined, { sensitivity: "base" })
+  })
+  for (const category of categories) {
+    category.interactions.sort(
+      (a, b) =>
+        a.sort_order - b.sort_order ||
+        a.name.localeCompare(b.name, undefined, { sensitivity: "base" })
+    )
+  }
+  return categories
 }
 
 async function readError(response: Response): Promise<string> {
@@ -224,21 +282,3 @@ export async function deleteInteractionEntry(entryId: number): Promise<void> {
     throw new Error(await readError(response))
   }
 }
-
-export const PLATFORM_LABELS: Record<InteractionPlatform, string> = {
-  adobe_launch: "Adobe Launch",
-  gtm: "GTM",
-  aep: "AEP",
-}
-
-export const DEFAULT_SCAN_TYPES: InteractionScanTypes = {
-  page_scan: true,
-  deep_scan: true,
-  tag_scan: true,
-}
-
-export const DEFAULT_PLATFORMS: InteractionPlatform[] = [
-  "adobe_launch",
-  "gtm",
-  "aep",
-]

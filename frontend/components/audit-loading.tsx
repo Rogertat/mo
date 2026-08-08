@@ -40,6 +40,11 @@ import {
 } from "@/lib/static-audit-logs"
 import { readActiveAuditSession } from "@/lib/active-audit-session"
 import { getFilterKeyLabelSync } from "@/lib/audit-interaction-filter-taxonomy"
+import { cancelPollDecisionFromStatus } from "@/lib/audit-cancel-status"
+import {
+  isPageLedgerUnavailableResponse,
+  shouldPollAuditPageLedger,
+} from "@/lib/audit-durable-pages"
 
 const PAGE_LEDGER_PAGE_SIZE = 10
 
@@ -471,6 +476,7 @@ export function AuditLoading({
   const [progressStage, setProgressStage] = useState<string>("")
   const [pagesNeedingRetry, setPagesNeedingRetry] = useState<number>(0)
   const [pageLedger, setPageLedger] = useState<AuditPageLedgerResponse | null>(null)
+  const [pageLedgerUnavailable, setPageLedgerUnavailable] = useState(false)
   const [pageLedgerFilter, setPageLedgerFilter] = useState<PageLedgerFilter>("all")
   const [pageLedgerPage, setPageLedgerPage] = useState<number>(1)
   const [totalUrls, setTotalUrls] = useState<number>(() =>
@@ -1396,6 +1402,19 @@ export function AuditLoading({
         ts: Date.now(),
       }
 
+      // Terminal cancel from another tab / API — stop polling (do not treat as COMPLETED)
+      const cancelDecision = cancelPollDecisionFromStatus(statusData.status)
+      if (cancelDecision.stopPolling) {
+        setIsCancelled(true)
+        setIsCancelling(false)
+        setActivity(cancelDecision.activity)
+        if (pollingRef.current) {
+          clearInterval(pollingRef.current)
+          pollingRef.current = null
+        }
+        return
+      }
+
       // Check for explicit completion status first
       if (statusData.status === 'COMPLETED') {
         await fetchLogs()
@@ -1436,13 +1455,27 @@ export function AuditLoading({
 
   const fetchPageLedger = async (force = false) => {
     if (!auditSessionId) return
+    if (
+      !shouldPollAuditPageLedger({
+        ledgerUnavailable: pageLedgerUnavailable,
+        isCancelled,
+      })
+    ) {
+      return
+    }
     const now = Date.now()
     if (!force && now - lastPageLedgerFetchRef.current < 6000) return
     lastPageLedgerFetchRef.current = now
     try {
       const ledger = await AuditApiService.getAuditPages(auditSessionId)
+      if (isPageLedgerUnavailableResponse(ledger)) {
+        setPageLedgerUnavailable(true)
+        setPageLedger(null)
+        return
+      }
       if (ledger?.status === "ok") {
         setPageLedger(ledger)
+        setPageLedgerUnavailable(false)
       }
     } catch (error) {
       console.error("Error fetching audit page ledger:", error)
@@ -1481,6 +1514,11 @@ export function AuditLoading({
   useEffect(() => {
     setPageLedgerPage(1)
   }, [auditSessionId, pageLedgerFilter])
+
+  useEffect(() => {
+    setPageLedgerUnavailable(false)
+    setPageLedger(null)
+  }, [auditSessionId])
 
   // While the audit is still running, gently advance the bar if signals stall (interaction crawl, etc.).
   useEffect(() => {
@@ -1615,7 +1653,7 @@ export function AuditLoading({
                 <Square className="h-4 w-4" />
                 {isCancelling ? "Cancelling..." : "Stop Audit"}
               </Button>
-              {pagesNeedingRetry > 0 ? (
+              {pagesNeedingRetry > 0 && !pageLedgerUnavailable ? (
                 <Button
                   onClick={handleRetryFailedPages}
                   disabled={isRetryingPages || isCancelling}
