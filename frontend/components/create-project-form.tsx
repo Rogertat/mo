@@ -22,6 +22,7 @@ import {
   resolveDetectedToolsString,
 } from "@/lib/quick-scan-detected-tools"
 import { AuditApiService, primaryAuditRunSlot, resolveDiscoveryModeForApi } from "@/lib/audit-api"
+import { toBackendAuditType } from "@/lib/audit-platform-ids"
 import { ensureScanUrl } from "@/lib/audit-url-normalize"
 import { saveActiveAuditSession } from "@/lib/active-audit-session"
 import {
@@ -321,9 +322,7 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
         }
       }
 
-      let cleanAuditType: "aep_websdk" | "gtm" | "launch" = "launch"
-      if (payload.auditType === "aep_websdk") cleanAuditType = "aep_websdk"
-      else if (payload.auditType === "gtm") cleanAuditType = "gtm"
+      const cleanAuditType = toBackendAuditType(payload.auditType)
       const discoveryMode = resolveDiscoveryModeForApi(payload.discoveryMode)
 
       const auditUrl = ensureScanUrl(createdProject.url)

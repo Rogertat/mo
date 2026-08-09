@@ -76,6 +76,65 @@ def test_audit_worker_health_degraded_on_foreign(monkeypatch):
     assert any("Foreign Celery worker" in w for w in snap["warnings"])
 
 
+def test_check_enqueue_preflight_blocks_foreign(monkeypatch):
+    monkeypatch.setenv("AUDIT_DEEP_DURABLE_ORCHESTRATION", "1")
+    monkeypatch.setenv("AUDIT_BLOCK_FOREIGN_WORKERS", "1")
+
+    from core.jobs.audit_worker_health import check_enqueue_preflight
+
+    with patch(
+        "core.jobs.audit_worker_health.audit_worker_health",
+        return_value={
+            "broker_reachable": True,
+            "broker_url": "redis://localhost:6379/0",
+            "warnings": [],
+            "workers": {
+                "inspect_ok": True,
+                "known": ["audit-control@HOST"],
+                "foreign": ["celery@1c2d308a5d2c"],
+                "active_queues": {
+                    "celery@1c2d308a5d2c": ["audit-orchestrator"],
+                    "audit-control@HOST": ["audit-orchestrator"],
+                },
+            },
+        },
+    ):
+        result = check_enqueue_preflight()
+
+    assert result["ok"] is False
+    assert "foreign_workers_on_broker" in result["reason"]
+    assert "celery@1c2d308a5d2c" in result["foreign_on_orchestrator"]
+
+
+def test_check_enqueue_preflight_ok_with_control_only(monkeypatch):
+    monkeypatch.setenv("AUDIT_DEEP_DURABLE_ORCHESTRATION", "1")
+    monkeypatch.setenv("AUDIT_BLOCK_FOREIGN_WORKERS", "1")
+    monkeypatch.setenv("AUDIT_REQUIRE_CONTROL_WORKER", "1")
+
+    from core.jobs.audit_worker_health import check_enqueue_preflight
+
+    with patch(
+        "core.jobs.audit_worker_health.audit_worker_health",
+        return_value={
+            "broker_reachable": True,
+            "broker_url": "redis://localhost:6379/1",
+            "warnings": [],
+            "workers": {
+                "inspect_ok": True,
+                "known": ["audit-control@HOST", "audit-discovery@HOST"],
+                "foreign": [],
+                "active_queues": {
+                    "audit-control@HOST": ["audit-orchestrator", "audit-aggregate"],
+                },
+            },
+        },
+    ):
+        result = check_enqueue_preflight()
+
+    assert result["ok"] is True
+    assert result["has_control_worker"] is True
+
+
 def test_purge_stale_beat_schedule_entries():
     from core.jobs.audit_celery_app import purge_stale_beat_schedule_entries
 

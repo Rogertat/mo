@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import re
 from typing import Any, Dict, List
 
@@ -193,6 +194,90 @@ def audit_worker_health(*, inspect_workers: bool = True) -> Dict[str, Any]:
         },
         "status": status,
     }
+
+
+def block_foreign_workers_on_enqueue() -> bool:
+    """When true, refuse Celery enqueue if foreign workers share the broker.
+
+    Default ON while durable orchestration is enabled. Set
+    ``AUDIT_BLOCK_FOREIGN_WORKERS=0`` only for deliberate multi-tenant brokers.
+    """
+    raw = (os.getenv("AUDIT_BLOCK_FOREIGN_WORKERS") or "").strip()
+    if not raw:
+        return durable_orchestration_enabled()
+    return raw.lower() in ("1", "true", "yes", "on")
+
+
+def require_control_worker_on_enqueue() -> bool:
+    """When true, refuse Celery enqueue if no ``audit-control@*`` worker is up."""
+    raw = (os.getenv("AUDIT_REQUIRE_CONTROL_WORKER") or "").strip()
+    if not raw:
+        return durable_orchestration_enabled()
+    return raw.lower() in ("1", "true", "yes", "on")
+
+
+def check_enqueue_preflight(*, inspect_timeout: float = 2.0) -> Dict[str, Any]:
+    """Decide whether it is safe to put work on shared audit-* Celery queues.
+
+    Foreign workers (e.g. ``celery@1c2d308a5d2c``) can steal ``audit.orchestrate_*``
+    tasks, fail them with NotRegistered / signature skew, and leave the UI in
+    RUNNING until the watchdog aborts — exactly the first-tag-scan failure mode.
+    """
+    _ = inspect_timeout  # reserved for future probe tuning
+    health = audit_worker_health(inspect_workers=True)
+    foreign = list((health.get("workers") or {}).get("foreign") or [])
+    known = list((health.get("workers") or {}).get("known") or [])
+    inspect_ok = bool((health.get("workers") or {}).get("inspect_ok"))
+    has_control = any(str(n).startswith("audit-control@") for n in known)
+    orchestrator_consumers = [
+        worker
+        for worker, queues in ((health.get("workers") or {}).get("active_queues") or {}).items()
+        if "audit-orchestrator" in (queues or [])
+    ]
+    foreign_on_orchestrator = [
+        w for w in orchestrator_consumers if w in foreign or not any(
+            str(w).startswith(p) for p in _KNOWN_WORKER_PREFIXES
+        )
+    ]
+
+    result: Dict[str, Any] = {
+        "ok": True,
+        "reason": "",
+        "broker_url": health.get("broker_url"),
+        "broker_reachable": bool(health.get("broker_reachable")),
+        "inspect_ok": inspect_ok,
+        "known_workers": known,
+        "foreign_workers": foreign,
+        "orchestrator_consumers": orchestrator_consumers,
+        "foreign_on_orchestrator": foreign_on_orchestrator,
+        "has_control_worker": has_control,
+        "warnings": list(health.get("warnings") or []),
+    }
+
+    if not health.get("broker_reachable"):
+        result["ok"] = False
+        result["reason"] = "broker_unreachable"
+        return result
+
+    if block_foreign_workers_on_enqueue() and (foreign or foreign_on_orchestrator):
+        names = foreign_on_orchestrator or foreign
+        result["ok"] = False
+        result["reason"] = (
+            "foreign_workers_on_broker: "
+            + ", ".join(names)
+            + ". Stop them or set AUDIT_CELERY_BROKER_URL to a dedicated Redis DB."
+        )
+        return result
+
+    if require_control_worker_on_enqueue() and inspect_ok and not has_control:
+        result["ok"] = False
+        result["reason"] = (
+            "no_audit_control_worker: start run-audit-worker.bat "
+            "(audit-control consumes audit-orchestrator)."
+        )
+        return result
+
+    return result
 
 
 def print_audit_worker_health() -> None:

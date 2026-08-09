@@ -536,8 +536,12 @@ def build_weighted_audit_snapshot(
     Ensures API responses reflect PRD weighted scoring even when the stored
     audit.health_score predates weighted persistence.
     """
+    from core.platform.ids import ensure_platform_fields_on_technical_details
+
     evidence_summary = dict(getattr(audit, "evidence_summary", None) or {})
-    technical_details = dict(getattr(audit, "technical_details", None) or {})
+    technical_details = ensure_platform_fields_on_technical_details(
+        dict(getattr(audit, "technical_details", None) or {})
+    )
     overall_status = getattr(audit, "overall_status", "UNKNOWN")
 
     if not scenario_rows:
@@ -557,6 +561,9 @@ def build_weighted_audit_snapshot(
             category_breakdown = tag_score.get("category_breakdown")
             if isinstance(category_breakdown, dict) and category_breakdown:
                 technical_details["category_breakdown"] = category_breakdown
+            technical_details = ensure_platform_fields_on_technical_details(
+                technical_details
+            )
             if str(overall_status).upper() != "CANCELLED":
                 overall_status = overall_status_from_weighted_score(health_score)
             return {
@@ -597,6 +604,7 @@ def build_weighted_audit_snapshot(
         category_breakdown
     )
     technical_details["category_breakdown"] = category_breakdown
+    technical_details = ensure_platform_fields_on_technical_details(technical_details)
 
     run_in_progress = is_audit_run_in_progress(audit)
     if str(overall_status).upper() != "CANCELLED" and not run_in_progress:

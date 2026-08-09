@@ -82,13 +82,14 @@ def durable_orchestration_enabled() -> bool:
 
 
 def schedule_use_inprocess_executor() -> bool:
-    """Run scheduled scans through the same in-process path as manual audits.
+    """Prefer in-process execution for scheduled Tag Scan (FastAPI-only recipe).
 
     Default OFF — scheduled scans enqueue via Celery durable tasks when durable
     orchestration is on. Set ``AUDIT_SCHEDULE_USE_INPROCESS_EXECUTOR=1`` only for
-    the FastAPI-only recipe (see ``OPERATOR_FASTAPI_ONLY_AUDITS.md``): Beat (or
-    the API loop) may still claim due schedules, but the scan itself uses
-    ``ScanRouter.schedule_in_executor`` / ``run_audit_in_thread``.
+    the FastAPI-only recipe (see ``OPERATOR_FASTAPI_ONLY_AUDITS.md``).
+
+    Even when this flag is on, **Page Scan** and **Deep Scan** still enqueue
+    Celery when durable orchestration is enabled so results match Manual Diagnose.
     """
 
     return _truthy("AUDIT_SCHEDULE_USE_INPROCESS_EXECUTOR", "false")
@@ -219,8 +220,8 @@ def audit_page_workers() -> int:
 
 
 def audit_watchdog_interval_seconds() -> int:
-    """Celery Beat interval for ``audit.watchdog`` (default 60s)."""
-    return _int_env("AUDIT_WATCHDOG_INTERVAL_S", 60)
+    """Celery Beat interval for ``audit.watchdog`` (default 15s)."""
+    return _int_env("AUDIT_WATCHDOG_INTERVAL_S", 15)
 
 
 def audit_run_deadline_seconds(*, page_count: int = 0) -> int:

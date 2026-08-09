@@ -48,6 +48,12 @@ def test_enqueue_tag_scan(durable_on, monkeypatch):
         MagicMock(return_value=fake_result),
     )
     monkeypatch.setattr(mod, "_stamp_enqueue_meta", lambda **_kwargs: None)
+    monkeypatch.setattr(
+        mod,
+        "_preflight_or_block_enqueue",
+        lambda **_kwargs: None,
+    )
+    monkeypatch.setattr(mod, "_log_enqueue_crawl_event", lambda **_kwargs: None)
 
     result = mod.enqueue_scan_work(
         _request(scan_type="tag_scan"),
@@ -61,6 +67,85 @@ def test_enqueue_tag_scan(durable_on, monkeypatch):
     assert result["celery_task_id"] == "tag-task-1"
 
 
+def test_enqueue_tag_scan_skips_celery_on_foreign_workers(durable_on, monkeypatch):
+    from core.jobs import enqueue_scan as mod
+
+    delay = MagicMock()
+    monkeypatch.setattr(
+        "core.jobs.audit_tasks.orchestrate_tag_scan_task.delay",
+        delay,
+    )
+    monkeypatch.setattr(
+        "core.jobs.audit_worker_health.check_enqueue_preflight",
+        lambda **_kwargs: {
+            "ok": False,
+            "reason": "foreign_workers_on_broker: celery@1c2d308a5d2c",
+            "foreign_workers": ["celery@1c2d308a5d2c"],
+            "known_workers": ["audit-control@HOST"],
+            "broker_url": "redis://localhost:6379/0",
+        },
+    )
+    monkeypatch.setattr(mod, "_log_enqueue_crawl_event", lambda **_kwargs: None)
+
+    result = mod.enqueue_scan_work(
+        _request(scan_type="tag_scan"),
+        "audit_tag_blocked",
+        10,
+        trigger="manual",
+    )
+    assert result is not None
+    assert result["ok"] is False
+    assert result["skip_celery"] is True
+    assert "foreign_workers" in result["reason"]
+    delay.assert_not_called()
+
+
+def test_enqueue_scheduled_page_scan_bypasses_control_worker_inspect_miss(
+    durable_on, monkeypatch
+):
+    """Beat runs on audit-control; inspect often misses self — still enqueue."""
+    from core.jobs import enqueue_scan as mod
+
+    fake_result = SimpleNamespace(id="page-sched-1")
+    delay = MagicMock(return_value=fake_result)
+    monkeypatch.setattr(
+        "core.jobs.audit_tasks.orchestrate_page_scan_task.delay",
+        delay,
+    )
+    monkeypatch.setattr(mod, "_stamp_enqueue_meta", lambda **_kwargs: None)
+    monkeypatch.setattr(
+        "core.jobs.audit_worker_health.check_enqueue_preflight",
+        lambda **_kwargs: {
+            "ok": False,
+            "reason": (
+                "no_audit_control_worker: start run-audit-worker.bat "
+                "(audit-control consumes audit-orchestrator)."
+            ),
+            "broker_reachable": True,
+            "foreign_workers": [],
+            "foreign_on_orchestrator": [],
+            "known_workers": [],
+            "broker_url": "redis://localhost:6379/1",
+        },
+    )
+    monkeypatch.setattr(mod, "_log_enqueue_crawl_event", lambda **_kwargs: None)
+    monkeypatch.setattr(
+        "core.audit.page_scan.service.PageScanService._stamp_page_scan_meta",
+        staticmethod(lambda **_kwargs: None),
+    )
+
+    result = mod.enqueue_scan_work(
+        _request(scan_type="page_scan", urls=["https://example.com/"]),
+        "audit_page_sched",
+        42,
+        trigger="scheduled",
+    )
+    assert result is not None
+    assert result["ok"] is True
+    assert result["celery_task_id"] == "page-sched-1"
+    delay.assert_called_once()
+
+
 def test_enqueue_page_scan(durable_on, monkeypatch):
     from core.jobs import enqueue_scan as mod
 
@@ -71,6 +156,7 @@ def test_enqueue_page_scan(durable_on, monkeypatch):
         delay,
     )
     monkeypatch.setattr(mod, "_stamp_enqueue_meta", lambda **_kwargs: None)
+    monkeypatch.setattr(mod, "_preflight_or_block_enqueue", lambda **_kwargs: None)
     monkeypatch.setattr(
         "core.audit.page_scan.service.PageScanService._stamp_page_scan_meta",
         staticmethod(lambda **_kwargs: None),
@@ -98,6 +184,7 @@ def test_enqueue_deep_scheduled_defers_discovery(durable_on, monkeypatch):
         delay,
     )
     monkeypatch.setattr(mod, "_stamp_enqueue_meta", lambda **_kwargs: None)
+    monkeypatch.setattr(mod, "_preflight_or_block_enqueue", lambda **_kwargs: None)
 
     result = mod.enqueue_scan_work(
         _request(scan_type="deep_scan", urls=["https://example.com/seed"]),

@@ -471,6 +471,7 @@ def orchestrate_tag_scan_task(
                 int(audit_id),
                 interaction_scope=list(interaction_scope or []) or None,
                 show_infrastructure_issues=bool(show_infrastructure_issues),
+                crawl_log=crawl_log,
             )
         )
     except Exception as tag_exc:
@@ -490,6 +491,20 @@ def orchestrate_tag_scan_task(
             audit_session_id,
             tag_exc,
         )
+        try:
+            from core.jobs.audit_watchdog import abort_durable_run
+
+            abort_durable_run(
+                audit_session_id=audit_session_id,
+                audit_id=int(audit_id),
+                reason=f"tag_scan_failed:{tag_exc}",
+            )
+        except Exception as abort_exc:
+            logger.warning(
+                "tag scan abort after failure skipped session=%s: %s",
+                audit_session_id,
+                abort_exc,
+            )
         return {
             "ok": False,
             "reason": "tag_scan_failed",

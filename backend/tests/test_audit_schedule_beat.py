@@ -63,10 +63,14 @@ def test_try_enqueue_durable_tag_scan(monkeypatch):
         "core.jobs.audit_tasks.orchestrate_tag_scan_task"
     ) as mock_task:
         mock_task.delay.return_value = fake_result
-        with patch.object(scheduler, "_stamp_schedule_trigger_meta"):
-            task_id = scheduler.try_enqueue_durable_scheduled_scan(
-                req, "audit_tag", 20, schedule_id=7
-            )
+        with patch(
+            "core.jobs.enqueue_scan._preflight_or_block_enqueue",
+            return_value=None,
+        ):
+            with patch.object(scheduler, "_stamp_schedule_trigger_meta"):
+                task_id = scheduler.try_enqueue_durable_scheduled_scan(
+                    req, "audit_tag", 20, schedule_id=7
+                )
 
     assert task_id == "tag-orch-1"
     mock_task.delay.assert_called_once()
@@ -92,14 +96,18 @@ def test_try_enqueue_durable_page_scan(monkeypatch):
         "core.jobs.audit_tasks.orchestrate_page_scan_task"
     ) as mock_task:
         mock_task.delay.return_value = fake_result
-        with patch.object(scheduler, "_stamp_schedule_trigger_meta"):
-            with patch(
-                "core.audit.page_scan.service."
-                "PageScanService._stamp_page_scan_meta"
-            ):
-                task_id = scheduler.try_enqueue_durable_scheduled_scan(
-                    req, "audit_abc", 99, schedule_id=5
-                )
+        with patch(
+            "core.jobs.enqueue_scan._preflight_or_block_enqueue",
+            return_value=None,
+        ):
+            with patch.object(scheduler, "_stamp_schedule_trigger_meta"):
+                with patch(
+                    "core.audit.page_scan.service."
+                    "PageScanService._stamp_page_scan_meta"
+                ):
+                    task_id = scheduler.try_enqueue_durable_scheduled_scan(
+                        req, "audit_abc", 99, schedule_id=5
+                    )
 
     assert task_id == "page-orch-1"
     mock_task.delay.assert_called_once()
@@ -128,10 +136,14 @@ def test_try_enqueue_durable_deep_scan(monkeypatch):
         "core.jobs.audit_tasks.orchestrate_deep_scan_task"
     ) as mock_task:
         mock_task.delay.return_value = fake_result
-        with patch.object(scheduler, "_stamp_schedule_trigger_meta"):
-            task_id = scheduler.try_enqueue_durable_scheduled_scan(
-                req, "audit_deep", 11, schedule_id=2
-            )
+        with patch(
+            "core.jobs.enqueue_scan._preflight_or_block_enqueue",
+            return_value=None,
+        ):
+            with patch.object(scheduler, "_stamp_schedule_trigger_meta"):
+                task_id = scheduler.try_enqueue_durable_scheduled_scan(
+                    req, "audit_deep", 11, schedule_id=2
+                )
 
     assert task_id == "deep-orch-9"
     mock_task.delay.assert_called_once()
@@ -161,10 +173,14 @@ def test_try_enqueue_durable_deep_scan_ignores_exclusive_urls(monkeypatch):
         "core.jobs.audit_tasks.orchestrate_deep_scan_task"
     ) as mock_task:
         mock_task.delay.return_value = fake_result
-        with patch.object(scheduler, "_stamp_schedule_trigger_meta"):
-            task_id = scheduler.try_enqueue_durable_scheduled_scan(
-                req, "audit_deep2", 12, schedule_id=3
-            )
+        with patch(
+            "core.jobs.enqueue_scan._preflight_or_block_enqueue",
+            return_value=None,
+        ):
+            with patch.object(scheduler, "_stamp_schedule_trigger_meta"):
+                task_id = scheduler.try_enqueue_durable_scheduled_scan(
+                    req, "audit_deep2", 12, schedule_id=3
+                )
 
     assert task_id == "deep-orch-defer"
     _args, kwargs = mock_task.delay.call_args
@@ -196,10 +212,14 @@ def test_try_enqueue_durable_deep_scan_uses_celery_despite_inprocess_flag(
         "core.jobs.audit_tasks.orchestrate_deep_scan_task"
     ) as mock_task:
         mock_task.delay.return_value = fake_result
-        with patch.object(scheduler, "_stamp_schedule_trigger_meta"):
-            task_id = scheduler.try_enqueue_durable_scheduled_scan(
-                req, "audit_deep3", 13, schedule_id=4
-            )
+        with patch(
+            "core.jobs.enqueue_scan._preflight_or_block_enqueue",
+            return_value=None,
+        ):
+            with patch.object(scheduler, "_stamp_schedule_trigger_meta"):
+                task_id = scheduler.try_enqueue_durable_scheduled_scan(
+                    req, "audit_deep3", 13, schedule_id=4
+                )
 
     assert task_id == "deep-orch-celery"
     mock_task.delay.assert_called_once()
@@ -224,7 +244,30 @@ def test_try_enqueue_returns_none_when_durable_off(monkeypatch):
     )
 
 
-def test_try_enqueue_returns_none_when_inprocess_schedule_enabled(monkeypatch):
+def test_try_enqueue_returns_none_when_inprocess_schedule_enabled_for_tag(
+    monkeypatch,
+):
+    monkeypatch.setenv("AUDIT_DEEP_DURABLE_ORCHESTRATION", "1")
+    monkeypatch.setenv("AUDIT_SCHEDULE_USE_INPROCESS_EXECUTOR", "1")
+    from core.audit import scheduler
+    from models.analytics_presence_schemas import AnalyticsPresenceAuditRequest
+
+    req = AnalyticsPresenceAuditRequest(
+        project_id=1,
+        url="https://example.com",
+        scan_type="tag_scan",
+        audit_depth="single",
+        audit_type="launch",
+    )
+
+    assert (
+        scheduler.try_enqueue_durable_scheduled_scan(req, "audit_x", 1) is None
+    )
+
+
+def test_try_enqueue_durable_page_scan_uses_celery_despite_inprocess_flag(
+    monkeypatch,
+):
     monkeypatch.setenv("AUDIT_DEEP_DURABLE_ORCHESTRATION", "1")
     monkeypatch.setenv("AUDIT_SCHEDULE_USE_INPROCESS_EXECUTOR", "1")
     from core.audit import scheduler
@@ -237,10 +280,27 @@ def test_try_enqueue_returns_none_when_inprocess_schedule_enabled(monkeypatch):
         audit_depth="single",
         audit_type="launch",
     )
+    fake_result = SimpleNamespace(id="page-orch-celery")
 
-    assert (
-        scheduler.try_enqueue_durable_scheduled_scan(req, "audit_x", 1) is None
-    )
+    with patch(
+        "core.jobs.audit_tasks.orchestrate_page_scan_task"
+    ) as mock_task:
+        mock_task.delay.return_value = fake_result
+        with patch(
+            "core.jobs.enqueue_scan._preflight_or_block_enqueue",
+            return_value=None,
+        ):
+            with patch.object(scheduler, "_stamp_schedule_trigger_meta"):
+                with patch(
+                    "core.audit.page_scan.service."
+                    "PageScanService._stamp_page_scan_meta"
+                ):
+                    task_id = scheduler.try_enqueue_durable_scheduled_scan(
+                        req, "audit_page", 14, schedule_id=5
+                    )
+
+    assert task_id == "page-orch-celery"
+    mock_task.delay.assert_called_once()
 
 
 def test_claim_advances_interval_next_run():

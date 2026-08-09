@@ -799,6 +799,7 @@ def _serialize_analytics_presence_audit_summary(
 ) -> Dict[str, Any]:
     """Serialize audit list rows returned by dashboard and per-project endpoints."""
     from core.audit.scoring import audit_interaction_scope, build_weighted_audit_snapshot
+    from core.platform.ids import ensure_platform_fields_on_technical_details
 
     created = audit.created_date
     interaction_scope = audit_interaction_scope(audit)
@@ -835,7 +836,9 @@ def _serialize_analytics_presence_audit_summary(
         "warning_scenarios": audit.warning_scenarios,
         "created_date": created.isoformat() if created else None,
         "recommendations": audit.recommendations or [],
-        "technical_details": audit.technical_details or {},
+        "technical_details": ensure_platform_fields_on_technical_details(
+            audit.technical_details or {}
+        ),
         "interaction_scope": interaction_scope,
     }
 
@@ -1957,11 +1960,18 @@ def delete_project(
         db.exec(delete(AuditLogDB).where(AuditLogDB.project_id == project_id))
         db.exec(delete(AuditSessionLogDB).where(AuditSessionLogDB.project_id == project_id))
 
-        # Remove analytics presence scenarios before deleting parent audits
+        # Remove analytics presence children before deleting parent audits
         analytics_audit_ids = db.exec(
             select(AnalyticsPresenceAuditDB.id).where(AnalyticsPresenceAuditDB.project_id == project_id)
         ).all()
         if analytics_audit_ids:
+            from models.analytics_presence import AuditPageCollectionDB
+
+            db.exec(
+                delete(AuditPageCollectionDB).where(
+                    AuditPageCollectionDB.audit_id.in_(analytics_audit_ids)
+                )
+            )
             db.exec(
                 delete(AnalyticsPresenceScenarioDB).where(
                     AnalyticsPresenceScenarioDB.audit_id.in_(analytics_audit_ids)
@@ -3903,11 +3913,14 @@ def create_audit_schedule(
             audit_depth_value,
         )
 
+    from core.audit.scheduler import _normalize_schedule_audit_type
+
     schedule = AuditScheduleDB(
         project_id=payload.project_id,
         target_url=payload.target_url.strip(),
         target_urls_json=normalized_target_urls,
-        audit_type=payload.audit_type or "launch",
+        # Same ids as Manual Diagnose: launch | gtm | aep_websdk
+        audit_type=_normalize_schedule_audit_type(payload.audit_type),
         audit_depth=audit_depth_value,
         scan_type=(str(payload.scan_type).strip().lower() if payload.scan_type else None),
         interaction_scope=(
@@ -4191,7 +4204,9 @@ def update_audit_schedule(
 
         schedule.target_urls_json = normalize_target_url_list(payload.target_urls) or []
     if payload.audit_type is not None:
-        schedule.audit_type = payload.audit_type
+        from core.audit.scheduler import _normalize_schedule_audit_type
+
+        schedule.audit_type = _normalize_schedule_audit_type(payload.audit_type)
     if payload.audit_depth is not None:
         from core.audit.depth_limits import (
             normalize_audit_depth,
@@ -4840,16 +4855,17 @@ async def run_analytics_presence_audit(
             audit_record_id: int,
         ) -> None:
             from core.audit.scan_router import ScanRouter
+            from core.audit.scan_types import SCAN_TYPE_PAGE
             from core.jobs.audit_task_config import durable_orchestration_enabled
             from core.jobs.enqueue_scan import TRIGGER_MANUAL, enqueue_scan_work
 
             req_with_normalized = request.model_copy(
                 update={"url": normalized_url, "audit_type": platform}
             )
+            platform_scan_type = resolve_scan_type(req_with_normalized)
+            durable_on = durable_orchestration_enabled()
             # Durable path: enqueue Celery (Tag/Page/Deep) — do not run in API thread.
-            if durable_orchestration_enabled() and ScanRouter.should_route(
-                req_with_normalized
-            ):
+            if durable_on and ScanRouter.should_route(req_with_normalized):
                 try:
                     enqueued = enqueue_scan_work(
                         req_with_normalized,
@@ -4867,18 +4883,63 @@ async def run_analytics_presence_audit(
                             platform,
                         )
                         return
-                    logger.warning(
-                        "Manual Diagnose durable enqueue returned empty; "
-                        "falling back to in-process session=%s",
-                        audit_session_id,
-                    )
+                    if enqueued and enqueued.get("blocked"):
+                        logger.error(
+                            "Manual Diagnose Celery enqueue blocked session=%s "
+                            "reason=%s (audit marked FAILED)",
+                            audit_session_id,
+                            enqueued.get("reason"),
+                        )
+                        return
+                    if enqueued and enqueued.get("skip_celery"):
+                        # Page Scan must stay on the durable Celery crawl path —
+                        # in-process PageScanService yields different results.
+                        if platform_scan_type == SCAN_TYPE_PAGE:
+                            logger.error(
+                                "Manual Diagnose Page Scan Celery enqueue skipped "
+                                "session=%s reason=%s (not falling back to in-process)",
+                                audit_session_id,
+                                enqueued.get("reason"),
+                            )
+                            return
+                        logger.warning(
+                            "Manual Diagnose skipping Celery (unsafe broker) "
+                            "session=%s reason=%s; falling back to in-process",
+                            audit_session_id,
+                            enqueued.get("reason"),
+                        )
+                    else:
+                        if platform_scan_type == SCAN_TYPE_PAGE:
+                            logger.error(
+                                "Manual Diagnose Page Scan durable enqueue empty "
+                                "session=%s (not falling back to in-process)",
+                                audit_session_id,
+                            )
+                            return
+                        logger.warning(
+                            "Manual Diagnose durable enqueue returned empty; "
+                            "falling back to in-process session=%s",
+                            audit_session_id,
+                        )
                 except Exception as enqueue_exc:
+                    if platform_scan_type == SCAN_TYPE_PAGE:
+                        logger.error(
+                            "Manual Diagnose Page Scan durable enqueue failed "
+                            "session=%s: %s (not falling back to in-process)",
+                            audit_session_id,
+                            enqueue_exc,
+                        )
+                        return
                     logger.warning(
                         "Manual Diagnose durable enqueue failed session=%s: %s; "
                         "falling back to in-process",
                         audit_session_id,
                         enqueue_exc,
                     )
+
+            # Page Scan + durable: never take ScanRouter in-process fallback.
+            if durable_on and platform_scan_type == SCAN_TYPE_PAGE:
+                return
 
             if ScanRouter.should_route(req_with_normalized):
                 ScanRouter.schedule_in_executor(
@@ -5709,8 +5770,14 @@ def _analytics_presence_audit_response(
 
 
 def _audit_type_from_record(audit: AnalyticsPresenceAuditDB) -> str:
-    technical_details = audit.technical_details if isinstance(audit.technical_details, dict) else {}
-    return str(technical_details.get("audit_type") or "launch").strip().lower()
+    from core.platform.ids import infer_platform_from_technical_details
+
+    technical_details = (
+        audit.technical_details if isinstance(audit.technical_details, dict) else {}
+    )
+    return infer_platform_from_technical_details(
+        technical_details, default="launch"
+    ) or "launch"
 
 
 @router.get(
@@ -6205,6 +6272,35 @@ def get_audit_status(audit_session_id: str, db: Session = Depends(get_db_readonl
                         get_page_ledger(audit_session_id).snapshot(),
                         max_inflight=int(limits.max_inflight_pages_per_audit),
                     )
+                    # Fail fast when the orchestrate Celery task already FAILED
+                    # (foreign/stale worker) instead of waiting for Beat watchdog.
+                    try:
+                        from core.jobs.audit_watchdog import (
+                            check_orchestrate_task_failure,
+                        )
+
+                        abort_info = check_orchestrate_task_failure(audit=audit)
+                        if abort_info.get("aborted"):
+                            real_time_status["status"] = "FAILED"
+                            real_time_status["progress_percentage"] = 100
+                            real_time_status["current_activity"] = (
+                                "Audit aborted: orchestrate Celery task failed"
+                            )
+                            real_time_status["error_message"] = str(
+                                abort_info.get("reason") or "orchestrate_task_failed"
+                            )
+                            logger.warning(
+                                "Audit %s aborted on status poll: %s",
+                                audit_session_id,
+                                abort_info.get("reason"),
+                            )
+                            return real_time_status
+                    except Exception as orch_exc:
+                        logger.debug(
+                            "orchestrate failure check skipped for %s: %s",
+                            audit_session_id,
+                            orch_exc,
+                        )
             except Exception as ledger_exc:
                 logger.debug(
                     "durable ledger status overlay skipped for %s: %s",

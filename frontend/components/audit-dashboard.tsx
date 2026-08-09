@@ -45,7 +45,10 @@ import { ProjectPagination } from "@/components/project-pagination"
 import { StatCardValue } from "@/components/stat-card-value"
 import { useToast } from "@/components/ui/use-toast"
 import { cn } from "@/lib/utils"
-import { normalizeAuditTypeValue } from "@/lib/audit-reaudit-dialog-types"
+import {
+  normalizeAuditTypeValue,
+  resolveAuditTypeFromTechnicalDetails,
+} from "@/lib/audit-reaudit-dialog-types"
 import { buildAuditResultsPageUrl } from "@/lib/audit-multi-platform"
 import type { AuditType } from "@/lib/audit-api"
 import { buildAuditDashboardRows } from "@/lib/audit-dashboard-rows"
@@ -556,6 +559,18 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
     return "adobe_launch"
   }
 
+  /** Prefer the audit row platform (same as Manual Diagnose), not project tool guess. */
+  const resolveResultAuditType = (
+    project: AuditProjectItem,
+    audit?: { technical_details?: { audit_type?: string; tag_scan_status?: string } | null } | null
+  ): "adobe_launch" | "aep_websdk" | "gtm" => {
+    return (
+      resolveAuditTypeFromTechnicalDetails(audit?.technical_details) ??
+      normalizeAuditTypeValue((project as any)?.latest_audit_type) ??
+      inferAuditTypeFromProjectTool(project)
+    )
+  }
+
   const handleOpenTrends = (project: any) => (e: React.MouseEvent) => {
     e.stopPropagation()
     if (!project?.id) return
@@ -572,10 +587,11 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
       const activePlatform = (project.latest_audit_type || project.latest_audit_types?.[0]) as AuditType | undefined
 
       let auditId: number | undefined
+      let fetchedAudit: any = null
       if (!auditGroupId && project.latest_audit_session_id) {
         try {
-          const audit = await AuditApiService.getAuditBySessionId(project.latest_audit_session_id);
-          auditId = audit?.id
+          fetchedAudit = await AuditApiService.getAuditBySessionId(project.latest_audit_session_id);
+          auditId = fetchedAudit?.id
         } catch {
           console.log('Could not fetch audit ID, using session ID only');
         }
@@ -588,7 +604,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
           activePlatform,
           auditSessionId: project.latest_audit_session_id,
           auditId: auditId ?? project.audit_id,
-          auditType: auditGroupId ? undefined : inferAuditTypeFromProjectTool(project),
+          auditType: auditGroupId ? undefined : resolveResultAuditType(project, fetchedAudit),
           skipLoading: isCompleted,
         })
       );
@@ -598,7 +614,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
         buildAuditResultsPageUrl({
           projectId: project.id,
           auditSessionId: project.latest_audit_session_id,
-          auditType: inferAuditTypeFromProjectTool(project),
+          auditType: resolveResultAuditType(project),
         })
       );
     }
@@ -639,7 +655,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
               : undefined,
             auditSessionId: latestAudit.audit_session_id,
             auditId: latestAudit.id,
-            auditType: auditGroupId ? undefined : inferAuditTypeFromProjectTool(project),
+            auditType: auditGroupId ? undefined : resolveResultAuditType(project, latestAudit),
             skipLoading: Boolean(isCompleted),
           })
         );

@@ -69,6 +69,7 @@ class TagScanService:
         interaction_scope: Optional[List[str]] = None,
         show_infrastructure_issues: bool = False,
         enable_cdp_fallback: bool = True,
+        crawl_log: Optional[Any] = None,
     ) -> TagScanResultPayload:
         _ = (
             actor_user_id,
@@ -83,21 +84,31 @@ class TagScanService:
             target_url,
         )
 
-        # Same crawl-folder writers as Page / Deep Diagnose:
-        # AuditLogger -> logs/main/<adobe|gtm|aep>_crawl/audit_*.txt
+        # Prefer the orchestrator crawl logger (one file per session under
+        # logs/main/<adobe|gtm|aep>_crawl/). Fall back for in-process runs.
+        from core.audit.deep_scan.durable_crawl_log import log_durable_event
         from core.audit.logger import AuditLogger
         from core.platform.ids import normalize_platform_id
 
         audit_type_normalized = normalize_platform_id(
             getattr(request, "audit_type", None) or "launch"
         )
-        audit_logger = AuditLogger(
+        audit_logger = crawl_log or AuditLogger(
             audit_session_id,
             getattr(request, "project_id", None),
             audit_type=audit_type_normalized,
         )
-        audit_logger.info(
-            f"Tag Scan starting url={target_url} audit_type={audit_type_normalized}"
+        log_durable_event(
+            audit_logger,
+            f"Tag Scan starting url={target_url} audit_type={audit_type_normalized}",
+            data={
+                "phase": "tag_scan_start",
+                "audit_id": audit_id,
+                "entry_url": target_url,
+                "audit_type": audit_type_normalized,
+                "cdp_fallback": bool(enable_cdp_fallback),
+            },
+            url=target_url,
         )
 
         from core.audit.workflow_timing import STAGE_AUDIT, AuditWorkflowTiming
@@ -121,9 +132,55 @@ class TagScanService:
             )
             ledger = TagScanCoverageLedger(discovery.source_page_url)
             ledger.record_discovery(discovery)
+            log_durable_event(
+                audit_logger,
+                (
+                    f"Tag Scan discovery done platforms="
+                    f"{format_platforms_for_log(discovery.platforms_detected, audit_context=preferred_platform)} "
+                    f"artifacts={len(discovery.artifacts or [])} "
+                    f"source={discovery.source_page_url}"
+                ),
+                data={
+                    "phase": "tag_scan_discovery",
+                    "platforms_detected": list(discovery.platforms_detected or []),
+                    "artifact_count": len(discovery.artifacts or []),
+                    "artifact_urls": [
+                        getattr(a, "url", None) for a in (discovery.artifacts or [])[:20]
+                    ],
+                    "source_page_url": discovery.source_page_url,
+                    "discovery_method": discovery.discovery_method,
+                },
+                url=target_url,
+            )
 
             fetch_result = await fetch_discovered_artifacts(discovery)
             ledger.record_fetch(fetch_result)
+            fetched_ok = [
+                a
+                for a in (fetch_result.artifacts or [])
+                if getattr(a, "status", None) == "fetched"
+            ]
+            log_durable_event(
+                audit_logger,
+                (
+                    f"Tag Scan fetch done fetched={len(fetched_ok)}/"
+                    f"{len(fetch_result.artifacts or [])}"
+                ),
+                data={
+                    "phase": "tag_scan_fetch",
+                    "fetched": len(fetched_ok),
+                    "total": len(fetch_result.artifacts or []),
+                    "statuses": [
+                        {
+                            "platform": getattr(a, "platform", None),
+                            "status": getattr(a, "status", None),
+                            "url": getattr(a, "url", None),
+                        }
+                        for a in (fetch_result.artifacts or [])[:20]
+                    ],
+                },
+                url=target_url,
+            )
             parser_platform = self._select_parser_platform(
                 discovery,
                 preferred=preferred_platform,
@@ -148,6 +205,22 @@ class TagScanService:
                     audit_context=display_context,
                 ),
             )
+            log_durable_event(
+                audit_logger,
+                (
+                    f"Tag Scan platform selected="
+                    f"{parser_platform_label(parser_platform)} "
+                    f"preferred={parser_platform_label(preferred_platform) if preferred_platform else preferred_platform} "
+                    f"discovered={format_platforms_for_log(discovery.platforms_detected, audit_context=display_context)}"
+                ),
+                data={
+                    "phase": "tag_scan_platform_selected",
+                    "parser_platform": parser_platform,
+                    "preferred_platform": preferred_platform,
+                    "platforms_detected": list(discovery.platforms_detected or []),
+                },
+                url=target_url,
+            )
             launch_parse, gtm_parse, aep_parse = self._parse_platform_artifacts(
                 discovery,
                 fetch_result,
@@ -158,6 +231,18 @@ class TagScanService:
                 launch_parse=launch_parse,
                 gtm_parse=gtm_parse,
                 aep_parse=aep_parse,
+            )
+            log_durable_event(
+                audit_logger,
+                f"Tag Scan parse done platform={parser_platform_label(parser_platform)}",
+                data={
+                    "phase": "tag_scan_parse",
+                    "parser_platform": parser_platform,
+                    "launch_parsed": launch_parse is not None,
+                    "gtm_parsed": gtm_parse is not None,
+                    "aep_parsed": aep_parse is not None,
+                },
+                url=target_url,
             )
 
             from database import get_db_session
@@ -177,6 +262,22 @@ class TagScanService:
                 expectations,
             )
             ledger.record_mapping(mapping)
+            log_durable_event(
+                audit_logger,
+                (
+                    f"Tag Scan mapping done status={tag_scan_status} "
+                    f"mapped={mapping.counts.get('mapped', 0)} "
+                    f"missing={mapping.counts.get('missing', 0)} "
+                    f"observed={mapping.counts.get('observed', 0)}"
+                ),
+                data={
+                    "phase": "tag_scan_mapping",
+                    "tag_scan_status": tag_scan_status,
+                    "counts": dict(mapping.counts or {}),
+                    "item_count": len(mapping.items or []),
+                },
+                url=target_url,
+            )
 
             draft_blueprint = None
             draft_blueprint_available = None
@@ -254,6 +355,23 @@ class TagScanService:
                 parser_platform=parser_platform,
                 validation_result=validation_result,
                 gate_result=gate_result,
+            )
+            log_durable_event(
+                audit_logger,
+                (
+                    f"Tag Scan completed status={tag_scan_status} "
+                    f"completeness={completeness_status} "
+                    f"validation={validation_status}"
+                ),
+                data={
+                    "phase": "tag_scan_completed",
+                    "tag_scan_status": tag_scan_status,
+                    "completeness_status": completeness_status,
+                    "validation_status": validation_status,
+                    "parser_platform": parser_platform,
+                    "mapping_counts": dict(mapping.counts or {}),
+                },
+                url=target_url,
             )
             return payload
         finally:
@@ -494,10 +612,30 @@ class TagScanService:
             if audit is None:
                 return
 
+            from sqlalchemy.orm.attributes import flag_modified
+
+            from core.platform.ids import (
+                ensure_platform_fields_on_technical_details,
+                normalize_platform_id,
+            )
+
             technical_details = dict(audit.technical_details or {})
             technical_details["scan_type"] = "tag_scan"
             technical_details["tag_scan"] = self._payload_for_persistence(payload)
             technical_details["tag_scan_status"] = payload.tag_scan_status
+            # Same platform ids as Manual Diagnose (launch | gtm | aep_websdk).
+            # Prefer parser/mapping first so scheduled in-process runs never look like Launch.
+            persisted_platform = normalize_platform_id(
+                parser_platform
+                or getattr(payload.mapping, "platform", None)
+                or technical_details.get("audit_type")
+                or "launch"
+            )
+            technical_details["audit_type"] = persisted_platform
+            technical_details["platforms"] = [persisted_platform]
+            technical_details = ensure_platform_fields_on_technical_details(
+                technical_details, default=persisted_platform
+            )
 
             evidence_summary = dict(audit.evidence_summary or {})
             evidence_summary["scan_type"] = "tag_scan"
@@ -588,12 +726,13 @@ class TagScanService:
                 }
 
             audit.evidence_summary = evidence_summary
-            audit.technical_details = technical_details
             if isinstance(score_snapshot.get("category_breakdown"), dict):
                 technical_details["category_breakdown"] = score_snapshot[
                     "category_breakdown"
                 ]
             audit.technical_details = technical_details
+            flag_modified(audit, "technical_details")
+            flag_modified(audit, "evidence_summary")
             audit.health_score = health_score
             audit.total_scenarios = int(score_snapshot.get("total_scenarios", 0) or 0)
             audit.passed_scenarios = int(score_snapshot.get("passed_scenarios", 0) or 0)

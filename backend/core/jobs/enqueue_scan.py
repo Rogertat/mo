@@ -84,6 +84,148 @@ def _platforms_and_scope(
     return platforms, scope
 
 
+def _log_enqueue_crawl_event(
+    *,
+    audit_session_id: str,
+    audit_id: int,
+    platforms: List[str],
+    message: str,
+    level: str = "info",
+    data: Optional[Dict[str, Any]] = None,
+    project_id: Optional[int] = None,
+) -> None:
+    """Write an enqueue breadcrumb into logs/main/<platform>_crawl/."""
+    try:
+        from core.audit.deep_scan.durable_crawl_log import (
+            log_durable_event,
+            make_durable_audit_logger,
+        )
+
+        crawl_log = make_durable_audit_logger(
+            audit_session_id,
+            platforms=platforms,
+            project_id=project_id,
+            audit_id=int(audit_id or 0),
+        )
+        log_durable_event(
+            crawl_log,
+            message,
+            level=level,
+            data=data or {},
+        )
+    except Exception as exc:
+        logger.debug("enqueue crawl breadcrumb skipped: %s", exc)
+
+
+def _preflight_or_block_enqueue(
+    *,
+    request: AnalyticsPresenceAuditRequest,
+    audit_session_id: str,
+    audit_id: int,
+    platforms: List[str],
+    trigger: str,
+    scan_type: str,
+) -> Optional[Dict[str, Any]]:
+    """Return a result dict when Celery enqueue must be skipped/blocked; else None."""
+    from core.jobs.audit_worker_health import check_enqueue_preflight
+
+    preflight = check_enqueue_preflight()
+    if preflight.get("ok"):
+        _log_enqueue_crawl_event(
+            audit_session_id=audit_session_id,
+            audit_id=audit_id,
+            platforms=platforms,
+            message=(
+                f"Tag/Page/Deep enqueue preflight ok "
+                f"scan_type={scan_type} trigger={trigger}"
+            ),
+            data={
+                "phase": "enqueue_preflight_ok",
+                "scan_type": scan_type,
+                "trigger": trigger,
+                "broker_url": preflight.get("broker_url"),
+                "known_workers": preflight.get("known_workers") or [],
+                "foreign_workers": preflight.get("foreign_workers") or [],
+            },
+            project_id=int(getattr(request, "project_id", 0) or 0) or None,
+        )
+        return None
+
+    reason = str(preflight.get("reason") or "enqueue_preflight_failed")
+
+    # Beat / sweep often runs ON audit-control; Celery inspect can miss "self"
+    # and report no_audit_control_worker. Proceed so scheduled Page/Tag/Deep
+    # stay on the same durable queue path as Manual Diagnose.
+    if (
+        trigger == TRIGGER_SCHEDULED
+        and reason.startswith("no_audit_control_worker")
+        and preflight.get("broker_reachable")
+        and not (preflight.get("foreign_workers") or preflight.get("foreign_on_orchestrator"))
+    ):
+        logger.warning(
+            "Scheduled enqueue proceeding despite control-worker inspect miss "
+            "session=%s scan_type=%s reason=%s",
+            audit_session_id,
+            scan_type,
+            reason,
+        )
+        _log_enqueue_crawl_event(
+            audit_session_id=audit_session_id,
+            audit_id=audit_id,
+            platforms=platforms,
+            message=(
+                f"Scheduled enqueue proceeding despite preflight: {reason}"
+            ),
+            level="warning",
+            data={
+                "phase": "enqueue_preflight_scheduled_bypass",
+                "scan_type": scan_type,
+                "trigger": trigger,
+                "reason": reason,
+                "broker_url": preflight.get("broker_url"),
+                "known_workers": preflight.get("known_workers") or [],
+            },
+            project_id=int(getattr(request, "project_id", 0) or 0) or None,
+        )
+        return None
+
+    logger.warning(
+        "Celery enqueue blocked session=%s scan_type=%s trigger=%s reason=%s",
+        audit_session_id,
+        scan_type,
+        trigger,
+        reason,
+    )
+    _log_enqueue_crawl_event(
+        audit_session_id=audit_session_id,
+        audit_id=audit_id,
+        platforms=platforms,
+        message=f"Celery enqueue blocked: {reason}",
+        level="error",
+        data={
+            "phase": "enqueue_preflight_blocked",
+            "scan_type": scan_type,
+            "trigger": trigger,
+            "reason": reason,
+            "broker_url": preflight.get("broker_url"),
+            "known_workers": preflight.get("known_workers") or [],
+            "foreign_workers": preflight.get("foreign_workers") or [],
+        },
+        project_id=int(getattr(request, "project_id", 0) or 0) or None,
+    )
+
+    # Caller may fall back to in-process for Tag / durable-off. Page Scan
+    # scheduled path must not fall back (see scheduler._start_scheduled_audit).
+    return {
+        "ok": False,
+        "blocked": False,
+        "skip_celery": True,
+        "reason": reason,
+        "scan_type": scan_type,
+        "preflight": preflight,
+    }
+
+
 def _stamp_enqueue_meta(
     *,
     audit_id: int,
@@ -158,6 +300,16 @@ def _enqueue_tag_scan(
     from core.jobs.audit_tasks import orchestrate_tag_scan_task
 
     platforms, scope = _platforms_and_scope(request)
+    blocked = _preflight_or_block_enqueue(
+        request=request,
+        audit_session_id=audit_session_id,
+        audit_id=audit_id,
+        platforms=platforms,
+        trigger=trigger,
+        scan_type=SCAN_TYPE_TAG,
+    )
+    if blocked is not None:
+        return blocked
     entry_url = resolve_target_url(request)
     async_result = orchestrate_tag_scan_task.delay(
         audit_session_id,
@@ -189,6 +341,24 @@ def _enqueue_tag_scan(
         platforms[0],
         trigger,
     )
+    _log_enqueue_crawl_event(
+        audit_session_id=audit_session_id,
+        audit_id=audit_id,
+        platforms=platforms,
+        message=(
+            f"Tag Scan durable enqueued task_id={task_id_str or None} "
+            f"platform={platforms[0]} entry={entry_url}"
+        ),
+        data={
+            "phase": "enqueue_tag_scan",
+            "celery_task_id": task_id_str or None,
+            "platform": platforms[0],
+            "entry_url": entry_url,
+            "trigger": trigger,
+            "queue": "audit-orchestrator",
+        },
+        project_id=int(getattr(request, "project_id", 0) or 0) or None,
+    )
     return {
         "ok": True,
         "scan_type": SCAN_TYPE_TAG,
@@ -210,6 +380,16 @@ def _enqueue_page_scan(
     from core.jobs.audit_tasks import orchestrate_page_scan_task
 
     platforms, scope = _platforms_and_scope(request)
+    blocked = _preflight_or_block_enqueue(
+        request=request,
+        audit_session_id=audit_session_id,
+        audit_id=audit_id,
+        platforms=platforms,
+        trigger=trigger,
+        scan_type=SCAN_TYPE_PAGE,
+    )
+    if blocked is not None:
+        return blocked
     entry_url = resolve_target_url(request)
     urls = resolve_page_scan_urls(request) or [entry_url]
     async_result = orchestrate_page_scan_task.delay(
@@ -277,6 +457,16 @@ def _enqueue_deep_scan(
     from core.jobs.audit_tasks import orchestrate_deep_scan_task
 
     platforms, scope = _platforms_and_scope(request)
+    blocked = _preflight_or_block_enqueue(
+        request=request,
+        audit_session_id=audit_session_id,
+        audit_id=audit_id,
+        platforms=platforms,
+        trigger=trigger,
+        scan_type=SCAN_TYPE_DEEP,
+    )
+    if blocked is not None:
+        return blocked
     entry_url = resolve_target_url(request)
 
     # Manual Diagnose may pass an exclusive URL list; schedules always defer

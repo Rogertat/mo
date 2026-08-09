@@ -19,10 +19,10 @@ if %ERRORLEVEL%==0 (
   del /F /Q celerybeat-schedule.bak celerybeat-schedule.dat celerybeat-schedule.dir 2>nul
 )
 
-echo Broker check (should match backend\.env REDIS_URL)...
+echo Broker check (should match AUDIT_CELERY_BROKER_URL or REDIS_URL in backend\.env)...
 "%PY_EXE%" -m core.jobs.audit_worker_health
 echo.
 echo Starting Celery Beat (watchdog always when durable; sweep only if BEAT_ENABLED=1)...
-echo Keep audit workers running. Prefer a single Beat process — duplicates double-fire tasks.
+echo Keep audit workers running on the SAME broker URL. Prefer a single Beat process.
 "%PY_EXE%" -m celery -A core.jobs.audit_celery_app.audit_celery_app beat -l info
 pause

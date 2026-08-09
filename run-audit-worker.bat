@@ -38,8 +38,11 @@ echo   audit-discovery  -Q audit-discovery
 echo   audit-page-N     -Q audit-page
 echo Also run run-audit-beat.bat for durable watchdog.
 echo If AUDIT_SCHEDULE_BEAT_ENABLED=0, run-audit-beat.bat deletes celerybeat-schedule.*
-echo so stale sweep entries are not reloaded. Shared REDIS_URL with another Beat
-echo (e.g. Docker celery@...) can still enqueue sweeps — use a dedicated Redis DB.
+echo so stale sweep entries are not reloaded.
+echo.
+echo IMPORTANT: Use AUDIT_CELERY_BROKER_URL with a dedicated Redis DB (e.g. /1)
+echo so Docker/other celery@... workers on REDIS_URL /0 cannot steal audit tasks.
+echo Run: python -m core.jobs.audit_worker_health  and require workers.foreign == [].
 echo Linux prod example:
 echo   celery -A core.jobs.audit_celery_app.audit_celery_app worker -Q audit-discovery -l info --pool=solo -c 1 -n audit-discovery@%%%%h
 echo   celery -A core.jobs.audit_celery_app.audit_celery_app worker -Q audit-page -l info --pool=prefork -c %%AUDIT_PAGE_WORKERS%%

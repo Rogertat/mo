@@ -33,7 +33,13 @@ import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { SmartScanStep } from "@/components/smart-scan-step"
 import { AuditApiService, type AuditSchedule, type QuickScanResponse } from "@/lib/audit-api"
 import { ProjectsApi, type Project } from "@/lib/api/projects-api"
-import { buildAuditResultsPageUrl } from "@/lib/audit-multi-platform"
+import {
+  AUDIT_PLATFORM_LABELS,
+  backendTypeToFrontend,
+  buildAuditResultsPageUrl,
+  toBackendAuditType,
+} from "@/lib/audit-multi-platform"
+import { normalizeAuditTypeValue } from "@/lib/audit-reaudit-dialog-types"
 import { ensureAuditInteractionFiltersLoaded } from "@/lib/audit-interaction-filter-config"
 import { getActiveFilterKeysSync } from "@/lib/audit-interaction-filter-taxonomy"
 import { ensureScanUrl, validateScanUrlInput } from "@/lib/audit-url-normalize"
@@ -541,7 +547,8 @@ export default function SchedulePage() {
         project_id: Number(diagnosedProject.id),
         target_url: targetUrls[0] || url,
         target_urls: targetUrls,
-        audit_type: auditType,
+        // Canonical backend id (gtm | launch | aep_websdk) — never UI adobe_launch.
+        audit_type: toBackendAuditType(auditType),
         audit_depth: auditDepth,
         scan_type: scanType,
         interaction_scope: scopeToSend?.length ? scopeToSend : undefined,
@@ -625,11 +632,16 @@ export default function SchedulePage() {
       })
       return
     }
+    // Same frontend names as Manual Diagnose Result URLs:
+    // launch → adobe_launch, gtm → gtm, aep_websdk → aep_websdk
+    const auditType =
+      normalizeAuditTypeValue(schedule.audit_type) ??
+      backendTypeToFrontend(schedule.audit_type)
     navigate(
       buildAuditResultsPageUrl({
         projectId: schedule.project_id,
         auditSessionId: sessionId,
-        auditType: schedule.audit_type,
+        auditType,
         skipLoading: true,
       })
     )
@@ -1010,8 +1022,13 @@ export default function SchedulePage() {
                         <div className="text-sm">
                           {scanTypeLabel(schedule.scan_type ?? "page_scan")}
                         </div>
-                        <div className="text-xs text-muted-foreground uppercase">
-                          {schedule.audit_type}
+                        <div className="text-xs text-muted-foreground">
+                          {(() => {
+                            const platform =
+                              normalizeAuditTypeValue(schedule.audit_type) ??
+                              backendTypeToFrontend(schedule.audit_type)
+                            return AUDIT_PLATFORM_LABELS[platform] ?? schedule.audit_type
+                          })()}
                         </div>
                       </TableCell>
                       <TableCell>

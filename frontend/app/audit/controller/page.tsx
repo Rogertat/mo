@@ -32,6 +32,7 @@ import {
   isScheduleRunning,
   scheduleStatusLabel,
 } from "@/lib/schedule-ui"
+import { toBackendAuditType } from "@/lib/audit-platform-ids"
 import { CalendarDays, Clock, XCircle, CheckCircle, ArrowLeft } from "lucide-react"
 import { getStoredUserRole, isViewerRole } from "@/lib/user-roles"
 
@@ -401,7 +402,8 @@ export default function AuditControllerPage() {
         project_id: projectId,
         target_url: targetUrls[0] || entryUrl,
         target_urls: targetUrls,
-        audit_type: auditType,
+        // Canonical backend id (gtm | launch | aep_websdk) — never UI adobe_launch.
+        audit_type: toBackendAuditType(auditType),
         audit_depth: auditDepth,
         scan_type: scanType,
         interaction_scope: scopeToSend?.length ? scopeToSend : undefined,
