@@ -416,6 +416,11 @@ _CLICK_LIKE_FILTER_KEYS = frozenset(
         "error_messages",
         "toast_notifications",
         "confirmation_dialogs",
+        "swipe",
+        "drag_and_drop",
+        "pinch_zoom",
+        "pull_to_refresh",
+        "long_press",
     }
 )
 

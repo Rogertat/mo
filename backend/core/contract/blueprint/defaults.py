@@ -92,6 +92,11 @@ SITE_CLICK_CATEGORY_BY_FILTER_KEY = {
     "error_messages": "Feedback",
     "toast_notifications": "Feedback",
     "confirmation_dialogs": "Feedback",
+    "swipe": "Gesture",
+    "drag_and_drop": "Gesture",
+    "pinch_zoom": "Gesture",
+    "pull_to_refresh": "Gesture",
+    "long_press": "Gesture",
 }
 
 # Back-compat aliases used by older imports / docs.

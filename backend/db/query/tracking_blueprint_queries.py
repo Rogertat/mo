@@ -79,6 +79,15 @@ _FEEDBACK_CLICK_FILTER_KEYS = frozenset(
         "confirmation_dialogs",
     }
 )
+_GESTURE_CLICK_FILTER_KEYS = frozenset(
+    {
+        "swipe",
+        "drag_and_drop",
+        "pinch_zoom",
+        "pull_to_refresh",
+        "long_press",
+    }
+)
 
 
 def seed_default_tracking_blueprints(session: Session) -> int:
@@ -89,7 +98,8 @@ def seed_default_tracking_blueprints(session: Session) -> int:
     - input-family rows still on empty/focus form → change inject
     - selection click rows still missing clickInteraction / event name
     - selection change rows still on click → change inject
-    - navigation / popup / media / feedback click rows still missing clickInteraction / event name
+    - navigation / popup / media / feedback / gesture click rows still missing clickInteraction / event name
+    - gesture AEP rows still on legacy linkClicks → web.gesture.*
     """
     inserted = 0
     updated = 0
@@ -202,6 +212,20 @@ def seed_default_tracking_blueprints(session: Session) -> int:
             )
             or (platform == "gtm" and (trigger != "click" or not event_name))
         )
+        needs_gesture_click_upgrade = filter_key in _GESTURE_CLICK_FILTER_KEYS and (
+            (
+                platform == "adobe_launch"
+                and (trigger != "click" or event_name.lower() != "clickinteraction")
+            )
+            or (platform == "gtm" and (trigger != "click" or not event_name))
+            or (
+                platform == "aep_websdk"
+                and (
+                    "linkclicks" in event_name.lower()
+                    or "gesture" not in event_name.lower()
+                )
+            )
+        )
         if (
             needs_auth_click_upgrade
             or needs_input_change_upgrade
@@ -211,6 +235,7 @@ def seed_default_tracking_blueprints(session: Session) -> int:
             or needs_popup_click_upgrade
             or needs_media_click_upgrade
             or needs_feedback_click_upgrade
+            or needs_gesture_click_upgrade
         ):
             db_row.datalayer_event_name = row["datalayer_event_name"]
             db_row.datalayer_root = row["datalayer_root"]

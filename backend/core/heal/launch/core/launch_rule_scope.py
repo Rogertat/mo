@@ -84,9 +84,19 @@ _FEEDBACK_FAMILY_FILTER_KEYS = frozenset(
         "confirmation_dialogs",
     }
 )
+# Gesture: click-scoped inject on gesture surfaces (AEP uses custom-code events).
+_GESTURE_FAMILY_FILTER_KEYS = frozenset(
+    {
+        "swipe",
+        "drag_and_drop",
+        "pinch_zoom",
+        "pull_to_refresh",
+        "long_press",
+    }
+)
 _FAMILY_FILTER_KEYS = frozenset(
     {"click_phone", "click_whatsapp", "click_to_top"}
-) | _AUTH_FAMILY_FILTER_KEYS | _INPUT_FAMILY_FILTER_KEYS | _SELECTION_FAMILY_FILTER_KEYS | _NAVIGATION_FAMILY_FILTER_KEYS | _POPUP_FAMILY_FILTER_KEYS | _MEDIA_FAMILY_FILTER_KEYS | _FEEDBACK_FAMILY_FILTER_KEYS
+) | _AUTH_FAMILY_FILTER_KEYS | _INPUT_FAMILY_FILTER_KEYS | _SELECTION_FAMILY_FILTER_KEYS | _NAVIGATION_FAMILY_FILTER_KEYS | _POPUP_FAMILY_FILTER_KEYS | _MEDIA_FAMILY_FILTER_KEYS | _FEEDBACK_FAMILY_FILTER_KEYS | _GESTURE_FAMILY_FILTER_KEYS
 
 # Launch/AEP-aligned auth selectors (valid CSS only — no Playwright :has-text()).
 _AUTH_FAMILY_SELECTORS: Dict[str, str] = {
@@ -260,6 +270,30 @@ _FEEDBACK_FAMILY_SELECTORS: Dict[str, str] = {
     "success_messages": (
         '[role="status"], .success, .alert-success, .success-message, '
         ".message-success"
+    ),
+}
+
+# Gesture — AEP gesture_probe / rules.py selectors via Core Click inject.
+_GESTURE_FAMILY_SELECTORS: Dict[str, str] = {
+    "swipe": (
+        ".swiper, .slick-slider, [class*='carousel'], "
+        "[class*='gallery'][class*='swipe'], [data-swipe]"
+    ),
+    "drag_and_drop": (
+        "[draggable='true'], [class*='sortable'] [class*='handle'], "
+        "[class*='drag-handle'], [data-draggable]"
+    ),
+    "pinch_zoom": (
+        "[class*='pinch'], [class*='map'] canvas, .leaflet-container, "
+        "[class*='image-viewer'], [data-pinch-zoom]"
+    ),
+    "pull_to_refresh": (
+        "[class*='pull-to-refresh'], [data-pull-refresh], "
+        "[class*='ptr'], main[class*='scroll']"
+    ),
+    "long_press": (
+        "[data-long-press], [class*='long-press'], "
+        "[class*='context-menu'], [oncontextmenu]"
     ),
 }
 
@@ -504,6 +538,10 @@ def resolve_element_selector_for_heal(
     feedback_selector = _FEEDBACK_FAMILY_SELECTORS.get(key)
     if feedback_selector:
         return feedback_selector
+
+    gesture_selector = _GESTURE_FAMILY_SELECTORS.get(key)
+    if gesture_selector:
+        return gesture_selector
 
     # Stable HTML id wins over weak aria-label/title production fallbacks and over
     # selector_unique=False stamps that would otherwise block inject entirely.
@@ -911,6 +949,7 @@ def stamp_heal_rule_scope_on_metric(
         | _POPUP_FAMILY_FILTER_KEYS
         | _MEDIA_FAMILY_FILTER_KEYS
         | _FEEDBACK_FAMILY_FILTER_KEYS
+        | _GESTURE_FAMILY_FILTER_KEYS
     ):
         push_source = build_heal_form_push_source(contract)
     else:

@@ -259,6 +259,31 @@ def test_feedback_blueprints_use_click_inject_contracts():
         assert (key, PLATFORM_AEP_WEBSDK) not in rows
 
 
+def test_gesture_blueprints_use_click_inject_and_aep_gesture_events():
+    rows = {
+        (row["interaction_filter_key"], row["platform"]): row
+        for row in default_tracking_blueprint_rows()
+    }
+    aep_events = {
+        "swipe": "web.gesture.swipe",
+        "drag_and_drop": "web.gesture.dragDrop",
+        "pinch_zoom": "web.gesture.pinchZoom",
+        "pull_to_refresh": "web.gesture.pullToRefresh",
+        "long_press": "web.gesture.longPress",
+    }
+    for key, event_type in aep_events.items():
+        launch = rows[(key, PLATFORM_ADOBE_LAUNCH)]
+        assert launch["datalayer_event_name"] == "clickInteraction"
+        assert launch["event_trigger_type"] == "click"
+        assert launch["field_bindings"]["category"] == "literal:Gesture"
+        assert rows[(key, PLATFORM_GTM)]["datalayer_event_name"] == key
+        aep = rows[(key, PLATFORM_AEP_WEBSDK)]
+        assert aep["datalayer_event_name"] == event_type
+        assert aep["coarse_interaction"] == "Gesture"
+        assert aep["event_trigger_type"] == "custom"
+        assert "linkclicks" not in aep["datalayer_event_name"].lower()
+
+
 def test_aep_auth_blueprint_has_click_shaped_link_clicks():
     rows = {
         (row["interaction_filter_key"], row["platform"]): row

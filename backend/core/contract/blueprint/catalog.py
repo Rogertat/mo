@@ -132,6 +132,23 @@ _FEEDBACK_CLICK_FILTER_KEYS = frozenset(
         "confirmation_dialogs",
     }
 )
+_GESTURE_CLICK_FILTER_KEYS = frozenset(
+    {
+        "swipe",
+        "drag_and_drop",
+        "pinch_zoom",
+        "pull_to_refresh",
+        "long_press",
+    }
+)
+# AEP gesture recipes use isolated eventTypes (not linkClicks).
+_GESTURE_AEP_EVENT_BY_KEY = {
+    "swipe": ("web.gesture.swipe", "Swipe"),
+    "drag_and_drop": ("web.gesture.dragDrop", "Drag and drop"),
+    "pinch_zoom": ("web.gesture.pinchZoom", "Pinch zoom"),
+    "pull_to_refresh": ("web.gesture.pullToRefresh", "Pull to refresh"),
+    "long_press": ("web.gesture.longPress", "Long press"),
+}
 
 _FORM_SUBTYPES: Tuple[Tuple[str, str, List[str]], ...] = (
     ("text_input", "text_input_tracking", ["Input"]),
@@ -414,6 +431,35 @@ def _launch_feedback_click_row(
 ) -> Dict[str, Any]:
     """Launch feedback click heals: Core Click inject on toast / dialog / status CSS."""
     category = site_click_category_literal(key, "Feedback")
+    return {
+        "interaction_filter_key": key,
+        "platform": PLATFORM_ADOBE_LAUNCH,
+        "label": label,
+        "coarse_interaction": "Click",
+        "datalayer_event_name": CLICK_INTERACTION_EVENT,
+        "datalayer_root": CLICK_INTERACTION_ROOT,
+        "event_trigger_type": "click",
+        "beacon_type": "link",
+        "required_fields": ["label", "category"],
+        "optional_fields": ["placement"],
+        "field_bindings": _click_interaction_bindings(category),
+        "dimension_mappings": list(CLICK_INTERACTION_DIMENSIONS),
+        "scenario_id": scenario_id,
+        "issue_types": list(issue_types),
+        "is_active": True,
+        "sort_order": sort_order,
+    }
+
+
+def _launch_gesture_click_row(
+    key: str,
+    label: str,
+    scenario_id: str,
+    issue_types: List[str],
+    sort_order: int,
+) -> Dict[str, Any]:
+    """Launch gesture heals: Core Click inject on gesture surfaces (AEP uses custom-code)."""
+    category = site_click_category_literal(key, "Gesture")
     return {
         "interaction_filter_key": key,
         "platform": PLATFORM_ADOBE_LAUNCH,
@@ -935,6 +981,45 @@ def _rows_for_subtype(
                     issue_types=issue_types,
                 )
             )
+        return rows
+
+    if key in _GESTURE_CLICK_FILTER_KEYS:
+        # Launch/GTM: click inject on gesture CSS (proof uses click). AEP keeps
+        # isolated web.gesture.* eventTypes so they cannot false-PASS linkClicks.
+        event_type, gesture_name = _GESTURE_AEP_EVENT_BY_KEY[key]
+        rows = [
+            _launch_gesture_click_row(key, label, scenario_id, issue_types, sort_order),
+            _gtm_flat_click_row(
+                interaction_filter_key=key,
+                label=label,
+                scenario_id=scenario_id,
+                sort_order=sort_order,
+                event_name=key,
+                issue_types=issue_types,
+            ),
+            _aep_interaction_row(
+                interaction_filter_key=key,
+                label=label,
+                scenario_id=scenario_id,
+                sort_order=sort_order,
+                event_type=event_type,
+                root=KEY_WEB_WEB_INTERACTION,
+                required_fields=["name"],
+                field_bindings={
+                    "name": f"literal:{gesture_name}",
+                    "type": LITERAL_OTHER,
+                },
+                dimension_mappings=[
+                    {
+                        "name": "Gesture",
+                        "data_layer_path": KEY_WEB_WEB_INTERACTION_NAME,
+                    },
+                ],
+                coarse_interaction="Gesture",
+                event_trigger_type="custom",
+                issue_types=issue_types,
+            ),
+        ]
         return rows
 
     rows = [

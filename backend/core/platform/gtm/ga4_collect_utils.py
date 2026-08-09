@@ -111,6 +111,17 @@ GTM_FEEDBACK_INTERACTION_FILTER_KEYS = frozenset(
     }
 )
 
+# Gesture: click-shaped inject on gesture surfaces.
+GTM_GESTURE_INTERACTION_FILTER_KEYS = frozenset(
+    {
+        "swipe",
+        "drag_and_drop",
+        "pinch_zoom",
+        "pull_to_refresh",
+        "long_press",
+    }
+)
+
 GTM_INJECT_INTERACTION_FILTER_KEYS = (
     GTM_CLICK_INTERACTION_FILTER_KEYS
     | GTM_AUTH_INTERACTION_FILTER_KEYS
@@ -121,6 +132,7 @@ GTM_INJECT_INTERACTION_FILTER_KEYS = (
     | GTM_POPUP_INTERACTION_FILTER_KEYS
     | GTM_MEDIA_INTERACTION_FILTER_KEYS
     | GTM_FEEDBACK_INTERACTION_FILTER_KEYS
+    | GTM_GESTURE_INTERACTION_FILTER_KEYS
 )
 
 GA4_CTA_LINK_PROOF_EVENT_NAMES = frozenset(
@@ -321,6 +333,10 @@ def is_gtm_media_interaction_filter_key(filter_key: str) -> bool:
 
 def is_gtm_feedback_interaction_filter_key(filter_key: str) -> bool:
     return str(filter_key or "").strip().lower() in GTM_FEEDBACK_INTERACTION_FILTER_KEYS
+
+
+def is_gtm_gesture_interaction_filter_key(filter_key: str) -> bool:
+    return str(filter_key or "").strip().lower() in GTM_GESTURE_INTERACTION_FILTER_KEYS
 
 
 def is_gtm_inject_interaction_filter_key(filter_key: str) -> bool:

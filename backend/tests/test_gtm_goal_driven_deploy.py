@@ -809,3 +809,47 @@ def test_gtm_feedback_family_inject_uses_family_selectors():
     assert any("toast" in s.lower() for s in by_event["toast_notifications"]["selectors"])
     assert any("dialog" in s.lower() for s in by_event["confirmation_dialogs"]["selectors"])
 
+
+def test_gtm_gesture_family_inject_uses_family_selectors():
+    from core.heal.launch.core.launch_rule_scope import resolve_element_selector_for_heal
+    from core.platform.gtm.heal_executor import (
+        _collect_gtm_click_inject_specs,
+        _ensure_gtm_click_link_parameters,
+        _is_gtm_click_event_definition,
+    )
+
+    assert "swiper" in resolve_element_selector_for_heal("swipe", {}).lower() or "carousel" in resolve_element_selector_for_heal("swipe", {}).lower()
+    assert "draggable" in resolve_element_selector_for_heal("drag_and_drop", {}).lower()
+    assert "pinch" in resolve_element_selector_for_heal("pinch_zoom", {}).lower() or "leaflet" in resolve_element_selector_for_heal("pinch_zoom", {}).lower()
+    assert "pull" in resolve_element_selector_for_heal("pull_to_refresh", {}).lower() or "ptr" in resolve_element_selector_for_heal("pull_to_refresh", {}).lower()
+    assert "long-press" in resolve_element_selector_for_heal("long_press", {}).lower() or "context-menu" in resolve_element_selector_for_heal("long_press", {}).lower()
+    assert _is_gtm_click_event_definition({"event_name": "swipe", "parameters": {}})
+
+    keys = (
+        "swipe",
+        "drag_and_drop",
+        "pinch_zoom",
+        "pull_to_refresh",
+        "long_press",
+    )
+    heal_rows = [
+        {
+            "expected_contract": {
+                "platform": "gtm",
+                "datalayer_event_name": key,
+                "interaction_filter_key": key,
+            },
+            "element_metadata": {},
+        }
+        for key in keys
+    ]
+    ensured = _ensure_gtm_click_link_parameters(
+        [{"event_name": r["expected_contract"]["datalayer_event_name"], "parameters": {}} for r in heal_rows]
+    )
+    specs = _collect_gtm_click_inject_specs(heal_rows, ensured)
+    by_event = {spec["event_name"]: spec for spec in specs}
+    for key in keys:
+        assert key in by_event
+    assert any("swiper" in s.lower() or "carousel" in s.lower() for s in by_event["swipe"]["selectors"])
+    assert any("draggable" in s.lower() for s in by_event["drag_and_drop"]["selectors"])
+
