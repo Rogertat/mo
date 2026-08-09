@@ -81,6 +81,11 @@ SITE_CLICK_CATEGORY_BY_FILTER_KEY = {
     "tooltip": "Popup",
     "side_drawer": "Popup",
     "fullscreen_overlay": "Popup",
+    "carousel_slider": "Media",
+    "video_play_pause": "Media",
+    "image_zoom": "Media",
+    "lightbox_interaction": "Media",
+    "gallery_interaction": "Media",
 }
 
 # Back-compat aliases used by older imports / docs.

@@ -88,6 +88,17 @@ GTM_POPUP_INTERACTION_FILTER_KEYS = frozenset(
     {"tooltip", "side_drawer", "fullscreen_overlay"}
 )
 
+# Media family: click-shaped inject (carousel / video / zoom / lightbox / gallery).
+GTM_MEDIA_INTERACTION_FILTER_KEYS = frozenset(
+    {
+        "carousel_slider",
+        "video_play_pause",
+        "image_zoom",
+        "lightbox_interaction",
+        "gallery_interaction",
+    }
+)
+
 GTM_INJECT_INTERACTION_FILTER_KEYS = (
     GTM_CLICK_INTERACTION_FILTER_KEYS
     | GTM_AUTH_INTERACTION_FILTER_KEYS
@@ -96,6 +107,7 @@ GTM_INJECT_INTERACTION_FILTER_KEYS = (
     | GTM_SELECTION_CHANGE_INTERACTION_FILTER_KEYS
     | GTM_NAVIGATION_INTERACTION_FILTER_KEYS
     | GTM_POPUP_INTERACTION_FILTER_KEYS
+    | GTM_MEDIA_INTERACTION_FILTER_KEYS
 )
 
 GA4_CTA_LINK_PROOF_EVENT_NAMES = frozenset(
@@ -288,6 +300,10 @@ def is_gtm_navigation_interaction_filter_key(filter_key: str) -> bool:
 
 def is_gtm_popup_interaction_filter_key(filter_key: str) -> bool:
     return str(filter_key or "").strip().lower() in GTM_POPUP_INTERACTION_FILTER_KEYS
+
+
+def is_gtm_media_interaction_filter_key(filter_key: str) -> bool:
+    return str(filter_key or "").strip().lower() in GTM_MEDIA_INTERACTION_FILTER_KEYS
 
 
 def is_gtm_inject_interaction_filter_key(filter_key: str) -> bool:

@@ -206,6 +206,28 @@ def test_popup_blueprints_use_click_inject_contracts():
     assert "impression" in overlay_aep["datalayer_event_name"].lower()
 
 
+def test_media_blueprints_use_click_inject_contracts():
+    rows = {
+        (row["interaction_filter_key"], row["platform"]): row
+        for row in default_tracking_blueprint_rows()
+    }
+    carousel = rows[("carousel_slider", PLATFORM_ADOBE_LAUNCH)]
+    assert carousel["datalayer_event_name"] == "clickInteraction"
+    assert carousel["event_trigger_type"] == "click"
+    assert carousel["field_bindings"]["category"] == "literal:Media"
+
+    video = rows[("video_play_pause", PLATFORM_ADOBE_LAUNCH)]
+    assert video["datalayer_event_name"] == "clickInteraction"
+    assert video["coarse_interaction"] == "Video"
+    assert rows[("video_play_pause", PLATFORM_GTM)]["datalayer_event_name"] == "video_play_pause"
+
+    for key in ("image_zoom", "lightbox_interaction", "gallery_interaction"):
+        launch = rows[(key, PLATFORM_ADOBE_LAUNCH)]
+        assert launch["datalayer_event_name"] == "clickInteraction"
+        assert launch["event_trigger_type"] == "click"
+        assert rows[(key, PLATFORM_GTM)]["datalayer_event_name"] == key
+
+
 def test_aep_auth_blueprint_has_click_shaped_link_clicks():
     rows = {
         (row["interaction_filter_key"], row["platform"]): row

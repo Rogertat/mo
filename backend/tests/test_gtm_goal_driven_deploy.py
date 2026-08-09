@@ -720,3 +720,46 @@ def test_gtm_popup_family_inject_uses_family_selectors():
     assert any("[data-tooltip]" in s for s in by_event["tooltip"]["selectors"])
     assert any("overlay" in s.lower() for s in by_event["fullscreen_overlay"]["selectors"])
 
+
+def test_gtm_media_family_inject_uses_family_selectors():
+    from core.heal.launch.core.launch_rule_scope import resolve_element_selector_for_heal
+    from core.platform.gtm.heal_executor import (
+        _collect_gtm_click_inject_specs,
+        _ensure_gtm_click_link_parameters,
+        _is_gtm_click_event_definition,
+    )
+
+    assert "carousel" in resolve_element_selector_for_heal("carousel_slider", {}).lower()
+    assert "video" in resolve_element_selector_for_heal("video_play_pause", {}).lower()
+    assert "[data-zoom]" in resolve_element_selector_for_heal("image_zoom", {})
+    assert "[data-lightbox]" in resolve_element_selector_for_heal("lightbox_interaction", {})
+    assert "[data-gallery]" in resolve_element_selector_for_heal("gallery_interaction", {})
+    assert _is_gtm_click_event_definition({"event_name": "carousel_slider", "parameters": {}})
+
+    heal_rows = [
+        {
+            "expected_contract": {
+                "platform": "gtm",
+                "datalayer_event_name": key,
+                "interaction_filter_key": key,
+            },
+            "element_metadata": {},
+        }
+        for key in (
+            "carousel_slider",
+            "video_play_pause",
+            "image_zoom",
+            "lightbox_interaction",
+            "gallery_interaction",
+        )
+    ]
+    ensured = _ensure_gtm_click_link_parameters(
+        [{"event_name": r["expected_contract"]["datalayer_event_name"], "parameters": {}} for r in heal_rows]
+    )
+    specs = _collect_gtm_click_inject_specs(heal_rows, ensured)
+    by_event = {spec["event_name"]: spec for spec in specs}
+    assert "carousel_slider" in by_event
+    assert "video_play_pause" in by_event
+    assert any("video" in s for s in by_event["video_play_pause"]["selectors"])
+    assert any("[data-gallery]" in s for s in by_event["gallery_interaction"]["selectors"])
+

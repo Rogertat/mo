@@ -405,6 +405,11 @@ _CLICK_LIKE_FILTER_KEYS = frozenset(
         "tooltip",
         "side_drawer",
         "fullscreen_overlay",
+        "carousel_slider",
+        "video_play_pause",
+        "image_zoom",
+        "lightbox_interaction",
+        "gallery_interaction",
     }
 )
 

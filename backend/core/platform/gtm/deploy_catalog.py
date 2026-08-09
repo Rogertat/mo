@@ -6,6 +6,7 @@ from typing import Any, Dict, List, Optional
 from core.platform.gtm.ga4_collect_utils import (
     GTM_AUTH_INTERACTION_FILTER_KEYS,
     GTM_INPUT_INTERACTION_FILTER_KEYS,
+    GTM_MEDIA_INTERACTION_FILTER_KEYS,
     GTM_NAVIGATION_INTERACTION_FILTER_KEYS,
     GTM_POPUP_INTERACTION_FILTER_KEYS,
     GTM_SELECTION_CHANGE_INTERACTION_FILTER_KEYS,
@@ -237,6 +238,8 @@ def build_gtm_event_definitions_from_heal_rows(heal_rows: List[Dict[str, Any]]) 
             elif filter_key in GTM_NAVIGATION_INTERACTION_FILTER_KEYS:
                 event_name = filter_key
             elif filter_key in GTM_POPUP_INTERACTION_FILTER_KEYS:
+                event_name = filter_key
+            elif filter_key in GTM_MEDIA_INTERACTION_FILTER_KEYS:
                 event_name = filter_key
             else:
                 continue

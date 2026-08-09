@@ -113,6 +113,15 @@ _NAVIGATION_CLICK_FILTER_KEYS = frozenset(
     }
 )
 _POPUP_CLICK_FILTER_KEYS = frozenset({"tooltip", "side_drawer", "fullscreen_overlay"})
+_MEDIA_CLICK_FILTER_KEYS = frozenset(
+    {
+        "carousel_slider",
+        "video_play_pause",
+        "image_zoom",
+        "lightbox_interaction",
+        "gallery_interaction",
+    }
+)
 
 _FORM_SUBTYPES: Tuple[Tuple[str, str, List[str]], ...] = (
     ("text_input", "text_input_tracking", ["Input"]),
@@ -341,6 +350,36 @@ def _launch_popup_click_row(
         "platform": PLATFORM_ADOBE_LAUNCH,
         "label": label,
         "coarse_interaction": "Click",
+        "datalayer_event_name": CLICK_INTERACTION_EVENT,
+        "datalayer_root": CLICK_INTERACTION_ROOT,
+        "event_trigger_type": "click",
+        "beacon_type": "link",
+        "required_fields": ["label", "category"],
+        "optional_fields": ["placement"],
+        "field_bindings": _click_interaction_bindings(category),
+        "dimension_mappings": list(CLICK_INTERACTION_DIMENSIONS),
+        "scenario_id": scenario_id,
+        "issue_types": list(issue_types),
+        "is_active": True,
+        "sort_order": sort_order,
+    }
+
+
+def _launch_media_click_row(
+    key: str,
+    label: str,
+    scenario_id: str,
+    issue_types: List[str],
+    sort_order: int,
+) -> Dict[str, Any]:
+    """Launch media click heals: Core Click inject (carousel / zoom / lightbox / video)."""
+    category = site_click_category_literal(key, "Media")
+    coarse = "Video" if key == "video_play_pause" else "Click"
+    return {
+        "interaction_filter_key": key,
+        "platform": PLATFORM_ADOBE_LAUNCH,
+        "label": label,
+        "coarse_interaction": coarse,
         "datalayer_event_name": CLICK_INTERACTION_EVENT,
         "datalayer_root": CLICK_INTERACTION_ROOT,
         "event_trigger_type": "click",
@@ -800,6 +839,32 @@ def _rows_for_subtype(
                     issue_types=issue_types,
                 )
             )
+        return rows
+
+    if key in _MEDIA_CLICK_FILTER_KEYS:
+        rows = [
+            _launch_media_click_row(key, label, scenario_id, issue_types, sort_order),
+            _gtm_flat_click_row(
+                interaction_filter_key=key,
+                label=label,
+                scenario_id=scenario_id,
+                sort_order=sort_order,
+                event_name=key,
+                issue_types=issue_types,
+            ),
+            _aep_interaction_row(
+                interaction_filter_key=key,
+                label=label,
+                scenario_id=scenario_id,
+                sort_order=sort_order,
+                event_type="web.webinteraction.linkClicks",
+                root=KEY_WEB_WEB_INTERACTION,
+                required_fields=["name"],
+                field_bindings=_aep_click_bindings(),
+                dimension_mappings=_aep_click_dimensions(),
+                issue_types=issue_types,
+            ),
+        ]
         return rows
 
     rows = [

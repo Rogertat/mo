@@ -63,9 +63,19 @@ _NAVIGATION_FAMILY_FILTER_KEYS = frozenset(
 _POPUP_FAMILY_FILTER_KEYS = frozenset(
     {"tooltip", "side_drawer", "fullscreen_overlay"}
 )
+# Media: carousel / zoom / lightbox / gallery click; video click-scopes play controls.
+_MEDIA_FAMILY_FILTER_KEYS = frozenset(
+    {
+        "carousel_slider",
+        "video_play_pause",
+        "image_zoom",
+        "lightbox_interaction",
+        "gallery_interaction",
+    }
+)
 _FAMILY_FILTER_KEYS = frozenset(
     {"click_phone", "click_whatsapp", "click_to_top"}
-) | _AUTH_FAMILY_FILTER_KEYS | _INPUT_FAMILY_FILTER_KEYS | _SELECTION_FAMILY_FILTER_KEYS | _NAVIGATION_FAMILY_FILTER_KEYS | _POPUP_FAMILY_FILTER_KEYS
+) | _AUTH_FAMILY_FILTER_KEYS | _INPUT_FAMILY_FILTER_KEYS | _SELECTION_FAMILY_FILTER_KEYS | _NAVIGATION_FAMILY_FILTER_KEYS | _POPUP_FAMILY_FILTER_KEYS | _MEDIA_FAMILY_FILTER_KEYS
 
 # Launch/AEP-aligned auth selectors (valid CSS only — no Playwright :has-text()).
 _AUTH_FAMILY_SELECTORS: Dict[str, str] = {
@@ -184,6 +194,33 @@ _POPUP_FAMILY_SELECTORS: Dict[str, str] = {
     "fullscreen_overlay": (
         '[class*="overlay" i], [class*="takeover" i], '
         '[class*="interstitial" i], [class*="fullscreen" i]'
+    ),
+}
+
+# Media — aligned with AEP carouselclick / mediaplay / imagezoom / lightbox / gallery.
+_MEDIA_FAMILY_SELECTORS: Dict[str, str] = {
+    "carousel_slider": (
+        '[class*="carousel" i] button, [class*="slider" i] button, '
+        ".slick-arrow, .slick-dots button, "
+        ".swiper-button-next, .swiper-button-prev, "
+        '[class*="carousel" i] [class*="dot" i]'
+    ),
+    # AEP uses Core media-play; Launch/GTM inject scopes click-to-play controls + video.
+    "video_play_pause": (
+        "video, button[aria-label*='play' i], button[aria-label*='pause' i], "
+        ".vjs-big-play-button, .vjs-play-control, [class*='play-button' i]"
+    ),
+    "image_zoom": (
+        '.zoom-trigger, [data-zoom], button[aria-label*="zoom" i], '
+        '[class*="zoom" i]:not([class*="zoom-on-hover" i])'
+    ),
+    "lightbox_interaction": (
+        '[data-lightbox], .lightbox, a[rel="lightbox"], '
+        '[class*="photoswipe" i], [class*="featherlight" i]'
+    ),
+    "gallery_interaction": (
+        "[data-gallery] a, [data-gallery] img, [data-gallery] button, "
+        '.gallery a, .gallery img, [class*="masonry" i] a'
     ),
 }
 
@@ -420,6 +457,10 @@ def resolve_element_selector_for_heal(
     popup_selector = _POPUP_FAMILY_SELECTORS.get(key)
     if popup_selector:
         return popup_selector
+
+    media_selector = _MEDIA_FAMILY_SELECTORS.get(key)
+    if media_selector:
+        return media_selector
 
     # Stable HTML id wins over weak aria-label/title production fallbacks and over
     # selector_unique=False stamps that would otherwise block inject entirely.
@@ -825,6 +866,7 @@ def stamp_heal_rule_scope_on_metric(
         | _SELECTION_CLICK_FAMILY_FILTER_KEYS
         | _NAVIGATION_FAMILY_FILTER_KEYS
         | _POPUP_FAMILY_FILTER_KEYS
+        | _MEDIA_FAMILY_FILTER_KEYS
     ):
         push_source = build_heal_form_push_source(contract)
     else:
