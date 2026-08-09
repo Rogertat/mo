@@ -205,6 +205,12 @@ _DEFAULT_ACTIONS: Dict[str, Action] = {
     "location": _act_click,
     "tabclick": _act_tabclick,
     "popupclick": _act_click,
+    "menuclick": _act_click,
+    "breadcrumbclick": _act_click,
+    "paginationclick": _act_click,
+    "sidebarclick": _act_click,
+    "anchorclick": _act_click,
+    "hamburgerclick": _act_click,
     "filterselect": _act_filterselect,
     "sortselect": _act_sortselect,
     "focus": _act_click,
@@ -213,6 +219,13 @@ _DEFAULT_ACTIONS: Dict[str, Action] = {
     "pageload": _act_pageload,
     "submit": _act_submit,
     "searchsubmit": _act_searchsubmit,
+    # Gesture custom-code rules: click the scoped control so proof can still exercise the page;
+    # full touch simulation is deferred to live gesture hardware checks.
+    "gestureswipe": _act_click,
+    "gesturedrag": _act_click,
+    "gesturepinch": _act_click,
+    "gesturepull": _act_click,
+    "gesturelongpress": _act_click,
 }
 
 

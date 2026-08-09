@@ -478,6 +478,16 @@ TRIGGER_EVENT_DELEGATES = {
     "multiselectchange": CORE_CHANGE_EVENT_DELEGATE,
     "drawerclick": CORE_CLICK_EVENT_DELEGATE,
     "hamburgerclick": CORE_CLICK_EVENT_DELEGATE,
+    "menuclick": CORE_CLICK_EVENT_DELEGATE,
+    "breadcrumbclick": CORE_CLICK_EVENT_DELEGATE,
+    "paginationclick": CORE_CLICK_EVENT_DELEGATE,
+    "sidebarclick": CORE_CLICK_EVENT_DELEGATE,
+    "anchorclick": CORE_CLICK_EVENT_DELEGATE,
+    "gestureswipe": CORE_CUSTOM_CODE_EVENT_DELEGATE,
+    "gesturedrag": CORE_CUSTOM_CODE_EVENT_DELEGATE,
+    "gesturepinch": CORE_CUSTOM_CODE_EVENT_DELEGATE,
+    "gesturepull": CORE_CUSTOM_CODE_EVENT_DELEGATE,
+    "gesturelongpress": CORE_CUSTOM_CODE_EVENT_DELEGATE,
     "fileupload": CORE_CHANGE_EVENT_DELEGATE,
     "popupimpression": CORE_ENTERS_VIEWPORT_EVENT_DELEGATE,
     "overlayimpression": CORE_ENTERS_VIEWPORT_EVENT_DELEGATE,
@@ -702,6 +712,158 @@ def horizontal_scroll_depth_event_source() -> str:
     )
 
 
+# Selectors aligned with gesture_probe / navigation_probe (keep heal rules in sync with audit).
+_GESTURE_SWIPE_SELECTOR = (
+    ".swiper, .slick-slider, [class*='carousel'], "
+    "[class*='gallery'][class*='swipe'], [data-swipe]"
+)
+_GESTURE_DRAG_SELECTOR = (
+    "[draggable='true'], [class*='sortable'] [class*='handle'], "
+    "[class*='drag-handle'], [data-draggable]"
+)
+_GESTURE_PINCH_SELECTOR = (
+    "[class*='pinch'], [class*='map'] canvas, .leaflet-container, "
+    "[class*='image-viewer'], [data-pinch-zoom]"
+)
+_GESTURE_PULL_SELECTOR = (
+    "[class*='pull-to-refresh'], [data-pull-refresh], "
+    "[class*='ptr'], main[class*='scroll']"
+)
+_GESTURE_LONG_PRESS_SELECTOR = (
+    "[data-long-press], [class*='long-press'], "
+    "[class*='context-menu'], [oncontextmenu]"
+)
+
+
+def _gesture_match_helper_js() -> str:
+    return (
+        "function match(el) {\n"
+        "  while (el && el.nodeType === 1) {\n"
+        "    try { if (el.matches && el.matches(SELECTOR)) return el; } catch (e) {}\n"
+        "    el = el.parentElement;\n"
+        "  }\n"
+        "  return null;\n"
+        "}\n"
+    )
+
+
+def gesture_swipe_event_source(selector: str = _GESTURE_SWIPE_SELECTOR) -> str:
+    """Custom-code EVENT: horizontal swipe on carousel/swipe surfaces (gesture_probe parity)."""
+    sel = json.dumps(str(selector or _GESTURE_SWIPE_SELECTOR))
+    return (
+        "var SELECTOR = " + sel + ";\n"
+        "var startX = 0, startY = 0, tracking = false;\n"
+        + _gesture_match_helper_js()
+        + "document.addEventListener('touchstart', function (e) {\n"
+        "  if (!match(e.target)) return;\n"
+        "  var t = e.changedTouches && e.changedTouches[0];\n"
+        "  if (!t) return;\n"
+        "  startX = t.clientX; startY = t.clientY; tracking = true;\n"
+        "}, true);\n"
+        "document.addEventListener('touchend', function (e) {\n"
+        "  if (!tracking || !match(e.target)) { tracking = false; return; }\n"
+        "  tracking = false;\n"
+        "  var t = e.changedTouches && e.changedTouches[0];\n"
+        "  if (!t) return;\n"
+        "  var dx = t.clientX - startX, dy = t.clientY - startY;\n"
+        "  if (Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy)) { trigger(); }\n"
+        "}, true);"
+    )
+
+
+def gesture_drag_event_source(selector: str = _GESTURE_DRAG_SELECTOR) -> str:
+    """Custom-code EVENT: dragstart on draggable / sortable handles."""
+    sel = json.dumps(str(selector or _GESTURE_DRAG_SELECTOR))
+    return (
+        "var SELECTOR = " + sel + ";\n"
+        + _gesture_match_helper_js()
+        + "document.addEventListener('dragstart', function (e) {\n"
+        "  if (match(e.target)) { trigger(); }\n"
+        "}, true);"
+    )
+
+
+def gesture_pinch_event_source(selector: str = _GESTURE_PINCH_SELECTOR) -> str:
+    """Custom-code EVENT: two-finger pinch (distance increase) on zoom/map surfaces."""
+    sel = json.dumps(str(selector or _GESTURE_PINCH_SELECTOR))
+    return (
+        "var SELECTOR = " + sel + ";\n"
+        "var startDist = 0;\n"
+        + _gesture_match_helper_js()
+        + "function dist(touches) {\n"
+        "  if (!touches || touches.length < 2) return 0;\n"
+        "  var a = touches[0], b = touches[1];\n"
+        "  var dx = a.clientX - b.clientX, dy = a.clientY - b.clientY;\n"
+        "  return Math.sqrt(dx * dx + dy * dy);\n"
+        "}\n"
+        "document.addEventListener('touchstart', function (e) {\n"
+        "  if (!match(e.target) || !e.touches || e.touches.length < 2) return;\n"
+        "  startDist = dist(e.touches);\n"
+        "}, true);\n"
+        "document.addEventListener('touchmove', function (e) {\n"
+        "  if (!startDist || !match(e.target) || !e.touches || e.touches.length < 2) return;\n"
+        "  var d = dist(e.touches);\n"
+        "  if (d - startDist > 30) { startDist = 0; trigger(); }\n"
+        "}, true);\n"
+        "document.addEventListener('touchend', function () { startDist = 0; }, true);"
+    )
+
+
+def gesture_pull_event_source(selector: str = _GESTURE_PULL_SELECTOR) -> str:
+    """Custom-code EVENT: downward pull near the top of a pull-to-refresh surface."""
+    sel = json.dumps(str(selector or _GESTURE_PULL_SELECTOR))
+    return (
+        "var SELECTOR = " + sel + ";\n"
+        "var startY = 0, tracking = false;\n"
+        + _gesture_match_helper_js()
+        + "document.addEventListener('touchstart', function (e) {\n"
+        "  if (!match(e.target)) return;\n"
+        "  var t = e.changedTouches && e.changedTouches[0];\n"
+        "  if (!t) return;\n"
+        "  startY = t.clientY; tracking = true;\n"
+        "}, true);\n"
+        "document.addEventListener('touchend', function (e) {\n"
+        "  if (!tracking || !match(e.target)) { tracking = false; return; }\n"
+        "  tracking = false;\n"
+        "  var t = e.changedTouches && e.changedTouches[0];\n"
+        "  if (!t) return;\n"
+        "  var dy = t.clientY - startY;\n"
+        "  if (dy > 60 && (window.scrollY || 0) < 8) { trigger(); }\n"
+        "}, true);"
+    )
+
+
+def gesture_long_press_event_source(selector: str = _GESTURE_LONG_PRESS_SELECTOR) -> str:
+    """Custom-code EVENT: ~500ms press-and-hold (gesture_probe long-press parity)."""
+    sel = json.dumps(str(selector or _GESTURE_LONG_PRESS_SELECTOR))
+    return (
+        "var SELECTOR = " + sel + ";\n"
+        "var timer = null;\n"
+        + _gesture_match_helper_js()
+        + "function clear() { if (timer) { clearTimeout(timer); timer = null; } }\n"
+        "document.addEventListener('pointerdown', function (e) {\n"
+        "  if (!match(e.target)) return;\n"
+        "  clear();\n"
+        "  timer = setTimeout(function () { timer = null; trigger(); }, 500);\n"
+        "}, true);\n"
+        "document.addEventListener('pointerup', clear, true);\n"
+        "document.addEventListener('pointercancel', clear, true);\n"
+        "document.addEventListener('pointermove', function (e) {\n"
+        "  if (!timer) return;\n"
+        "  if (Math.abs(e.movementX || 0) + Math.abs(e.movementY || 0) > 8) clear();\n"
+        "}, true);"
+    )
+
+
+_GESTURE_TRIGGER_SOURCES = {
+    "gestureswipe": gesture_swipe_event_source,
+    "gesturedrag": gesture_drag_event_source,
+    "gesturepinch": gesture_pinch_event_source,
+    "gesturepull": gesture_pull_event_source,
+    "gesturelongpress": gesture_long_press_event_source,
+}
+
+
 def event_delegate_for_trigger(trigger: str) -> str:
     """Map a recipe trigger to a Core event delegate id (default: click)."""
     return TRIGGER_EVENT_DELEGATES.get(str(trigger or "").strip().lower(), CORE_CLICK_EVENT_DELEGATE)
@@ -728,6 +890,9 @@ def event_settings_for(trigger: str, element_selector: str = "") -> Dict[str, An
         return {"source": scroll_depth_event_source()}
     if t == "horizontalscroll":
         return {"source": horizontal_scroll_depth_event_source()}
+    if t in _GESTURE_TRIGGER_SOURCES:
+        factory = _GESTURE_TRIGGER_SOURCES[t]
+        return {"source": factory(sel) if sel else factory()}
     if not sel:
         return default_event_settings(trigger)
     settings: Dict[str, Any] = {"elementSelector": sel}
@@ -931,6 +1096,53 @@ def default_event_settings(trigger: str) -> Dict[str, Any]:
             "bubbleFireIfParent": True,
             "bubbleFireIfChildFired": True,
         }
+    if t == "menuclick":
+        return {
+            "elementSelector": "nav:not([role='banner']) a[href], "
+                               "[role='navigation']:not([aria-label*='breadcrumb' i]) a[href]",
+            "bubbleFireIfParent": True,
+            "bubbleFireIfChildFired": True,
+        }
+    if t == "breadcrumbclick":
+        return {
+            "elementSelector": "[aria-label='breadcrumb'] a[href], .breadcrumb a[href], "
+                               "ol.breadcrumb a[href], nav[aria-label*='breadcrumb' i] a[href]",
+            "bubbleFireIfParent": True,
+            "bubbleFireIfChildFired": True,
+        }
+    if t == "paginationclick":
+        return {
+            "elementSelector": "a[aria-label*='next' i], a[aria-label*='previous' i], "
+                               "[role='navigation'][aria-label*='pagin' i] a[href], "
+                               ".pagination a[href], .page-link, button[aria-label='Next'], "
+                               "button[aria-label='Previous']",
+            "bubbleFireIfParent": True,
+            "bubbleFireIfChildFired": True,
+        }
+    if t == "sidebarclick":
+        return {
+            "elementSelector": "aside a[href], [role='complementary'] a[href], "
+                               ".sidebar-nav a[href], .sidebar a[href]",
+            "bubbleFireIfParent": True,
+            "bubbleFireIfChildFired": True,
+        }
+    if t == "anchorclick":
+        # In-page anchors only; exclude bare "#" / javascript: void patterns via href^='#'.
+        return {
+            "elementSelector": "a[href^='#']",
+            "bubbleFireIfParent": True,
+            "bubbleFireIfChildFired": True,
+        }
+    if t == "gestureswipe":
+        return {"source": gesture_swipe_event_source()}
+    if t == "gesturedrag":
+        return {"source": gesture_drag_event_source()}
+    if t == "gesturepinch":
+        return {"source": gesture_pinch_event_source()}
+    if t == "gesturepull":
+        return {"source": gesture_pull_event_source()}
+    if t == "gesturelongpress":
+        return {"source": gesture_long_press_event_source()}
     if t == "fileupload":
         return {"elementSelector": 'input[type="file"]'}
     if t == "popupimpression":
