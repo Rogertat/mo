@@ -112,6 +112,7 @@ _NAVIGATION_CLICK_FILTER_KEYS = frozenset(
         "anchor_link_navigation",
     }
 )
+_POPUP_CLICK_FILTER_KEYS = frozenset({"tooltip", "side_drawer", "fullscreen_overlay"})
 
 _FORM_SUBTYPES: Tuple[Tuple[str, str, List[str]], ...] = (
     ("text_input", "text_input_tracking", ["Input"]),
@@ -306,6 +307,35 @@ def _launch_navigation_click_row(
 ) -> Dict[str, Any]:
     """Launch navigation click heals: Core Click inject (menu / breadcrumb / …)."""
     category = site_click_category_literal(key, "Navigation")
+    return {
+        "interaction_filter_key": key,
+        "platform": PLATFORM_ADOBE_LAUNCH,
+        "label": label,
+        "coarse_interaction": "Click",
+        "datalayer_event_name": CLICK_INTERACTION_EVENT,
+        "datalayer_root": CLICK_INTERACTION_ROOT,
+        "event_trigger_type": "click",
+        "beacon_type": "link",
+        "required_fields": ["label", "category"],
+        "optional_fields": ["placement"],
+        "field_bindings": _click_interaction_bindings(category),
+        "dimension_mappings": list(CLICK_INTERACTION_DIMENSIONS),
+        "scenario_id": scenario_id,
+        "issue_types": list(issue_types),
+        "is_active": True,
+        "sort_order": sort_order,
+    }
+
+
+def _launch_popup_click_row(
+    key: str,
+    label: str,
+    scenario_id: str,
+    issue_types: List[str],
+    sort_order: int,
+) -> Dict[str, Any]:
+    """Launch popup/overlay click heals: Core Click inject (tooltip / drawer / overlay)."""
+    category = site_click_category_literal(key, "Popup")
     return {
         "interaction_filter_key": key,
         "platform": PLATFORM_ADOBE_LAUNCH,
@@ -723,6 +753,55 @@ def _rows_for_subtype(
         ]
         return rows
 
+    if key in _POPUP_CLICK_FILTER_KEYS:
+        rows = [
+            _launch_popup_click_row(key, label, scenario_id, issue_types, sort_order),
+            _gtm_flat_click_row(
+                interaction_filter_key=key,
+                label=label,
+                scenario_id=scenario_id,
+                sort_order=sort_order,
+                event_name=key,
+                issue_types=issue_types,
+            ),
+        ]
+        if key == "fullscreen_overlay":
+            # AEP keeps viewport impression; Launch/GTM use click inject on overlay CSS.
+            rows.append(
+                _aep_interaction_row(
+                    interaction_filter_key=key,
+                    label=label,
+                    scenario_id=scenario_id,
+                    sort_order=sort_order,
+                    event_type="web.overlay.impression",
+                    root=KEY_WEB_WEB_INTERACTION,
+                    required_fields=["name"],
+                    field_bindings={"name": "literal:<Overlay>", "type": LITERAL_OTHER},
+                    dimension_mappings=[
+                        {"name": "Overlay", "data_layer_path": KEY_WEB_WEB_INTERACTION_NAME},
+                    ],
+                    coarse_interaction="Popup",
+                    event_trigger_type="viewport",
+                    issue_types=issue_types,
+                )
+            )
+        else:
+            rows.append(
+                _aep_interaction_row(
+                    interaction_filter_key=key,
+                    label=label,
+                    scenario_id=scenario_id,
+                    sort_order=sort_order,
+                    event_type="web.webinteraction.linkClicks",
+                    root=KEY_WEB_WEB_INTERACTION,
+                    required_fields=["name"],
+                    field_bindings=_aep_click_bindings(),
+                    dimension_mappings=_aep_click_dimensions(),
+                    issue_types=issue_types,
+                )
+            )
+        return rows
+
     rows = [
         _internal_campaign_row(
             interaction_filter_key=key,
@@ -739,29 +818,7 @@ def _rows_for_subtype(
             issue_types=issue_types,
         ),
     ]
-    if key == "fullscreen_overlay":
-        # The impression IS the product for full-screen takeovers (CTR denominator) and the
-        # WBS 9.5 recipe deploys an enters-viewport impression rule — a click contract here
-        # would demand a click that dismisses the takeover before it can be measured.
-        rows.append(
-            _aep_interaction_row(
-                interaction_filter_key=key,
-                label=label,
-                scenario_id=scenario_id,
-                sort_order=sort_order,
-                event_type="web.overlay.impression",
-                root=KEY_WEB_WEB_INTERACTION,
-                required_fields=["name"],
-                field_bindings={"name": "literal:<Overlay>", "type": LITERAL_OTHER},
-                dimension_mappings=[
-                    {"name": "Overlay", "data_layer_path": KEY_WEB_WEB_INTERACTION_NAME},
-                ],
-                coarse_interaction="Popup",
-                event_trigger_type="viewport",
-                issue_types=issue_types,
-            )
-        )
-    elif key not in _AEP_NO_CONTRACT_KEYS:
+    if key not in _AEP_NO_CONTRACT_KEYS:
         rows.append(
             _aep_interaction_row(
                 interaction_filter_key=key,

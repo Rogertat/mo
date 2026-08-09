@@ -59,9 +59,13 @@ _NAVIGATION_FAMILY_FILTER_KEYS = frozenset(
         "anchor_link_navigation",
     }
 )
+# Popup & Overlay: click inject (tooltip / drawer); fullscreen uses overlay CSS click scope.
+_POPUP_FAMILY_FILTER_KEYS = frozenset(
+    {"tooltip", "side_drawer", "fullscreen_overlay"}
+)
 _FAMILY_FILTER_KEYS = frozenset(
     {"click_phone", "click_whatsapp", "click_to_top"}
-) | _AUTH_FAMILY_FILTER_KEYS | _INPUT_FAMILY_FILTER_KEYS | _SELECTION_FAMILY_FILTER_KEYS | _NAVIGATION_FAMILY_FILTER_KEYS
+) | _AUTH_FAMILY_FILTER_KEYS | _INPUT_FAMILY_FILTER_KEYS | _SELECTION_FAMILY_FILTER_KEYS | _NAVIGATION_FAMILY_FILTER_KEYS | _POPUP_FAMILY_FILTER_KEYS
 
 # Launch/AEP-aligned auth selectors (valid CSS only — no Playwright :has-text()).
 _AUTH_FAMILY_SELECTORS: Dict[str, str] = {
@@ -163,6 +167,24 @@ _NAVIGATION_FAMILY_SELECTORS: Dict[str, str] = {
         ".sidebar-nav a[href], .sidebar a[href]"
     ),
     "anchor_link_navigation": "a[href^='#']",
+}
+
+# Popup & Overlay — aligned with AEP tooltipclick / drawerclick / overlayimpression CSS.
+_POPUP_FAMILY_SELECTORS: Dict[str, str] = {
+    "tooltip": (
+        '[data-tooltip], [data-bs-toggle="tooltip"], '
+        '[role="tooltip"], [class*="tooltip-trigger" i]'
+    ),
+    "side_drawer": (
+        '[data-drawer], button[class*="drawer" i], '
+        '[aria-controls][aria-expanded][class*="drawer" i], '
+        'button[aria-label*="drawer" i]'
+    ),
+    # Impression is the AEP product; Launch/GTM inject scopes clicks on overlay surfaces.
+    "fullscreen_overlay": (
+        '[class*="overlay" i], [class*="takeover" i], '
+        '[class*="interstitial" i], [class*="fullscreen" i]'
+    ),
 }
 
 
@@ -394,6 +416,10 @@ def resolve_element_selector_for_heal(
     navigation_selector = _NAVIGATION_FAMILY_SELECTORS.get(key)
     if navigation_selector:
         return navigation_selector
+
+    popup_selector = _POPUP_FAMILY_SELECTORS.get(key)
+    if popup_selector:
+        return popup_selector
 
     # Stable HTML id wins over weak aria-label/title production fallbacks and over
     # selector_unique=False stamps that would otherwise block inject entirely.
@@ -798,6 +824,7 @@ def stamp_heal_rule_scope_on_metric(
         _AUTH_FAMILY_FILTER_KEYS
         | _SELECTION_CLICK_FAMILY_FILTER_KEYS
         | _NAVIGATION_FAMILY_FILTER_KEYS
+        | _POPUP_FAMILY_FILTER_KEYS
     ):
         push_source = build_heal_form_push_source(contract)
     else:

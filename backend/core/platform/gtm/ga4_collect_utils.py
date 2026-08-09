@@ -83,6 +83,11 @@ GTM_NAVIGATION_INTERACTION_FILTER_KEYS = frozenset(
     }
 )
 
+# Popup & Overlay: click-shaped inject (tooltip / drawer / fullscreen surface).
+GTM_POPUP_INTERACTION_FILTER_KEYS = frozenset(
+    {"tooltip", "side_drawer", "fullscreen_overlay"}
+)
+
 GTM_INJECT_INTERACTION_FILTER_KEYS = (
     GTM_CLICK_INTERACTION_FILTER_KEYS
     | GTM_AUTH_INTERACTION_FILTER_KEYS
@@ -90,6 +95,7 @@ GTM_INJECT_INTERACTION_FILTER_KEYS = (
     | GTM_SELECTION_CLICK_INTERACTION_FILTER_KEYS
     | GTM_SELECTION_CHANGE_INTERACTION_FILTER_KEYS
     | GTM_NAVIGATION_INTERACTION_FILTER_KEYS
+    | GTM_POPUP_INTERACTION_FILTER_KEYS
 )
 
 GA4_CTA_LINK_PROOF_EVENT_NAMES = frozenset(
@@ -278,6 +284,10 @@ def is_gtm_selection_change_interaction_filter_key(filter_key: str) -> bool:
 
 def is_gtm_navigation_interaction_filter_key(filter_key: str) -> bool:
     return str(filter_key or "").strip().lower() in GTM_NAVIGATION_INTERACTION_FILTER_KEYS
+
+
+def is_gtm_popup_interaction_filter_key(filter_key: str) -> bool:
+    return str(filter_key or "").strip().lower() in GTM_POPUP_INTERACTION_FILTER_KEYS
 
 
 def is_gtm_inject_interaction_filter_key(filter_key: str) -> bool:

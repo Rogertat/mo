@@ -78,6 +78,9 @@ SITE_CLICK_CATEGORY_BY_FILTER_KEY = {
     "pagination": "Navigation",
     "sidebar_navigation": "Navigation",
     "anchor_link_navigation": "Navigation",
+    "tooltip": "Popup",
+    "side_drawer": "Popup",
+    "fullscreen_overlay": "Popup",
 }
 
 # Back-compat aliases used by older imports / docs.

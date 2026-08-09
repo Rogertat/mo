@@ -59,10 +59,11 @@ _NAVIGATION_CLICK_FILTER_KEYS = frozenset(
         "anchor_link_navigation",
     }
 )
+_POPUP_CLICK_FILTER_KEYS = frozenset({"tooltip", "side_drawer", "fullscreen_overlay"})
 
 
 def seed_default_tracking_blueprints(session: Session) -> int:
-    """Insert missing rows and sync auth/input/selection/navigation inject contracts.
+    """Insert missing rows and sync auth/input/selection/navigation/popup inject contracts.
 
     Existing (key, platform) rows are left alone except:
     - auth-family rows still on legacy form/focus → click inject
@@ -70,6 +71,7 @@ def seed_default_tracking_blueprints(session: Session) -> int:
     - selection click rows still missing clickInteraction / event name
     - selection change rows still on click → change inject
     - navigation click rows still missing clickInteraction / event name
+    - popup click rows still missing clickInteraction / event name
     """
     inserted = 0
     updated = 0
@@ -161,12 +163,20 @@ def seed_default_tracking_blueprints(session: Session) -> int:
             )
             or (platform == "gtm" and (trigger != "click" or not event_name))
         )
+        needs_popup_click_upgrade = filter_key in _POPUP_CLICK_FILTER_KEYS and (
+            (
+                platform == "adobe_launch"
+                and (trigger != "click" or event_name.lower() != "clickinteraction")
+            )
+            or (platform == "gtm" and (trigger != "click" or not event_name))
+        )
         if (
             needs_auth_click_upgrade
             or needs_input_change_upgrade
             or needs_selection_click_upgrade
             or needs_selection_change_upgrade
             or needs_navigation_click_upgrade
+            or needs_popup_click_upgrade
         ):
             db_row.datalayer_event_name = row["datalayer_event_name"]
             db_row.datalayer_root = row["datalayer_root"]

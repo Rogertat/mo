@@ -184,6 +184,28 @@ def test_navigation_blueprints_use_click_inject_contracts():
         assert gtm["event_trigger_type"] == "click"
 
 
+def test_popup_blueprints_use_click_inject_contracts():
+    rows = {
+        (row["interaction_filter_key"], row["platform"]): row
+        for row in default_tracking_blueprint_rows()
+    }
+    tooltip_launch = rows[("tooltip", PLATFORM_ADOBE_LAUNCH)]
+    assert tooltip_launch["datalayer_event_name"] == "clickInteraction"
+    assert tooltip_launch["event_trigger_type"] == "click"
+    assert tooltip_launch["field_bindings"]["category"] == "literal:Popup"
+
+    drawer_gtm = rows[("side_drawer", PLATFORM_GTM)]
+    assert drawer_gtm["datalayer_event_name"] == "side_drawer"
+    assert drawer_gtm["event_trigger_type"] == "click"
+
+    overlay_launch = rows[("fullscreen_overlay", PLATFORM_ADOBE_LAUNCH)]
+    assert overlay_launch["datalayer_event_name"] == "clickInteraction"
+    assert overlay_launch["event_trigger_type"] == "click"
+    overlay_aep = rows[("fullscreen_overlay", PLATFORM_AEP_WEBSDK)]
+    assert overlay_aep["event_trigger_type"] == "viewport"
+    assert "impression" in overlay_aep["datalayer_event_name"].lower()
+
+
 def test_aep_auth_blueprint_has_click_shaped_link_clicks():
     rows = {
         (row["interaction_filter_key"], row["platform"]): row

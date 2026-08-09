@@ -402,6 +402,9 @@ _CLICK_LIKE_FILTER_KEYS = frozenset(
         "pagination",
         "sidebar_navigation",
         "anchor_link_navigation",
+        "tooltip",
+        "side_drawer",
+        "fullscreen_overlay",
     }
 )
 

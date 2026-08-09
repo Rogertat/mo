@@ -684,3 +684,39 @@ def test_gtm_navigation_family_inject_uses_family_selectors():
     assert any("nav:not([role='banner'])" in s for s in by_event["menu_navigation"]["selectors"])
     assert any("a[href^='#']" in s for s in by_event["anchor_link_navigation"]["selectors"])
 
+
+def test_gtm_popup_family_inject_uses_family_selectors():
+    from core.heal.launch.core.launch_rule_scope import resolve_element_selector_for_heal
+    from core.platform.gtm.heal_executor import (
+        _collect_gtm_click_inject_specs,
+        _ensure_gtm_click_link_parameters,
+        _is_gtm_click_event_definition,
+    )
+
+    assert "[data-tooltip]" in resolve_element_selector_for_heal("tooltip", {})
+    assert "[data-drawer]" in resolve_element_selector_for_heal("side_drawer", {})
+    assert "fullscreen" in resolve_element_selector_for_heal("fullscreen_overlay", {}).lower()
+    assert _is_gtm_click_event_definition({"event_name": "tooltip", "parameters": {}})
+
+    heal_rows = [
+        {
+            "expected_contract": {
+                "platform": "gtm",
+                "datalayer_event_name": key,
+                "interaction_filter_key": key,
+            },
+            "element_metadata": {},
+        }
+        for key in ("tooltip", "side_drawer", "fullscreen_overlay")
+    ]
+    ensured = _ensure_gtm_click_link_parameters(
+        [{"event_name": r["expected_contract"]["datalayer_event_name"], "parameters": {}} for r in heal_rows]
+    )
+    specs = _collect_gtm_click_inject_specs(heal_rows, ensured)
+    by_event = {spec["event_name"]: spec for spec in specs}
+    assert "tooltip" in by_event
+    assert "side_drawer" in by_event
+    assert "fullscreen_overlay" in by_event
+    assert any("[data-tooltip]" in s for s in by_event["tooltip"]["selectors"])
+    assert any("overlay" in s.lower() for s in by_event["fullscreen_overlay"]["selectors"])
+
