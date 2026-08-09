@@ -393,6 +393,9 @@ _CLICK_LIKE_FILTER_KEYS = frozenset(
         "otp_verification",
         "forgot_password",
         "social_login",
+        "tabs",
+        "filters",
+        "category_selection",
     }
 )
 

@@ -67,6 +67,11 @@ SITE_CLICK_CATEGORY_BY_FILTER_KEY = {
     "otp_verification": "Authentication",
     "forgot_password": "Authentication",  # NOSONAR - interaction filter key, not a credential
     "social_login": "Authentication",
+    "tabs": "Selection",
+    "filters": "Selection",
+    "category_selection": "Selection",
+    "sort_selection": "Selection",
+    "multi_select_dropdown": "Selection",
 }
 
 # Back-compat aliases used by older imports / docs.

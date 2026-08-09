@@ -570,3 +570,73 @@ def test_gtm_input_change_source_inject_uses_family_selectors():
     assert "el.value" not in html
     assert "payload[fieldNameKey]" in html
 
+
+def test_gtm_selection_family_inject_uses_family_selectors():
+    from core.heal.launch.core.launch_rule_scope import resolve_element_selector_for_heal
+    from core.platform.gtm.heal_executor import (
+        _collect_gtm_change_inject_specs,
+        _collect_gtm_click_inject_specs,
+        _ensure_gtm_click_link_parameters,
+        _is_gtm_click_event_definition,
+        _is_gtm_input_event_definition,
+    )
+
+    assert '[role="tab"]' in resolve_element_selector_for_heal("tabs", {})
+    assert "[data-filter]" in resolve_element_selector_for_heal("filters", {})
+    assert "select[multiple]" in resolve_element_selector_for_heal("multi_select_dropdown", {})
+    assert 'sort' in resolve_element_selector_for_heal("sort_selection", {}).lower()
+
+    assert _is_gtm_click_event_definition({"event_name": "tabs", "parameters": {}})
+    assert _is_gtm_input_event_definition({"event_name": "sort_selection", "parameters": {}})
+
+    click_rows = [
+        {
+            "expected_contract": {
+                "platform": "gtm",
+                "datalayer_event_name": "tabs",
+                "interaction_filter_key": "tabs",
+            },
+            "element_metadata": {},
+        },
+        {
+            "expected_contract": {
+                "platform": "gtm",
+                "datalayer_event_name": "filters",
+                "interaction_filter_key": "filters",
+            },
+            "element_metadata": {},
+        },
+    ]
+    click_ensured = _ensure_gtm_click_link_parameters(
+        [{"event_name": "tabs", "parameters": {}}, {"event_name": "filters", "parameters": {}}]
+    )
+    click_specs = _collect_gtm_click_inject_specs(click_rows, click_ensured)
+    by_click = {spec["event_name"]: spec for spec in click_specs}
+    assert "tabs" in by_click
+    assert any('[role="tab"]' in s for s in by_click["tabs"]["selectors"])
+
+    change_rows = [
+        {
+            "expected_contract": {
+                "platform": "gtm",
+                "datalayer_event_name": "sort_selection",
+                "interaction_filter_key": "sort_selection",
+            },
+            "element_metadata": {},
+        },
+        {
+            "expected_contract": {
+                "platform": "gtm",
+                "datalayer_event_name": "multi_select_dropdown",
+                "interaction_filter_key": "multi_select_dropdown",
+            },
+            "element_metadata": {},
+        },
+    ]
+    assert _collect_gtm_click_inject_specs(change_rows, []) == []
+    change_specs = _collect_gtm_change_inject_specs(change_rows, [])
+    by_change = {spec["event_name"]: spec for spec in change_specs}
+    assert "sort_selection" in by_change
+    assert "multi_select_dropdown" in by_change
+    assert any("select[multiple]" in s for s in by_change["multi_select_dropdown"]["selectors"])
+

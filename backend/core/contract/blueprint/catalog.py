@@ -98,6 +98,11 @@ _INPUT_FIELD_FILTER_KEYS = frozenset(
     }
 )
 
+# Selection family: tabs/filters click inject; sort / multi-select change inject.
+_SELECTION_CLICK_FILTER_KEYS = frozenset({"tabs", "filters", "category_selection"})
+_SELECTION_CHANGE_FILTER_KEYS = frozenset({"sort_selection", "multi_select_dropdown"})
+_SELECTION_FILTER_KEYS = _SELECTION_CLICK_FILTER_KEYS | _SELECTION_CHANGE_FILTER_KEYS
+
 _FORM_SUBTYPES: Tuple[Tuple[str, str, List[str]], ...] = (
     ("text_input", "text_input_tracking", ["Input"]),
     ("checkbox_selection", "checkbox_selection_tracking", ["Input"]),
@@ -246,6 +251,105 @@ def _launch_auth_click_row(
         "optional_fields": ["placement"],
         "field_bindings": _click_interaction_bindings(category),
         "dimension_mappings": list(CLICK_INTERACTION_DIMENSIONS),
+        "scenario_id": scenario_id,
+        "issue_types": list(issue_types),
+        "is_active": True,
+        "sort_order": sort_order,
+    }
+
+
+def _launch_selection_click_row(
+    key: str,
+    label: str,
+    scenario_id: str,
+    issue_types: List[str],
+    sort_order: int,
+) -> Dict[str, Any]:
+    """Launch selection click heals: Core Click inject (tabs / filters)."""
+    category = site_click_category_literal(key, "Selection")
+    return {
+        "interaction_filter_key": key,
+        "platform": PLATFORM_ADOBE_LAUNCH,
+        "label": label,
+        "coarse_interaction": "Click",
+        "datalayer_event_name": CLICK_INTERACTION_EVENT,
+        "datalayer_root": CLICK_INTERACTION_ROOT,
+        "event_trigger_type": "click",
+        "beacon_type": "link",
+        "required_fields": ["label", "category"],
+        "optional_fields": ["placement"],
+        "field_bindings": _click_interaction_bindings(category),
+        "dimension_mappings": list(CLICK_INTERACTION_DIMENSIONS),
+        "scenario_id": scenario_id,
+        "issue_types": list(issue_types),
+        "is_active": True,
+        "sort_order": sort_order,
+    }
+
+
+def _launch_selection_change_row(
+    key: str,
+    label: str,
+    scenario_id: str,
+    issue_types: List[str],
+    sort_order: int,
+) -> Dict[str, Any]:
+    """Launch selection change heals: Core Change → fieldChange (never option value)."""
+    return {
+        "interaction_filter_key": key,
+        "platform": PLATFORM_ADOBE_LAUNCH,
+        "label": label,
+        "coarse_interaction": "Form",
+        "datalayer_event_name": "fieldChange",
+        "datalayer_root": "form",
+        "event_trigger_type": "change",
+        "beacon_type": "link",
+        "required_fields": ["name"],
+        "optional_fields": ["category"],
+        "field_bindings": {
+            "name": KEY_ELEMENT_NAME,
+            "category": "literal:Selection",
+        },
+        "dimension_mappings": [
+            {"name": LABEL_FORM_NAME, "data_layer_path": "form.name"},
+            {"name": "Form Category", "data_layer_path": "form.category"},
+        ],
+        "scenario_id": scenario_id,
+        "issue_types": list(issue_types),
+        "is_active": True,
+        "sort_order": sort_order,
+    }
+
+
+def _gtm_selection_change_row(
+    key: str,
+    label: str,
+    scenario_id: str,
+    issue_types: List[str],
+    sort_order: int,
+) -> Dict[str, Any]:
+    """GTM selection change heals: change listener inject (field name/id only)."""
+    return {
+        "interaction_filter_key": key,
+        "platform": PLATFORM_GTM,
+        "label": label,
+        "coarse_interaction": "Form",
+        "datalayer_event_name": key,
+        "datalayer_root": "",
+        "event_trigger_type": "change",
+        "beacon_type": None,
+        "required_fields": ["form_id"],
+        "optional_fields": ["form_name", "field_name"],
+        "field_bindings": {
+            "form_id": KEY_ELEMENT_NAME,
+            "form_name": KEY_ELEMENT_NAME,
+            "field_name": KEY_ELEMENT_NAME,
+        },
+        "dimension_mappings": [
+            {"name": LABEL_FORM_ID, "data_layer_path": "form_id"},
+            {"name": LABEL_FORM_NAME, "data_layer_path": "form_name"},
+            {"name": "Field Name", "data_layer_path": "field_name"},
+        ],
         "scenario_id": scenario_id,
         "issue_types": list(issue_types),
         "is_active": True,
@@ -507,7 +611,53 @@ def _rows_for_subtype(
             gtm_row = _gtm_form_row(key, label, scenario_id, issue_types, sort_order)
         return [launch_row, gtm_row, aep_row]
     # click / interaction default — category literals match site CLICK_SUBTYPES
+    # Selection change keys: Core Change inject (sort / multi-select), not clickInteraction.
+    if key in _SELECTION_CHANGE_FILTER_KEYS:
+        rows = [
+            _launch_selection_change_row(key, label, scenario_id, issue_types, sort_order),
+            _gtm_selection_change_row(key, label, scenario_id, issue_types, sort_order),
+            _aep_interaction_row(
+                interaction_filter_key=key,
+                label=label,
+                scenario_id=scenario_id,
+                sort_order=sort_order,
+                event_type="web.webinteraction.linkClicks",
+                root=KEY_WEB_WEB_INTERACTION,
+                required_fields=["name"],
+                field_bindings=_aep_click_bindings(),
+                dimension_mappings=_aep_click_dimensions(),
+                issue_types=issue_types,
+            ),
+        ]
+        return rows
+
     category = site_click_category_literal(key, label)
+    if key in _SELECTION_CLICK_FILTER_KEYS:
+        rows = [
+            _launch_selection_click_row(key, label, scenario_id, issue_types, sort_order),
+            _gtm_flat_click_row(
+                interaction_filter_key=key,
+                label=label,
+                scenario_id=scenario_id,
+                sort_order=sort_order,
+                event_name=key,
+                issue_types=issue_types,
+            ),
+            _aep_interaction_row(
+                interaction_filter_key=key,
+                label=label,
+                scenario_id=scenario_id,
+                sort_order=sort_order,
+                event_type="web.webinteraction.linkClicks",
+                root=KEY_WEB_WEB_INTERACTION,
+                required_fields=["name"],
+                field_bindings=_aep_click_bindings(),
+                dimension_mappings=_aep_click_dimensions(),
+                issue_types=issue_types,
+            ),
+        ]
+        return rows
+
     rows = [
         _internal_campaign_row(
             interaction_filter_key=key,

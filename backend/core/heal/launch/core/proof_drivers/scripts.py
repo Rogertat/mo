@@ -136,7 +136,7 @@ async def form_interaction(page, context: Dict[str, Any]) -> None:
     parsed = parse_form_tracking_scenario(scenario_id) or {}
     phase = str(parsed.get("phase_key") or parsed.get("phase") or "formstart").lower()
 
-    # Input Interactions: prefer family/element CSS and fire change (not form focus).
+    # Input / selection-change: prefer family/element CSS and fire change (not form focus).
     input_keys = {
         "text_input",
         "checkbox_selection",
@@ -144,11 +144,14 @@ async def form_interaction(page, context: Dict[str, Any]) -> None:
         "date_picker",
         "file_upload",
         "otp_input",
+        "sort_selection",
+        "multi_select_dropdown",
     }
     if (
         filter_key in input_keys
         or any(tok in scenario_id for tok in input_keys)
         or "input" in str(context.get("category") or "").lower()
+        or "selection" in str(context.get("category") or "").lower()
     ):
         from core.heal.launch.core.launch_rule_scope import resolve_element_selector_for_heal
 

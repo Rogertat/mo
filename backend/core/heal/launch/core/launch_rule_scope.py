@@ -38,9 +38,19 @@ _INPUT_FAMILY_FILTER_KEYS = frozenset(
         "otp_input",
     }
 )
+# Selection: tabs/filters click; sort / multi-select change (AEP-aligned CSS).
+_SELECTION_CLICK_FAMILY_FILTER_KEYS = frozenset(
+    {"tabs", "filters", "category_selection"}
+)
+_SELECTION_CHANGE_FAMILY_FILTER_KEYS = frozenset(
+    {"sort_selection", "multi_select_dropdown"}
+)
+_SELECTION_FAMILY_FILTER_KEYS = (
+    _SELECTION_CLICK_FAMILY_FILTER_KEYS | _SELECTION_CHANGE_FAMILY_FILTER_KEYS
+)
 _FAMILY_FILTER_KEYS = frozenset(
     {"click_phone", "click_whatsapp", "click_to_top"}
-) | _AUTH_FAMILY_FILTER_KEYS | _INPUT_FAMILY_FILTER_KEYS
+) | _AUTH_FAMILY_FILTER_KEYS | _INPUT_FAMILY_FILTER_KEYS | _SELECTION_FAMILY_FILTER_KEYS
 
 # Launch/AEP-aligned auth selectors (valid CSS only — no Playwright :has-text()).
 _AUTH_FAMILY_SELECTORS: Dict[str, str] = {
@@ -94,6 +104,26 @@ _INPUT_FAMILY_SELECTORS: Dict[str, str] = {
         'input[name*="otp" i], input[id*="otp" i], '
         'input[aria-label*="otp" i]'
     ),
+}
+
+# Selection — aligned with AEP Core Click/Change selectors (tabclick, filterselect, …).
+_SELECTION_FAMILY_SELECTORS: Dict[str, str] = {
+    "tabs": '[role="tab"]',
+    "filters": (
+        '[data-filter], [class*="filter" i] button[aria-pressed], '
+        '[class*="filter" i] input[type="checkbox"], '
+        '[aria-label*="filter" i] button'
+    ),
+    "category_selection": (
+        '[data-filter], [class*="filter" i] button[aria-pressed], '
+        '[class*="filter" i] input[type="checkbox"], '
+        '[aria-label*="filter" i] button'
+    ),
+    "sort_selection": (
+        'select[id*="sort" i], select[name*="sort" i], '
+        'select[class*="sort" i], [data-sort]'
+    ),
+    "multi_select_dropdown": "select[multiple]",
 }
 
 
@@ -317,6 +347,10 @@ def resolve_element_selector_for_heal(
     input_selector = _INPUT_FAMILY_SELECTORS.get(key)
     if input_selector:
         return input_selector
+
+    selection_selector = _SELECTION_FAMILY_SELECTORS.get(key)
+    if selection_selector:
+        return selection_selector
 
     # Stable HTML id wins over weak aria-label/title production fallbacks and over
     # selector_unique=False stamps that would otherwise block inject entirely.
@@ -696,6 +730,7 @@ def stamp_heal_rule_scope_on_metric(
     scroll_interaction = is_scroll_interaction(filter_key, contract)
     form_like = (
         filter_key in _INPUT_FAMILY_FILTER_KEYS
+        or filter_key in _SELECTION_CHANGE_FAMILY_FILTER_KEYS
         or str(contract.datalayer_root or "").strip().lower() == "form"
         or str(contract.event_trigger_type or "").strip().lower()
         in {"focus", "change", "blur", "submit"}
@@ -716,7 +751,7 @@ def stamp_heal_rule_scope_on_metric(
         meta.pop("heal_condition_source", None)
     if scroll_interaction:
         push_source = build_heal_scroll_push_source(contract)
-    elif form_like and filter_key not in _AUTH_FAMILY_FILTER_KEYS:
+    elif form_like and filter_key not in _AUTH_FAMILY_FILTER_KEYS | _SELECTION_CLICK_FAMILY_FILTER_KEYS:
         push_source = build_heal_form_push_source(contract)
     else:
         push_source = build_heal_click_push_source(contract, element)

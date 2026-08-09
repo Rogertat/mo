@@ -47,14 +47,18 @@ _INPUT_CHANGE_FILTER_KEYS = frozenset(
         "otp_input",
     }
 )
+_SELECTION_CLICK_FILTER_KEYS = frozenset({"tabs", "filters", "category_selection"})
+_SELECTION_CHANGE_FILTER_KEYS = frozenset({"sort_selection", "multi_select_dropdown"})
 
 
 def seed_default_tracking_blueprints(session: Session) -> int:
-    """Insert missing rows and sync auth/input inject contracts from defaults.
+    """Insert missing rows and sync auth/input/selection inject contracts from defaults.
 
     Existing (key, platform) rows are left alone except:
     - auth-family rows still on legacy form/focus → click inject
     - input-family rows still on empty/focus form → change inject
+    - selection click rows still missing clickInteraction / event name
+    - selection change rows still on click → change inject
     """
     inserted = 0
     updated = 0
@@ -125,7 +129,26 @@ def seed_default_tracking_blueprints(session: Session) -> int:
                 )
             )
         )
-        if needs_auth_click_upgrade or needs_input_change_upgrade:
+        needs_selection_click_upgrade = filter_key in _SELECTION_CLICK_FILTER_KEYS and (
+            (
+                platform == "adobe_launch"
+                and (trigger != "click" or event_name.lower() != "clickinteraction")
+            )
+            or (platform == "gtm" and (trigger != "click" or not event_name))
+        )
+        needs_selection_change_upgrade = filter_key in _SELECTION_CHANGE_FILTER_KEYS and (
+            (
+                platform == "adobe_launch"
+                and (trigger != "change" or event_name.lower() != "fieldchange")
+            )
+            or (platform == "gtm" and (trigger != "change" or not event_name))
+        )
+        if (
+            needs_auth_click_upgrade
+            or needs_input_change_upgrade
+            or needs_selection_click_upgrade
+            or needs_selection_change_upgrade
+        ):
             db_row.datalayer_event_name = row["datalayer_event_name"]
             db_row.datalayer_root = row["datalayer_root"]
             db_row.event_trigger_type = row["event_trigger_type"]

@@ -63,10 +63,20 @@ GTM_INPUT_INTERACTION_FILTER_KEYS = frozenset(
     }
 )
 
+# Selection family: tabs/filters click inject; sort / multi-select change inject.
+GTM_SELECTION_CLICK_INTERACTION_FILTER_KEYS = frozenset(
+    {"tabs", "filters", "category_selection"}
+)
+GTM_SELECTION_CHANGE_INTERACTION_FILTER_KEYS = frozenset(
+    {"sort_selection", "multi_select_dropdown"}
+)
+
 GTM_INJECT_INTERACTION_FILTER_KEYS = (
     GTM_CLICK_INTERACTION_FILTER_KEYS
     | GTM_AUTH_INTERACTION_FILTER_KEYS
     | GTM_INPUT_INTERACTION_FILTER_KEYS
+    | GTM_SELECTION_CLICK_INTERACTION_FILTER_KEYS
+    | GTM_SELECTION_CHANGE_INTERACTION_FILTER_KEYS
 )
 
 GA4_CTA_LINK_PROOF_EVENT_NAMES = frozenset(
@@ -243,6 +253,14 @@ def is_gtm_auth_interaction_filter_key(filter_key: str) -> bool:
 
 def is_gtm_input_interaction_filter_key(filter_key: str) -> bool:
     return str(filter_key or "").strip().lower() in GTM_INPUT_INTERACTION_FILTER_KEYS
+
+
+def is_gtm_selection_click_interaction_filter_key(filter_key: str) -> bool:
+    return str(filter_key or "").strip().lower() in GTM_SELECTION_CLICK_INTERACTION_FILTER_KEYS
+
+
+def is_gtm_selection_change_interaction_filter_key(filter_key: str) -> bool:
+    return str(filter_key or "").strip().lower() in GTM_SELECTION_CHANGE_INTERACTION_FILTER_KEYS
 
 
 def is_gtm_inject_interaction_filter_key(filter_key: str) -> bool:
