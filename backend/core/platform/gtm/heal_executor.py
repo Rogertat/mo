@@ -3327,7 +3327,7 @@ class GtmHealExecutor:
         elif deferred_proof or proof_requested:
             manifest_status = "published_unverified"
         else:
-            manifest_status = "verified"
+            manifest_status = "published_unverified"
 
         deploy_manifest = completion.get("deploy_manifest") or {}
         if not isinstance(deploy_manifest, dict):
@@ -3354,4 +3354,7 @@ class GtmHealExecutor:
         if proof_job_id:
             out["proof_job_id"] = proof_job_id
             out["verification_status"] = "VERIFYING"
+        elif proof_requested:
+            out["verification_status"] = "PUBLISHED_UNVERIFIED"
+            out["proof_skip_reason"] = "proof_not_scheduled"
         return out

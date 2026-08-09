@@ -253,6 +253,16 @@ def env_heal_proof_rollback_on_fail() -> bool:
     return _env_truthy("HEAL_PROOF_ROLLBACK_ON_FAIL", "false")
 
 
+def env_heal_proof_allow_side_effects() -> bool:
+    """When ON, form/search/video proof may submit/navigate/play unmuted. Default OFF."""
+    return _env_truthy("HEAL_PROOF_ALLOW_SIDE_EFFECTS", "false")
+
+
+def env_heal_proof_allow_generic_click() -> bool:
+    """When ON, click/hover proof may fall back to first visible control. Default OFF."""
+    return _env_truthy("HEAL_PROOF_ALLOW_GENERIC_CLICK", "false")
+
+
 def env_heal_recheck_proof_enabled() -> bool:
     """Master switch for interaction proof during manual/scheduled re-check (Release 6).
 

@@ -141,6 +141,8 @@ class GtmRollbackRequest(BaseModel):
     config_id: int
     project_id: int
     event_names: List[str] = Field(default_factory=list)
+    scenario_ids: List[str] = Field(default_factory=list)
+    row_keys: List[str] = Field(default_factory=list)
     include_base: bool = False
     deploy_request_id: Optional[int] = None  # approval being executed (consume-once)
 

@@ -178,4 +178,4 @@ def test_gtm_executor_skips_deferred_when_proof_not_requested(monkeypatch):
 
     assert calls["schedule"] == 0
     assert "proof_job_id" not in result
-    assert result["manifest"]["status"] == "verified"
+    assert result["manifest"]["status"] == "published_unverified"

@@ -168,18 +168,50 @@ class HealOrchestrator:
                     (cfg.get("heal_context") or {}).get("rollback_on_fail")
                 ) if isinstance(cfg.get("heal_context"), dict) else False
             if proof_failed and rollback_on_fail:
-                from core.rollback.orchestrator import RollbackOrchestrator
+                from core.platform.ids import PLATFORM_LAUNCH
+                from core.proof.contracts import ProofRequest
+                from core.rollback.auto import run_auto_rollback_for_proof
+                from core.rollback.scope import rollback_result_indicates_success
 
-                rb = await RollbackOrchestrator().rollback_async(
-                    platform=plugin.id,
-                    manifest=heal_result.get("manifest") or cfg.get("manifest") or {},
-                    scope=cfg.get("rollback_scope") or {
-                        **cfg,
-                        "db": cfg.get("db") or self.db,
-                    },
+                req = ProofRequest(
+                    implementation_id=str(
+                        cfg.get("implementation_id")
+                        or heal_result.get("implementation_id")
+                        or ""
+                    ),
+                    config_id=int(cfg.get("config_id") or 0),
+                    project_id=int(cfg.get("project_id") or 0),
+                    platform=str(plugin.id or PLATFORM_LAUNCH),
+                    heal_url=str(
+                        cfg.get("heal_url")
+                        or cfg.get("url")
+                        or heal_result.get("url")
+                        or "https://invalid.local"
+                    ),
+                    expected_contract=proof_result if isinstance(proof_result, dict) else {},
+                    scenario_ids=list(
+                        (cfg.get("heal_context") or {}).get("scenario_ids")
+                        or cfg.get("scenario_ids")
+                        or []
+                    ),
+                    row_keys=list(
+                        (cfg.get("heal_context") or {}).get("row_keys")
+                        or cfg.get("row_keys")
+                        or []
+                    ),
+                    rollback_on_fail=True,
+                    persist=False,
                 )
-                heal_result = {**heal_result, "rolled_back": True, "rollback": rb}
-                if str(heal_result.get("status") or "").upper() not in {
+                rb = await run_auto_rollback_for_proof(
+                    req, proof_result if isinstance(proof_result, dict) else {}
+                )
+                rolled = rollback_result_indicates_success(rb)
+                heal_result = {
+                    **heal_result,
+                    "rolled_back": rolled,
+                    "rollback": rb,
+                }
+                if rolled and str(heal_result.get("status") or "").upper() not in {
                     "PROOF_FAILED_ROLLED_BACK",
                     "FAILED",
                 }:

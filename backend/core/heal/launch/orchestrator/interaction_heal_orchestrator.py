@@ -346,7 +346,13 @@ class InteractionHealOrchestrator:
     # ------------------------------------------------------------- rollback
 
     def _attempt_rollback(self, actions: List[HealFixAction]) -> None:
-        """Best-effort rollback of partially applied actions."""
+        """Best-effort mid-deploy rollback of partially applied Reactor actions.
+
+        This is **not** the production heal→prove→rollback closed loop. Production
+        auto-rollback after proof FAIL is owned by deferred proof jobs
+        (``core.proof.orchestrator`` + ``core.rollback.auto``). Handlers here are
+        only invoked when registered via ``register_rollback_handler`` (tests).
+        """
         for action in actions:
             try:
                 rollback_action(action)

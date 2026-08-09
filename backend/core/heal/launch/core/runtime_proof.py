@@ -669,6 +669,9 @@ def build_runtime_proof_contracts(
 
         profile = get_profile_for_row(row)
         beacon_intent = _beacon_intent_from_goal_event(event)
+        from core.heal.launch.core.contract_bridge import element_context_from_heal_row
+
+        element_context = element_context_from_heal_row(row)
         contracts.append(
             {
                 "storage_key": str(row.get("storage_key") or row.get("row_key") or "").strip(),
@@ -694,6 +697,8 @@ def build_runtime_proof_contracts(
                     or ""
                 ).strip()
                 or interaction_filter_key_for_scenario(str(row.get("scenario_id") or "")),
+                "element_context": element_context,
+                "placement_id": element_context.get("placement_id"),
                 # Adobe Launch heals deploy rules in Launch; site data layer pushes are optional.
                 "requires_data_layer_runtime": False,
             }
@@ -783,6 +788,24 @@ async def run_runtime_proof_for_contract(
         await _perform_interaction(page, contract)
         await page.wait_for_timeout(wait_ms)
     except Exception as exc:
+        from core.heal.launch.core.proof_drivers.scripts import MissingElementContextError
+
+        if isinstance(exc, MissingElementContextError) or "missing_element_context" in str(exc):
+            return {
+                **proof_identity,
+                "storage_key": contract.get("storage_key"),
+                "scenario_id": contract.get("scenario_id"),
+                "source_url": url,
+                "layers": {
+                    "data_layer_runtime": False,
+                    "network_beacon": False,
+                    "payload_mapping": False,
+                },
+                "proof_status": "unverifiable",
+                "errors": ["missing_element_context"],
+                "beacon_urls": [],
+                "data_layer_pushes": [],
+            }
         return {
             **proof_identity,
             "storage_key": contract.get("storage_key"),

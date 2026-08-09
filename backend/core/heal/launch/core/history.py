@@ -71,7 +71,7 @@ def build_heal_manifest_from_completion(
         heal_manifest,
         platform="launch",
         actor_user_id=healed_by_user_id,
-        status="verified",
+        status="published_unverified",
     )
 
 

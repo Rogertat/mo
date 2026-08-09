@@ -167,28 +167,52 @@ async def run_proof(
     ):
         rb_fn = rollback_fn
         if rb_fn is None:
-            from core.rollback.orchestrator import RollbackOrchestrator
+            from core.rollback.auto import run_auto_rollback_for_proof
 
-            async def _default_rollback(req: ProofRequest, proof: Dict[str, Any]) -> Any:
-                return await RollbackOrchestrator().rollback_async(
-                    platform=req.platform,
-                    manifest={"implementation_id": req.implementation_id, "proof": proof},
-                    scope={
-                        "config_id": req.config_id,
-                        "project_id": req.project_id,
-                        "implementation_id": req.implementation_id,
-                    },
-                )
-
-            rb_fn = _default_rollback
+            rb_fn = run_auto_rollback_for_proof
         try:
-            rb = await _call_maybe_async(rb_fn, request, driver_result)
-            result.rolled_back = True
-            result.evidence = {**result.evidence, "rollback": rb}
-        except Exception as exc:  # pragma: no cover - rollback best-effort
-            logger.exception("Proof rollback failed for %s", request.idempotency_key)
-            result.evidence = {**result.evidence, "rollback_error": str(exc)}
+            from core.rollback.scope import rollback_result_indicates_success
 
+            rb = await _call_maybe_async(rb_fn, request, driver_result)
+            result.rolled_back = rollback_result_indicates_success(rb)
+            result.evidence = {**result.evidence, "rollback": rb}
+            if result.rolled_back:
+                from core.heal.verification_status import ROLLED_BACK
+
+                result.verification_status = ROLLED_BACK
+            elif isinstance(rb, dict) and rb.get("skipped"):
+                result.evidence = {
+                    **result.evidence,
+                    "rollback_error": str(rb.get("reason") or "rollback_skipped"),
+                }
+        except Exception as exc:
+            logger.exception("Proof rollback failed for %s", request.idempotency_key)
+            result.rolled_back = False
+            result.evidence = {**result.evidence, "rollback_error": str(exc)}
+            from core.heal.lifecycle_log import log_heal_lifecycle
+
+            log_heal_lifecycle(
+                "rollback_failed",
+                platform=request.platform,
+                config_id=request.config_id,
+                project_id=request.project_id,
+                implementation_id=request.implementation_id,
+                scenario_ids=list(request.scenario_ids or []),
+                verification_status=result.verification_status,
+                extra={"error": str(exc)},
+            )
+        else:
+            from core.heal.lifecycle_log import log_heal_lifecycle
+
+            log_heal_lifecycle(
+                "rollback_succeeded" if result.rolled_back else "rollback_skipped",
+                platform=request.platform,
+                config_id=request.config_id,
+                project_id=request.project_id,
+                implementation_id=request.implementation_id,
+                scenario_ids=list(request.scenario_ids or []),
+                verification_status=result.verification_status,
+            )
     persist_proof_result(request, result, store=store)
 
     from core.heal.launch.core.status_logging import log_heal_orchestrator_status
@@ -197,8 +221,8 @@ async def run_proof(
         project_id=request.project_id,
         config_id=request.config_id,
         implementation_id=request.implementation_id,
-        heal_status=verification_status,
-        verification_status=verification_status,
+        heal_status=result.verification_status,
+        verification_status=result.verification_status,
         proof_ran=True,
         rolled_back=bool(result.rolled_back),
         proof=driver_result if isinstance(driver_result, dict) else None,

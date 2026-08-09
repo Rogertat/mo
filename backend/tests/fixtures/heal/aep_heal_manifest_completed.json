@@ -1,0 +1,22 @@
+{
+  "implementation_id": "aep_impl_fixture_1",
+  "status": "published_unverified",
+  "heal_context": {
+    "scenario_ids": ["web_click_cta"],
+    "row_keys": ["https://example.com::Click::cta::0"]
+  },
+  "created": [
+    {
+      "id": "RL_AEP_1",
+      "name": "AEP Heal - Click CTA",
+      "type": "rule",
+      "scenario_id": "web_click_cta"
+    }
+  ],
+  "updated": [],
+  "publish": {
+    "library_id": "LB_AEP_HEAL",
+    "environment": "development"
+  },
+  "proof": {}
+}

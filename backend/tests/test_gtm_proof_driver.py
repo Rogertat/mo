@@ -48,8 +48,8 @@ async def test_gtm_proof_passes_with_page_view_and_expected_event():
 
 
 @pytest.mark.asyncio
-async def test_gtm_heal_proof_passes_on_presence_when_catalog_events_are_clicks():
-    """Post-heal proof must not require full Define Goals catalog (clicks/forms)."""
+async def test_gtm_heal_proof_unverifiable_when_only_interaction_events():
+    """Post-heal page collect cannot prove clicks/forms — must not claim VERIFIED."""
     driver = GtmProofDriver()
     result = await driver.verify(
         "https://example.com/home",
@@ -73,9 +73,10 @@ async def test_gtm_heal_proof_passes_on_presence_when_catalog_events_are_clicks(
             },
         },
     )
-    assert result["status"] == "passed"
+    assert result["status"] == "unverifiable"
     assert result["evidence"]["heal_proof"] is True
     assert "cta_click" in result["evidence"]["skipped_interaction_events"]
+    assert result["reason"] == "interaction_events_not_provable_via_page_collect"
 
 
 @pytest.mark.asyncio
@@ -174,9 +175,12 @@ def test_heal_orchestrator_gtm_proof_and_auto_rollback(monkeypatch):
     monkeypatch.setattr(plugin, "heal", _FakeHeal())
     monkeypatch.setattr(plugin, "proof", _FailProof())
 
-    import core.rollback.orchestrator as rb_mod
+    import core.rollback.auto as auto_rb
 
-    monkeypatch.setattr(rb_mod, "RollbackOrchestrator", lambda: _FakeRollback())
+    async def _fake_auto_rb(req, proof=None):
+        return {"success": True, "platform": "gtm"}
+
+    monkeypatch.setattr(auto_rb, "run_auto_rollback_for_proof", _fake_auto_rb)
 
     result = HealOrchestrator().start_heal(
         platform="gtm",
@@ -184,12 +188,14 @@ def test_heal_orchestrator_gtm_proof_and_auto_rollback(monkeypatch):
         config={
             "config_id": 1,
             "project_id": 2,
+            "implementation_id": "gtm_impl_1",
             "url": "https://example.com",
             "skip_activity_log": True,
             "skip_publish": True,
             "run_proof": True,
             "rollback_on_fail": True,
             "page_data": {"detected": False},  # unused — proof stubbed
+            "heal_context": {"scenario_ids": ["cta_1"], "row_keys": ["r1"]},
         },
     )
     assert result["proof"]["status"] == "failed"

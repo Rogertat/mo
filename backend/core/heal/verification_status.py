@@ -2,6 +2,27 @@
 
 Pure utility — no I/O. Callers keep legacy ``status`` values and add
 ``verification_status`` alongside them.
+
+Lifecycle (who writes what)
+---------------------------
+DEPLOYING
+    Heal executor while vendor deploy is in flight.
+PUBLISHED_UNVERIFIED
+    Executor / history after successful publish when deferred proof has not
+    completed (or was not scheduled). Never means "tracking proven."
+VERIFYING
+    Proof orchestrator / job at start of a deferred proof run.
+VERIFIED
+    Proof job only after a definitive PASS (restamp heal history).
+PROOF_FAILED
+    Proof job after a definitive FAIL (before or without successful rollback).
+PROOF_INCONCLUSIVE
+    Proof job when timeout / bot block / low confidence / unverifiable —
+    does **not** trigger auto-rollback.
+ROLLBACK_PENDING
+    Optional transitional state while auto-rollback is running.
+ROLLED_BACK
+    Rollback executor / proof job after a successful vendor revert.
 """
 
 from __future__ import annotations

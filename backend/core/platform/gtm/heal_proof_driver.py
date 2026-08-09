@@ -337,7 +337,13 @@ class GtmProofDriver:
             }
         reason = "g_collect_and_datalayer_ok"
         if heal_proof and skipped_interaction_events and not required_events:
-            reason = "gtm_present_after_heal"
+            # Presence alone is not proof of click/form heals (Phase 5.4 / 6.1).
+            return {
+                "status": "unverifiable",
+                "reason": "interaction_events_not_provable_via_page_collect",
+                "url": target_url,
+                "evidence": evidence,
+            }
         return {
             "status": "passed",
             "reason": reason,

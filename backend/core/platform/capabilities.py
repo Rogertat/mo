@@ -8,6 +8,13 @@ Flags must match what production routes actually execute today.
 inline by default — propagation delay can false-FAIL a good deploy, so
 AEP/GTM/Launch trigger-implementation paths keep ``skip_proof=True`` unless
 the caller opts in.
+
+Production closed loop (Phase 4):
+- ``proof_deferred`` — executor schedules a deferred proof job after publish
+- ``proof_inline`` — HealOrchestrator / plugins may still run synchronous prove
+  for tests or explicit opt-in (not the production trigger default)
+- ``rollback_on_proof_fail`` — capability exists; gated by
+  ``HEAL_PROOF_ROLLBACK_ON_FAIL`` (default off)
 """
 
 from __future__ import annotations
@@ -30,12 +37,13 @@ class PlatformCapabilities(TypedDict):
     deploy: bool
     publish: bool
     proof: bool
+    proof_deferred: bool
+    proof_inline: bool
     rollback: bool
+    rollback_on_proof_fail: bool
 
 
-# Honest matrix — AEP heal/proof/rollback wired in Step 3.3 (plugin path).
-# publish=True means registry IPublishService is wired (Step 2.6 P3); production
-# heals still publish inside executors with HealOrchestrator skip_publish=True.
+# Honest matrix — production heals prove via deferred jobs, not inline.
 _CAPABILITIES: Dict[str, PlatformCapabilities] = {
     PLATFORM_LAUNCH: {
         "audit": True,
@@ -43,23 +51,32 @@ _CAPABILITIES: Dict[str, PlatformCapabilities] = {
         "deploy": True,
         "publish": True,
         "proof": True,
+        "proof_deferred": True,
+        "proof_inline": True,  # available for tests / explicit opt-in only
         "rollback": True,
+        "rollback_on_proof_fail": True,
     },
     PLATFORM_GTM: {
         "audit": True,
         "heal": True,
         "deploy": True,
         "publish": True,
-        "proof": True,  # GtmProofDriver available; opt-in via run_proof/auto_verify
+        "proof": True,
+        "proof_deferred": True,
+        "proof_inline": True,
         "rollback": True,
+        "rollback_on_proof_fail": True,
     },
     PLATFORM_AEP_WEBSDK: {
         "audit": True,
-        "heal": True,  # Step 3.3 — HealOrchestrator → AepHealExecutor
+        "heal": True,
         "deploy": True,
         "publish": True,
-        "proof": True,  # AepProofDriver available; default is /aep/heal-runtime-proof (not inline)
-        "rollback": True,  # AepRollback + /aep/rollback
+        "proof": True,
+        "proof_deferred": True,
+        "proof_inline": True,
+        "rollback": True,
+        "rollback_on_proof_fail": True,
     },
 }
 

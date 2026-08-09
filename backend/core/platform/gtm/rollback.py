@@ -276,7 +276,10 @@ def execute_gtm_rollback(
     config_id: int,
     project_id: int,
     event_names: Optional[List[str]] = None,
+    scenario_ids: Optional[List[str]] = None,
+    row_keys: Optional[List[str]] = None,
     include_base: bool = False,
+    full_rollback: Optional[bool] = None,
     rolled_back_by_email: Optional[str] = None,
     rolled_back_by_user_id: Optional[int] = None,
 ) -> Dict[str, Any]:
@@ -292,13 +295,36 @@ def execute_gtm_rollback(
     if manifest.get("rolled_back"):
         raise ValueError("This implementation was already rolled back")
 
+    from core.platform.gtm.scope import resolve_gtm_rollback_event_names
+
+    resolved_events = resolve_gtm_rollback_event_names(
+        event_names=event_names,
+        scenario_ids=scenario_ids,
+        row_keys=row_keys,
+        manifest=manifest,
+    )
+
     heal_context = manifest.get("heal_context") or {}
-    if include_base is False and heal_context.get("deploy_all_goals"):
+    if full_rollback is True:
         include_base = True
+    elif full_rollback is False:
+        if not resolved_events and not include_base:
+            return {
+                "success": False,
+                "skipped": True,
+                "reason": "empty_rollback_scope",
+                "implementation_id": implementation_id,
+                "event_names": [],
+                "deleted": {"tags": [], "triggers": [], "variables": []},
+                "errors": [],
+            }
+    else:
+        if include_base is False and heal_context.get("deploy_all_goals"):
+            include_base = True
 
     scoped = filter_manifest_for_rollback(
         manifest,
-        event_names=event_names,
+        event_names=resolved_events,
         include_base=include_base,
     )
     created = as_nested_buckets(scoped, field="created", platform="gtm")
@@ -560,7 +586,7 @@ def append_gtm_heal_history(
         heal_id=deploy_manifest.get("heal_id") or implementation_id,
         project_id=getattr(config, "project_id", None),
         actor_user_id=actor_user_id or deploy_manifest.get("healed_by_user_id"),
-        status=str(deploy_manifest.get("status") or "verified"),
+        status=str(deploy_manifest.get("status") or "published_unverified"),
     )
     if actor_email and not storage_manifest.get("healed_by_email"):
         storage_manifest["healed_by_email"] = actor_email

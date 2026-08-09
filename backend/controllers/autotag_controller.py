@@ -5711,6 +5711,8 @@ async def rollback_gtm_implementation(
                 "config_id": request.config_id,
                 "project_id": request.project_id,
                 "event_names": list(request.event_names or []) or None,
+                "scenario_ids": list(request.scenario_ids or []),
+                "row_keys": list(request.row_keys or []),
                 "include_base": bool(request.include_base),
                 "rolled_back_by_email": actor_email,
                 "rolled_back_by_user_id": actor_user_id,
