@@ -45,13 +45,20 @@ import {
   type PageScanMode,
   type ScanType,
 } from "@/lib/scan-types"
+import {
+  SCHEDULE_PAGE_SCAN_MAX_URLS,
+  isScheduleRunning,
+  scheduleStatusBadgeClass,
+  scheduleStatusDetailText,
+  scheduleStatusLabel,
+} from "@/lib/schedule-ui"
 import { getStoredUserRole, isViewerRole } from "@/lib/user-roles"
 import { scheduleAuditTypeSelectOptions } from "@/lib/audit-reaudit-dialog-types"
 import { cn } from "@/lib/utils"
 
 type DiagnoseStatus = "idle" | "preparing" | "scanning" | "ready" | "failed" | "no_tools"
 
-const PAGE_SCAN_MAX_URLS = 5
+const PAGE_SCAN_MAX_URLS = SCHEDULE_PAGE_SCAN_MAX_URLS
 
 function withUrlScheme(value: string): string {
   const trimmed = String(value ?? "").trim()
@@ -94,53 +101,6 @@ function isPastDateTimeInput(value: string): boolean {
   return new Date(value).getTime() < Date.now()
 }
 
-function isScheduleRunning(schedule: AuditSchedule): boolean {
-  const normalized = String(schedule.last_status ?? "").trim().toLowerCase()
-  return ["running", "triggered", "manual_triggered"].includes(normalized)
-}
-
-function statusLabel(schedule: AuditSchedule): string {
-  const normalized = String(schedule.last_status ?? "scheduled").trim().toLowerCase()
-  if (!schedule.is_active && !schedule.last_run_at && normalized === "scheduled") {
-    return "Cancelled"
-  }
-  if (isScheduleRunning(schedule)) return "Running"
-  // Finished scan (including audits that found tracking issues) → Completed.
-  if (normalized === "completed" || normalized === "issues_found") return "Completed"
-  // Scheduler/engine crash only.
-  if (normalized === "error" || normalized === "failed") return "Failed"
-  if (normalized === "cancelled" || normalized === "canceled") return "Cancelled"
-  if (!normalized) return "Scheduled"
-  return normalized.charAt(0).toUpperCase() + normalized.slice(1)
-}
-
-function statusBadgeClass(schedule: AuditSchedule): string {
-  const normalized = String(schedule.last_status ?? "scheduled").trim().toLowerCase()
-  if (["running", "triggered", "manual_triggered"].includes(normalized)) {
-    return "bg-sky-100 text-sky-800 border-sky-200"
-  }
-  if (normalized === "completed" || normalized === "issues_found") {
-    return "bg-emerald-100 text-emerald-800 border-emerald-200"
-  }
-  if (normalized === "error" || normalized === "failed") {
-    return "bg-red-100 text-red-800 border-red-200"
-  }
-  if (normalized === "cancelled" || normalized === "canceled") {
-    return "bg-slate-100 text-slate-700 border-slate-200"
-  }
-  return ""
-}
-
-function statusDetailText(schedule: AuditSchedule): string | null {
-  const normalized = String(schedule.last_status ?? "").trim().toLowerCase()
-  // Only show extra detail for real scheduler/engine failures.
-  if (normalized === "error" || normalized === "failed") {
-    const detail = String(schedule.last_status_detail ?? "").trim()
-    return detail ?? "Scheduler/engine crash — no usable audit result"
-  }
-  return null
-}
-
 function resolveAllInteractionKeys(): string[] {
   return getActiveFilterKeysSync().map((item) => item.key)
 }
@@ -160,6 +120,7 @@ export default function SchedulePage() {
   const [isLoading, setIsLoading] = useState(true)
   const [isSaving, setIsSaving] = useState(false)
   const [stoppingScheduleId, setStoppingScheduleId] = useState<number | null>(null)
+  const [runningNowScheduleId, setRunningNowScheduleId] = useState<number | null>(null)
   const [showCreate, setShowCreate] = useState(false)
 
   const [targetUrl, setTargetUrl] = useState("")
@@ -553,6 +514,28 @@ export default function SchedulePage() {
     }
   }
 
+  const handleRunNow = async (schedule: AuditSchedule) => {
+    if (runningNowScheduleId === schedule.id) return
+    setRunningNowScheduleId(schedule.id)
+    try {
+      await AuditApiService.runAuditScheduleNow(schedule.id)
+      toast({
+        title: "Audit started",
+        description: "Scheduled audit triggered successfully.",
+      })
+      await loadData()
+    } catch (error) {
+      console.error("Failed to run schedule now:", error)
+      toast({
+        title: "Failed to trigger scheduled audit",
+        description: "Please try again.",
+        variant: "destructive",
+      })
+    } finally {
+      setRunningNowScheduleId(null)
+    }
+  }
+
   const handleViewResult = (schedule: AuditSchedule) => {
     const sessionId = String(schedule.last_audit_session_id ?? "").trim()
     if (!sessionId) {
@@ -918,15 +901,15 @@ export default function SchedulePage() {
                       </TableCell>
                       <TableCell>
                         {(() => {
-                          const detail = statusDetailText(schedule)
+                          const detail = scheduleStatusDetailText(schedule)
                           return (
                             <>
                               <Badge
                                 variant="outline"
-                                className={cn(statusBadgeClass(schedule))}
+                                className={cn(scheduleStatusBadgeClass(schedule))}
                                 title={detail ?? undefined}
                               >
-                                {statusLabel(schedule)}
+                                {scheduleStatusLabel(schedule)}
                               </Badge>
                               {detail && (
                                 <div className="text-[11px] text-muted-foreground mt-1 max-w-[220px]">
@@ -958,6 +941,22 @@ export default function SchedulePage() {
                             <Eye className="h-4 w-4 mr-1" />
                             Result
                           </Button>
+                          {!isViewerUser &&
+                            !isScheduleRunning(schedule) &&
+                            schedule.is_active && (
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                disabled={runningNowScheduleId === schedule.id}
+                                onClick={() => handleRunNow(schedule)}
+                                title="Run this schedule now"
+                              >
+                                {runningNowScheduleId === schedule.id ? (
+                                  <Loader2 className="h-4 w-4 mr-1 animate-spin" />
+                                ) : null}
+                                Run now
+                              </Button>
+                            )}
                           {!isViewerUser &&
                             (isScheduleRunning(schedule) || schedule.is_active) && (
                             <Button
