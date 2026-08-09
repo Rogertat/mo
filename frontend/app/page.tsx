@@ -1666,6 +1666,31 @@ export default function Dashboard() {
           </div>
           ) : null}
         </header>
+
+        {showAuditDepthDialog && createdProject ? (
+          <AuditDepthDialog
+            variant="inline"
+            open={showAuditDepthDialog}
+            onClose={() => {
+              setShowAuditDepthDialog(false)
+              handleDepthDialogClose()
+            }}
+            onConfirm={handleAuditDepthConfirm}
+            projectName={createdProject?.name}
+            projectId={createdProject?.id}
+            defaultAuditType={detectedAuditType}
+            allowedAuditTypes={[...dashboardAuditDialogResolution.resolvedAllowedTypes]}
+            detectedToolsRaw={createdProject?.detectedTools}
+            projectAnalyticsTool={createdProject?.analyticsTool}
+            initialInteractionScope={diagnosisInteractionScope}
+            startStep={1}
+            skipReviewStep
+            baseUrl={createdProject?.url || domainUrl}
+            allowAnyDomain={canAuditAnySiteUser}
+            maxManualUrls={100}
+            preselectDetectedTools
+          />
+        ) : null}
       </div>
 
       {/* Hidden Create Project Modal */}
@@ -1723,28 +1748,6 @@ export default function Dashboard() {
     </AlertDialogFooter>
   </AlertDialogContent>
 </AlertDialog>
-
-      {/* Audit Depth Dialog */}
-      <AuditDepthDialog
-        open={showAuditDepthDialog}
-        onClose={() => {
-          setShowAuditDepthDialog(false);
-          handleDepthDialogClose();
-        }}
-        onConfirm={handleAuditDepthConfirm}
-        projectName={createdProject?.name}
-        projectId={createdProject?.id}
-        defaultAuditType={detectedAuditType}
-        allowedAuditTypes={[...dashboardAuditDialogResolution.resolvedAllowedTypes]}
-        detectedToolsRaw={createdProject?.detectedTools}
-        projectAnalyticsTool={createdProject?.analyticsTool}
-        initialInteractionScope={diagnosisInteractionScope}
-        startStep={1}
-        skipReviewStep
-        baseUrl={createdProject?.url || domainUrl}
-        allowAnyDomain={canAuditAnySiteUser}
-        maxManualUrls={100}
-      />
 
       <UrlListAuditDialog
         open={showUrlListAuditDialog}

@@ -578,8 +578,9 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
           onToolSelected={handleToolSelected}
         />
       )}
-      {createdProject && (
+      {createdProject && showAuditDepthDialog ? (
         <AuditDepthDialog
+          variant="inline"
           open={showAuditDepthDialog}
           onClose={() => {
             setShowAuditDepthDialog(false)
@@ -599,8 +600,9 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
           baseUrl={createdProject.url}
           allowAnyDomain={isAdminUser}
           maxManualUrls={100}
+          preselectDetectedTools
         />
-      )}
+      ) : null}
       {duplicateProjectDialog}
     </div>
   )
