@@ -2,7 +2,16 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useNavigate } from "react-router-dom"
-import { CalendarDays, Eye, Loader2, Plus, ScanSearch, StopCircle } from "lucide-react"
+import {
+  CalendarDays,
+  ChevronLeft,
+  ChevronRight,
+  Eye,
+  Loader2,
+  Plus,
+  ScanSearch,
+  StopCircle,
+} from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
@@ -58,6 +67,9 @@ import { cn } from "@/lib/utils"
 
 type DiagnoseStatus = "idle" | "preparing" | "scanning" | "ready" | "failed" | "no_tools"
 
+/** Post-diagnose create wizard — one step visible at a time (left/right nav). */
+type CreateWizardStep = "tool" | "scan" | "interactions" | "timing"
+
 const PAGE_SCAN_MAX_URLS = SCHEDULE_PAGE_SCAN_MAX_URLS
 
 function withUrlScheme(value: string): string {
@@ -110,6 +122,13 @@ function showsInteractionPicker(scanType: ScanType): boolean {
   return scanType === SCAN_TYPE_PAGE
 }
 
+function getCreateWizardSteps(scanType: ScanType): CreateWizardStep[] {
+  if (showsInteractionPicker(scanType)) {
+    return ["tool", "scan", "interactions", "timing"]
+  }
+  return ["tool", "scan", "timing"]
+}
+
 export default function SchedulePage() {
   const navigate = useNavigate()
   const { toast } = useToast()
@@ -139,8 +158,21 @@ export default function SchedulePage() {
   const [diagnoseStatus, setDiagnoseStatus] = useState<DiagnoseStatus>("idle")
   const [diagnosedProject, setDiagnosedProject] = useState<Project | null>(null)
   const [scanKey, setScanKey] = useState(0)
+  const [createStep, setCreateStep] = useState<CreateWizardStep>("tool")
 
   const canConfigureSchedule = diagnoseStatus === "ready" && !!diagnosedProject
+
+  const wizardSteps = useMemo(() => getCreateWizardSteps(scanType), [scanType])
+  const wizardStepIndex = Math.max(0, wizardSteps.indexOf(createStep))
+  const isFirstWizardStep = wizardStepIndex <= 0
+  const isLastWizardStep = wizardStepIndex >= wizardSteps.length - 1
+
+  useEffect(() => {
+    if (!canConfigureSchedule) return
+    if (!wizardSteps.includes(createStep)) {
+      setCreateStep(wizardSteps[0] ?? "tool")
+    }
+  }, [canConfigureSchedule, createStep, wizardSteps])
 
   const applyProjectTools = useCallback((project: Project) => {
     const resolved = resolveScheduleToolOptions(project)
@@ -153,6 +185,7 @@ export default function SchedulePage() {
         resolved.options.find((o) => o.value === preferredValue) || resolved.options[0]
       setAuditType(preferred.value)
       setDiagnoseStatus("ready")
+      setCreateStep("tool")
     } else {
       setDiagnoseStatus("no_tools")
     }
@@ -186,6 +219,52 @@ export default function SchedulePage() {
       return
     }
     setInteractionScope([])
+  }
+
+  const validateWizardStep = (step: CreateWizardStep): string | null => {
+    if (step === "tool") {
+      if (!auditType) return "Select a platform before continuing."
+      return null
+    }
+    if (step === "scan") {
+      if (scanType === SCAN_TYPE_PAGE && pageScanMode === "manual_entry") {
+        const result = normalizeManualUrlList(manualUrls, {
+          maxUrls: PAGE_SCAN_MAX_URLS,
+          baseUrl: withUrlScheme(targetUrl),
+          allowAnyDomain: false,
+        })
+        if ("error" in result) {
+          setManualUrlError(result.error)
+          return result.error
+        }
+        setManualUrlError("")
+      }
+      return null
+    }
+    if (step === "interactions") {
+      if (showsInteractionPicker(scanType) && interactionScope.length === 0) {
+        return "Select at least one interaction to continue."
+      }
+      return null
+    }
+    return null
+  }
+
+  const goWizardBack = () => {
+    const idx = wizardSteps.indexOf(createStep)
+    if (idx <= 0) return
+    setCreateStep(wizardSteps[idx - 1]!)
+  }
+
+  const goWizardNext = () => {
+    const error = validateWizardStep(createStep)
+    if (error) {
+      toast({ title: "Almost there", description: error, variant: "destructive" })
+      return
+    }
+    const idx = wizardSteps.indexOf(createStep)
+    if (idx < 0 || idx >= wizardSteps.length - 1) return
+    setCreateStep(wizardSteps[idx + 1]!)
   }
 
   useEffect(() => {
@@ -246,6 +325,7 @@ export default function SchedulePage() {
     setManualUrlError("")
     setInteractionScope([])
     setIntervalDays(7)
+    setCreateStep("tool")
     resetDiagnoseState()
   }
 
@@ -662,108 +742,15 @@ export default function SchedulePage() {
             ) : null}
 
             {canConfigureSchedule ? (
-              <>
-                <ScanTypePicker value={scanType} onChange={applyScanTypeChange} required />
-
-                {scanType === SCAN_TYPE_PAGE ? (
-                  <div className="space-y-2 rounded-lg border border-gray-200 bg-gray-50 p-3">
-                    <p className="text-xs font-semibold text-gray-900">Pages to include</p>
-                    <RadioGroup
-                      value={pageScanMode}
-                      onValueChange={(v) => {
-                        setPageScanMode(v as PageScanMode)
-                        setManualUrlError("")
-                      }}
-                      className="space-y-1.5"
-                    >
-                      <label
-                        htmlFor="schedule-page-scan-single"
-                        className={cn(
-                          "flex cursor-pointer items-start gap-2 rounded-md border px-2.5 py-2",
-                          pageScanMode === "single"
-                            ? "border-[#249E5E] bg-white"
-                            : "border-transparent bg-white/60 hover:border-gray-200"
-                        )}
-                      >
-                        <RadioGroupItem
-                          value="single"
-                          id="schedule-page-scan-single"
-                          className="mt-0.5 h-3.5 w-3.5 border-gray-300 text-[#249E5E]"
-                        />
-                        <div>
-                          <div className="text-xs font-medium text-gray-900">Current page</div>
-                          <p className="text-[11px] text-gray-500">
-                            Audit only the diagnosed entry URL
-                          </p>
-                        </div>
-                      </label>
-                      <label
-                        htmlFor="schedule-page-scan-manual"
-                        className={cn(
-                          "flex cursor-pointer items-start gap-2 rounded-md border px-2.5 py-2",
-                          pageScanMode === "manual_entry"
-                            ? "border-[#249E5E] bg-white"
-                            : "border-transparent bg-white/60 hover:border-gray-200"
-                        )}
-                      >
-                        <RadioGroupItem
-                          value="manual_entry"
-                          id="schedule-page-scan-manual"
-                          className="mt-0.5 h-3.5 w-3.5 border-gray-300 text-[#249E5E]"
-                        />
-                        <div>
-                          <div className="text-xs font-medium text-gray-900">
-                            Select pages (up to {PAGE_SCAN_MAX_URLS})
-                          </div>
-                          <p className="text-[11px] text-gray-500">
-                            Upload or paste specific URLs for this scheduled Page Scan
-                          </p>
-                        </div>
-                      </label>
-                    </RadioGroup>
-                    <div className="rounded-md border border-blue-200 bg-blue-50 p-2.5 text-[11px] text-blue-900">
-                      Scheduled Page Scan checks selected pages only. It does not crawl the rest of
-                      the site.
-                    </div>
-                    {pageScanMode === "manual_entry" ? (
-                      <ManualUrlEntryPanel
-                        baseUrl={withUrlScheme(targetUrl)}
-                        maxUrls={PAGE_SCAN_MAX_URLS}
-                        allowAnyDomain={false}
-                        urls={manualUrls}
-                        onUrlsChange={setManualUrls}
-                        errorMessage={manualUrlError}
-                        onErrorMessageChange={setManualUrlError}
-                        uploadInputId="schedule-page-scan-url-upload"
-                        uploadSectionRef={manualEntryUploadRef}
-                      />
-                    ) : null}
-                  </div>
-                ) : null}
-
-                {showsInteractionPicker(scanType) && (
+              <div className="space-y-4">
+                {createStep === "tool" ? (
                   <div className="space-y-2">
-                    <div>
-                      <label className="text-sm font-medium">
-                        Interactions <span className="text-red-500">*</span>
-                      </label>
-                      <p className="text-xs text-muted-foreground">
-                        Choose which interactions to validate on the scheduled run.
-                      </p>
-                    </div>
-                    <AuditWizardInteractionPicker
-                      value={interactionScope}
-                      onChange={handleInteractionScopeChange}
-                      auditType={auditType}
-                    />
-                  </div>
-                )}
-
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                  <div className="space-y-1">
                     <label className="text-sm font-medium">
                       Selected tool <span className="text-red-500">*</span>
                     </label>
+                    <p className="text-xs text-muted-foreground">
+                      Choose which detected platform this schedule should audit.
+                    </p>
                     <select
                       className="w-full h-9 rounded-md border border-input bg-background px-3 text-sm"
                       value={auditType}
@@ -776,60 +763,205 @@ export default function SchedulePage() {
                       ))}
                     </select>
                   </div>
-                  <div className="space-y-1">
-                    <label className="text-sm font-medium">
-                      Schedule type <span className="text-red-500">*</span>
-                    </label>
-                    <select
-                      className="w-full h-9 rounded-md border border-input bg-background px-3 text-sm"
-                      value={scheduleType}
-                      onChange={(e) => setScheduleType(e.target.value as "once" | "interval_days")}
-                    >
-                      <option value="once">One-time schedule</option>
-                      <option value="interval_days">Recurring schedule</option>
-                    </select>
-                  </div>
-                  <div className="space-y-1">
-                    <label className="text-sm font-medium">
-                      {scheduleType === "once" ? (
-                        <>
-                          Date & time <span className="text-red-500">*</span>
-                        </>
-                      ) : (
-                        "First run (optional)"
-                      )}
-                    </label>
-                    <Input
-                      type="datetime-local"
-                      value={runAt}
-                      min={nowLocalDateTimeInput()}
-                      onChange={(e) => setRunAt(e.target.value)}
+                ) : null}
+
+                {createStep === "scan" ? (
+                  <div className="space-y-3">
+                    <ScanTypePicker
+                      value={scanType}
+                      onChange={applyScanTypeChange}
+                      required
                     />
+
+                    {scanType === SCAN_TYPE_PAGE ? (
+                      <div className="space-y-2 rounded-lg border border-gray-200 bg-gray-50 p-3">
+                        <p className="text-xs font-semibold text-gray-900">Pages to include</p>
+                        <RadioGroup
+                          value={pageScanMode}
+                          onValueChange={(v) => {
+                            setPageScanMode(v as PageScanMode)
+                            setManualUrlError("")
+                          }}
+                          className="space-y-1.5"
+                        >
+                          <label
+                            htmlFor="schedule-page-scan-single"
+                            className={cn(
+                              "flex cursor-pointer items-start gap-2 rounded-md border px-2.5 py-2",
+                              pageScanMode === "single"
+                                ? "border-[#249E5E] bg-white"
+                                : "border-transparent bg-white/60 hover:border-gray-200"
+                            )}
+                          >
+                            <RadioGroupItem
+                              value="single"
+                              id="schedule-page-scan-single"
+                              className="mt-0.5 h-3.5 w-3.5 border-gray-300 text-[#249E5E]"
+                            />
+                            <div>
+                              <div className="text-xs font-medium text-gray-900">Current page</div>
+                              <p className="text-[11px] text-gray-500">
+                                Audit only the diagnosed entry URL
+                              </p>
+                            </div>
+                          </label>
+                          <label
+                            htmlFor="schedule-page-scan-manual"
+                            className={cn(
+                              "flex cursor-pointer items-start gap-2 rounded-md border px-2.5 py-2",
+                              pageScanMode === "manual_entry"
+                                ? "border-[#249E5E] bg-white"
+                                : "border-transparent bg-white/60 hover:border-gray-200"
+                            )}
+                          >
+                            <RadioGroupItem
+                              value="manual_entry"
+                              id="schedule-page-scan-manual"
+                              className="mt-0.5 h-3.5 w-3.5 border-gray-300 text-[#249E5E]"
+                            />
+                            <div>
+                              <div className="text-xs font-medium text-gray-900">
+                                Select pages (up to {PAGE_SCAN_MAX_URLS})
+                              </div>
+                              <p className="text-[11px] text-gray-500">
+                                Upload or paste specific URLs for this scheduled Page Scan
+                              </p>
+                            </div>
+                          </label>
+                        </RadioGroup>
+                        <div className="rounded-md border border-blue-200 bg-blue-50 p-2.5 text-[11px] text-blue-900">
+                          Scheduled Page Scan checks selected pages only. It does not crawl the rest
+                          of the site.
+                        </div>
+                        {pageScanMode === "manual_entry" ? (
+                          <ManualUrlEntryPanel
+                            baseUrl={withUrlScheme(targetUrl)}
+                            maxUrls={PAGE_SCAN_MAX_URLS}
+                            allowAnyDomain={false}
+                            urls={manualUrls}
+                            onUrlsChange={setManualUrls}
+                            errorMessage={manualUrlError}
+                            onErrorMessageChange={setManualUrlError}
+                            uploadInputId="schedule-page-scan-url-upload"
+                            uploadSectionRef={manualEntryUploadRef}
+                          />
+                        ) : null}
+                      </div>
+                    ) : null}
                   </div>
-                  <div className="space-y-1">
-                    <label className="text-sm font-medium">
-                      Interval (days)
-                      {scheduleType === "interval_days" ? (
-                        <span className="text-red-500"> *</span>
-                      ) : null}
-                    </label>
-                    <Input
-                      type="number"
-                      min={1}
-                      value={intervalDays}
-                      disabled={scheduleType !== "interval_days"}
-                      onChange={(e) => setIntervalDays(Number(e.target.value))}
-                    />
+                ) : null}
+
+                {createStep === "interactions" ? (
+                  <AuditWizardInteractionPicker
+                    value={interactionScope}
+                    onChange={handleInteractionScopeChange}
+                    auditType={auditType}
+                  />
+                ) : null}
+
+                {createStep === "timing" ? (
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    <div className="space-y-1 md:col-span-2">
+                      <p className="text-xs text-muted-foreground">
+                        Tool:{" "}
+                        <span className="font-medium text-gray-900">
+                          {toolOptions.find((o) => o.value === auditType)?.label ?? auditType}
+                        </span>
+                        {" · "}
+                        Scan:{" "}
+                        <span className="font-medium text-gray-900">{scanTypeLabel(scanType)}</span>
+                        {showsInteractionPicker(scanType) ? (
+                          <>
+                            {" · "}
+                            Interactions:{" "}
+                            <span className="font-medium text-gray-900">
+                              {interactionScope.length}
+                            </span>
+                          </>
+                        ) : null}
+                      </p>
+                    </div>
+                    <div className="space-y-1">
+                      <label className="text-sm font-medium">
+                        Schedule type <span className="text-red-500">*</span>
+                      </label>
+                      <select
+                        className="w-full h-9 rounded-md border border-input bg-background px-3 text-sm"
+                        value={scheduleType}
+                        onChange={(e) =>
+                          setScheduleType(e.target.value as "once" | "interval_days")
+                        }
+                      >
+                        <option value="once">One-time schedule</option>
+                        <option value="interval_days">Recurring schedule</option>
+                      </select>
+                    </div>
+                    <div className="space-y-1">
+                      <label className="text-sm font-medium">
+                        {scheduleType === "once" ? (
+                          <>
+                            Date & time <span className="text-red-500">*</span>
+                          </>
+                        ) : (
+                          "First run (optional)"
+                        )}
+                      </label>
+                      <Input
+                        type="datetime-local"
+                        value={runAt}
+                        min={nowLocalDateTimeInput()}
+                        onChange={(e) => setRunAt(e.target.value)}
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label className="text-sm font-medium">
+                        Interval (days)
+                        {scheduleType === "interval_days" ? (
+                          <span className="text-red-500"> *</span>
+                        ) : null}
+                      </label>
+                      <Input
+                        type="number"
+                        min={1}
+                        value={intervalDays}
+                        disabled={scheduleType !== "interval_days"}
+                        onChange={(e) => setIntervalDays(Number(e.target.value))}
+                      />
+                    </div>
                   </div>
+                ) : null}
+
+                <div className="flex items-center justify-between gap-2 pt-1">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={goWizardBack}
+                    disabled={isFirstWizardStep}
+                  >
+                    <ChevronLeft className="mr-1 h-4 w-4" />
+                    Back
+                  </Button>
+                  {isLastWizardStep ? (
+                    <Button onClick={handleCreate} disabled={isSaving}>
+                      {isSaving ? "Saving..." : "Create Schedule"}
+                    </Button>
+                  ) : (
+                    <Button type="button" onClick={goWizardNext}>
+                      Next
+                      <ChevronRight className="ml-1 h-4 w-4" />
+                    </Button>
+                  )}
                 </div>
-              </>
+              </div>
             ) : null}
 
-            <div className="flex justify-end gap-2">
-              <Button onClick={handleCreate} disabled={isSaving || !canConfigureSchedule}>
-                {isSaving ? "Saving..." : "Create Schedule"}
-              </Button>
-            </div>
+            {!canConfigureSchedule ? (
+              <div className="flex justify-end gap-2">
+                <Button onClick={handleCreate} disabled>
+                  Create Schedule
+                </Button>
+              </div>
+            ) : null}
           </CardContent>
         </Card>
       )}
