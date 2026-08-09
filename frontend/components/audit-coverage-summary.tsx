@@ -8,7 +8,7 @@ import {
   getAuditCoverageSummary,
 } from "@/lib/audit-coverage"
 
-export function AuditCoverageSummary({ audit }: { audit: AnalyticsPresenceAudit | null | undefined }) {
+export function AuditCoverageSummary({ audit }: Readonly<{ audit: AnalyticsPresenceAudit | null | undefined }>) {
   const summary = getAuditCoverageSummary(audit)
   if (!summary) return null
   const reasonGroups = coverageReasonGroups(audit)
@@ -21,7 +21,7 @@ export function AuditCoverageSummary({ audit }: { audit: AnalyticsPresenceAudit 
           <p className="text-xs text-gray-600">{coverageCompletionLabel(summary.completeness_status)}</p>
         </div>
         <div className="text-xs text-gray-500">
-          Validation: {String(summary.validation_status || "not_run")}
+          Validation: {String(summary.validation_status ?? "not_run")}
         </div>
       </div>
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-5">

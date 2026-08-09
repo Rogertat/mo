@@ -2,12 +2,25 @@
 
 import { useState, useEffect, useMemo, useRef } from "react"
 import { useSearchParams } from "react-router-dom"
+import { Badge } from "@/components/ui/badge"
 import { Card } from "@/components/ui/card"
 import { ArrowLeft, CheckCircle, Loader2, Square, Gauge } from "lucide-react"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Button } from "@/components/ui/button"
-import { AuditApiService } from "@/lib/audit-api"
+import {
+  AuditApiService,
+  type AuditPageLedgerEntry,
+  type AuditPageLedgerResponse,
+} from "@/lib/audit-api"
 import { API_CONFIG } from "@/lib/api-config"
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -27,88 +40,142 @@ import {
 } from "@/lib/static-audit-logs"
 import { readActiveAuditSession } from "@/lib/active-audit-session"
 import { getFilterKeyLabelSync } from "@/lib/audit-interaction-filter-taxonomy"
+import { cancelPollDecisionFromStatus } from "@/lib/audit-cancel-status"
+import {
+  isPageLedgerUnavailableResponse,
+  shouldPollAuditPageLedger,
+} from "@/lib/audit-durable-pages"
 
-/** Latest URL counters from audit log rows (engine writes these in `data`). */
-function extractLatestUrlStatsFromRawLogs(serverLogs: unknown[]): {
+const PAGE_LEDGER_PAGE_SIZE = 10
+
+type PageLedgerFilter = "all" | "queued" | "leased" | "completed" | "failed"
+
+type UrlStats = {
   totalUrls?: number
   completedUrls?: number
   currentUrlIndex?: number
-} {
-  let totalUrls: number | undefined
-  let completedUrls: number | undefined
-  let currentUrlIndex: number | undefined
+}
+
+function readFiniteInt(
+  value: unknown,
+  opts: { min?: number; exclusiveMin?: number } = {}
+): number | undefined {
+  if (value == null) return undefined
+  const n = Number(value)
+  if (!Number.isFinite(n)) return undefined
+  if (opts.exclusiveMin != null && !(n > opts.exclusiveMin)) return undefined
+  if (opts.min != null && n < opts.min) return undefined
+  return Math.floor(n)
+}
+
+function applyUrlStatFromData(
+  data: Record<string, unknown>,
+  stats: UrlStats
+): void {
+  if (stats.completedUrls === undefined) {
+    const v = readFiniteInt(data.completed_urls, { min: 0 })
+    if (v !== undefined) stats.completedUrls = v
+  }
+  if (stats.totalUrls === undefined) {
+    const v = readFiniteInt(data.total_urls, { exclusiveMin: 0 })
+    if (v !== undefined) stats.totalUrls = v
+  }
+  if (stats.currentUrlIndex === undefined) {
+    const v = readFiniteInt(data.current_url_index, { min: 1 })
+    if (v !== undefined) stats.currentUrlIndex = v
+  }
+}
+
+/** Latest URL counters from audit log rows (engine writes these in `data`). */
+function extractLatestUrlStatsFromRawLogs(serverLogs: unknown[]): UrlStats {
+  const stats: UrlStats = {}
   for (let i = serverLogs.length - 1; i >= 0; i--) {
     const row = serverLogs[i] as { data?: unknown }
     const d = row?.data
     if (!d || typeof d !== "object") continue
-    const data = d as Record<string, unknown>
-    if (completedUrls === undefined && data.completed_urls != null) {
-      const v = Number(data.completed_urls)
-      if (Number.isFinite(v) && v >= 0) completedUrls = Math.floor(v)
-    }
-    if (totalUrls === undefined && data.total_urls != null) {
-      const v = Number(data.total_urls)
-      if (Number.isFinite(v) && v > 0) totalUrls = Math.floor(v)
-    }
-    if (currentUrlIndex === undefined && data.current_url_index != null) {
-      const v = Number(data.current_url_index)
-      if (Number.isFinite(v) && v >= 1) currentUrlIndex = Math.floor(v)
-    }
+    applyUrlStatFromData(d as Record<string, unknown>, stats)
     if (
-      totalUrls !== undefined &&
-      completedUrls !== undefined &&
-      currentUrlIndex !== undefined
+      stats.totalUrls !== undefined &&
+      stats.completedUrls !== undefined &&
+      stats.currentUrlIndex !== undefined
     ) {
       break
     }
   }
-  return { totalUrls, completedUrls, currentUrlIndex }
+  return stats
 }
 
-function extractUrlStatsFromFormattedLogs(logs: string[]): {
-  totalUrls?: number
-  completedUrls?: number
-  currentUrlIndex?: number
-} {
+function parseCompletedUrlRatio(
+  line: string
+): { completed: number; total: number } | null {
+  const a = /completed\s+(\d+)\s*\/\s*(\d+)\s+urls/i.exec(line)
+  if (a) {
+    return { completed: Number(a[1]), total: Number(a[2]) }
+  }
+  const b = /successfully completed url\s+(\d+)\s*\/\s*(\d+)/i.exec(line)
+  if (b) {
+    return { completed: Number(b[1]), total: Number(b[2]) }
+  }
+  return null
+}
+
+function findLatestCurrentUrlIndex(logs: string[]): number | undefined {
+  for (let i = logs.length - 1; i >= 0; i--) {
+    const m = /\burl\s+(\d+)\s*\/\s*(\d+)\b/i.exec(logs[i])
+    if (!m) continue
+    const idx = readFiniteInt(m[1], { min: 1 })
+    if (idx !== undefined) return idx
+  }
+  return undefined
+}
+
+function extractUrlStatsFromFormattedLogs(logs: string[]): UrlStats {
   let totalUrls: number | undefined
   let completedUrls = 0
 
   for (const line of logs) {
-    const a = /completed\s+(\d+)\s*\/\s*(\d+)\s+urls/i.exec(line)
-    if (a) {
-      const c = Number(a[1])
-      const t = Number(a[2])
-      if (Number.isFinite(t) && t > 0) totalUrls = t
-      if (Number.isFinite(c) && c >= 0) completedUrls = Math.max(completedUrls, c)
-      continue
-    }
-
-    const b = /successfully completed url\s+(\d+)\s*\/\s*(\d+)/i.exec(line)
-    if (b) {
-      const idx = Number(b[1])
-      const t = Number(b[2])
-      if (Number.isFinite(t) && t > 0) totalUrls = t
-      if (Number.isFinite(idx) && idx >= 0) completedUrls = Math.max(completedUrls, idx)
-    }
-  }
-
-  let currentUrlIndex: number | undefined
-  for (let i = logs.length - 1; i >= 0; i--) {
-    const line = logs[i]
-    const m = /\burl\s+(\d+)\s*\/\s*(\d+)\b/i.exec(line)
-    if (!m) continue
-    const idx = Number(m[1])
-    if (Number.isFinite(idx) && idx >= 1) {
-      currentUrlIndex = Math.floor(idx)
-      break
+    const parsed = parseCompletedUrlRatio(line)
+    if (!parsed) continue
+    if (Number.isFinite(parsed.total) && parsed.total > 0) totalUrls = parsed.total
+    if (Number.isFinite(parsed.completed) && parsed.completed >= 0) {
+      completedUrls = Math.max(completedUrls, parsed.completed)
     }
   }
 
   return {
     totalUrls: totalUrls !== undefined ? Math.floor(totalUrls) : undefined,
     completedUrls: Math.max(0, Math.floor(completedUrls)),
-    currentUrlIndex,
+    currentUrlIndex: findLatestCurrentUrlIndex(logs),
   }
+}
+
+type ParallelUrlMatch = {
+  kind: "started" | "completed"
+  idx: number
+  total: number
+}
+
+const PARALLEL_URL_PATTERNS: Array<{
+  kind: ParallelUrlMatch["kind"]
+  re: RegExp
+}> = [
+  { kind: "started", re: /starting analysis for url\s+(\d+)\s*\/\s*(\d+)/i },
+  { kind: "started", re: /processing url\s+(\d+)\s*\/\s*(\d+)/i },
+  { kind: "completed", re: /successfully completed url\s+(\d+)\s*\/\s*(\d+)/i },
+  { kind: "completed", re: /\bcompleted url\s+(\d+)\s*\/\s*(\d+)/i },
+  {
+    kind: "completed",
+    re: /successfully completed analysis for url\s+(\d+)\s*\/\s*(\d+)/i,
+  },
+]
+
+function matchParallelUrlProgress(line: string): ParallelUrlMatch | null {
+  for (const { kind, re } of PARALLEL_URL_PATTERNS) {
+    const m = re.exec(line)
+    if (!m) continue
+    return { kind, idx: Number(m[1]), total: Number(m[2]) }
+  }
+  return null
 }
 
 function extractParallelUrlProgressFromFormattedLogs(logs: string[]): {
@@ -120,54 +187,16 @@ function extractParallelUrlProgressFromFormattedLogs(logs: string[]): {
   const started = new Set<number>()
   const completed = new Set<number>()
 
-  const seenTotal = (t: number) => {
-    if (Number.isFinite(t) && t > 0) totalUrls = Math.floor(t)
-  }
-
   for (const line of logs) {
-    const s1 = /starting analysis for url\s+(\d+)\s*\/\s*(\d+)/i.exec(line)
-    if (s1) {
-      const idx = Number(s1[1])
-      const t = Number(s1[2])
-      if (Number.isFinite(idx) && idx >= 1) started.add(Math.floor(idx))
-      seenTotal(t)
-      continue
+    const match = matchParallelUrlProgress(line)
+    if (!match) continue
+    if (Number.isFinite(match.total) && match.total > 0) {
+      totalUrls = Math.floor(match.total)
     }
-
-    const s2 = /processing url\s+(\d+)\s*\/\s*(\d+)/i.exec(line)
-    if (s2) {
-      const idx = Number(s2[1])
-      const t = Number(s2[2])
-      if (Number.isFinite(idx) && idx >= 1) started.add(Math.floor(idx))
-      seenTotal(t)
-      continue
-    }
-
-    const c1 = /successfully completed url\s+(\d+)\s*\/\s*(\d+)/i.exec(line)
-    if (c1) {
-      const idx = Number(c1[1])
-      const t = Number(c1[2])
-      if (Number.isFinite(idx) && idx >= 1) completed.add(Math.floor(idx))
-      seenTotal(t)
-      continue
-    }
-
-    const c2 = /\bcompleted url\s+(\d+)\s*\/\s*(\d+)/i.exec(line)
-    if (c2) {
-      const idx = Number(c2[1])
-      const t = Number(c2[2])
-      if (Number.isFinite(idx) && idx >= 1) completed.add(Math.floor(idx))
-      seenTotal(t)
-      continue
-    }
-
-    const c3 = /successfully completed analysis for url\s+(\d+)\s*\/\s*(\d+)/i.exec(line)
-    if (c3) {
-      const idx = Number(c3[1])
-      const t = Number(c3[2])
-      if (Number.isFinite(idx) && idx >= 1) completed.add(Math.floor(idx))
-      seenTotal(t)
-    }
+    if (!Number.isFinite(match.idx) || match.idx < 1) continue
+    const idx = Math.floor(match.idx)
+    if (match.kind === "started") started.add(idx)
+    else completed.add(idx)
   }
 
   const completedCount = completed.size
@@ -184,6 +213,107 @@ function extractParallelUrlProgressFromFormattedLogs(logs: string[]): {
   }
 }
 
+function normalizeBackendProgressPercent(backendProgress: number): number | null {
+  if (!Number.isFinite(backendProgress) || backendProgress < 0) return null
+  if (backendProgress >= 100) return 100
+  return Math.min(92, Math.round(backendProgress))
+}
+
+function maxProgressCandidate(
+  candidates: Array<number | null | undefined>,
+  fallback = 0
+): number {
+  const values = candidates.filter((value): value is number => value != null)
+  return values.length > 0 ? Math.max(...values) : fallback
+}
+
+function clampRunningProgress(val: number): number {
+  // Map 0..100 to 5..92 while running; completion handler sets 100 explicitly.
+  return Math.min(92, Math.max(5, Math.round(5 + (val / 100) * 87)))
+}
+
+function stepProgressFromStatus(
+  stepsPerUrl: number,
+  completedStepsCurrentUrl: number
+): number | null {
+  const hasStepTracking =
+    Number.isFinite(stepsPerUrl) &&
+    stepsPerUrl > 0 &&
+    Number.isFinite(completedStepsCurrentUrl) &&
+    completedStepsCurrentUrl >= 0
+  if (!hasStepTracking) return null
+  return clampRunningProgress(
+    Math.round(
+      (Math.min(completedStepsCurrentUrl, stepsPerUrl) / stepsPerUrl) * 100
+    )
+  )
+}
+
+function resolveStageLabel(statusData: Record<string, unknown> | null | undefined): string {
+  return String(
+    statusData?.stage_label ||
+      statusData?.current_stage ||
+      statusData?.current_activity ||
+      ""
+  ).trim()
+}
+
+type SavedProgressSnapshot = {
+  progress?: number
+  activity?: string
+  totalUrls?: number
+  completedUrls?: number
+  inProgressUrls?: number
+  currentUrlIndex?: number
+}
+
+function parseSavedProgressSnapshot(raw: string): SavedProgressSnapshot | null {
+  try {
+    return JSON.parse(raw) as SavedProgressSnapshot
+  } catch {
+    return null
+  }
+}
+
+function pageLedgerStatusLabel(status: string): string {
+  switch (String(status ?? "").toLowerCase()) {
+    case "queued":
+      return "Queued"
+    case "leased":
+      return "Running"
+    case "completed":
+      return "Completed"
+    case "failed":
+      return "Failed"
+    default:
+      return String(status ?? "Unknown")
+  }
+}
+
+function pageLedgerStatusBadgeClass(status: string): string {
+  switch (String(status ?? "").toLowerCase()) {
+    case "queued":
+      return "border-slate-200 bg-slate-50 text-slate-700"
+    case "leased":
+      return "border-blue-200 bg-blue-50 text-blue-700"
+    case "completed":
+      return "border-green-200 bg-green-50 text-green-700"
+    case "failed":
+      return "border-red-200 bg-red-50 text-red-700"
+    default:
+      return "border-gray-200 bg-gray-50 text-gray-700"
+  }
+}
+
+function formatEpochSeconds(value?: number): string {
+  if (!Number.isFinite(value) || !value) return "-"
+  try {
+    return new Date(Number(value) * 1000).toLocaleTimeString()
+  } catch {
+    return "-"
+  }
+}
+
 function AuditPageProgressGrid({
   totalPlannedPages,
   plannedTotalResolved,
@@ -191,14 +321,14 @@ function AuditPageProgressGrid({
   inProgressPages,
   pagesCrawled,
   isCancelled,
-}: {
+}: Readonly<{
   totalPlannedPages: number
   plannedTotalResolved: boolean
   completedPages: number
   inProgressPages: number
   pagesCrawled: number
   isCancelled: boolean
-}) {
+}>) {
   return (
     <div
       className={cn(
@@ -221,7 +351,8 @@ function AuditPageProgressGrid({
         ) : null}
         {isCancelled && !plannedTotalResolved ? (
           <p className="mt-1 text-xs text-gray-500">Total pages not resolved</p>
-        ) : !plannedTotalResolved ? (
+        ) : null}
+        {!isCancelled && !plannedTotalResolved ? (
           <p className="mt-1 flex items-center justify-center gap-1.5 text-xs text-gray-500">
             <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-gray-400" aria-hidden />
             <span>Resolving unique page count</span>
@@ -250,19 +381,19 @@ function AuditPageProgressGrid({
   )
 }
 
-interface AuditLoadingProps {
-  readonly depth?: string
-  readonly auditSessionId?: string
-  readonly auditId?: number
+type AuditLoadingProps = Readonly<{
+  depth?: string
+  auditSessionId?: string
+  auditId?: number
   /** Platform being diagnosed (Adobe Launch / GTM / AEP). */
-  readonly auditType?: string
+  auditType?: string
   /** Interaction filter keys selected for this diagnosis. */
-  readonly interactionScope?: readonly string[]
+  interactionScope?: readonly string[]
   /** Navigate to the Diagnostic Score / Results page to watch results stream in live. */
-  readonly onViewLiveResults?: () => void
+  onViewLiveResults?: () => void
   /** Return to the audit module dashboard (/audit). */
-  readonly onBack?: () => void
-}
+  onBack?: () => void
+}>
 
 function initialTotalUrlsFromDepth(d: string): number {
   if (d === "single") return 1
@@ -282,9 +413,15 @@ function progressFromPageCounters(
   if (safeCompleted >= total) return 88
 
   const remaining = Math.max(0, total - safeCompleted)
+  let fallbackActive = 0
+  if (inProgressPages > 0) {
+    fallbackActive = inProgressPages
+  } else if (remaining > 0) {
+    fallbackActive = 1
+  }
   const activePages = Math.max(
     0,
-    Math.min(inProgressPages > 0 ? inProgressPages : remaining > 0 ? 1 : 0, remaining)
+    Math.min(fallbackActive, remaining)
   )
   // Count in-flight pages as half-done so the bar keeps moving during long crawls.
   const effectiveCompleted = safeCompleted + activePages * 0.5
@@ -338,6 +475,10 @@ export function AuditLoading({
   const [activity, setActivity] = useState<string>("Auditing")
   const [progressStage, setProgressStage] = useState<string>("")
   const [pagesNeedingRetry, setPagesNeedingRetry] = useState<number>(0)
+  const [pageLedger, setPageLedger] = useState<AuditPageLedgerResponse | null>(null)
+  const [pageLedgerUnavailable, setPageLedgerUnavailable] = useState(false)
+  const [pageLedgerFilter, setPageLedgerFilter] = useState<PageLedgerFilter>("all")
+  const [pageLedgerPage, setPageLedgerPage] = useState<number>(1)
   const [totalUrls, setTotalUrls] = useState<number>(() =>
     hasManualMultiUrlInput ? Math.max(1, manualUrlCount ?? 1) : initialTotalUrlsFromDepth(depthKey)
   )
@@ -365,6 +506,7 @@ export function AuditLoading({
   const analysisCompleteRef = useRef(false)
   const auditStartedAtRef = useRef(Date.now())
   const lastProgressBumpTsRef = useRef(Date.now())
+  const lastPageLedgerFetchRef = useRef(0)
   const creepIntervalRef = useRef<NodeJS.Timeout | null>(null)
   const CREEP_INTERVAL_MS = 2000
   const CREEP_IDLE_MS = 4000
@@ -373,23 +515,23 @@ export function AuditLoading({
     : null
 
   const resolvedAuditType = useMemo(() => {
-    const fromProp = String(auditType || "").trim()
+    const fromProp = String(auditType ?? "").trim()
     if (fromProp) return fromProp
-    const fromUrl = String(searchParams.get("auditType") || "").trim()
+    const fromUrl = String(searchParams.get("auditType") ?? "").trim()
     if (fromUrl) return fromUrl
-    return String(readActiveAuditSession()?.auditType || "adobe_launch").trim()
+    return String(readActiveAuditSession()?.auditType ?? "adobe_launch").trim()
   }, [auditType, searchParams])
 
   const resolvedInteractionScope = useMemo(() => {
     if (interactionScope && interactionScope.length > 0) {
-      return interactionScope.map((v) => String(v || "").trim()).filter(Boolean)
+      return interactionScope.map((v) => String(v ?? "").trim()).filter(Boolean)
     }
-    const fromUrl = String(searchParams.get("interactionScope") || "")
+    const fromUrl = String(searchParams.get("interactionScope") ?? "")
       .split(",")
       .map((v) => v.trim())
       .filter(Boolean)
     if (fromUrl.length > 0) return fromUrl
-    return readActiveAuditSession()?.interactionScope || []
+    return readActiveAuditSession()?.interactionScope ?? []
   }, [interactionScope, searchParams])
 
   const interactionLabels = useMemo(
@@ -415,12 +557,11 @@ export function AuditLoading({
     () =>
       buildCustomerFacingAuditLogs({
         platformLabel,
-        totalPages: plannedTotalResolved
-          ? Math.max(1, totalUrls)
-          : Math.max(
-              1,
-              hasManualMultiUrlInput ? manualUrlCount ?? 1 : initialTotalUrlsFromDepth(depthKey)
-            ),
+        totalPages: (() => {
+          if (plannedTotalResolved) return Math.max(1, totalUrls)
+          if (hasManualMultiUrlInput) return Math.max(1, manualUrlCount ?? 1)
+          return Math.max(1, initialTotalUrlsFromDepth(depthKey))
+        })(),
         interactionLabels,
       }),
     [
@@ -480,12 +621,11 @@ export function AuditLoading({
     if (targetProgress >= 100) return 100
 
     const remainingGap = targetProgress - current
-    const maxStep =
-      current >= 85 ? 12 :
-      current >= 60 ? 8 :
-      current < 20 ? 4 :
-      current < 50 ? 6 :
-      5
+    let maxStep = 5
+    if (current >= 85) maxStep = 12
+    else if (current >= 60) maxStep = 8
+    else if (current < 20) maxStep = 4
+    else if (current < 50) maxStep = 6
 
     return Math.min(targetProgress, current + Math.min(maxStep, Math.max(2, remainingGap)))
   }
@@ -529,7 +669,7 @@ export function AuditLoading({
     if (idleMs < CREEP_IDLE_MS) return
 
     const gap = timeCeiling - current
-    const step = analysisCompleteRef.current ? 2 : gap > 15 ? 1 : 1
+    const step = analysisCompleteRef.current ? 2 : 1
     bumpProgress(current + step)
   }
 
@@ -563,7 +703,7 @@ export function AuditLoading({
           ...prev,
           `[${fmtUtc()}] No failed pages were available to retry`,
         ])
-        setActivity(progressStage || "Auditing")
+        setActivity(progressStage ?? "Auditing")
       }
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : "Unknown error occurred"
@@ -571,7 +711,7 @@ export function AuditLoading({
         ...prev,
         `[${fmtUtc()}] Failed to retry pages: ${errorMessage}`,
       ])
-      setActivity(progressStage || "Auditing")
+      setActivity(progressStage ?? "Auditing")
     } finally {
       setIsRetryingPages(false)
     }
@@ -647,55 +787,44 @@ export function AuditLoading({
 
     const restoreFromStorage = () => {
       if (!progressStorageKey || typeof window === "undefined") return false
-      try {
-        const raw = window.sessionStorage.getItem(progressStorageKey)
-        if (!raw) return false
-        const saved = JSON.parse(raw) as {
-          progress?: number
-          activity?: string
-          totalUrls?: number
-          completedUrls?: number
-          inProgressUrls?: number
-          currentUrlIndex?: number
-        }
-        const savedProgress = Number(saved.progress)
-        if (!Number.isFinite(savedProgress)) return false
-        const normalizedProgress = Math.max(0, Math.min(100, Math.round(savedProgress)))
-        currentProgressRef.current = normalizedProgress
-        lastProgressBumpTsRef.current = Date.now()
-        setProgress(normalizedProgress)
-        setActivity(
-          typeof saved.activity === "string" && saved.activity.trim()
-            ? saved.activity
-            : "Auditing"
-        )
-        if (Number.isFinite(Number(saved.totalUrls)) && Number(saved.totalUrls) > 0) {
-          const restoredTotal = Math.floor(Number(saved.totalUrls))
-          setTotalUrls(shouldClampToSinglePage(restoredTotal) ? 1 : restoredTotal)
-        }
-        if (Number.isFinite(Number(saved.completedUrls)) && Number(saved.completedUrls) >= 0) {
-          const restoredCompleted = Math.floor(Number(saved.completedUrls))
-          setCompletedUrls(
-            shouldClampToSinglePage()
-              ? Math.min(1, Math.max(0, restoredCompleted))
-              : restoredCompleted
-          )
-        }
-        if (Number.isFinite(Number(saved.inProgressUrls)) && Number(saved.inProgressUrls) >= 0) {
-          const restoredInProgress = Math.floor(Number(saved.inProgressUrls))
-          setInProgressUrls(
-            shouldClampToSinglePage()
-              ? Math.min(1, Math.max(0, restoredInProgress))
-              : restoredInProgress
-          )
-        }
-        if (Number.isFinite(Number(saved.currentUrlIndex)) && Number(saved.currentUrlIndex) >= 0) {
-          setCurrentUrlIndex(Math.floor(Number(saved.currentUrlIndex)))
-        }
-        return true
-      } catch {
-        return false
+      const raw = window.sessionStorage.getItem(progressStorageKey)
+      if (!raw) return false
+      const saved = parseSavedProgressSnapshot(raw)
+      if (!saved) return false
+      const savedProgress = Number(saved.progress)
+      if (!Number.isFinite(savedProgress)) return false
+      const normalizedProgress = Math.max(0, Math.min(100, Math.round(savedProgress)))
+      currentProgressRef.current = normalizedProgress
+      lastProgressBumpTsRef.current = Date.now()
+      setProgress(normalizedProgress)
+      setActivity(
+        typeof saved.activity === "string" && saved.activity.trim()
+          ? saved.activity
+          : "Auditing"
+      )
+      const restoredTotal = readFiniteInt(saved.totalUrls, { exclusiveMin: 0 })
+      if (restoredTotal !== undefined) {
+        setTotalUrls(shouldClampToSinglePage(restoredTotal) ? 1 : restoredTotal)
       }
+      const restoredCompleted = readFiniteInt(saved.completedUrls, { min: 0 })
+      if (restoredCompleted !== undefined) {
+        setCompletedUrls(
+          shouldClampToSinglePage()
+            ? Math.min(1, Math.max(0, restoredCompleted))
+            : restoredCompleted
+        )
+      }
+      const restoredInProgress = readFiniteInt(saved.inProgressUrls, { min: 0 })
+      if (restoredInProgress !== undefined) {
+        setInProgressUrls(
+          shouldClampToSinglePage()
+            ? Math.min(1, Math.max(0, restoredInProgress))
+            : restoredInProgress
+        )
+      }
+      const restoredIdx = readFiniteInt(saved.currentUrlIndex, { min: 0 })
+      if (restoredIdx !== undefined) setCurrentUrlIndex(restoredIdx)
+      return true
     }
 
     const restored = restoreFromStorage()
@@ -706,11 +835,14 @@ export function AuditLoading({
       setProgress(initialProgress)
       setActivity("Auditing")
     }
-    const plannedPages = hasManualMultiUrlInput
-      ? Math.max(1, manualUrlCount ?? 1)
-      : isSinglePageScope
-      ? 1
-      : Math.max(1, Number.parseInt(String(depth), 10) || 10)
+    let plannedPages: number
+    if (hasManualMultiUrlInput) {
+      plannedPages = Math.max(1, manualUrlCount ?? 1)
+    } else if (isSinglePageScope) {
+      plannedPages = 1
+    } else {
+      plannedPages = Math.max(1, Number.parseInt(String(depth), 10) || 10)
+    }
     if (!restored) {
       setTotalUrls(plannedPages)
       setCompletedUrls(0)
@@ -777,7 +909,7 @@ export function AuditLoading({
     const formatLogs = (logs: any[]): string[] => {
       return logs.map((log: any) => {
         const timestamp = log.timestamp ? fmtUtc(log.timestamp) : fmtUtc()
-        const level = (log.level || '').toString().toUpperCase()
+        const level = (log.level ?? '').toString().toUpperCase()
         const lvl = level ? `${level} ` : ''
         const url = log.url ? ` (${log.url})` : ''
         return `[${timestamp}] ${lvl}${log.message}${url}`
@@ -812,13 +944,13 @@ export function AuditLoading({
         if (!logResponse.ok) return
         
         const logData = await logResponse.json()
-        const serverLogs = logData.logs || []
+        const serverLogs = logData.logs ?? []
 
         const allFormattedLogs = formatLogs(serverLogs)
         engineLogsRef.current = allFormattedLogs
 
         analysisCompleteRef.current = serverLogs.some((log: { message?: string }) =>
-          String(log?.message || "").toLowerCase().includes("all analysis complete")
+          String(log?.message ?? "").toLowerCase().includes("all analysis complete")
         )
 
         if (analysisCompleteRef.current && !completionHandledRef.current) {
@@ -1112,18 +1244,13 @@ export function AuditLoading({
     const inProgressPages =
       hasUrlCounters && cUrls < tUrls ? Math.max(1, tUrls - cUrls) : 0
 
-    const normalizedBackend = Number.isFinite(backendProgress) && backendProgress >= 0
-      ? (backendProgress >= 100 ? 100 : Math.min(92, Math.round(backendProgress)))
-      : null
+    const normalizedBackend = normalizeBackendProgressPercent(backendProgress)
     const logProgress = calculateProgressFromLogs(engineLogsRef.current)
 
     // Multi-page audits: blend page counters with log/backend signals so intra-page work still moves the bar.
     if (hasUrlCounters && tUrls > 1) {
       const counterProgress = progressFromPageCounters(cUrls, tUrls, inProgressPages)
-      const candidates = [counterProgress, logProgress, normalizedBackend].filter(
-        (value): value is number => value != null
-      )
-      return candidates.length > 0 ? Math.max(...candidates) : 0
+      return maxProgressCandidate([counterProgress, logProgress, normalizedBackend])
     }
 
     // Single-page audits should follow audit-step tracking, not completed URL ratio.
@@ -1131,20 +1258,12 @@ export function AuditLoading({
     const stepsPerUrl = Number(statusData?.steps_per_url)
     const completedStepsCurrentUrl = Number(statusData?.completed_steps_current_url)
     if (isSinglePageAudit) {
-      const hasStepTracking =
-        Number.isFinite(stepsPerUrl) && stepsPerUrl > 0 &&
-        Number.isFinite(completedStepsCurrentUrl) && completedStepsCurrentUrl >= 0
-      const stepProgress = hasStepTracking
-        ? clampToWorkRange(
-            Math.round(
-              (Math.min(completedStepsCurrentUrl, stepsPerUrl) / stepsPerUrl) * 100
-            )
-          )
-        : null
+      const stepProgress = stepProgressFromStatus(stepsPerUrl, completedStepsCurrentUrl)
       const counterProgress = progressFromPageCounters(cUrls, tUrls, inProgressPages)
-      const candidates = [normalizedBackend, stepProgress, logProgress, counterProgress]
-        .filter((value): value is number => value != null)
-      return candidates.length > 0 ? Math.max(...candidates) : 5
+      return maxProgressCandidate(
+        [normalizedBackend, stepProgress, logProgress, counterProgress],
+        5
+      )
     }
 
     const counterProgress = hasUrlCounters
@@ -1213,12 +1332,7 @@ export function AuditLoading({
       : getSmoothedProgress(computedProgress)
     bumpProgress(smoothedProgress)
 
-    const stageLabel = String(
-      statusData?.stage_label ||
-      statusData?.current_stage ||
-      statusData?.current_activity ||
-      ""
-    ).trim()
+    const stageLabel = resolveStageLabel(statusData)
 
     if (stageLabel) {
       setProgressStage(stageLabel)
@@ -1235,51 +1349,39 @@ export function AuditLoading({
     // Combine legacy URL counters with durable Deep Scan ledger fields.
     const totalUrlsValue =
       statusData.total_urls ?? statusData.pages_found ?? statusData.urls_discovered
-    if (totalUrlsValue != null) {
-      const v = Number(totalUrlsValue)
-      if (Number.isFinite(v) && v > 0) {
-        const nextTotal = Math.floor(v)
-        setTotalUrls(shouldClampToSinglePage(nextTotal) ? 1 : nextTotal)
-        setPlannedTotalResolved(true)
-      }
+    const totalInt = readFiniteInt(totalUrlsValue, { exclusiveMin: 0 })
+    if (totalInt !== undefined) {
+      setTotalUrls(shouldClampToSinglePage(totalInt) ? 1 : totalInt)
+      setPlannedTotalResolved(true)
     }
-    if (statusData.current_url_index != null) {
-      const v = Number(statusData.current_url_index)
-      if (Number.isFinite(v) && v >= 0) setCurrentUrlIndex(Math.floor(v))
-    }
+    const currentIdx = readFiniteInt(statusData.current_url_index, { min: 0 })
+    if (currentIdx !== undefined) setCurrentUrlIndex(currentIdx)
+
     const completedUrlsValue =
       statusData.completed_urls ?? statusData.pages_checked ?? statusData.urls_completed
-    if (completedUrlsValue != null) {
-      const v = Number(completedUrlsValue)
-      if (Number.isFinite(v) && v >= 0) {
-        const nextCompleted = Math.floor(v)
-        setCompletedUrls(
-          shouldClampToSinglePage(Number(totalUrlsValue))
-            ? Math.min(1, Math.max(0, nextCompleted))
-            : nextCompleted
-        )
-      }
+    const completedInt = readFiniteInt(completedUrlsValue, { min: 0 })
+    if (completedInt !== undefined) {
+      setCompletedUrls(
+        shouldClampToSinglePage(Number(totalUrlsValue))
+          ? Math.min(1, Math.max(0, completedInt))
+          : completedInt
+      )
     }
-    const retryValue = statusData.pages_needing_retry ?? statusData.urls_failed
-    if (retryValue != null) {
-      const retryCount = Number(retryValue)
-      if (Number.isFinite(retryCount) && retryCount >= 0) {
-        setPagesNeedingRetry(Math.floor(retryCount))
-        const total = Number(totalUrlsValue)
-        const completed = Number(completedUrlsValue)
-        const inProgress =
-          Number.isFinite(total) && Number.isFinite(completed)
-            ? Math.max(0, Math.floor(total) - Math.floor(completed) - Math.floor(retryCount))
-            : inProgressUrls
-        setInProgressUrls(inProgress)
-      }
+    const retryCount = readFiniteInt(
+      statusData.pages_needing_retry ?? statusData.urls_failed,
+      { min: 0 }
+    )
+    if (retryCount !== undefined) {
+      setPagesNeedingRetry(retryCount)
+      const total = Number(totalUrlsValue)
+      const completed = Number(completedUrlsValue)
+      const inProgress =
+        Number.isFinite(total) && Number.isFinite(completed)
+          ? Math.max(0, Math.floor(total) - Math.floor(completed) - retryCount)
+          : inProgressUrls
+      setInProgressUrls(inProgress)
     }
-    const stage = String(
-      statusData?.stage_label ||
-        statusData?.current_stage ||
-        statusData?.current_activity ||
-        ""
-    ).trim()
+    const stage = resolveStageLabel(statusData)
     if (stage) {
       setProgressStage(stage)
       if (!isCancelled) {
@@ -1298,6 +1400,19 @@ export function AuditLoading({
       backendProgressStateRef.current = {
         valid: Number.isFinite(backendProgress) && backendProgress >= 0,
         ts: Date.now(),
+      }
+
+      // Terminal cancel from another tab / API — stop polling (do not treat as COMPLETED)
+      const cancelDecision = cancelPollDecisionFromStatus(statusData.status)
+      if (cancelDecision.stopPolling) {
+        setIsCancelled(true)
+        setIsCancelling(false)
+        setActivity(cancelDecision.activity)
+        if (pollingRef.current) {
+          clearInterval(pollingRef.current)
+          pollingRef.current = null
+        }
+        return
       }
 
       // Check for explicit completion status first
@@ -1338,12 +1453,42 @@ export function AuditLoading({
     }
   }
 
+  const fetchPageLedger = async (force = false) => {
+    if (!auditSessionId) return
+    if (
+      !shouldPollAuditPageLedger({
+        ledgerUnavailable: pageLedgerUnavailable,
+        isCancelled,
+      })
+    ) {
+      return
+    }
+    const now = Date.now()
+    if (!force && now - lastPageLedgerFetchRef.current < 6000) return
+    lastPageLedgerFetchRef.current = now
+    try {
+      const ledger = await AuditApiService.getAuditPages(auditSessionId)
+      if (isPageLedgerUnavailableResponse(ledger)) {
+        setPageLedgerUnavailable(true)
+        setPageLedger(null)
+        return
+      }
+      if (ledger?.status === "ok") {
+        setPageLedger(ledger)
+        setPageLedgerUnavailable(false)
+      }
+    } catch (error) {
+      console.error("Error fetching audit page ledger:", error)
+    }
+  }
+
   // Start polling when component mounts
   useEffect(() => {
     const handlePollingTick = () => {
       if (auditSessionId) {
         fetchLogs()
         fetchStatus()
+        fetchPageLedger()
       }
     }
 
@@ -1353,6 +1498,7 @@ export function AuditLoading({
       if (auditSessionId) {
         fetchLogs()
         fetchStatus()
+        fetchPageLedger(true)
       }
     }
 
@@ -1364,6 +1510,15 @@ export function AuditLoading({
       }
     }
   }, [auditSessionId, depth])
+
+  useEffect(() => {
+    setPageLedgerPage(1)
+  }, [auditSessionId, pageLedgerFilter])
+
+  useEffect(() => {
+    setPageLedgerUnavailable(false)
+    setPageLedger(null)
+  }, [auditSessionId])
 
   // While the audit is still running, gently advance the bar if signals stall (interaction crawl, etc.).
   useEffect(() => {
@@ -1413,17 +1568,44 @@ export function AuditLoading({
     Math.max(1, totalUrls) <= 1 &&
     Math.max(0, completedUrls) <= 1 &&
     Math.max(0, inProgressUrls) <= 1
-  const totalPagesSafe = enforceSinglePageCounters
-    ? 1
-    : plannedTotalResolved
-    ? Math.max(1, totalUrls)
-    : Math.max(1, completedUrls + inProgressUrls)
+  let totalPagesSafe: number
+  if (enforceSinglePageCounters) {
+    totalPagesSafe = 1
+  } else if (plannedTotalResolved) {
+    totalPagesSafe = Math.max(1, totalUrls)
+  } else {
+    totalPagesSafe = Math.max(1, completedUrls + inProgressUrls)
+  }
   const completedSafe = Math.min(Math.max(0, completedUrls), totalPagesSafe)
   const inProgressSafe = Math.min(
     Math.max(0, inProgressUrls),
     Math.max(0, totalPagesSafe - completedSafe)
   )
   const pagesCrawled = Math.min(totalPagesSafe, completedSafe + inProgressSafe)
+  const pageLedgerCounts = {
+    all: pageLedger?.page_count ?? 0,
+    queued: pageLedger?.queued ?? 0,
+    leased: pageLedger?.leased ?? 0,
+    completed: pageLedger?.completed ?? 0,
+    failed: pageLedger?.failed ?? 0,
+  }
+  const filteredLedgerPages = useMemo(() => {
+    const pages = pageLedger?.pages ?? []
+    if (pageLedgerFilter === "all") return pages
+    return pages.filter(
+      (page) => String(page.status ?? "").toLowerCase() === pageLedgerFilter
+    )
+  }, [pageLedger, pageLedgerFilter])
+  const totalLedgerPages = filteredLedgerPages.length
+  const ledgerTotalPages = Math.max(
+    1,
+    Math.ceil(totalLedgerPages / PAGE_LEDGER_PAGE_SIZE)
+  )
+  const clampedLedgerPage = Math.min(pageLedgerPage, ledgerTotalPages)
+  const pagedLedgerRows = filteredLedgerPages.slice(
+    (clampedLedgerPage - 1) * PAGE_LEDGER_PAGE_SIZE,
+    clampedLedgerPage * PAGE_LEDGER_PAGE_SIZE
+  )
 
   return (
     <div className="flex min-h-screen items-center justify-center p-8">
@@ -1471,7 +1653,7 @@ export function AuditLoading({
                 <Square className="h-4 w-4" />
                 {isCancelling ? "Cancelling..." : "Stop Audit"}
               </Button>
-              {pagesNeedingRetry > 0 ? (
+              {pagesNeedingRetry > 0 && !pageLedgerUnavailable ? (
                 <Button
                   onClick={handleRetryFailedPages}
                   disabled={isRetryingPages || isCancelling}
@@ -1496,6 +1678,145 @@ export function AuditLoading({
             </div>
           )}
         </div>
+
+        {pageLedger && pageLedger.page_count > 0 ? (
+          <div className="mt-6 border-t pt-6">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <h3 className="text-sm font-semibold text-gray-700">
+                  Page Queue Details
+                </h3>
+                <p className="text-xs text-gray-500">
+                  Inspect which pages are queued, running, completed, or failed.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <Badge variant="outline" className="bg-gray-50 text-gray-800">
+                  {pageLedger.page_count} total
+                </Badge>
+                <Badge variant="outline" className="border-slate-200 bg-slate-50 text-slate-700">
+                  {pageLedger.queued} queued
+                </Badge>
+                <Badge variant="outline" className="border-blue-200 bg-blue-50 text-blue-700">
+                  {pageLedger.leased} running
+                </Badge>
+                <Badge variant="outline" className="border-green-200 bg-green-50 text-green-700">
+                  {pageLedger.completed} completed
+                </Badge>
+                <Badge variant="outline" className="border-red-200 bg-red-50 text-red-700">
+                  {pageLedger.failed} failed
+                </Badge>
+              </div>
+            </div>
+
+            <div className="mt-4 flex flex-wrap gap-2">
+              {(["all", "queued", "leased", "completed", "failed"] as PageLedgerFilter[]).map(
+                (filterKey) => (
+                  <Button
+                    key={filterKey}
+                    type="button"
+                    size="sm"
+                    variant={pageLedgerFilter === filterKey ? "default" : "outline"}
+                    onClick={() => setPageLedgerFilter(filterKey)}
+                    className="capitalize"
+                  >
+                    {filterKey === "all" ? "All" : pageLedgerStatusLabel(filterKey)}
+                    <span className="ml-2 text-xs opacity-80">
+                      {pageLedgerCounts[filterKey]}
+                    </span>
+                  </Button>
+                )
+              )}
+            </div>
+
+            <div className="mt-4 rounded-lg border">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>URL</TableHead>
+                    <TableHead>Status</TableHead>
+                    <TableHead className="w-[84px]">Attempt</TableHead>
+                    <TableHead>Reason</TableHead>
+                    <TableHead className="w-[110px]">Last Dispatch</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {pagedLedgerRows.length === 0 ? (
+                    <TableRow>
+                      <TableCell colSpan={5} className="h-20 text-center text-sm text-gray-500">
+                        No pages in this state yet.
+                      </TableCell>
+                    </TableRow>
+                  ) : (
+                    pagedLedgerRows.map((page: AuditPageLedgerEntry) => (
+                      <TableRow key={page.page_id}>
+                        <TableCell className="max-w-[420px]">
+                          <div className="truncate font-medium text-gray-900" title={page.url}>
+                            {page.url}
+                          </div>
+                        </TableCell>
+                        <TableCell>
+                          <Badge
+                            variant="outline"
+                            className={pageLedgerStatusBadgeClass(page.status)}
+                          >
+                            {pageLedgerStatusLabel(page.status)}
+                          </Badge>
+                        </TableCell>
+                        <TableCell>{page.attempt ?? 0}</TableCell>
+                        <TableCell className="max-w-[280px]">
+                          <div className="truncate text-sm text-gray-600" title={page.reason ?? ""}>
+                            {page.reason ?? "-"}
+                          </div>
+                        </TableCell>
+                        <TableCell className="text-sm text-gray-600">
+                          {formatEpochSeconds(page.last_dispatch_at)}
+                        </TableCell>
+                      </TableRow>
+                    ))
+                  )}
+                </TableBody>
+              </Table>
+            </div>
+
+            {totalLedgerPages > PAGE_LEDGER_PAGE_SIZE ? (
+              <div className="mt-3 flex items-center justify-between text-xs text-gray-500">
+                <span>
+                  Showing {(clampedLedgerPage - 1) * PAGE_LEDGER_PAGE_SIZE + 1}-
+                  {Math.min(clampedLedgerPage * PAGE_LEDGER_PAGE_SIZE, totalLedgerPages)} of{" "}
+                  {totalLedgerPages}
+                </span>
+                <div className="flex items-center gap-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={clampedLedgerPage <= 1}
+                    onClick={() => setPageLedgerPage((prev) => Math.max(1, prev - 1))}
+                  >
+                    Previous
+                  </Button>
+                  <span>
+                    Page {clampedLedgerPage} / {ledgerTotalPages}
+                  </span>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={clampedLedgerPage >= ledgerTotalPages}
+                    onClick={() =>
+                      setPageLedgerPage((prev) =>
+                        Math.min(ledgerTotalPages, prev + 1)
+                      )
+                    }
+                  >
+                    Next
+                  </Button>
+                </div>
+              </div>
+            ) : null}
+          </div>
+        ) : null}
 
         <div className="mt-6 border-t pt-6">
           <h3 className="text-sm font-semibold text-gray-700 mb-3">Audit Log</h3>

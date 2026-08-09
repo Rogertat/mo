@@ -13,6 +13,7 @@ from core.interaction_management.defaults import (
     profile_catalog,
     seed_rows_from_filter_keys,
 )
+from core.interaction_management.hierarchy import group_interactions_by_category
 from database import DatabaseSessionManager
 from db.query.audit_interaction_filter_queries import list_filter_key_rows
 from db.query.interaction_management_queries import (
@@ -103,12 +104,15 @@ def list_profile_interactions(
         profile_type=selected["profile_type"],
         profile_key=selected["profile_key"],
     )
+    interactions = [entry_to_dict(row) for row in entries]
+    categories = group_interactions_by_category(interactions)
 
     return {
         **profile_catalog(domains),
         "selected": selected,
-        "interactions": [entry_to_dict(row) for row in entries],
-        "total": len(entries),
+        "interactions": interactions,
+        "categories": categories,
+        "total": len(interactions),
     }
 
 

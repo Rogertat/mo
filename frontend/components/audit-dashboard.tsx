@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Input } from "@/components/ui/input"
 import { Tag, AlertTriangle, TrendingUp, RefreshCw, FileDown, Search, CheckCircle, Clock, XCircle, ArrowUpDown, ArrowUp, ArrowDown, X, Eye, Filter, ArrowDownWideNarrow, FileSearch } from "lucide-react"
+import { asString, firstString } from "@/lib/as-string"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -136,7 +137,120 @@ async function getDashboardDeduped<T>(
   return pending
 }
 
-// Removed hardcoded auditProjects - now using real data from API
+function readPersistedAuditTypeBySession(): Record<string, string> {
+  try {
+    const raw = localStorage.getItem("audit_type_by_session_id")
+    const parsed = raw ? JSON.parse(raw) : {}
+    return parsed && typeof parsed === "object" ? (parsed as Record<string, string>) : {}
+  } catch {
+    return {}
+  }
+}
+
+function resolveDashboardSort(healthSort: string, sortOrder: string): string {
+  if (healthSort === "asc") return "health_asc"
+  if (healthSort === "desc") return "health_desc"
+  if (sortOrder === "oldest") return "oldest"
+  return "newest"
+}
+
+function applyDashboardSummary(
+  summary: Record<string, unknown>,
+  setServerSummary: (value: {
+    completed: number
+    completedThisMonth: number
+    yetToStart: number
+    cancelled: number
+    cancelledThisQuarter: number
+    actionNeeded: number
+  }) => void
+): void {
+  if ((summary as { summary_deferred?: boolean }).summary_deferred) return
+  setServerSummary({
+    completed: Number(summary.completed ?? 0),
+    completedThisMonth: Number(summary.completed_this_month ?? 0),
+    yetToStart: Number(summary.yet_to_start ?? 0),
+    cancelled: Number(summary.cancelled ?? 0),
+    cancelledThisQuarter: Number(summary.cancelled_this_quarter ?? 0),
+    actionNeeded: Number(summary.action_needed ?? 0),
+  })
+}
+
+function auditButtonTitle(
+  noAnalytics: boolean,
+  inProgress: boolean,
+  idleTitle: string
+): string {
+  if (noAnalytics) {
+    return "No analytics implementation detected for this site"
+  }
+  if (inProgress) {
+    return "This audit is already in progress."
+  }
+  return idleTitle
+}
+
+function displayAnalyticsToolLabel(toolRaw: unknown): string {
+  const tool = asString(toolRaw)
+  const lower = tool.toLowerCase()
+  if (lower === "adobe experience platform web sdk" || lower.includes("experience platform web sdk")) {
+    return "AEP"
+  }
+  if (lower === "aep web sdk" || lower === "adobe web sdk") return "AEP"
+  return tool
+}
+
+function formatDetectedAuditTypesLabel(types: string[]): string {
+  const normalized = Array.from(
+    new Set((types ?? []).map((t) => asString(t).toLowerCase()).filter(Boolean))
+  )
+  const labels: string[] = []
+  if (normalized.includes("gtm")) labels.push("Google Tag Manager")
+  if (normalized.includes("adobe_launch")) labels.push("Adobe Launch")
+  if (normalized.includes("aep_websdk")) labels.push("AEP Web SDK")
+  return labels.length > 0 ? labels.join(" + ") : "Not specified"
+}
+
+function getSelectedToolLabel(project: any): string {
+  if (
+    project?.is_multi_platform &&
+    Array.isArray(project.latest_audit_types) &&
+    project.latest_audit_types.length > 1
+  ) {
+    return formatDetectedAuditTypesLabel(project.latest_audit_types)
+  }
+  const runType = asString(project?.latest_audit_type).toLowerCase()
+  if (runType === "gtm") return "Google Tag Manager"
+  if (runType === "aep_websdk") return "AEP"
+  if (runType === "launch" || runType === "adobe_launch") return "Adobe Launch"
+  if (project?.project_analytics_tool) {
+    return displayAnalyticsToolLabel(project.project_analytics_tool)
+  }
+  return "Not specified"
+}
+
+function resolveDetectedToolsBaseLabel(
+  project: any,
+  storedTypes: string[] | undefined
+): string {
+  if (
+    project?.is_multi_platform &&
+    Array.isArray(project.latest_audit_types) &&
+    project.latest_audit_types.length > 0
+  ) {
+    return formatDetectedAuditTypesLabel(project.latest_audit_types)
+  }
+  if (Array.isArray(storedTypes) && storedTypes.length > 0) {
+    return formatDetectedAuditTypesLabel(storedTypes)
+  }
+  if (project?.project_detected_tools) {
+    return asString(project.project_detected_tools)
+  }
+  if (project?.project_analytics_tool) {
+    return displayAnalyticsToolLabel(project.project_analytics_tool)
+  }
+  return "Not specified"
+}
 
 export function AuditDashboard({ onStartAudit, projectId, projectName, projects = [], isLoading = false, onProjectRefresh }: AuditDashboardProps) {
   const navigate = useNavigate()
@@ -227,63 +341,19 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
   // Keep a single status resolver so cards, filters, and table rows never disagree.
   const getResolvedProjectStatus = (project: any): string => {
     const raw = typeof project?.latest_status === "string" ? project.latest_status.trim() : ""
-    return raw || "Yet to start"
-  }
-
-  const displayAnalyticsToolLabel = (toolRaw: unknown): string => {
-    const tool = String(toolRaw ?? "").trim()
-    const lower = tool.toLowerCase()
-    // Keep stored values intact, but display a simpler UI label.
-    if (lower === "adobe experience platform web sdk" || lower.includes("experience platform web sdk")) {
-      return "AEP"
-    }
-    if (lower === "aep web sdk" || lower === "adobe web sdk") return "AEP"
-    return tool
-  }
-
-  const getSelectedToolLabel = (project: any): string => {
-    if (project?.is_multi_platform && Array.isArray(project.latest_audit_types) && project.latest_audit_types.length > 1) {
-      return formatDetectedAuditTypesLabel(project.latest_audit_types)
-    }
-    const runType = String(project?.latest_audit_type || "").trim().toLowerCase()
-    if (runType === "gtm") return "Google Tag Manager"
-    if (runType === "aep_websdk") return "AEP"
-    if (runType === "launch" || runType === "adobe_launch") return "Adobe Launch"
-    return project?.project_analytics_tool ? displayAnalyticsToolLabel(project.project_analytics_tool) : "Not specified"
-  }
-
-  const formatDetectedAuditTypesLabel = (types: string[]): string => {
-    const normalized = Array.from(new Set((types || []).map((t) => String(t || "").trim().toLowerCase()).filter(Boolean)))
-    const labels: string[] = []
-    if (normalized.includes("gtm")) labels.push("Google Tag Manager")
-    if (normalized.includes("adobe_launch")) labels.push("Adobe Launch")
-    if (normalized.includes("aep_websdk")) labels.push("AEP Web SDK")
-    return labels.length > 0 ? labels.join(" + ") : "Not specified"
+    return raw ?? "Yet to start"
   }
 
   const getDetectedToolsLabel = (project: any): string => {
-    const key = String(project?.id || "")
+    const key = asString(project?.id)
     const storedTypes = detectedAuditTypesByProject[key]
-    const resolveBaseLabel = (): string => {
-      if (project?.is_multi_platform && Array.isArray(project.latest_audit_types) && project.latest_audit_types.length > 0) {
-        return formatDetectedAuditTypesLabel(project.latest_audit_types)
-      }
-      if (Array.isArray(storedTypes) && storedTypes.length > 0) {
-        return formatDetectedAuditTypesLabel(storedTypes)
-      }
-      if (project?.project_detected_tools) {
-        return String(project.project_detected_tools)
-      }
-      return project?.project_analytics_tool ? displayAnalyticsToolLabel(project.project_analytics_tool) : "Not specified"
-    }
-    // First-hit resolution can surface a stale source (old audit group / old scan) that
-    // predates AEP on the site — if ANY source saw AEP Web SDK, it must show.
-    const base = resolveBaseLabel()
+    const base = resolveDetectedToolsBaseLabel(project, storedTypes)
     const hasAep = anySourceIndicatesAepWebSdk(
       [project?.latest_audit_types, storedTypes],
       [project?.latest_audit_type, project?.project_detected_tools, project?.project_analytics_tool]
     )
-    return hasAep ? appendAepWebSdkToLabel(base) : base
+    if (hasAep) return appendAepWebSdkToLabel(base)
+    return base
   }
 
   useEffect(() => {
@@ -330,27 +400,15 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
     const force = Boolean(options?.force)
     setIsTableLoading(true)
     try {
-      let persistedAuditTypeBySession: Record<string, string> = {}
-      try {
-        const raw = localStorage.getItem("audit_type_by_session_id")
-        const parsed = raw ? JSON.parse(raw) : {}
-        persistedAuditTypeBySession = parsed && typeof parsed === "object" ? parsed : {}
-      } catch {
-        persistedAuditTypeBySession = {}
-      }
-
-      let sort = "newest"
-      if (healthSort === "asc") sort = "health_asc"
-      else if (healthSort === "desc") sort = "health_desc"
-      else if (sortOrder === "oldest") sort = "oldest"
-      else if (sortOrder === "newest") sort = "newest"
+      const persistedAuditTypeBySession = readPersistedAuditTypeBySession()
+      const sort = resolveDashboardSort(healthSort, sortOrder)
 
       const requestKey = JSON.stringify({
         page: currentPage,
         pageSize,
-        q: debouncedSearch || "",
+        q: debouncedSearch ?? "",
         platform: platformFilter,
-        analytics_tool: analyticsToolFilter || "",
+        analytics_tool: analyticsToolFilter ?? "",
         status: actionNeededFilter ? "" : statusFilter,
         action_needed: actionNeededFilter,
         sort,
@@ -365,11 +423,11 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
             per_project_limit: 1,
             page: currentPage,
             page_size: pageSize,
-            q: debouncedSearch || undefined,
+            q: debouncedSearch ?? undefined,
             platform: platformFilter !== "all" ? platformFilter : undefined,
-            analytics_tool: analyticsToolFilter || undefined,
+            analytics_tool: analyticsToolFilter ?? undefined,
             status: actionNeededFilter ? undefined : statusFilter,
-            action_needed: actionNeededFilter || undefined,
+            action_needed: actionNeededFilter ?? undefined,
             sort,
           }),
         force
@@ -383,7 +441,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
         latestOnly: true,
       })
       setTableRows(rows as AuditProjectItem[])
-      const serverCount = Number(dashboard?.total_records ?? dashboard?.count ?? rows.length) || 0
+      const serverCount = Number(dashboard?.total_records ?? dashboard?.count ?? rows.length)
       setTotalCount(serverCount)
       const serverPages =
         Number(dashboard?.total_pages) ||
@@ -393,18 +451,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
       if (currentPage > serverPages) {
         setCurrentPage(serverPages)
       }
-      const summary = dashboard?.summary || {}
-      // Page > 1 may defer summary cards; keep previously loaded totals.
-      if (!(summary as { summary_deferred?: boolean }).summary_deferred) {
-        setServerSummary({
-          completed: Number(summary.completed ?? 0),
-          completedThisMonth: Number(summary.completed_this_month ?? 0),
-          yetToStart: Number(summary.yet_to_start ?? 0),
-          cancelled: Number(summary.cancelled ?? 0),
-          cancelledThisQuarter: Number(summary.cancelled_this_quarter ?? 0),
-          actionNeeded: Number(summary.action_needed ?? 0),
-        })
-      }
+      applyDashboardSummary((dashboard?.summary ?? {}) as Record<string, unknown>, setServerSummary)
     } catch (err) {
       if (token !== refreshTokenRef.current) return
       console.error("Error loading audit dashboard page:", err)
@@ -430,11 +477,11 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
   ])
 
   useEffect(() => {
-    void loadDashboardPage()
+    loadDashboardPage().catch(() => {})
   }, [loadDashboardPage])
 
   const refreshDashboard = useCallback(() => {
-    void loadDashboardPage({ force: true })
+    loadDashboardPage({ force: true }).catch(() => {})
     if (onProjectRefresh) onProjectRefresh()
   }, [loadDashboardPage, onProjectRefresh])
 
@@ -496,12 +543,12 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
 
   // Helper: no analytics detected/implemented projects should not be auditable.
   const isNoAnalyticsProject = (project: any): boolean => {
-    const tool = String(project?.project_analytics_tool || "").trim().toLowerCase()
+    const tool = asString(project?.project_analytics_tool).toLowerCase()
     return tool.includes("no analytics")
   }
 
   const inferAuditTypeFromProjectTool = (project: AuditProjectItem): "adobe_launch" | "aep_websdk" | "gtm" => {
-    const tool = String((project as any)?.project_analytics_tool || "").trim().toLowerCase()
+    const tool = asString((project as any)?.project_analytics_tool).toLowerCase()
     if (!tool) return "adobe_launch"
     if (tool.includes("google tag manager") || tool === "gtm") return "gtm"
     if (tool.includes("web sdk") || tool.includes("aep")) return "aep_websdk"
@@ -521,7 +568,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
     e.stopPropagation();
     try {
       const isCompleted = project.latest_status === 'Completed';
-      const auditGroupId = String(project.audit_group_id || "").trim() || undefined
+      const auditGroupId = asString(project.audit_group_id) || undefined
       const activePlatform = (project.latest_audit_type || project.latest_audit_types?.[0]) as AuditType | undefined
 
       let auditId: number | undefined
@@ -578,7 +625,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
       const audits = Array.isArray(projectAudits?.audits) ? projectAudits.audits : [];
       if (audits.length > 0 && audits[0].audit_session_id) {
         const latestAudit = audits[0];
-        const auditGroupId = String(latestAudit.audit_group_id || latestAudit.technical_details?.audit_group_id || "").trim() || undefined
+        const auditGroupId = firstString(latestAudit.audit_group_id, latestAudit.technical_details?.audit_group_id) || undefined
 
         const completedStatuses = ["COMPLETED", "PASS", "WARN", "FAIL", "POOR", "EXCELLENT", "GOOD", "FAIR", "CRITICAL", "UNKNOWN"];
         const isCompleted = latestAudit.overall_status && completedStatuses.includes(latestAudit.overall_status.toUpperCase());
@@ -588,7 +635,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
             projectId: project.id,
             auditGroupId,
             activePlatform: auditGroupId
-              ? (normalizeAuditTypeValue(latestAudit.technical_details?.audit_type) || undefined)
+              ? (normalizeAuditTypeValue(latestAudit.technical_details?.audit_type) ?? undefined)
               : undefined,
             auditSessionId: latestAudit.audit_session_id,
             auditId: latestAudit.id,
@@ -653,6 +700,27 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
 
   // Handle cancel audit confirmation — cancel every RUNNING session for the project
   // (covers multi-platform diagnosis groups, not only latest_audit_session_id).
+  const collectRunningSessionIds = async (project: AuditProjectItem): Promise<Set<string>> => {
+    const sessionIds = new Set<string>()
+    if (project.latest_audit_session_id) {
+      sessionIds.add(asString(project.latest_audit_session_id))
+    }
+    if (!project.id) return sessionIds
+
+    try {
+      const projectAudits = await AuditApiService.getProjectAudits(project.id)
+      const audits = Array.isArray(projectAudits?.audits) ? projectAudits.audits : []
+      for (const audit of audits) {
+        if (isRunningDbStatus(audit?.overall_status) && audit?.audit_session_id) {
+          sessionIds.add(asString(audit.audit_session_id))
+        }
+      }
+    } catch (error) {
+      console.error("Error fetching project audits for cancel:", error)
+    }
+    return sessionIds
+  }
+
   const handleCancelAuditConfirm = async () => {
     if (!projectToCancel) {
       setShowCancelDialog(false)
@@ -662,28 +730,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
     const project = projectToCancel
     setShowCancelDialog(false)
 
-    const sessionIds = new Set<string>()
-    if (project.latest_audit_session_id) {
-      sessionIds.add(String(project.latest_audit_session_id))
-    }
-
-    if (project.id) {
-      try {
-        const projectAudits = await AuditApiService.getProjectAudits(project.id)
-        const audits = Array.isArray(projectAudits?.audits) ? projectAudits.audits : []
-        for (const audit of audits) {
-          if (
-            isRunningDbStatus(audit?.overall_status) &&
-            audit?.audit_session_id
-          ) {
-            sessionIds.add(String(audit.audit_session_id))
-          }
-        }
-      } catch (error) {
-        console.error("Error fetching project audits for cancel:", error)
-      }
-    }
-
+    const sessionIds = await collectRunningSessionIds(project)
     if (sessionIds.size === 0) {
       toast({
         title: "Cannot cancel diagnosis",
@@ -695,7 +742,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
     }
 
     const primarySessionId = project.latest_audit_session_id
-      ? String(project.latest_audit_session_id)
+      ? asString(project.latest_audit_session_id)
       : Array.from(sessionIds)[0]
     const cancellingKey = project.id != null ? `project:${project.id}` : primarySessionId
 
@@ -706,14 +753,13 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
       )
       const failed = results.filter((r) => r.status === "rejected")
       if (failed.length === results.length) {
-        const first = failed[0] as PromiseRejectedResult
+        const first = failed[0]
+        const reason = first && first.status === "rejected" ? first.reason : undefined
         const errorMessage =
-          first.reason instanceof Error
-            ? first.reason.message
-            : "Failed to cancel diagnosis"
+          reason instanceof Error ? reason.message : "Failed to cancel diagnosis"
         toast({
           title: "Failed to cancel diagnosis",
-          description: String(errorMessage),
+          description: asString(errorMessage),
           variant: "destructive",
         })
         return
@@ -728,13 +774,13 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
       if (onProjectRefresh) {
         onProjectRefresh()
       }
-      void loadDashboardPage({ force: true })
+      loadDashboardPage({ force: true }).catch(() => {})
     } catch (error: unknown) {
       const errorMessage =
         error instanceof Error ? error.message : "Failed to cancel diagnosis"
       toast({
         title: "Failed to cancel diagnosis",
-        description: String(errorMessage),
+        description: asString(errorMessage),
         variant: "destructive",
       })
     } finally {
@@ -766,7 +812,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
       // Transform audit data to unified format
       // Dashboard doesn't have categoryIssues like the results page, so we'll use empty array
       // and getSourceUrlForScenario is simple (just uses audit URL)
-      const getSourceUrlForScenario = (scenario: any, index: number) => latestAudit.url || '/';
+      const getSourceUrlForScenario = (scenario: any, index: number) => latestAudit.url ?? '/';
       const categoryIssues: any[] = []; // Dashboard doesn't have category-level issues
 
       const exportData = transformAuditData(
@@ -790,7 +836,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
       }
 
       // Generate filename
-      const filename = generateFilename(latestAudit.url || '', format);
+      const filename = generateFilename(latestAudit.url ?? '', format);
 
       // Download file
       downloadFile(blob, filename);
@@ -965,7 +1011,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
           {selectedTool}
         </td>
         {/* Temporarily hidden: Platform column
-        <td className={cn(auditTableCellClass, auditTableEllipsisClass)}>{project.project_platform || 'Web'}</td>
+        <td className={cn(auditTableCellClass, auditTableEllipsisClass)}>{project.project_platform ?? 'Web'}</td>
         */}
         <td className={cn(auditTableCellClass, auditTableEllipsisClass)}>--</td>
         <td className={cn(auditTableCellClass, auditTableEllipsisClass)}>--</td>
@@ -984,19 +1030,17 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
               className="w-[95px] justify-center"
               onClick={(e) => {
                 e.stopPropagation()
-                onStartAudit(project.title || project.project_name, url, {
+                onStartAudit(project.title ?? project.project_name, url, {
                   preferredAuditType:
-                    normalizeAuditTypeValue(project.latest_audit_type) || undefined,
+                    normalizeAuditTypeValue(project.latest_audit_type) ?? undefined,
                 })
               }}
               disabled={isProjectInProgress(project) || noAnalytics}
-              title={
-                noAnalytics
-                  ? 'No analytics implementation detected for this site'
-                  : isProjectInProgress(project)
-                    ? 'This audit is already in progress.'
-                    : `Start audit for ${label} URL`
-              }
+              title={auditButtonTitle(
+                noAnalytics,
+                isProjectInProgress(project),
+                `Start audit for ${label} URL`
+              )}
             >
               <RefreshCw className="mr-1 h-4 w-4" />
               Audit
@@ -1007,6 +1051,69 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
     )
   }
 
+  // Helper function to render project row action buttons
+  const renderProjectRowActions = (project: any, options: {
+    noAnalytics: boolean
+    auditDisabled: boolean
+    showCancel: boolean
+  }): React.ReactElement => {
+    const { noAnalytics, auditDisabled, showCancel } = options
+    if (isViewerUser) {
+      return <span className="block text-center text-gray-400">—</span>
+    }
+    return (
+      <div
+        className={cn(
+          "mx-auto inline-flex w-max max-w-full flex-nowrap items-center justify-center",
+          showCancel ? "gap-1" : "gap-1.5"
+        )}
+      >
+        <Button
+          size={showCancel ? "icon-sm" : "sm"}
+          variant="outline"
+          className={cn(
+            auditActionButtonClass,
+            !showCancel && "w-[95px] shrink-0 justify-center",
+            showCancel && "shrink-0 gap-0"
+          )}
+          onClick={(e) => {
+            e.stopPropagation()
+            onStartAudit(project.title ?? project.project_name, project.project_domain_url, {
+              preferredAuditType:
+                normalizeAuditTypeValue(project.latest_audit_type) ?? undefined,
+            })
+          }}
+          disabled={auditDisabled}
+          title={auditButtonTitle(
+            noAnalytics,
+            isProjectInProgress(project),
+            "Audit"
+          )}
+        >
+          <FileSearch className={cn("h-4 w-4", !showCancel && "mr-1")} aria-hidden />
+          {!showCancel ? "Audit" : <span className="sr-only">Audit</span>}
+        </Button>
+        {showCancel ? (
+          <Button
+            size="xsmall"
+            variant="destructive"
+            className="shrink-0 justify-center gap-1 whitespace-nowrap px-2.5"
+            onClick={(e) => handleCancelAuditClick(project, e)}
+            disabled={cancellingAudit === `project:${project.id}`}
+            title="Cancel diagnosis"
+          >
+            {cancellingAudit === `project:${project.id}` ? (
+              <RefreshCw className="h-3.5 w-3.5 animate-spin" aria-hidden />
+            ) : (
+              <X className="h-3.5 w-3.5" aria-hidden />
+            )}
+            Cancel
+          </Button>
+        ) : null}
+      </div>
+    )
+  }
+
   // Helper function to render main project row
   const renderProjectRow = (project: any): React.ReactElement => {
     const noAnalytics = isNoAnalyticsProject(project)
@@ -1014,13 +1121,13 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
     const projectStatus = getResolvedProjectStatus(project)
     const showCancel =
       projectStatus === "In Progress" || isRunningDbStatus(project.latest_status)
-    const websiteName = project.title || project.project_name || ""
+    const websiteName = project.title ?? project.project_name ?? ""
     const detectedTools = getDetectedToolsLabel(project)
     const selectedTool = getSelectedToolLabel(project)
-    const scanTypeLabel = project.latest_scan_type_label || "—"
+    const scanTypeLabel = project.latest_scan_type_label ?? "—"
     return (
       <tr
-        key={project.audit_row_id || `${project.id || "project"}-${project.latest_audit_session_id || project.created_date || project.title}`}
+        key={project.audit_row_id ?? `${project.id ?? "project"}-${project.latest_audit_session_id || project.created_date || project.title}`}
         className="group h-12 hover:bg-[#F8F9FA]"
       >
         <td
@@ -1041,11 +1148,6 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
         >
           {selectedTool}
         </td>
-        {/* Temporarily hidden: Platform column
-        <td className={cn(auditTableCellClass, "text-[13px] text-[#5F6368]", auditTableEllipsisClass)}>
-          {project.project_platform || 'Web'}
-        </td>
-        */}
         <td
           className={cn(auditTableCellClass, "text-[13px] text-[#5F6368]", auditTableEllipsisClass)}
           title={scanTypeLabel}
@@ -1067,61 +1169,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
           {renderAuditResultButton(project)}
         </td>
         <td className={cn(auditTableCellClass, "text-center")}>
-          {isViewerUser ? (
-            <span className="block text-center text-gray-400">—</span>
-          ) : (
-          <div
-            className={cn(
-              "mx-auto inline-flex w-max max-w-full flex-nowrap items-center justify-center",
-              showCancel ? "gap-1" : "gap-1.5"
-            )}
-          >
-            <Button
-              size={showCancel ? "icon-sm" : "sm"}
-              variant="outline"
-              className={cn(
-                auditActionButtonClass,
-                !showCancel && "w-[95px] shrink-0 justify-center",
-                showCancel && "shrink-0 gap-0"
-              )}
-              onClick={(e) => {
-                e.stopPropagation()
-                onStartAudit(project.title || project.project_name, project.project_domain_url, {
-                  preferredAuditType:
-                    normalizeAuditTypeValue(project.latest_audit_type) || undefined,
-                })
-              }}
-              disabled={auditDisabled}
-              title={
-                noAnalytics
-                  ? "No analytics implementation detected for this site"
-                  : isProjectInProgress(project)
-                    ? "This audit is already in progress."
-                    : "Audit"
-              }
-            >
-              <FileSearch className={cn("h-4 w-4", !showCancel && "mr-1")} aria-hidden />
-              {!showCancel ? "Audit" : <span className="sr-only">Audit</span>}
-            </Button>
-            {showCancel && (
-              <Button
-                size="xsmall"
-                variant="destructive"
-                className="shrink-0 justify-center gap-1 whitespace-nowrap px-2.5"
-                onClick={(e) => handleCancelAuditClick(project, e)}
-                disabled={cancellingAudit === `project:${project.id}`}
-                title="Cancel diagnosis"
-              >
-                {cancellingAudit === `project:${project.id}` ? (
-                  <RefreshCw className="h-3.5 w-3.5 animate-spin" aria-hidden />
-                ) : (
-                  <X className="h-3.5 w-3.5" aria-hidden />
-                )}
-                Cancel
-              </Button>
-            )}
-          </div>
-          )}
+          {renderProjectRowActions(project, { noAnalytics, auditDisabled, showCancel })}
         </td>
       </tr>
     )
@@ -1260,7 +1308,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
               <div>
                 <p className="text-sm text-gray-600">Audit Score</p>
                 <p className="text-2xl font-bold text-gray-900">
-                  {loadingSummary ? "..." : `${Math.round(summary?.average_health_score || 0)}%`}
+                  {loadingSummary ? "..." : `${Math.round(summary?.average_health_score ?? 0)}%`}
                 </p>
               </div>
             </div>
@@ -1451,7 +1499,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
                 <DropdownMenuLabel>Sort by</DropdownMenuLabel>
                 <DropdownMenuSeparator />
                 <DropdownMenuRadioGroup
-                  value={healthSort !== 'none' ? `health-${healthSort}` : sortOrder || ''}
+                  value={healthSort !== 'none' ? `health-${healthSort}` : sortOrder ?? ''}
                   onValueChange={(value) => {
                     if (value === 'newest' || value === 'oldest') {
                       setSortOrder(value)
@@ -1501,7 +1549,13 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
                   <button
                     type="button"
                     className="inline-flex max-w-full items-center gap-1 overflow-hidden text-ellipsis"
-                    onClick={() => setHealthSort(prev => prev === 'none' ? 'desc' : prev === 'desc' ? 'asc' : 'none')}
+                    onClick={() =>
+                      setHealthSort((prev) => {
+                        if (prev === "none") return "desc"
+                        if (prev === "desc") return "asc"
+                        return "none"
+                      })
+                    }
                     title="Sort by Overall Score"
                   >
                     Overall Score
@@ -1621,7 +1675,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
           }}
           onSuccess={handleDevTestUrlsSuccess}
           projectId={projectForUrls.id}
-          projectName={projectForUrls.title || projectForUrls.project_name || ''}
+          projectName={projectForUrls.title ?? projectForUrls.project_name ?? ''}
           currentDevUrl={projectForUrls.project_dev_url}
           currentTestUrl={projectForUrls.project_qa_url}
         />

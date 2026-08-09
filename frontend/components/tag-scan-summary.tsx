@@ -20,21 +20,21 @@ import {
   type TagScanBadgeVariant,
 } from "@/lib/tag-scan-results"
 
-export type TagScanSummaryProps = {
+export type TagScanSummaryProps = Readonly<{
   audit: TagScanAuditLike
   projectId?: number | null
   onSaveDraftBlueprint?: () => void | Promise<void>
   savingDraftBlueprint?: boolean
   draftBlueprintMessage?: string | null
-}
+}>
 
 function StatusBadge({
   label,
   variant,
-}: {
+}: Readonly<{
   label: string
   variant: TagScanBadgeVariant
-}) {
+}>) {
   return (
     <Badge variant={variant} size="sm" className="font-medium">
       {label}
@@ -108,13 +108,15 @@ export function TagScanSummary({
             variant="outline"
             className="border-amber-300 bg-white text-amber-950 hover:bg-amber-100"
             disabled={savingDraftBlueprint}
-            onClick={() => void onSaveDraftBlueprint()}
+            onClick={() => {
+              Promise.resolve(onSaveDraftBlueprint()).catch(() => {})
+            }}
           >
-            {savingDraftBlueprint
-              ? "Saving draft…"
-              : `Save draft blueprint${
-                  draftMetricCount > 0 ? ` (${draftMetricCount})` : ""
-                }`}
+            {(() => {
+              if (savingDraftBlueprint) return "Saving draft…"
+              const countSuffix = draftMetricCount > 0 ? ` (${draftMetricCount})` : ""
+              return `Save draft blueprint${countSuffix}`
+            })()}
           </Button>
           <span className="text-xs text-amber-900/80">
             Imports observed container rules into Define Goals for this project.

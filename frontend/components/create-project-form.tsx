@@ -124,9 +124,9 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
 
   useEffect(() => {
     try {
-      const rawUser = sessionStorage.getItem("user") || localStorage.getItem("user")
+      const rawUser = sessionStorage.getItem("user") ?? localStorage.getItem("user")
       const parsed = rawUser ? (JSON.parse(rawUser) as { role?: string }) : null
-      setIsAdminUser(String(parsed?.role || "").toLowerCase() === "admin")
+      setIsAdminUser(String(parsed?.role ?? "").toLowerCase() === "admin")
     } catch {
       setIsAdminUser(false)
     }
@@ -144,9 +144,9 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
             getPlatforms(),
             getAnalyticsTools()
         ]);
-        setIndustries(fetchedIndustries || []);
-        setPlatforms(fetchedPlatforms || []);
-        setAnalyticsTools(fetchedAnalyticsTools || []);
+        setIndustries(fetchedIndustries ?? []);
+        setPlatforms(fetchedPlatforms ?? []);
+        setAnalyticsTools(fetchedAnalyticsTools ?? []);
       } catch (error) {
         console.error("Failed to fetch form data:", error)
         toast({
@@ -321,12 +321,9 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
         }
       }
 
-      const cleanAuditType =
-        payload.auditType === "aep_websdk"
-          ? "aep_websdk"
-          : payload.auditType === "gtm"
-            ? "gtm"
-            : "launch"
+      let cleanAuditType: "aep_websdk" | "gtm" | "launch" = "launch"
+      if (payload.auditType === "aep_websdk") cleanAuditType = "aep_websdk"
+      else if (payload.auditType === "gtm") cleanAuditType = "gtm"
       const discoveryMode = resolveDiscoveryModeForApi(payload.discoveryMode)
 
       const auditUrl = ensureScanUrl(createdProject.url)
@@ -383,7 +380,7 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
       }, 500)
     } catch (error: any) {
       console.error("Failed to start audit:", error)
-      const errorMessage = error?.message || error?.response?.data?.detail || "Unknown error occurred"
+      const errorMessage = error?.message ?? error?.response?.data?.detail ?? "Unknown error occurred"
       toast({
         title: "Error",
         description: `Failed to start audit: ${errorMessage}. Please try again.`,
@@ -439,7 +436,7 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
                   <div className="flex justify-between items-center">
                     <FormMessage className="absolute left-0 top-full mt-1 text-xs" />
                     <span className="text-xs text-muted-foreground">
-                      {field.value?.length || 0}/100
+                      {field.value?.length ?? 0}/100
                     </span>
                   </div>
                 </FormItem>

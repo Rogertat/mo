@@ -79,7 +79,7 @@ export function isCredentialsRequiredError(error: unknown): boolean {
 }
 
 export function normalizeDeployRequestPlatform(deploymentType: string): DeployRequestPlatform {
-  const value = String(deploymentType || '').trim().toLowerCase();
+  const value = String(deploymentType ?? '').trim().toLowerCase();
   if (value === 'gtm') return 'gtm';
   if (value === 'aep' || value === 'aep_websdk') return 'aep';
   return 'adobe';
@@ -119,7 +119,7 @@ export async function listDeployRequests(filters?: {
 export async function approveDeployRequest(id: number, comment?: string): Promise<DeployRequest> {
   return ApiClient.post<DeployRequest>(
     `/deploy-requests/${id}/approve`,
-    { comment: comment || undefined },
+    { comment: comment ?? undefined },
     { timeoutMs: API_TIMEOUT_PROFILES.projectWrite },
   );
 }

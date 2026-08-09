@@ -54,7 +54,7 @@ type DiagnoseStatus = "idle" | "preparing" | "scanning" | "ready" | "failed" | "
 const PAGE_SCAN_MAX_URLS = 5
 
 function withUrlScheme(value: string): string {
-  const trimmed = String(value || "").trim()
+  const trimmed = String(value ?? "").trim()
   if (!trimmed) return ""
   return trimmed.startsWith("http://") || trimmed.startsWith("https://")
     ? trimmed
@@ -94,12 +94,17 @@ function isPastDateTimeInput(value: string): boolean {
   return new Date(value).getTime() < Date.now()
 }
 
+function isScheduleRunning(schedule: AuditSchedule): boolean {
+  const normalized = String(schedule.last_status ?? "").trim().toLowerCase()
+  return ["running", "triggered", "manual_triggered"].includes(normalized)
+}
+
 function statusLabel(schedule: AuditSchedule): string {
-  const normalized = String(schedule.last_status || "scheduled").trim().toLowerCase()
+  const normalized = String(schedule.last_status ?? "scheduled").trim().toLowerCase()
   if (!schedule.is_active && !schedule.last_run_at && normalized === "scheduled") {
     return "Cancelled"
   }
-  if (["running", "triggered", "manual_triggered"].includes(normalized)) return "Running"
+  if (isScheduleRunning(schedule)) return "Running"
   // Finished scan (including audits that found tracking issues) → Completed.
   if (normalized === "completed" || normalized === "issues_found") return "Completed"
   // Scheduler/engine crash only.
@@ -110,7 +115,7 @@ function statusLabel(schedule: AuditSchedule): string {
 }
 
 function statusBadgeClass(schedule: AuditSchedule): string {
-  const normalized = String(schedule.last_status || "scheduled").trim().toLowerCase()
+  const normalized = String(schedule.last_status ?? "scheduled").trim().toLowerCase()
   if (["running", "triggered", "manual_triggered"].includes(normalized)) {
     return "bg-sky-100 text-sky-800 border-sky-200"
   }
@@ -127,11 +132,11 @@ function statusBadgeClass(schedule: AuditSchedule): string {
 }
 
 function statusDetailText(schedule: AuditSchedule): string | null {
-  const normalized = String(schedule.last_status || "").trim().toLowerCase()
+  const normalized = String(schedule.last_status ?? "").trim().toLowerCase()
   // Only show extra detail for real scheduler/engine failures.
   if (normalized === "error" || normalized === "failed") {
-    const detail = String(schedule.last_status_detail || "").trim()
-    return detail || "Scheduler/engine crash — no usable audit result"
+    const detail = String(schedule.last_status_detail ?? "").trim()
+    return detail ?? "Scheduler/engine crash — no usable audit result"
   }
   return null
 }
@@ -154,6 +159,7 @@ export default function SchedulePage() {
   const [projects, setProjects] = useState<Project[]>([])
   const [isLoading, setIsLoading] = useState(true)
   const [isSaving, setIsSaving] = useState(false)
+  const [stoppingScheduleId, setStoppingScheduleId] = useState<number | null>(null)
   const [showCreate, setShowCreate] = useState(false)
 
   const [targetUrl, setTargetUrl] = useState("")
@@ -240,7 +246,7 @@ export default function SchedulePage() {
         AuditApiService.getAllAuditSchedules(true, 1, 100, "all"),
         ProjectsApi.getProjects(),
       ])
-      setSchedules(scheduleResp.schedules || [])
+      setSchedules(scheduleResp.schedules ?? [])
       setProjects(Array.isArray(projectList) ? projectList : [])
     } catch (error) {
       console.error("Failed to load schedules:", error)
@@ -260,10 +266,7 @@ export default function SchedulePage() {
   }, [])
 
   useEffect(() => {
-    const hasRunning = schedules.some((s) => {
-      const st = String(s.last_status || "").toLowerCase()
-      return ["running", "triggered", "manual_triggered"].includes(st)
-    })
+    const hasRunning = schedules.some((s) => isScheduleRunning(s))
     if (!hasRunning) return
     const timer = window.setInterval(() => {
       void loadData()
@@ -338,7 +341,7 @@ export default function SchedulePage() {
       setDiagnoseStatus("failed")
       toast({
         title: "Diagnose failed",
-        description: error?.message || "Unable to diagnose this URL. Please try again.",
+        description: error?.message ?? "Unable to diagnose this URL. Please try again.",
         variant: "destructive",
       })
     }
@@ -356,7 +359,7 @@ export default function SchedulePage() {
           ...diagnosedProject,
           project_detected_tools: persisted.detectedToolsString,
           project_analytics_tool:
-            persisted.analyticsTool || diagnosedProject.project_analytics_tool || "",
+            persisted.analyticsTool ?? diagnosedProject.project_analytics_tool ?? "",
         }
         setDiagnosedProject(updatedProject)
         setProjects((prev) =>
@@ -384,7 +387,7 @@ export default function SchedulePage() {
         setDiagnoseStatus("failed")
         toast({
           title: "Diagnose failed",
-          description: error?.message || "Could not save detected platforms.",
+          description: error?.message ?? "Could not save detected platforms.",
           variant: "destructive",
         })
       }
@@ -502,12 +505,11 @@ export default function SchedulePage() {
         scan_type: scanType,
         interaction_scope: scopeToSend?.length ? scopeToSend : undefined,
         schedule_type: scheduleType,
-        run_at:
-          scheduleType === "once"
-            ? new Date(runAt).toISOString()
-            : runAt
-              ? new Date(runAt).toISOString()
-              : undefined,
+          run_at: (() => {
+            if (scheduleType === "once") return new Date(runAt).toISOString()
+            if (runAt) return new Date(runAt).toISOString()
+            return undefined
+          })(),
         interval_days: scheduleType === "interval_days" ? intervalDays : undefined,
       })
       toast({
@@ -530,18 +532,29 @@ export default function SchedulePage() {
   }
 
   const handleStop = async (schedule: AuditSchedule) => {
+    if (stoppingScheduleId === schedule.id) return
+    const wasRunning = isScheduleRunning(schedule)
+    setStoppingScheduleId(schedule.id)
     try {
+      // Deactivate schedule and cancel any in-flight audit (backend uses last_audit_session_id).
       await AuditApiService.updateAuditSchedule(schedule.id, { is_active: false })
-      toast({ title: "Schedule stopped" })
+      toast({
+        title: wasRunning ? "Scan stopped" : "Schedule stopped",
+        description: wasRunning
+          ? "The running scan was cancelled."
+          : "Future runs for this schedule are disabled.",
+      })
       await loadData()
     } catch (error) {
       console.error("Failed to stop schedule:", error)
       toast({ title: "Failed to stop schedule", variant: "destructive" })
+    } finally {
+      setStoppingScheduleId(null)
     }
   }
 
   const handleViewResult = (schedule: AuditSchedule) => {
-    const sessionId = String(schedule.last_audit_session_id || "").trim()
+    const sessionId = String(schedule.last_audit_session_id ?? "").trim()
     if (!sessionId) {
       toast({
         title: "No result yet",
@@ -849,11 +862,13 @@ export default function SchedulePage() {
         <CardContent>
           {isLoading ? (
             <p className="text-sm text-muted-foreground py-8 text-center">Loading schedules...</p>
-          ) : schedules.length === 0 ? (
+          ) : null}
+          {!isLoading && schedules.length === 0 ? (
             <p className="text-sm text-muted-foreground py-8 text-center">
               No schedules yet. Create one to run audits automatically.
             </p>
-          ) : (
+          ) : null}
+          {!isLoading && schedules.length > 0 && (
             <div className="rounded-md border overflow-x-auto">
               <Table>
                 <TableHeader>
@@ -870,7 +885,7 @@ export default function SchedulePage() {
                     <TableRow key={schedule.id}>
                       <TableCell>
                         <div className="font-medium truncate max-w-[280px]">
-                          {schedule.project_name || `Project ${schedule.project_id}`}
+                          {schedule.project_name ?? `Project ${schedule.project_id}`}
                         </div>
                         <div className="text-xs text-muted-foreground truncate max-w-[280px]">
                           {schedule.target_url}
@@ -878,7 +893,7 @@ export default function SchedulePage() {
                       </TableCell>
                       <TableCell>
                         <div className="text-sm">
-                          {scanTypeLabel(schedule.scan_type || "page_scan")}
+                          {scanTypeLabel(schedule.scan_type ?? "page_scan")}
                         </div>
                         <div className="text-xs text-muted-foreground uppercase">
                           {schedule.audit_type}
@@ -887,7 +902,7 @@ export default function SchedulePage() {
                       <TableCell>
                         {schedule.schedule_type === "interval_days" ? (
                           <div className="text-sm">
-                            Every {schedule.interval_days || "—"} day(s)
+                            Every {schedule.interval_days ?? "—"} day(s)
                             <div className="text-xs text-muted-foreground">
                               Next: {formatDateTime(schedule.next_run_at || schedule.run_at)}
                             </div>
@@ -909,7 +924,7 @@ export default function SchedulePage() {
                               <Badge
                                 variant="outline"
                                 className={cn(statusBadgeClass(schedule))}
-                                title={detail || undefined}
+                                title={detail ?? undefined}
                               >
                                 {statusLabel(schedule)}
                               </Badge>
@@ -943,13 +958,24 @@ export default function SchedulePage() {
                             <Eye className="h-4 w-4 mr-1" />
                             Result
                           </Button>
-                          {!isViewerUser && schedule.is_active && (
+                          {!isViewerUser &&
+                            (isScheduleRunning(schedule) || schedule.is_active) && (
                             <Button
                               size="sm"
                               variant="destructive"
+                              disabled={stoppingScheduleId === schedule.id}
                               onClick={() => handleStop(schedule)}
+                              title={
+                                isScheduleRunning(schedule)
+                                  ? "Stop the running scan"
+                                  : "Deactivate this schedule"
+                              }
                             >
-                              <StopCircle className="h-4 w-4 mr-1" />
+                              {stoppingScheduleId === schedule.id ? (
+                                <Loader2 className="h-4 w-4 mr-1 animate-spin" />
+                              ) : (
+                                <StopCircle className="h-4 w-4 mr-1" />
+                              )}
                               Stop
                             </Button>
                           )}

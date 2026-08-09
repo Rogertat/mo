@@ -35,6 +35,7 @@ import {
   Sparkles,
   Calendar,
   FileText,
+  FileDown,
 } from "lucide-react"
 import {
   Tooltip,
@@ -61,7 +62,7 @@ import {
 } from "@/lib/format-audit-duration"
 import { TagScanSummary } from "@/components/tag-scan-summary"
 import { DeepScanSummary } from "@/components/deep-scan-summary"
-import { PageScanSummary } from "@/components/page-scan-summary"
+// import { PageScanSummary } from "@/components/page-scan-summary"
 import {
   buildTagScanTableRows,
   buildTagScanUrlGroups,
@@ -72,6 +73,7 @@ import {
   TAG_SCAN_TECHNICAL_FIX_LABEL,
 } from "@/lib/tag-scan-results"
 import { isDeepScanAuditData } from "@/lib/deep-scan-results"
+import { isDurableOrchestrationMarked } from "@/lib/audit-durable-pages"
 import { isPageScanAuditData } from "@/lib/page-scan-results"
 import {
   enrichAuditRow,
@@ -92,7 +94,6 @@ import {
   type AdobeLaunchEmbedEnvironment,
 } from "@/lib/adobe-launch-setup"
 import { canAutoSelectGoalsForHeal, goalsAutoSelectableFromMergedMetrics, resolveGoalMetricsForHealValidation } from "@/lib/audit-heal-goals-resolver"
-import { computeHealScopeCoverage } from "@/lib/audit-heal-scope"
 import {
   collectIssueTypesFromHealContext,
   ensureHealInteractionMappingsLoaded,
@@ -105,9 +106,17 @@ import {
   downloadFile,
   generateCSVReport,
   generateFilename,
+  generatePDFReport,
+  generateXLSXReport,
   resolveScenarioSourceUrl,
   transformAuditData,
 } from "@/lib/audit-export-utils"
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
 import { useToast } from "@/components/ui/use-toast"
 import { resolveShowInfrastructureIssues } from "@/lib/audit-validation-scope"
 import {
@@ -218,6 +227,7 @@ import {
   platformStatusKeyForDeployOption,
 } from "@/lib/api/configuration-api"
 import {
+  canDownloadAuditReport,
   getStoredUserRole,
   isAdminRole,
   isViewerRole,
@@ -260,7 +270,7 @@ import {
 // Helper to get default base URL dynamically
 const getDefaultBaseUrl = (): string => {
   try {
-    return API_CONFIG.PYTHON_API_URL || 'http://localhost:8000';
+    return API_CONFIG.PYTHON_API_URL ?? 'http://localhost:8000';
   } catch {
     // Check for explicit API URL first
     if (import.meta.env.VITE_API_URL) {
@@ -269,7 +279,7 @@ const getDefaultBaseUrl = (): string => {
     }
     
     // Fallback to port-based URL
-    const port = import.meta.env.VITE_API_PORT || import.meta.env.VITE_BACKEND_PORT || '8000';
+    const port = import.meta.env.VITE_API_PORT ?? import.meta.env.VITE_BACKEND_PORT ?? '8000';
     return `http://localhost:${port}`;
   }
 };
@@ -523,7 +533,7 @@ const JOHARI_MISTRACKED_TEXT_CLASS = "text-orange-800"
 const JOHARI_DARK_DATA_TEXT_CLASS = "text-red-800"
 
 function issueTypeTextClass(rawStatus: string): string {
-  const status = String(rawStatus || "").toUpperCase()
+  const status = String(rawStatus ?? "").toUpperCase()
   if (status === "PASS") return "text-emerald-800"
   if (status === "WARN") return JOHARI_MISTRACKED_TEXT_CLASS
   if (status === "FAIL") return JOHARI_DARK_DATA_TEXT_CLASS
@@ -539,18 +549,325 @@ function issueTypeTextClass(rawStatus: string): string {
 // }
 
 function healChannelTextClass(label: string): string {
-  const normalized = String(label || "").trim().toLowerCase()
+  const normalized = String(label ?? "").trim().toLowerCase()
   if (normalized.includes("cms")) return "text-orange-700"
   if (normalized.includes("embed")) return "text-rose-700"
   if (normalized.includes("launch")) return "text-indigo-700"
   return "text-amber-800"
 }
 
+const CATEGORY_DISPLAY_TITLES: Record<string, string> = {
+  "Interaction Tracking Audit": "Interaction tracking not configured properly",
+  "Form & Engagement Tracking Audit":
+    "Form and engagement tracking not configured properly",
+  "Internal Search Audit": "Internal search tracking not configured properly",
+  "Error Detection": "Error page tagging not configured properly",
+  "Tag Firing Behavior": "Tag firing behavior issues detected",
+  "Library Validation": "Library validation issues detected",
+  "Tag Presence Audit": "Tag presence issues detected",
+  "Tracking Stability Audit": "Tracking stability issues detected",
+}
+
+function categoryDisplayTitle(category: string): string {
+  return CATEGORY_DISPLAY_TITLES[category] ?? "Analytics issues detected"
+}
+
+function healthScoreStrokeColor(score: number): string {
+  if (score >= 90) return "#22c55e"
+  if (score >= 75) return "#84cc16"
+  if (score >= 60) return "#eab308"
+  if (score >= 40) return "#f97316"
+  return "#ef4444"
+}
+
+type ScoreStatusDisplay = {
+  label: string
+  color: string
+  bgColor: string
+  textColor: string
+  description: string
+}
+
+const COMPLETED_AUDIT_STATUSES = new Set([
+  "COMPLETED",
+  "PASS",
+  "WARN",
+  "FAIL",
+  "ORPHAN",
+  "POOR",
+  "EXCELLENT",
+  "GOOD",
+  "FAIR",
+  "CRITICAL",
+  "FAILED",
+])
+
+function scoreBandStatus(
+  score: number,
+  auditData?: { status_label?: string | null; status_description?: string | null } | null
+): ScoreStatusDisplay {
+  if (score >= 90) {
+    return {
+      label: auditData?.status_label ?? "Excellent",
+      color: "text-green-600",
+      bgColor: "bg-green-100",
+      textColor: "text-green-800",
+      description:
+        auditData?.status_description ??
+        "All core analytics components implemented successfully",
+    }
+  }
+  if (score >= 75) {
+    return {
+      label: auditData?.status_label ?? "Good",
+      color: "text-green-500",
+      bgColor: "bg-green-50",
+      textColor: "text-green-700",
+      description:
+        auditData?.status_description ?? "Minor gaps or isolated missing elements",
+    }
+  }
+  if (score >= 60) {
+    return {
+      label: auditData?.status_label ?? "Fair",
+      color: "text-yellow-600",
+      bgColor: "bg-yellow-100",
+      textColor: "text-yellow-800",
+      description:
+        auditData?.status_description ?? "Key areas incomplete or partially configured",
+    }
+  }
+  if (score >= 40) {
+    return {
+      label: auditData?.status_label ?? "Poor",
+      color: "text-orange-600",
+      bgColor: "bg-orange-100",
+      textColor: "text-orange-800",
+      description:
+        auditData?.status_description ?? "Several components missing or misfiring",
+    }
+  }
+  return {
+    label: auditData?.status_label ?? "Critical",
+    color: "text-red-600",
+    bgColor: "bg-red-100",
+    textColor: "text-red-800",
+    description:
+      auditData?.status_description ?? "Major tracking failure; analytics unreliable",
+  }
+}
+
+function resolveAuditScoreStatus(
+  score: number,
+  auditData?: {
+    overall_status?: string | null
+    status_label?: string | null
+    status_description?: string | null
+  } | null
+): ScoreStatusDisplay {
+  if (auditData?.overall_status === "CANCELLED") {
+    return {
+      label: "Cancelled",
+      color: "text-orange-600",
+      bgColor: "bg-orange-100",
+      textColor: "text-orange-800",
+      description: "Audit was cancelled by user before completion",
+    }
+  }
+
+  if (isAuditLivePartial(auditData)) {
+    return {
+      label: "In Progress",
+      color: "text-blue-600",
+      bgColor: "bg-blue-100",
+      textColor: "text-blue-800",
+      description: "Audit is still running; scores update as each page completes",
+    }
+  }
+
+  const status = auditData?.overall_status?.toUpperCase()
+  if (status && COMPLETED_AUDIT_STATUSES.has(status)) {
+    return {
+      label: "Completed",
+      color: "text-green-600",
+      bgColor: "bg-green-100",
+      textColor: "text-green-800",
+      description: "Audit completed successfully",
+    }
+  }
+
+  if (
+    auditData?.overall_status === "TECHNICAL_FAILURE" ||
+    auditData?.overall_status === "ERROR"
+  ) {
+    return {
+      label: "Failed",
+      color: "text-red-600",
+      bgColor: "bg-red-100",
+      textColor: "text-red-800",
+      description: "Audit failed to complete successfully",
+    }
+  }
+
+  return scoreBandStatus(score, auditData)
+}
+
+function busyIdleEditorLabel(
+  busy: boolean,
+  isEditor: boolean,
+  labels: {
+    busyEditor: string
+    busyOther: string
+    idleEditor: string
+    idleOther: string
+  }
+): string {
+  if (busy) return isEditor ? labels.busyEditor : labels.busyOther
+  return isEditor ? labels.idleEditor : labels.idleOther
+}
+
+function projectOrEditorTitle(
+  hasProject: boolean,
+  isEditor: boolean,
+  editorTitle: string,
+  otherTitle: string
+): string {
+  if (!hasProject) return "Project is required"
+  return isEditor ? editorTitle : otherTitle
+}
+
+function connectOrEmptyTitle(
+  deployConfigured: boolean,
+  connectTitle: string,
+  isEmpty: boolean,
+  emptyTitle: string
+): string | undefined {
+  if (!deployConfigured) return connectTitle
+  if (isEmpty) return emptyTitle
+  return undefined
+}
+
+function healPublishEnvironmentHint(
+  environment: string
+): string {
+  if (environment === "production") {
+    return "Production publishes through Adobe’s full approval flow (dev → staging → production). Use only when the live site embed loads the production library."
+  }
+  if (environment === "development") {
+    return "Development builds the library in the dev environment only — fastest for testing with a dev embed script."
+  }
+  return "Staging is the default for heal deploys. Use when the site loads the staging Launch embed."
+}
+
+function healVerifyBannerClass(
+  hasError: boolean,
+  hasScoreDelta: boolean
+): string {
+  if (hasError) return "border-amber-200 bg-amber-50 text-amber-950"
+  if (hasScoreDelta) return "border-emerald-200 bg-emerald-50 text-emerald-950"
+  return "border-indigo-200 bg-indigo-50 text-indigo-950"
+}
+
+function healVerifyRunningMessage(platform: string): string {
+  if (platform === "aep_websdk") {
+    return "Verifying healed interactions — checking Edge /interact beacons…"
+  }
+  if (platform === "gtm") {
+    return "Verifying healed interactions — checking GTM / GA4 / dataLayer…"
+  }
+  return "Re-auditing healed URLs to verify Adobe Launch fixes…"
+}
+
+function healVerificationStatusClass(status: string | undefined): string {
+  if (status === "verified") return "text-emerald-800"
+  if (status === "failed") return "text-red-700"
+  if (status === "inconclusive" || status === "partial") return "text-amber-700"
+  return "text-blue-800"
+}
+
+function rowActionTitle(opts: {
+  isRowSelected: boolean
+  selectFirstMessage: string
+  isEditor: boolean
+  editorMessage: string
+  deployConfigured: boolean
+  connectTitle: string
+  hasProject: boolean
+  actionMessage: string
+}): string {
+  if (!opts.isRowSelected) return opts.selectFirstMessage
+  if (opts.isEditor) return opts.editorMessage
+  if (!opts.deployConfigured) return opts.connectTitle
+  if (!opts.hasProject) return "Project is required"
+  return opts.actionMessage
+}
+
+function deployProgressUi(opts: {
+  failed: boolean
+  cancelled: boolean
+  done: boolean
+  progress: number
+}): { label: string; borderClass: string; fillClass: string } {
+  if (opts.failed) {
+    return {
+      label: "Failed",
+      borderClass: "border-red-500 text-red-700",
+      fillClass: "bg-red-100",
+    }
+  }
+  if (opts.cancelled) {
+    return {
+      label: "Cancelled",
+      borderClass: "border-slate-400 text-slate-700",
+      fillClass: "bg-slate-100",
+    }
+  }
+  if (opts.done) {
+    return {
+      label: "Done",
+      borderClass: "border-emerald-600 text-emerald-700",
+      fillClass: "bg-emerald-100",
+    }
+  }
+  return {
+    label: `${opts.progress}%`,
+    borderClass: "border-green-600 text-green-700",
+    fillClass: "bg-green-100",
+  }
+}
+
+function rollbackProgressUi(opts: {
+  failed: boolean
+  done: boolean
+  progress: number
+  hasSnapshot: boolean
+}): { label: string; borderClass: string; fillClass: string } {
+  if (opts.failed) {
+    return {
+      label: "Failed",
+      borderClass: "border-red-500 text-red-700",
+      fillClass: "bg-red-100",
+    }
+  }
+  if (opts.done) {
+    return {
+      label: "Done",
+      borderClass: "border-emerald-600 text-emerald-700",
+      fillClass: "bg-emerald-100",
+    }
+  }
+  return {
+    label: opts.hasSnapshot ? `${opts.progress}%` : "Rolling back…",
+    borderClass: "border-amber-600 text-amber-800",
+    fillClass: "bg-amber-100",
+  }
+}
+
 const AUTO_HEAL_BUTTON_CLASS =
   "h-7 max-w-full border-green-600 px-2 text-[11px] font-medium text-green-600 hover:bg-green-50 hover:text-green-700 disabled:opacity-50"
 
 function iterationMatchesJohariFilter(rawStatus: string, johariFilter: JohariFilter): boolean {
-  const status = String(rawStatus || "").toUpperCase()
+  const status = String(rawStatus ?? "").toUpperCase()
   if (status === "INFO") return false
   if (johariFilter === "all") return true
   if (johariFilter === "open") return status === "PASS"
@@ -567,10 +884,10 @@ function buildIssueRowKey(
   scenarioTitle: string | undefined,
   iterationIndex: number,
 ): string {
-  const cat = String(category || "").trim() || "category"
+  const cat = String(category ?? "").trim() || "category"
   const scenarioPart =
-    String(scenarioId || "").trim() ||
-    String(scenarioTitle || "").trim() ||
+    String(scenarioId ?? "").trim() ||
+    String(scenarioTitle ?? "").trim() ||
     "row"
   return `${cat}::${scenarioPart}::${iterationIndex}`
 }
@@ -591,6 +908,8 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
   const { toast } = useToast()
   const runFinishedNotifiedRef = useRef(false)
   const healVerifyAbortRef = useRef<AbortController | null>(null)
+  /** Stable snapshot for WebSocket callbacks — avoids reconnecting on every poll setAuditData. */
+  const auditDataRef = useRef<AnalyticsPresenceAudit | null>(null)
   const [retryingDeepScanPages, setRetryingDeepScanPages] = useState(false)
   const [expandedRows, setExpandedRows] = useState<Set<string>>(new Set())
   const [selectedCategory, setSelectedCategory] = useState<string>("All")
@@ -784,8 +1103,8 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
 
   // Real API state
   const [auditData, setAuditData] = useState<AnalyticsPresenceAudit | null>(null)
+  auditDataRef.current = auditData
   const [scenarios, setScenarios] = useState<AnalyticsPresenceScenario[]>([])
-  const [scenariosLoading, setScenariosLoading] = useState(false)
   const [sessionWaitHint, setSessionWaitHint] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -797,22 +1116,23 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
   const ISSUE_LIST_PAGE_SIZE = 10
   const ISSUE_LIST_SCENARIO_PAGE_SIZE = 10
   const [scenarioPageByUrl, setScenarioPageByUrl] = useState<Record<string, number>>({})
+  const [isDownloadingReport, setIsDownloadingReport] = useState(false)
   const [interactionFiltersReady, setInteractionFiltersReady] = useState(false)
   const [savingTagScanDraft, setSavingTagScanDraft] = useState(false)
   const [tagScanDraftMessage, setTagScanDraftMessage] = useState<string | null>(null)
 
   useEffect(() => {
-    void ensureAuditInteractionFiltersLoaded()
+    ensureAuditInteractionFiltersLoaded()
       .then(() => setInteractionFiltersReady(true))
       .catch((error) => {
         console.warn("Failed to load interaction filter labels for results", error)
-      })
+      }).catch(() => {})
   }, [])
 
   const resolvedAuditType = React.useMemo(
     () =>
       String(
-        (auditData?.technical_details as { audit_type?: string } | undefined)?.audit_type || ""
+        (auditData?.technical_details as { audit_type?: string } | undefined)?.audit_type ?? ""
       ).toLowerCase(),
     [auditData?.technical_details]
   )
@@ -837,7 +1157,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       auditData?.interaction_scope ||
       (auditData?.technical_details?.interaction_scope as string[] | undefined)
     const keys = (Array.isArray(scopeFromAudit) ? scopeFromAudit : [])
-      .map((key) => String(key || "").trim())
+      .map((key) => String(key ?? "").trim())
       .filter(Boolean)
     return keys.length > 0 ? keys : undefined
   }, [auditData?.interaction_scope, auditData?.technical_details])
@@ -858,7 +1178,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
   useEffect(() => {
     setHealMappingsReady(true)
     let cancelled = false
-    void ensureHealInteractionMappingsLoaded()
+    ensureHealInteractionMappingsLoaded()
       .then(() => {
         if (!cancelled) {
           setHealMappingsReady(true)
@@ -875,22 +1195,48 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
               : "Failed to refresh heal interaction mappings from the server."
           )
         }
-      })
+      }).catch(() => {})
 
     return () => {
       cancelled = true
     }
   }, [])
 
+  // Single fetch for deploy-config + heal records. Wait until auditData is loaded so
+  // deployPlatform comes from the real audit_type (not the empty→adobe_launch default).
   useEffect(() => {
     if (!effectiveProjectId) {
       setDeployConfigured(false)
+      setHealRecords({})
       return
     }
+    if (!auditData?.id) {
+      return
+    }
+
     let cancelled = false
     const statusKey = platformStatusKeyForDeployOption(
       deployOptionForAuditType(deployPlatform)
     )
+
+    const applyHealRecords = (res: unknown) => {
+      if (deployPlatform === "gtm") {
+        setHealRecords(mergeHealRecordsFromBackend(effectiveProjectId, res))
+        return
+      }
+      if (deployPlatform === "adobe_launch") {
+        setHealRecords(mergeAdobeHealRecordsFromBackend(effectiveProjectId, res))
+        return
+      }
+      if (deployPlatform === "aep_websdk") {
+        // AEP heals live in completion_details.aep_heal_manifest — merging them
+        // is what lets editor/viewer browsers show heals an admin ran elsewhere.
+        setHealRecords(mergeAepHealRecordsFromBackend(effectiveProjectId, res))
+        return
+      }
+      setHealRecords(readHealRecords(effectiveProjectId))
+    }
+
     Promise.all([
       getAutotagByProject(effectiveProjectId).catch(() => null),
       fetchPlatformIntegrationStatus().catch(() => null),
@@ -901,16 +1247,22 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       )
       if (integrationConnected) {
         setDeployConfigured(true)
-        return
+      } else {
+        setDeployConfigured(
+          res ? isDeployConfigurationSaved(res, deployPlatform, false) : false
+        )
       }
-      setDeployConfigured(
-        res ? isDeployConfigurationSaved(res, deployPlatform, false) : false
-      )
+      if (res) {
+        applyHealRecords(res)
+      } else {
+        setHealRecords(readHealRecords(effectiveProjectId))
+      }
     })
+
     return () => {
       cancelled = true
     }
-  }, [effectiveProjectId, deployPlatform])
+  }, [effectiveProjectId, deployPlatform, auditData?.id])
 
   // Restore in-progress Auto Heal onto this page only (no global floating tracker).
   useEffect(() => {
@@ -934,7 +1286,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     setDeploySnapshot(null)
     setActiveHealRowKeys([])
     setDeployDialogOpen(false)
-    clearActiveDeployment(implementationId || undefined)
+    clearActiveDeployment(implementationId ?? undefined)
   }, [])
 
   const clearRollbackProgressUi = React.useCallback(() => {
@@ -946,38 +1298,6 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     setRollbackProgressWarning(null)
   }, [])
 
-  useEffect(() => {
-    if (!effectiveProjectId) {
-      setHealRecords({})
-      return
-    }
-    if (deployPlatform === "gtm") {
-      getAutotagByProject(effectiveProjectId)
-        .then((res) => setHealRecords(mergeHealRecordsFromBackend(effectiveProjectId, res)))
-        .catch(() => setHealRecords(readHealRecords(effectiveProjectId)))
-      return
-    }
-    if (deployPlatform === "adobe_launch") {
-      getAutotagByProject(effectiveProjectId)
-        .then((res) =>
-          setHealRecords(mergeAdobeHealRecordsFromBackend(effectiveProjectId, res))
-        )
-        .catch(() => setHealRecords(readHealRecords(effectiveProjectId)))
-      return
-    }
-    if (deployPlatform === "aep_websdk") {
-      // AEP heals live in completion_details.aep_heal_manifest — merging them
-      // is what lets editor/viewer browsers show heals an admin ran elsewhere.
-      getAutotagByProject(effectiveProjectId)
-        .then((res) =>
-          setHealRecords(mergeAepHealRecordsFromBackend(effectiveProjectId, res))
-        )
-        .catch(() => setHealRecords(readHealRecords(effectiveProjectId)))
-      return
-    }
-    setHealRecords(readHealRecords(effectiveProjectId))
-  }, [effectiveProjectId, deployPlatform])
-
   const hasVerifyingHealRecords = React.useMemo(
     () =>
       Object.values(healRecords).some((record) => {
@@ -988,7 +1308,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         ) {
           return isHealRecordAwaitingProof(record)
         }
-        const status = String(record?.verificationStatus || "").toLowerCase()
+        const status = String(record?.verificationStatus ?? "").toLowerCase()
         return status === "verifying" || status === "pending"
       }),
     [healRecords, deployPlatform]
@@ -1050,9 +1370,9 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
   const getIssueTypesFromRows = React.useCallback((rows: Array<{ category?: string; scenario_title?: string; details?: string }>) => {
     const types = new Set<string>()
     rows.forEach((r) => {
-      const cat = String(r.category || "")
-      const title = String(r.scenario_title || "").toLowerCase()
-      const details = String(r.details || "").toLowerCase()
+      const cat = String(r.category ?? "")
+      const title = String(r.scenario_title ?? "").toLowerCase()
+      const details = String(r.details ?? "").toLowerCase()
       const text = `${title} ${details}`
 
       if (cat === "Interaction Tracking Audit" || text.includes("button") || text.includes("cta") || text.includes("click")) {
@@ -1320,9 +1640,9 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
 
   const isExpectedScenario = React.useCallback(
     (row: { scenario_id?: string; scenario_title?: string; details?: string }) => {
-      const id = String(row.scenario_id || "").toLowerCase()
-      const title = String(row.scenario_title || "").toLowerCase()
-      const details = String(row.details || "").toLowerCase()
+      const id = String(row.scenario_id ?? "").toLowerCase()
+      const title = String(row.scenario_title ?? "").toLowerCase()
+      const details = String(row.details ?? "").toLowerCase()
 
       // If we have explicit event names from Define Goals, match those first.
       for (const ev of definedSignals.expectedEventNames) {
@@ -1349,7 +1669,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
   const johariQuadrantForRow = React.useCallback(
     (row: { scenario_id?: string; scenario_title?: string; status?: string; details?: string }) => {
       const expected = isExpectedScenario(row)
-      const status = String(row.status || "").toUpperCase()
+      const status = String(row.status ?? "").toUpperCase()
       const observedPass = status === "PASS"
       const observedNonPass =
         status === "FAIL" || status === "WARN" || status === "ORPHAN" || status === "INFO" || status === "UNKNOWN"
@@ -1371,16 +1691,16 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     details?: string,
     scenarioTitle?: string,
   ): string => {
-    const id = String(scenarioId || '').trim()
-    const s = String(status || '').toUpperCase()
+    const id = String(scenarioId ?? '').trim()
+    const s = String(status ?? '').toUpperCase()
     if (isGtmAuditType(resolvedAuditType)) {
       const gtmImpact = getGtmAuditImpact(id, s, scenarioTitle)
       if (gtmImpact) return gtmImpact
     }
     if (s === 'PASS') return PASS_IMPACT
     const sidLower = id.toLowerCase()
-    const recLower = String(recommendation || '').toLowerCase()
-    const detLower = String(details || '').toLowerCase()
+    const recLower = String(recommendation ?? '').toLowerCase()
+    const detLower = String(details ?? '').toLowerCase()
     const dupHint =
       recLower.includes('duplicate') ||
       detLower.includes('duplicate') ||
@@ -1456,13 +1776,13 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
   ): string => {
     if (isGtmAuditType(resolvedAuditType)) {
       const gtmRec = getGtmAuditRecommendation(
-        String(scenarioId || ''),
-        String(status || ''),
+        String(scenarioId ?? ''),
+        String(status ?? ''),
         scenarioTitle,
       )
       if (gtmRec) return gtmRec
     }
-    return transformRecommendationForAuditType(backendRecommendation || '', resolvedAuditType)
+    return transformRecommendationForAuditType(backendRecommendation ?? '', resolvedAuditType)
   }
 
   // Fetch audit data on mount
@@ -1522,9 +1842,9 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
 
     // Fetch immediately so Live Results shows any pages already finished without waiting
     // for the first interval tick.
-    void runPoll()
+    runPoll().catch(() => {})
     const interval = setInterval(() => {
-      void runPoll()
+      runPoll().catch(() => {})
     }, pollMs)
 
     return () => {
@@ -1596,19 +1916,14 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     return () => clearTimeout(timer)
   }, [error])
 
-  // WebSocket connection for real-time updates
+  // WebSocket connection for real-time updates.
+  // Depend only on session + live flag — status/id updates must not reconnect
+  // (that closes a CONNECTING socket and triggers browser WS errors).
   useEffect(() => {
-    if (!auditSessionId) return
+    if (!auditSessionId || !isLive) return
 
-    // Check if audit is already completed - if so, don't connect WebSocket
-    const isAuditCompleted = (status: string | null | undefined): boolean => {
-      if (!status) return false
-      const completedStatuses = ["COMPLETED", "PASS", "WARN", "FAIL", "ORPHAN", "POOR", "EXCELLENT", "GOOD", "FAIR", "CRITICAL", "CANCELLED", "UNKNOWN"]
-      return completedStatuses.includes(status.toUpperCase())
-    }
-
-    // If audit data is already loaded and completed, skip WebSocket connection
-    if (auditData && isAuditCompleted(auditData.overall_status)) {
+    const currentAudit = auditDataRef.current
+    if (currentAudit && isAuditRunFinished(currentAudit.overall_status, currentAudit)) {
       console.log('Audit already completed, skipping WebSocket connection')
       return
     }
@@ -1640,11 +1955,12 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       auditWebSocket.disconnect()
       
       const webSocketAuditId = finalResults?.audit_id
-      const loadedSessionId = String(auditData?.audit_session_id || "")
+      const latest = auditDataRef.current
+      const loadedSessionId = String(latest?.audit_session_id ?? "")
       const sameSession =
         !auditSessionId || !loadedSessionId || loadedSessionId === auditSessionId
 
-      if (!auditData?.id || !sameSession) {
+      if (!latest?.id || !sameSession) {
         if (webSocketAuditId) {
           fetchAuditData(webSocketAuditId)
         } else if (auditId) {
@@ -1652,8 +1968,8 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         } else if (auditSessionId) {
           fetchAuditBySessionId(auditSessionId)
         }
-      } else if (auditData.id) {
-        void loadScenariosForAuditId(auditData.id)
+      } else if (latest.id) {
+        loadScenariosForAuditId(latest.id).catch(() => {})
       }
     })
 
@@ -1668,8 +1984,8 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       } else {
         // Real error that needs attention
         console.error('WebSocket error:', {
-          errorType: error?.type || 'unknown',
-          message: error?.message || 'Unknown WebSocket error',
+          errorType: error?.type ?? 'unknown',
+          message: error?.message ?? 'Unknown WebSocket error',
           code: error?.code,
           reason: error?.reason,
           details: error?.details,
@@ -1683,24 +1999,21 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     // Connect to WebSocket using auditSessionId
     auditWebSocket.connect(auditSessionId)
 
-    // Cleanup on unmount
+    // Cleanup on unmount or when session / live mode changes
     return () => {
       auditWebSocket.disconnect()
       // Remove debug function
       delete (window as any).debugWebSocket;
     }
-  }, [auditSessionId, auditId, auditData])
+  }, [auditSessionId, isLive])
 
   const loadScenariosForAuditId = async (id: number) => {
-    setScenariosLoading(true)
     try {
       const scenariosData = await AuditApiService.getAuditScenarios(id)
       setScenarios(scenariosData)
     } catch (scenarioErr) {
       console.error("Error fetching audit scenarios:", scenarioErr)
       setScenarios([])
-    } finally {
-      setScenariosLoading(false)
     }
   }
 
@@ -1734,12 +2047,15 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         typeof healImpact?.before_health_score === "number"
           ? healImpact.before_health_score
           : undefined,
-      afterHealthScore:
-        typeof healImpact?.after_health_score === "number"
-          ? healImpact.after_health_score
-          : typeof auditData.health_score === "number"
-            ? auditData.health_score
-            : undefined,
+      afterHealthScore: (() => {
+        if (typeof healImpact?.after_health_score === "number") {
+          return healImpact.after_health_score
+        }
+        if (typeof auditData.health_score === "number") {
+          return auditData.health_score
+        }
+        return undefined
+      })(),
       afterCategoryScores:
         (healImpact?.after_category_scores as Record<string, number> | undefined) ||
         (auditData.evidence_summary?.category_scores as Record<string, number> | undefined),
@@ -1796,7 +2112,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       auditData &&
       auditData.id &&
       isAuditCompleted(auditData.overall_status) &&
-      String(auditData.audit_session_id || "") === sessionId
+      String(auditData.audit_session_id ?? "") === sessionId
     ) {
       console.log('Audit already completed and loaded for this session, skipping refetch')
       return
@@ -1892,105 +2208,14 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
   const normalizeUrl = normalizeAuditUrl
 
   // PRD-based scoring function with detailed interpretation
-  const getScoreStatus = (score: number) => {
-    // Check for cancelled status first
-    if (auditData?.overall_status === "CANCELLED") {
-      return {
-        label: "Cancelled",
-        color: "text-orange-600",
-        bgColor: "bg-orange-100",
-        textColor: "text-orange-800",
-        description: "Audit was cancelled by user before completion"
-      }
-    }
-
-    if (isAuditLivePartial(auditData)) {
-      return {
-        label: "In Progress",
-        color: "text-blue-600",
-        bgColor: "bg-blue-100",
-        textColor: "text-blue-800",
-        description: "Audit is still running; scores update as each page completes"
-      }
-    }
-    
-    // Check for completed status - use same logic as audit page
-    const status = auditData?.overall_status?.toUpperCase()
-    if (status === 'COMPLETED' || 
-        status === 'PASS' || status === 'WARN' || status === 'FAIL' || status === 'ORPHAN' ||
-        status === 'POOR' || status === 'EXCELLENT' || status === 'GOOD' || 
-        status === 'FAIR' || status === 'CRITICAL' || status === 'FAILED') {
-      return {
-        label: "Completed",
-        color: "text-green-600",
-        bgColor: "bg-green-100",
-        textColor: "text-green-800",
-        description: "Audit completed successfully"
-      }
-    }
-    
-    // Check for technical failure (only if status is explicitly "TECHNICAL_FAILURE" or similar)
-    if (auditData?.overall_status === "TECHNICAL_FAILURE" || auditData?.overall_status === "ERROR") {
-      return {
-        label: "Failed",
-        color: "text-red-600",
-        bgColor: "bg-red-100",
-        textColor: "text-red-800",
-        description: "Audit failed to complete successfully"
-      }
-    }
-    
-    // Use PRD scoring ranges from requirements
-    if (score >= 90) {
-      return {
-        label: auditData?.status_label || "Excellent",
-        color: "text-green-600",
-        bgColor: "bg-green-100",
-        textColor: "text-green-800",
-        description: auditData?.status_description || "All core analytics components implemented successfully"
-      }
-    }
-    if (score >= 75) {
-      return {
-        label: auditData?.status_label || "Good",
-        color: "text-green-500",
-        bgColor: "bg-green-50",
-        textColor: "text-green-700",
-        description: auditData?.status_description || "Minor gaps or isolated missing elements"
-      }
-    }
-    if (score >= 60) {
-      return {
-        label: auditData?.status_label || "Fair",
-        color: "text-yellow-600",
-        bgColor: "bg-yellow-100",
-        textColor: "text-yellow-800",
-        description: auditData?.status_description || "Key areas incomplete or partially configured"
-      }
-    }
-    if (score >= 40) {
-      return {
-        label: auditData?.status_label || "Poor",
-        color: "text-orange-600",
-        bgColor: "bg-orange-100",
-        textColor: "text-orange-800",
-        description: auditData?.status_description || "Several components missing or misfiring"
-      }
-    }
-    return {
-      label: auditData?.status_label || "Critical",
-      color: "text-red-600",
-      bgColor: "bg-red-100",
-      textColor: "text-red-800",
-      description: auditData?.status_description || "Major tracking failure; analytics unreliable"
-    }
-  }
+  const getScoreStatus = (score: number) => resolveAuditScoreStatus(score, auditData)
 
 
   const navigate = useNavigate()
   const userRole = getStoredUserRole()
   const isAdminUser = isAdminRole(userRole)
   const isViewerUser = isViewerRole(userRole)
+  const canDownloadReport = canDownloadAuditReport(userRole)
   // Request-queue UX only when APPROVAL_ENABLED and the user is an editor.
   const isEditorUser = shouldQueueDeployRequests(userRole)
 
@@ -2022,12 +2247,12 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
   const deployRequestByStorageKey = React.useMemo(() => {
     const map: Record<string, DeployRequest> = {}
     for (const request of deployRequests) {
-      const payload = (request.payload || {}) as { row_keys?: unknown }
+      const payload = (request.payload ?? {}) as { row_keys?: unknown }
       const keys = Array.isArray(payload.row_keys) ? payload.row_keys : []
       for (const rawKey of keys) {
         const key = String(rawKey)
         const existing = map[key]
-        if (!existing || (request.created_at || "") > (existing.created_at || "")) {
+        if (!existing || (request.created_at ?? "") > (existing.created_at ?? "")) {
           map[key] = request
         }
       }
@@ -2091,13 +2316,13 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
   ]);
   const scenariosForDisplay = React.useMemo(() => {
     const t = String(
-      (auditData?.technical_details as { audit_type?: string } | undefined)?.audit_type || ''
+      (auditData?.technical_details as { audit_type?: string } | undefined)?.audit_type ?? ''
     ).toLowerCase();
     const base =
       t !== 'aep_websdk'
         ? scenarios
         : scenarios.filter(
-            (s) => !AEP_UI_EXCLUDED_SCENARIO_IDS.has(String(s.scenario_id || '').toLowerCase())
+            (s) => !AEP_UI_EXCLUDED_SCENARIO_IDS.has(String(s.scenario_id ?? '').toLowerCase())
           );
 
     // De-dupe redundant GA4 GTM warnings so we keep one row per URL.
@@ -2106,13 +2331,13 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     const multiId = 'ga4_multiple_properties';
     const urlsWithDup = new Set<string>();
     base.forEach((s, index) => {
-      if (String(s?.scenario_id || '').toLowerCase() !== dupId) return;
+      if (String(s?.scenario_id ?? '').toLowerCase() !== dupId) return;
       const url = normalizeUrl(getSourceUrlForScenario(s, index));
       if (url) urlsWithDup.add(url);
     });
 
     return base.filter((s, index) => {
-      if (String(s?.scenario_id || '').toLowerCase() !== multiId) return true;
+      if (String(s?.scenario_id ?? '').toLowerCase() !== multiId) return true;
       const url = normalizeUrl(getSourceUrlForScenario(s, index));
       return !url || !urlsWithDup.has(url);
     });
@@ -2131,8 +2356,8 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       recommendation?: string;
     }> }> = {};
 
-    (scenariosForDisplay || []).forEach((s) => {
-      const cat = mapScenarioToCategory(s.scenario_title || '', s.scenario_id || '');
+    (scenariosForDisplay ?? []).forEach((s) => {
+      const cat = mapScenarioToCategory(s.scenario_title ?? '', s.scenario_id ?? '');
       if (!byCategory[cat]) byCategory[cat] = { iterations: [] };
       byCategory[cat].iterations.push(scenarioToIterationRow(s, {
         source_url: (s as AnalyticsPresenceScenario).source_url,
@@ -2142,29 +2367,12 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     const statusPriority: Record<string, number> = { ORPHAN: 4, FAIL: 3, WARN: 2, PASS: 1 };
 
     const groups = Object.entries(byCategory).map(([category, data]) => {
-      const statuses = data.iterations.map(i => i.status || 'UNKNOWN');
+      const statuses = data.iterations.map(i => i.status ?? 'UNKNOWN');
       const worst = statuses.reduce((acc, s) => {
         return (statusPriority[s] ?? 0) > (statusPriority[acc] ?? 0) ? s : acc;
       }, 'PASS');
 
-      const displayTitle =
-        category === 'Interaction Tracking Audit'
-          ? 'Interaction tracking not configured properly'
-          : category === 'Form & Engagement Tracking Audit'
-            ? 'Form and engagement tracking not configured properly'
-            : category === 'Internal Search Audit'
-              ? 'Internal search tracking not configured properly'
-            : category === 'Error Detection'
-              ? 'Error page tagging not configured properly'
-              : category === 'Tag Firing Behavior'
-                ? 'Tag firing behavior issues detected'
-                : category === 'Library Validation'
-                  ? 'Library validation issues detected'
-                  : category === 'Tag Presence Audit'
-                    ? 'Tag presence issues detected'
-                    : category === 'Tracking Stability Audit'
-                      ? 'Tracking stability issues detected'
-                      : 'Analytics issues detected';
+      const displayTitle = categoryDisplayTitle(category)
 
       return {
         category,
@@ -2192,7 +2400,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         })(),
         page: '',
         status: 'Issue',
-        evidence: Array.from(new Set(g.iterations.flatMap(i => i.evidence || []))).slice(0, 10),
+        evidence: Array.from(new Set(g.iterations.flatMap(i => i.evidence ?? []))).slice(0, 10),
         recommendation: '',
         scenarioId: g.category,
         iterations: g.iterations,
@@ -2206,6 +2414,10 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
   )
   const isDeepScanAudit = React.useMemo(
     () => isDeepScanAuditData(auditData),
+    [auditData]
+  )
+  const canRetryDurableDeepScanPages = React.useMemo(
+    () => isDurableOrchestrationMarked(auditData),
     [auditData]
   )
   const isPageScanAudit = React.useMemo(
@@ -2222,20 +2434,20 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       )
         ? (
             (auditData as { technical_details?: { requested_urls?: unknown[] } })
-              .technical_details?.requested_urls || []
+              .technical_details?.requested_urls ?? []
           ).length
         : 0
       const exportData = transformAuditData(
         auditData,
-        scenariosForDisplay || [],
+        scenariosForDisplay ?? [],
         categoryIssues,
         getSourceUrlForScenario,
         Math.max(1, requestedUrls),
-        (scenariosForDisplay || []).length
+        (scenariosForDisplay ?? []).length
       )
       const blob = generateCSVReport(exportData)
       const filename = generateFilename(
-        String(auditData.url || "deep-scan"),
+        String(auditData.url ?? "deep-scan"),
         "csv"
       ).replace(/\.csv$/i, "-partial.csv")
       downloadFile(blob, filename)
@@ -2256,7 +2468,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
   ])
 
   const handleRetryDeepScanFailedPages = React.useCallback(async () => {
-    const sessionId = String(auditSessionId || auditData?.audit_session_id || "").trim()
+    const sessionId = String(auditSessionId ?? auditData?.audit_session_id ?? "").trim()
     if (!sessionId || retryingDeepScanPages) return
     setRetryingDeepScanPages(true)
     try {
@@ -2298,20 +2510,20 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       )
         ? (
             (auditData as { technical_details?: { requested_urls?: unknown[] } })
-              .technical_details?.requested_urls || []
+              .technical_details?.requested_urls ?? []
           ).length
         : 0
       const exportData = transformAuditData(
         auditData,
-        scenariosForDisplay || [],
+        scenariosForDisplay ?? [],
         categoryIssues,
         getSourceUrlForScenario,
         Math.max(1, requestedUrls),
-        (scenariosForDisplay || []).length
+        (scenariosForDisplay ?? []).length
       )
       const blob = generateCSVReport(exportData)
       const filename = generateFilename(
-        String(auditData.url || "page-scan"),
+        String(auditData.url ?? "page-scan"),
         "csv"
       ).replace(/\.csv$/i, "-partial.csv")
       downloadFile(blob, filename)
@@ -2337,17 +2549,19 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     }
 
     const byUrl: Record<string, AnalyticsPresenceScenario[]> = {};
-    const technicalDetails = (auditData as any)?.technical_details || {};
+    const technicalDetails = (auditData as any)?.technical_details ?? {};
     const requestedUrls = Array.isArray(technicalDetails.requested_urls)
       ? technicalDetails.requested_urls
       : [];
-    const auditRootUrl = String(auditData?.url || "").trim();
-    const urlsToSeed =
-      requestedUrls.length > 0
-        ? [...requestedUrls]
-        : auditRootUrl
-          ? [auditRootUrl]
-          : [];
+    const auditRootUrl = String(auditData?.url ?? "").trim();
+    let urlsToSeed: string[]
+    if (requestedUrls.length > 0) {
+      urlsToSeed = [...requestedUrls]
+    } else if (auditRootUrl) {
+      urlsToSeed = [auditRootUrl]
+    } else {
+      urlsToSeed = []
+    }
     const normalizedRequestedUrls = urlsToSeed
       .map((rawUrl: string) => normalizeUrl(rawUrl))
       .filter(Boolean);
@@ -2363,7 +2577,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       }
     });
     
-    (scenariosForDisplay || []).forEach((s, index) => {
+    (scenariosForDisplay ?? []).forEach((s, index) => {
       const rawUrl = getSourceUrlForScenario(s, index)
       let url = normalizeUrl(rawUrl)
       if (hasRequestedUrlScope) {
@@ -2383,7 +2597,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       const totalAssigned = Object.values(byUrl).reduce((n, list) => n + list.length, 0)
       if (totalAssigned === 0 && normalizedRequestedUrls.length > 0) {
         const fallback = normalizedRequestedUrls[0]
-        byUrl[fallback] = [...(scenariosForDisplay || [])]
+        byUrl[fallback] = [...(scenariosForDisplay ?? [])]
       }
     }
 
@@ -2413,7 +2627,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         recommendation?: string;
       }> }>
     ): boolean => {
-      const detailsText = (s.details || '').toString();
+      const detailsText = (s.details ?? '').toString();
       const lines = extractInteractionLines(detailsText);
 
       if (lines.length === 0) {
@@ -2437,7 +2651,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
 
     // Helper: Calculate worst status from iterations
     const calculateWorstStatus = (iterations: Array<{ status?: string }>): string => {
-      const statuses = iterations.map(i => i.status || 'UNKNOWN');
+      const statuses = iterations.map(i => i.status ?? 'UNKNOWN');
       return statuses.reduce((acc, s) =>
         (statusPriority[s] ?? 0) > (statusPriority[acc] ?? 0) ? s : acc
       , 'PASS');
@@ -2480,12 +2694,12 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       }> }> = {};
 
       list.forEach((s) => {
-        const cat = mapScenarioToCategory(s.scenario_title || '', s.scenario_id || '');
+        const cat = mapScenarioToCategory(s.scenario_title ?? '', s.scenario_id ?? '');
         if (!byCat[cat]) byCat[cat] = { iterations: [] };
 
         const urlForScenario = normalizeUrl(((s as any).source_url || url));
         const isTargetCategory = cat === 'Interaction Tracking Audit' || cat === 'Form & Engagement Tracking Audit';
-        const detailsText = (s.details || '').toString();
+        const detailsText = (s.details ?? '').toString();
         const looksAggregated = detailsText.includes('Aggregated ') && detailsText.includes('• Interaction:');
 
         if (isTargetCategory && looksAggregated) {
@@ -2546,7 +2760,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                     scenario_title: 'Analysis failed',
                     status: 'FAIL',
                     source_url: failedUrl,
-                    details: failed.error || 'Page could not be analyzed',
+                    details: failed.error ?? 'Page could not be analyzed',
                     recommendation: 'Check network connectivity and URL accessibility',
                   },
                 ],
@@ -2567,7 +2781,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     const scoped = groups.filter((group) => {
       const normalizedGroupUrl = normalizeUrl(group.url);
       if (explicitlyRequested.has(normalizedGroupUrl)) return true;
-      const iterationCount = (group.allCategories || []).reduce(
+      const iterationCount = (group.allCategories ?? []).reduce(
         (count, cat) => count + (cat.iterations?.length ?? 0),
         0
       );
@@ -2579,11 +2793,11 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     if (!auditStillRunning) return scoped
 
     return [...scoped].sort((a, b) => {
-      const aDone = (a.allCategories || []).reduce(
+      const aDone = (a.allCategories ?? []).reduce(
         (count, cat) => count + (cat.iterations?.length ?? 0),
         0
       )
-      const bDone = (b.allCategories || []).reduce(
+      const bDone = (b.allCategories ?? []).reduce(
         (count, cat) => count + (cat.iterations?.length ?? 0),
         0
       )
@@ -2636,7 +2850,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         draftBlueprint: tagScanDraftBlueprint as Record<string, unknown>,
         replaceExisting: true,
       })
-      const metrics = Number(result?.metrics_count || tagScanDraftMetricCount || 0)
+      const metrics = Number(result?.metrics_count ?? tagScanDraftMetricCount ?? 0)
       setTagScanDraftMessage(
         `Draft blueprint saved (${metrics} metric${metrics === 1 ? "" : "s"}). Re-run Tag Scan to classify mapped vs missing.`
       )
@@ -2657,7 +2871,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
 
   /** Stable fingerprint so we expand all rows when audit/issue URLs change, not on unrelated re-renders */
   const urlGroupsExpandKey = React.useMemo(
-    () => urlGroups.map((g) => String(g.url || "").trim()).filter(Boolean).join("|"),
+    () => urlGroups.map((g) => String(g.url ?? "").trim()).filter(Boolean).join("|"),
     [urlGroups],
   );
 
@@ -2667,14 +2881,14 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         const next: Record<string, Record<string, SelectedIssueRow>> = { ...prev }
 
         urlGroups.forEach((ug: any) => {
-          const url = String(ug?.url || "")
+          const url = String(ug?.url ?? "")
           if (!url) return
 
-          const perUrl = { ...(next[url] || {}) }
-          ;(ug.allCategories || []).forEach((cat: any) => {
-            if (String(cat?.category || "") !== categoryToToggle) return
-            ;(cat.iterations || []).forEach((it: any, idx: number) => {
-              const status = String(it?.status || "").toUpperCase()
+          const perUrl = { ...(next[url] ?? {}) }
+          ;(ug.allCategories ?? []).forEach((cat: any) => {
+            if (String(cat?.category ?? "") !== categoryToToggle) return
+            ;(cat.iterations ?? []).forEach((it: any, idx: number) => {
+              const status = String(it?.status ?? "").toUpperCase()
               if (status !== "FAIL" && status !== "WARN") return
               const key = buildIssueRowKey(
                 categoryToToggle,
@@ -2716,10 +2930,10 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                     undefined,
                     resolvedAuditType || deployPlatform
                   ),
-                  raw_details: String(it.details || ""),
+                  raw_details: String(it.details ?? ""),
                   status: it.status,
                   evidence: Array.isArray(it.evidence) ? it.evidence : [],
-                  recommendation: String(it.recommendation || ""),
+                  recommendation: String(it.recommendation ?? ""),
                   expected_contract:
                     (it.expected_contract as Record<string, unknown> | undefined) ??
                     (elementMetadata?.expected_contract as Record<string, unknown> | undefined) ??
@@ -2757,7 +2971,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       setExpandedUrls(new Set());
       return;
     }
-    setExpandedUrls(new Set(urlGroups.map((g) => String(g.url || "").trim()).filter(Boolean)));
+    setExpandedUrls(new Set(urlGroups.map((g) => String(g.url ?? "").trim()).filter(Boolean)));
   }, [urlGroupsExpandKey, urlGroups]);
 
   const toggleUrl = (url: string) => {
@@ -2878,7 +3092,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
   const selectedHealCount = React.useMemo(() => {
     let count = 0
     Object.entries(selectedIssuesByUrl).forEach(([url, rows]) => {
-      Object.keys(rows || {}).forEach((key) => {
+      Object.keys(rows ?? {}).forEach((key) => {
         if (
           !isRowReadyForRollback(healRecords, url, key, deployPlatform)
         ) {
@@ -2892,7 +3106,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
   const selectedRollbackCount = React.useMemo(() => {
     let count = 0
     Object.entries(selectedIssuesByUrl).forEach(([url, rows]) => {
-      Object.keys(rows || {}).forEach((key) => {
+      Object.keys(rows ?? {}).forEach((key) => {
         if (isRowReadyForRollback(healRecords, url, key, deployPlatform)) {
           count += 1
         }
@@ -2904,15 +3118,6 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
   const showRunActionsButton =
     selectedHealCount >= 1 && !allHealableRowsSelected
 
-  const toolbarHealScope = React.useMemo(
-    () =>
-      computeHealScopeCoverage(
-        selectedHealCount,
-        selectableForAutoHealEntries.length
-      ),
-    [selectedHealCount, selectableForAutoHealEntries.length]
-  )
-
   const showRollBackActionsButton =
     selectedRollbackCount > 1 && !allRollbackRowsSelected
 
@@ -2920,12 +3125,12 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     setSelectedIssuesByUrl((prev) => {
       const next: Record<string, Record<string, SelectedIssueRow>> = { ...prev }
       healableIssueEntries.forEach(({ url, key }) => {
-        const perUrl = { ...(next[url] || {}) }
+        const perUrl = { ...(next[url] ?? {}) }
         delete perUrl[key]
         next[url] = perUrl
       })
       selectableForAutoHealEntries.forEach(({ url, key, row }) => {
-        const perUrl = { ...(next[url] || {}) }
+        const perUrl = { ...(next[url] ?? {}) }
         perUrl[key] = row
         next[url] = perUrl
       })
@@ -2937,7 +3142,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     setSelectedIssuesByUrl((prev) => {
       const next: Record<string, Record<string, SelectedIssueRow>> = { ...prev }
       healableIssueEntries.forEach(({ url, key }) => {
-        const perUrl = { ...(next[url] || {}) }
+        const perUrl = { ...(next[url] ?? {}) }
         delete perUrl[key]
         next[url] = perUrl
       })
@@ -2949,12 +3154,12 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     setSelectedIssuesByUrl((prev) => {
       const next: Record<string, Record<string, SelectedIssueRow>> = { ...prev }
       healableIssueEntries.forEach(({ url, key }) => {
-        const perUrl = { ...(next[url] || {}) }
+        const perUrl = { ...(next[url] ?? {}) }
         delete perUrl[key]
         next[url] = perUrl
       })
       rollbackReadyEntries.forEach(({ url, key, row }) => {
-        const perUrl = { ...(next[url] || {}) }
+        const perUrl = { ...(next[url] ?? {}) }
         perUrl[key] = row
         next[url] = perUrl
       })
@@ -2966,7 +3171,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     setSelectedIssuesByUrl((prev) => {
       const next: Record<string, Record<string, SelectedIssueRow>> = { ...prev }
       rollbackReadyEntries.forEach(({ url, key }) => {
-        const perUrl = { ...(next[url] || {}) }
+        const perUrl = { ...(next[url] ?? {}) }
         delete perUrl[key]
         next[url] = perUrl
       })
@@ -2977,7 +3182,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
   const getSelectedRollbackStorageKeys = React.useCallback(() => {
     const keys: string[] = []
     Object.entries(selectedIssuesByUrl).forEach(([url, rows]) => {
-      Object.keys(rows || {}).forEach((key) => {
+      Object.keys(rows ?? {}).forEach((key) => {
         if (isRowReadyForRollback(healRecords, url, key, deployPlatform)) {
           keys.push(healRecordStorageKey(url, key))
         }
@@ -3057,7 +3262,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       const scenarioIds = Array.from(
         new Set(
           rowsForTypes
-            .map((r) => String(r.scenario_id || "").trim())
+            .map((r) => String(r.scenario_id ?? "").trim())
             .filter(Boolean)
         )
       )
@@ -3069,7 +3274,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
               healRecordStorageKey(
                 url,
                 buildIssueRowKey(
-                  String(r.category || ""),
+                  String(r.category ?? ""),
                   r.scenario_id,
                   r.scenario_title,
                   idx
@@ -3118,7 +3323,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         rows: rowsForTypes.map((row) => ({
           ...row,
           source_url:
-            row.source_url || (url !== "__all__" ? url : undefined),
+            row.source_url ?? (url !== "__all__" ? url : undefined),
         })),
         rowKeys,
         scenarioIds,
@@ -3154,7 +3359,11 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         gap_code?: string | null
         source_url?: string
       }>,
-      options?: { deployAllGoals?: boolean; rowKeys?: string[] }
+      options?: {
+        deployAllGoals?: boolean
+        rowKeys?: string[]
+        defineGoalsContractConfirmed?: boolean
+      }
     ) => {
       if (rowsForTypes.length === 0) {
         setHealFlowError("Select at least one issue to auto heal.")
@@ -3162,7 +3371,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       }
       const validationRows = rowsForTypes.map((row) => ({
         ...row,
-        details: String((row as { raw_details?: string }).raw_details || row.details || ""),
+        details: String((row as { raw_details?: string }).raw_details ?? row.details ?? ""),
       }))
       if (!effectiveProjectId) {
         setHealFlowError(
@@ -3178,7 +3387,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         const scenarioIds = Array.from(
           new Set(
             rowsForTypes
-              .map((r) => String(r.scenario_id || "").trim())
+              .map((r) => String(r.scenario_id ?? "").trim())
               .filter(Boolean)
           )
         )
@@ -3239,17 +3448,17 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
           deployPlatform,
         })
         setAdobeHealValidation(validation)
-        void logAdobeHealValidationToBackend({
+        logAdobeHealValidationToBackend({
           projectId: effectiveProjectId,
           originalAuditId: auditData?.id,
-          auditSessionId: auditSessionId || auditData?.audit_session_id,
+          auditSessionId: auditSessionId ?? auditData?.audit_session_id,
           healUrl: url,
           scenarioIds,
           goalsLoaded: definedSignals.loaded,
           goalsConfigured,
           goalsAutoSelectable,
           validation,
-        })
+        }).catch(() => {})
         if (validation.hasBlockers && !isAutoHealDeployPlatform(deployPlatform)) {
           const rowKeys =
             options?.rowKeys && options.rowKeys.length > 0
@@ -3258,7 +3467,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                   healRecordStorageKey(
                     url,
                     buildIssueRowKey(
-                      String(r.category || ""),
+                      String(r.category ?? ""),
                       r.scenario_id,
                       r.scenario_title,
                       idx
@@ -3267,17 +3476,17 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                 )
           const isBulkHeal = options?.deployAllGoals === true
           if (isBulkHeal) {
-            void logAdobeHealValidationToBackend({
+            logAdobeHealValidationToBackend({
               projectId: effectiveProjectId,
               originalAuditId: auditData?.id,
-              auditSessionId: auditSessionId || auditData?.audit_session_id,
+              auditSessionId: auditSessionId ?? auditData?.audit_session_id,
               healUrl: url,
               scenarioIds,
               goalsLoaded: definedSignals.loaded,
               goalsConfigured,
               goalsAutoSelectable,
               validation,
-            })
+            }).catch(() => {})
             openHealConfirmInternal(url, categories, rowsForTypes, options, validation)
             return
           }
@@ -3361,7 +3570,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       if (defineGoalsContractConfirmed && pendingHeal.validationInputs) {
         validation = validateAdobeHealPrerequisites({
           healUrl: pendingHeal.url,
-          rows: (pendingHeal.rows || []) as AdobeHealValidationRow[],
+          rows: (pendingHeal.rows ?? []) as AdobeHealValidationRow[],
           scenarioIds: pendingHeal.scenarioIds,
           urlGroups,
           goalMetrics: pendingHeal.validationInputs.goalMetrics,
@@ -3381,7 +3590,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       openHealConfirmInternal(
         pendingHeal.url,
         pendingHeal.categories,
-        pendingHeal.rows || [],
+        pendingHeal.rows ?? [],
         {
           deployAllGoals: pendingHeal.deployAllGoals,
           rowKeys: pendingHeal.rowKeys,
@@ -3396,7 +3605,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
   )
 
   const handleToolbarHealNow = React.useCallback(() => {
-    const rows = Object.values(selectedIssuesByUrl).flatMap((m) => Object.values(m || {}))
+    const rows = Object.values(selectedIssuesByUrl).flatMap((m) => Object.values(m ?? {}))
     if (rows.length === 0) {
       setHealFlowError("Select at least one issue to auto heal.")
       return
@@ -3409,20 +3618,20 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     }
     const categoriesToHeal = Array.from(new Set(rows.map((r) => r.category).filter(Boolean)))
     const urlsWithSelection = Object.entries(selectedIssuesByUrl)
-      .filter(([, m]) => Object.keys(m || {}).length > 0)
+      .filter(([, m]) => Object.keys(m ?? {}).length > 0)
       .map(([u]) => u)
-    const healUrl = urlsWithSelection.length > 1 ? "__all__" : urlsWithSelection[0] || "__all__"
+    const healUrl = urlsWithSelection.length > 1 ? "__all__" : urlsWithSelection[0] ?? "__all__"
     const rowKeys = Object.entries(selectedIssuesByUrl).flatMap(([u, m]) =>
-      Object.keys(m || {}).map((key) => `${u}::${key}`)
+      Object.keys(m ?? {}).map((key) => `${u}::${key}`)
     )
-    void openHealConfirm(healUrl, categoriesToHeal, rows, {
+    openHealConfirm(healUrl, categoriesToHeal, rows, {
       deployAllGoals: true,
       rowKeys,
-    })
+    }).catch(() => {})
   }, [selectedIssuesByUrl, effectiveProjectId, openHealConfirm])
 
   const handleRunActions = React.useCallback(() => {
-    const rows = Object.values(selectedIssuesByUrl).flatMap((m) => Object.values(m || {}))
+    const rows = Object.values(selectedIssuesByUrl).flatMap((m) => Object.values(m ?? {}))
     if (rows.length === 0) {
       setHealFlowError("Select at least one issue to auto heal.")
       return
@@ -3435,16 +3644,16 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     }
     const categoriesToHeal = Array.from(new Set(rows.map((r) => r.category).filter(Boolean)))
     const urlsWithSelection = Object.entries(selectedIssuesByUrl)
-      .filter(([, m]) => Object.keys(m || {}).length > 0)
+      .filter(([, m]) => Object.keys(m ?? {}).length > 0)
       .map(([u]) => u)
-    const healUrl = urlsWithSelection.length > 1 ? "__all__" : urlsWithSelection[0] || "__all__"
+    const healUrl = urlsWithSelection.length > 1 ? "__all__" : urlsWithSelection[0] ?? "__all__"
     const rowKeys = Object.entries(selectedIssuesByUrl).flatMap(([u, m]) =>
-      Object.keys(m || {}).map((key) => `${u}::${key}`)
+      Object.keys(m ?? {}).map((key) => `${u}::${key}`)
     )
-    void openHealConfirm(healUrl, categoriesToHeal, rows, {
+    openHealConfirm(healUrl, categoriesToHeal, rows, {
       deployAllGoals: false,
       rowKeys,
-    })
+    }).catch(() => {})
   }, [selectedIssuesByUrl, effectiveProjectId, openHealConfirm])
 
   const handleAutoHealProceed = React.useCallback(async () => {
@@ -3465,17 +3674,17 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         await submitAuditAutoHealRequest(
           healProjectId,
           pendingHeal.categories,
-          pendingHeal.deployAllGoals ? [] : pendingHeal.issueTypes || [],
+          pendingHeal.deployAllGoals ? [] : pendingHeal.issueTypes ?? [],
           deployPlatform,
           {
             deployAllGoals: pendingHeal.deployAllGoals === true,
             rowKeys: pendingHeal.rowKeys,
-            scenarioIds: pendingHeal.scenarioIds || [],
-            rows: pendingHeal.rows || [],
+            scenarioIds: pendingHeal.scenarioIds ?? [],
+            rows: pendingHeal.rows ?? [],
             healUrl: pendingHeal.url !== "__all__" ? pendingHeal.url : undefined,
             publishEnvironment: healPublishEnvironment,
             originalAuditId: auditData?.id,
-            auditSessionId: auditSessionId || auditData?.audit_session_id,
+            auditSessionId: auditSessionId ?? auditData?.audit_session_id,
             defineGoalsContractConfirmed: resolveAdobeDefineGoalsContractConfirmed({
               deployPlatform,
               goalsConfigured: definedSignals.goalsConfigured,
@@ -3489,7 +3698,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         setHealTechnicalFixSnippets([])
         setShowHealTechnicalFix(false)
         setRequestNotice("heal")
-        void refreshDeployRequests()
+        refreshDeployRequests().catch(() => {})
         return
       }
       // Credentials come from the project's saved Configuration connection
@@ -3512,17 +3721,17 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       const result = await runAuditAutoHealDeploy(
         healProjectId,
         pendingHeal.categories,
-        pendingHeal.deployAllGoals ? [] : pendingHeal.issueTypes || [],
+        pendingHeal.deployAllGoals ? [] : pendingHeal.issueTypes ?? [],
         deployPlatform,
         {
           deployAllGoals: pendingHeal.deployAllGoals === true,
           rowKeys: pendingHeal.rowKeys,
-          scenarioIds: pendingHeal.scenarioIds || [],
-          rows: pendingHeal.rows || [],
+          scenarioIds: pendingHeal.scenarioIds ?? [],
+          rows: pendingHeal.rows ?? [],
           healUrl: pendingHeal.url !== "__all__" ? pendingHeal.url : undefined,
           publishEnvironment: healPublishEnvironment,
           originalAuditId: auditData?.id,
-          auditSessionId: auditSessionId || auditData?.audit_session_id,
+          auditSessionId: auditSessionId ?? auditData?.audit_session_id,
           defineGoalsContractConfirmed: resolveAdobeDefineGoalsContractConfirmed({
             deployPlatform,
             goalsConfigured: definedSignals.goalsConfigured,
@@ -3549,14 +3758,14 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       setHealTechnicalFixSnippets([])
       setShowHealTechnicalFix(false)
       setDeployDialogOpen(false)
-      setActiveHealRowKeys(healSnapshot.rowKeys || [])
+      setActiveHealRowKeys(healSnapshot.rowKeys ?? [])
       setActiveImplementationId(result.implementationId)
       trackActiveDeployment({
         implementationId: result.implementationId,
         platformLabel: deployPlatformLabel(deployPlatform),
         projectId: healProjectId,
         originPath: window.location.pathname + window.location.search,
-        rowKeys: healSnapshot.rowKeys || [],
+        rowKeys: healSnapshot.rowKeys ?? [],
       })
     } catch (err) {
       setHealDeployError(
@@ -3603,7 +3812,9 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         platform: "gtm",
         beforeSnapshots: payload.batch.beforeSnapshots,
       })
-      void getAutotagByProject(pid)
+      // Show Rollback immediately from localStorage; do not wait on by-project merge.
+      setHealRecords(readHealRecords(pid))
+      getAutotagByProject(pid)
         .then((res) => setHealRecords(mergeHealRecordsFromBackend(pid, res)))
         .catch(() => setHealRecords(readHealRecords(pid)))
       setSelectedIssuesByUrl({})
@@ -3618,11 +3829,11 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       healVerifyAbortRef.current = healVerifyController
       const healVerifySignal = healVerifyController.signal
 
-      void runGtmPostHealVerification({
+      runGtmPostHealVerification({
         projectId: pid,
         configId: payload.result.configId,
         rowKeys: payload.batch.rowKeys,
-        beforeSnapshots: payload.batch.beforeSnapshots || {},
+        beforeSnapshots: payload.batch.beforeSnapshots ?? {},
         signal: healVerifySignal,
       })
         .then(async (summary) => {
@@ -3675,9 +3886,9 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
           for (const key of payload.batch.rowKeys) {
             const snap = payload.batch.beforeSnapshots?.[key]
             failedResults[key] = {
-              scenarioId: String(snap?.scenarioId || ""),
-              url: String(snap?.url || key.split("::")[0] || ""),
-              beforeStatus: String(snap?.status || "FAIL"),
+              scenarioId: String(snap?.scenarioId ?? ""),
+              url: String(snap?.url ?? key.split("::")[0] ?? ""),
+              beforeStatus: String(snap?.status ?? "FAIL"),
               afterStatus: "FAIL",
               verificationStatus: "failed",
               proofErrors: [message],
@@ -3690,7 +3901,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         })
         .finally(() => {
           setHealVerifyRunning(false)
-        })
+        }).catch(() => {})
       return
     }
 
@@ -3706,7 +3917,9 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         platform: "aep_websdk",
         beforeSnapshots: payload.batch.beforeSnapshots,
       })
-      void getAutotagByProject(pid)
+      // Show Rollback immediately from localStorage; do not wait on by-project merge.
+      setHealRecords(readHealRecords(pid))
+      getAutotagByProject(pid)
         .then((res) => setHealRecords(mergeAepHealRecordsFromBackend(pid, res)))
         .catch(() => setHealRecords(readHealRecords(pid)))
       setSelectedIssuesByUrl({})
@@ -3721,11 +3934,11 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       healVerifyAbortRef.current = healVerifyController
       const healVerifySignal = healVerifyController.signal
 
-      void runAepPostHealVerification({
+      runAepPostHealVerification({
         projectId: pid,
         configId: payload.result.configId,
         rowKeys: payload.batch.rowKeys,
-        beforeSnapshots: payload.batch.beforeSnapshots || {},
+        beforeSnapshots: payload.batch.beforeSnapshots ?? {},
         signal: healVerifySignal,
       })
         .then(async (summary) => {
@@ -3782,9 +3995,9 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
           for (const key of payload.batch.rowKeys) {
             const snap = payload.batch.beforeSnapshots?.[key]
             failedResults[key] = {
-              scenarioId: String(snap?.scenarioId || ""),
-              url: String(snap?.url || key.split("::")[0] || ""),
-              beforeStatus: String(snap?.status || "FAIL"),
+              scenarioId: String(snap?.scenarioId ?? ""),
+              url: String(snap?.url ?? key.split("::")[0] ?? ""),
+              beforeStatus: String(snap?.status ?? "FAIL"),
               afterStatus: "FAIL",
               verificationStatus: "failed",
               proofErrors: [message],
@@ -3798,6 +4011,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         .finally(() => {
           setHealVerifyRunning(false)
         })
+        .catch(() => {})
       return
     }
 
@@ -3813,7 +4027,9 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         platform: "adobe_launch",
         beforeSnapshots: payload.batch.beforeSnapshots,
       })
-      void getAutotagByProject(pid)
+      // Show Rollback immediately from localStorage; do not wait on by-project merge.
+      setHealRecords(readHealRecords(pid))
+      getAutotagByProject(pid)
         .then((res) => setHealRecords(mergeAdobeHealRecordsFromBackend(pid, res)))
         .catch(() => setHealRecords(readHealRecords(pid)))
       setSelectedIssuesByUrl({})
@@ -3835,18 +4051,18 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       healVerifyAbortRef.current = healVerifyController
       const healVerifySignal = healVerifyController.signal
 
-      void runAdobePostHealVerification({
+      runAdobePostHealVerification({
         projectId: pid,
         originalAuditId: auditData.id,
         rowKeys: payload.batch.rowKeys,
-        beforeSnapshots: payload.batch.beforeSnapshots || {},
+        beforeSnapshots: payload.batch.beforeSnapshots ?? {},
         auditDepth:
           (auditData?.technical_details as { audit_depth?: string } | undefined)
-            ?.audit_depth || "single",
+            ?.audit_depth ?? "single",
         primaryUrl: payload.batch.url !== "__all__" ? payload.batch.url : undefined,
         auditCategories: payload.batch.categories,
         scenarioIds: payload.batch.scenarioIds,
-        healRows: (payload.batch.rows || []).map((row) => ({
+        healRows: (payload.batch.rows ?? []).map((row) => ({
           scenario_id: row.scenario_id,
           category: row.category,
           scenario_title: row.scenario_title,
@@ -3940,7 +4156,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         })
         .finally(() => {
           setHealVerifyRunning(false)
-        })
+        }).catch(() => {})
     }
   }, [
     auditData,
@@ -3970,12 +4186,12 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       setPendingRollbackKey(storageKey)
       setPendingRollback({
         storageKey,
-        issueTypes: record.issueTypes || [],
-        categories: record.categories || [],
+        issueTypes: record.issueTypes ?? [],
+        categories: record.categories ?? [],
         url: record.url,
         scenarioTitle:
-          rowContext?.scenario_title || selectedRow?.scenario_title || undefined,
-        issueDetail: rowContext?.details || selectedRow?.details || undefined,
+          rowContext?.scenario_title ?? selectedRow?.scenario_title ?? undefined,
+        issueDetail: rowContext?.details ?? selectedRow?.details ?? undefined,
       })
       setRollbackConfirmOpen(true)
     },
@@ -4019,7 +4235,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         storageKeys.forEach((storageKey) => {
           const record = latest[storageKey]
           if (!record) return
-          const perUrl = { ...(next[record.url] || {}) }
+          const perUrl = { ...(next[record.url] ?? {}) }
           delete perUrl[record.rowKey]
           next[record.url] = perUrl
         })
@@ -4042,7 +4258,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         const next: Record<string, Record<string, SelectedIssueRow>> = { ...prev }
         Object.entries(latest).forEach(([storageKey, record]) => {
           if (resolveHealRecordImplementationId(record) !== implementationId) return
-          const perUrl = { ...(next[record.url] || {}) }
+          const perUrl = { ...(next[record.url] ?? {}) }
           delete perUrl[record.rowKey]
           next[record.url] = perUrl
         })
@@ -4096,12 +4312,14 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     const pid = effectiveProjectId ?? projectId
     if (!pid || rollingBackRowKey || activeRollbackRowKeys.length > 0) return
 
-    const storageKeys =
-      pendingBulkRollbackKeys && pendingBulkRollbackKeys.length > 0
-        ? pendingBulkRollbackKeys
-        : pendingRollbackKey
-          ? [pendingRollbackKey]
-          : []
+    let storageKeys: string[]
+    if (pendingBulkRollbackKeys && pendingBulkRollbackKeys.length > 0) {
+      storageKeys = pendingBulkRollbackKeys
+    } else if (pendingRollbackKey) {
+      storageKeys = [pendingRollbackKey]
+    } else {
+      storageKeys = []
+    }
     if (storageKeys.length === 0) return
 
     const implGroups = new Map<
@@ -4153,7 +4371,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                 .map((key) => getRecordScenarioId(healRecords[key]))
                 .filter((scenarioId): scenarioId is string => Boolean(scenarioId)),
               rowKeys: group.storageKeys,
-              healUrl: String(group.storageKeys[0] || "").split("::")[0] || undefined,
+              healUrl: String(group.storageKeys[0] ?? "").split("::")[0] ?? undefined,
             }
           )
         }
@@ -4162,7 +4380,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         setPendingRollbackKey(null)
         setPendingRollback(null)
         setRequestNotice("rollback")
-        void refreshDeployRequests()
+        refreshDeployRequests().catch(() => {})
       } catch (err) {
         setRollbackError(
           err instanceof Error ? err.message : "Failed to send the rollback request."
@@ -4200,6 +4418,8 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
             .filter((scenarioId): scenarioId is string => Boolean(scenarioId))
           const requestPartial =
             !coversAll && scenarioIds.length === group.storageKeys.length
+          let stopLoop = false
+          let skipToNext = false
           try {
             setActiveAdobeRollbackId(implementationId)
             const result = await rollbackAdobeAutoHealDeploy(
@@ -4220,9 +4440,8 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
             ) {
               hadError = true
               setRollbackProgressError("Adobe Launch rollback was cancelled.")
-              break
-            }
-            if (rollbackOk) {
+              stopLoop = true
+            } else if (rollbackOk) {
               if (result.partial) {
                 finalizePartialRollbackUi(pid, group.storageKeys)
               } else {
@@ -4230,23 +4449,23 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
               }
               if (result.db_save_status === "failed") {
                 warnings.push(
-                  result.warning ||
+                  result.warning ??
                     "Adobe Launch rollback completed, but saving status to the app failed for one or more issues."
                 )
               }
-              continue
+              skipToNext = true
+            } else {
+              hadError = true
+              setRollbackProgressError(result.message ?? "Failed to roll back Auto Heal.")
+              stopLoop = true
             }
-            hadError = true
-            setRollbackProgressError(result.message || "Failed to roll back Auto Heal.")
-            break
           } catch (err) {
             const message =
               err instanceof Error ? err.message : "Failed to roll back Auto Heal."
             if (isAlreadyRolledBackMessage(message)) {
               finalizeRollbackBatchUi(pid, implementationId)
-              continue
-            }
-            if (isImplementationNotFoundMessage(message)) {
+              skipToNext = true
+            } else if (isImplementationNotFoundMessage(message)) {
               try {
                 const res = await getAutotagByProject(pid)
                 setHealRecords(mergeAdobeHealRecordsFromBackend(pid, res))
@@ -4257,14 +4476,17 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
               setRollbackProgressError(
                 "This heal deploy could not be found on the server. The audit view was refreshed from backend heal history. If Roll Back is still shown, run Auto Heal again, then roll back using the new deploy."
               )
-              break
+              stopLoop = true
+            } else {
+              hadError = true
+              setRollbackProgressError(message)
+              stopLoop = true
             }
-            hadError = true
-            setRollbackProgressError(message)
-            break
           } finally {
             setActiveAdobeRollbackId(null)
           }
+          if (stopLoop) break
+          if (skipToNext) continue
         }
 
         if (!hadError) {
@@ -4337,7 +4559,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
               continue
             }
             hadError = true
-            setRollbackProgressError(result.message || "Failed to roll back AEP Web SDK Auto Heal.")
+            setRollbackProgressError(result.message ?? "Failed to roll back AEP Web SDK Auto Heal.")
             break
           } catch (err) {
             const message =
@@ -4395,14 +4617,14 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
             finalizeRollbackBatchUi(pid, implementationId)
             if (result.db_save_status === "failed") {
               warnings.push(
-                result.warning ||
+                result.warning ??
                   "GTM rollback completed, but saving status to the app failed for one or more issues."
               )
             }
             continue
           }
           hadError = true
-          setRollbackProgressError(result.message || "Failed to roll back Auto Heal.")
+          setRollbackProgressError(result.message ?? "Failed to roll back Auto Heal.")
           break
         } catch (err) {
           const message =
@@ -4460,7 +4682,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     let healed = 0
 
     urlGroups.forEach((ug) => {
-      const url = String(ug.url || "")
+      const url = String(ug.url ?? "")
       const allRows = applyRowsForAudit(
         buildRowsForUrlGroup(ug, johariFilter)
       )
@@ -4479,16 +4701,16 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     })
 
     return {
-      issueTypes: [...issueTypes].sort(),
+      issueTypes: [...issueTypes].sort((a, b) => a.localeCompare(b)),
       healChannels: orderHealChannelLabels(healChannelTypes),
-      interactionTypes: [...interactionTypeLabels].sort(),
+      interactionTypes: [...interactionTypeLabels].sort((a, b) => a.localeCompare(b)),
       healUsers: collectHealUsers(healRecords),
       summary: { total, showing, active, rolledBack, healed },
     }
   }, [urlGroups, johariFilter, rowFilters, healRecords, buildRowsForUrlGroup, applyRowsForAudit])
 
   const diagnosisScopeBanner = React.useMemo(() => {
-    const keys = activeInteractionScope || []
+    const keys = activeInteractionScope ?? []
     if (keys.length === 0) return null
     if (areAuditInteractionFiltersReady()) {
       return summarizeInteractionScopeLabels(keys, getActiveFilterKeysSync())
@@ -4554,15 +4776,15 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     const categoryCounts: Record<string, number> = {};
 
     groups.forEach((ug) => {
-      (ug.allCategories || []).forEach((cat) => {
+      (ug.allCategories ?? []).forEach((cat) => {
         const normalizedCategory = normalizeCategoryName(cat.category);
-        const issueCount = (cat.iterations || []).filter((it) => {
-          const status = String(it?.status || "").toUpperCase();
+        const issueCount = (cat.iterations ?? []).filter((it) => {
+          const status = String(it?.status ?? "").toUpperCase();
           return status === "FAIL" || status === "WARN" || status === "ORPHAN";
         }).length;
 
         if (issueCount > 0) {
-          categoryCounts[normalizedCategory] = (categoryCounts[normalizedCategory] || 0) + issueCount;
+          categoryCounts[normalizedCategory] = (categoryCounts[normalizedCategory] ?? 0) + issueCount;
         }
       });
     });
@@ -4576,7 +4798,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
 
     return issueCategories.map(cat => ({
       ...cat,
-      count: categoryCounts[normalizeCategoryName(cat.name)] || 0
+      count: categoryCounts[normalizeCategoryName(cat.name)] ?? 0
     }));
   }, [urlGroups]);
 
@@ -4605,7 +4827,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     });
     
     // Check all_issues for RSID mentions
-    const allIssues = (auditData as any)?.all_issues || [];
+    const allIssues = (auditData as any)?.all_issues ?? [];
     const extractRsids = (evidence: string) => {
       const rsidRegex = /rsid[:\s]+([a-zA-Z0-9_,-]+)/i;
       const rsidMatch = rsidRegex.exec(evidence);
@@ -4628,8 +4850,8 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
 
   // Calculate actual metrics from audit data
   const auditMetrics = React.useMemo(() => {
-    const evidenceSummary = (auditData as any)?.evidence_summary || {};
-    const technicalDetails = (auditData as any)?.technical_details || {};
+    const evidenceSummary = (auditData as any)?.evidence_summary ?? {};
+    const technicalDetails = (auditData as any)?.technical_details ?? {};
     const coverageSummary =
       (evidenceSummary.coverage_summary as Record<string, unknown> | undefined) ||
       (technicalDetails.coverage_summary as Record<string, unknown> | undefined) ||
@@ -4643,7 +4865,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     const totalIssuesCount = urlGroups.reduce((total, urlGroup) => {
       const visibleRows = applyRowsForAudit(buildRowsForUrlGroup(urlGroup, "all"))
       const issuesInGroup = visibleRows.filter((row) => {
-        const status = String(row?.status || "").toUpperCase()
+        const status = String(row?.status ?? "").toUpperCase()
         return status === "FAIL" || status === "WARN" || status === "ORPHAN"
       }).length
       return total + issuesInGroup
@@ -4660,15 +4882,15 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
 
     return {
       totalPagesScanned,
-      scanningTime: evidenceSummary.scanning_time || 'N/A',
+      scanningTime: evidenceSummary.scanning_time ?? 'N/A',
       totalIssuesFound: totalIssuesCount,
       tagsDetected: evidenceSummary.tags_detected || technicalDetails.tags_detected || trackingIds.length,
-      activeTags: evidenceSummary.active_tags || auditData?.passed_scenarios || 0,
-      failedTags: evidenceSummary.failed_tags || auditData?.failed_scenarios || 0,
-      coverageRate: evidenceSummary.coverage_rate || auditData?.health_score || 0,
-      dataQuality: evidenceSummary.data_quality || auditData?.health_score || 0,
+      activeTags: evidenceSummary.active_tags ?? auditData?.passed_scenarios ?? 0,
+      failedTags: evidenceSummary.failed_tags ?? auditData?.failed_scenarios ?? 0,
+      coverageRate: evidenceSummary.coverage_rate ?? auditData?.health_score ?? 0,
+      dataQuality: evidenceSummary.data_quality ?? auditData?.health_score ?? 0,
       tagLoadSpeed: evidenceSummary.tag_load_speed || 2.0,
-      errorRate: evidenceSummary.error_rate || 0,
+      errorRate: evidenceSummary.error_rate ?? 0,
       trackingIds: trackingIds.length > 0 ? trackingIds.join(', ') : 'N/A'
     };
   }, [auditData, trackingIds, urlGroups, applyRowsForAudit, buildRowsForUrlGroup]);
@@ -4689,6 +4911,63 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       activeInteractionScope,
     ]
   )
+
+  const handleDownloadReport = async (format: "csv" | "xlsx" | "pdf" = "csv") => {
+    if (!auditData || !canDownloadReport) return
+    setIsDownloadingReport(true)
+    try {
+      const scenarioDisplayIndex = new Map<AnalyticsPresenceScenario, number>()
+      scenariosForDisplay.forEach((scenario, index) => {
+        scenarioDisplayIndex.set(scenario, index)
+      })
+
+      const getExportSourceUrl = (scenario: AnalyticsPresenceScenario, index: number) =>
+        getSourceUrlForScenario(scenario, scenarioDisplayIndex.get(scenario) ?? index)
+
+      const categoryIssues = urlGroups.flatMap((ug) =>
+        (ug.allCategories ?? []).flatMap((cat: any) =>
+          (cat.iterations ?? [])
+            .filter((it: any) => {
+              const status = String(it?.status ?? "").toUpperCase()
+              return status === "FAIL" || status === "WARN" || status === "ORPHAN"
+            })
+            .map((it: any) => ({
+              tag: cat.category,
+              issue: it.scenario_title ?? it.details ?? "",
+              status: it.status,
+              page: ug.url ?? "/",
+              evidence: it.evidence,
+              recommendation: it.recommendation,
+              scenarioId: it.scenario_id,
+            }))
+        )
+      )
+
+      const exportData = transformAuditData(
+        auditData,
+        scenariosForDisplay,
+        categoryIssues,
+        getExportSourceUrl,
+        auditMetrics.totalPagesScanned,
+        auditMetrics.totalIssuesFound
+      )
+
+      let blob: Blob
+      if (format === "csv") {
+        blob = generateCSVReport(exportData)
+      } else if (format === "xlsx") {
+        blob = generateXLSXReport(exportData)
+      } else {
+        blob = await generatePDFReport(exportData)
+      }
+      const filename = generateFilename(auditData.url ?? "audit", format)
+      downloadFile(blob, filename)
+    } catch (error) {
+      console.error(`Error generating ${format.toUpperCase()} report:`, error)
+    } finally {
+      setIsDownloadingReport(false)
+    }
+  }
 
   if (loading || !healMappingsReady) {
     return (
@@ -4765,17 +5044,23 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         <DeepScanSummary
           audit={auditData}
           onDownloadPartial={handleDownloadDeepScanPartial}
-          onRetryFailed={handleRetryDeepScanFailedPages}
+          onRetryFailed={
+            canRetryDurableDeepScanPages
+              ? handleRetryDeepScanFailedPages
+              : undefined
+          }
           retryingFailed={retryingDeepScanPages}
         />
       ) : null}
 
+      {/* Page Scan summary banner (selected pages / completeness / per-page coverage)
       {isPageScanAudit && auditData ? (
         <PageScanSummary
           audit={auditData}
           onDownloadPartial={handleDownloadPageScanPartial}
         />
       ) : null}
+      */}
 
       {/* CMS connect dialog — replaced by GTM deploy configuration */}
       {/* <AuditCmsConnectDialog ... /> */}
@@ -4871,7 +5156,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                         <span className="font-medium text-foreground">
                           {(pendingRollback.issueTypes?.length
                             ? pendingRollback.issueTypes
-                            : pendingRollback.categories || []
+                            : pendingRollback.categories ?? []
                           ).join(", ")}
                         </span>
                         .
@@ -4886,11 +5171,13 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                       const lead = isEditorUser
                         ? "Once an admin approves and runs this request, we will"
                         : "We will"
-                      return deployPlatform === "adobe_launch"
-                        ? `${lead} remove the Adobe Launch rules and data elements created by Auto Heal for this issue, then build and publish an updated ${launchPublishEnvironmentLabel(healPublishEnvironment).toLowerCase()} library.`
-                        : deployPlatform === "aep_websdk"
-                          ? `${lead} remove the Web SDK send-event rule(s) created for the selected issue(s) and republish the library — other healed issues stay active. The shared XDM data element is removed only when the last healed issue is rolled back.`
-                          : `${lead} remove the GTM tags, triggers, and variables created by Auto Heal for this issue and publish an updated container version.`
+                      if (deployPlatform === "adobe_launch") {
+                        return `${lead} remove the Adobe Launch rules and data elements created by Auto Heal for this issue, then build and publish an updated ${launchPublishEnvironmentLabel(healPublishEnvironment).toLowerCase()} library.`
+                      }
+                      if (deployPlatform === "aep_websdk") {
+                        return `${lead} remove the Web SDK send-event rule(s) created for the selected issue(s) and republish the library — other healed issues stay active. The shared XDM data element is removed only when the last healed issue is rolled back.`
+                      }
+                      return `${lead} remove the GTM tags, triggers, and variables created by Auto Heal for this issue and publish an updated container version.`
                     })()}
                   </div>
                   {pendingRollback?.scenarioTitle ? (
@@ -4913,7 +5200,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                   ) : null}
                   {(() => {
                     const bullets = getRollbackExplanationBullets(
-                      pendingRollback?.issueTypes || []
+                      pendingRollback?.issueTypes ?? []
                     )
                     if (!bullets.length) return null
                     return (
@@ -4939,7 +5226,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                 type="button"
                 variant="outline"
                 disabled={!activeAdobeRollbackId || rollbackCancelling}
-                onClick={() => void handleCancelAdobeRollback()}
+                onClick={() => handleCancelAdobeRollback().catch(() => {})}
               >
                 {rollbackCancelling ? "Cancelling…" : "Cancel Rollback"}
               </Button>
@@ -4953,16 +5240,15 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
               disabled={Boolean(rollingBackRowKey)}
               onClick={(e) => {
                 e.preventDefault()
-                void handleRollbackProceed()
+                handleRollbackProceed().catch(() => {})
               }}
             >
-              {rollingBackRowKey
-                ? isEditorUser
-                  ? "Sending…"
-                  : "Rolling back…"
-                : isEditorUser
-                  ? "Send request"
-                  : "Rollback"}
+              {busyIdleEditorLabel(Boolean(rollingBackRowKey), isEditorUser, {
+                busyEditor: "Sending…",
+                busyOther: "Rolling back…",
+                idleEditor: "Send request",
+                idleOther: "Rollback",
+              })}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -5051,13 +5337,18 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                           ? `${lead} deploy Web SDK send-event rule(s) and the shared XDM data element for the selected issue(s), then republish the library.`
                           : "Nothing is written to Adobe until you press Confirm & Apply — Cancel leaves everything untouched."
                       }
-                      return pendingHeal?.deployAllGoals
-                        ? `${lead} deploy Adobe Launch rules and data elements mapped to your selected issues.`
-                        : healGoalsSource?.fromBlueprint
-                          ? "Define Goals are not saved yet. Auto Heal will create metrics from the audit tracking contracts (blueprint-generated), save them to the project, then deploy Adobe Launch rules."
-                          : healGoalsSource?.fromIndustry
-                            ? `${lead} auto-select industry KPI metrics for the selected issues, then deploy Adobe Launch configuration.`
-                            : `${lead} auto-select related goals and deploy Adobe Launch configuration for the selected issue.`
+                      return (() => {
+                        if (pendingHeal?.deployAllGoals) {
+                          return `${lead} deploy Adobe Launch rules and data elements mapped to your selected issues.`
+                        }
+                        if (healGoalsSource?.fromBlueprint) {
+                          return "Define Goals are not saved yet. Auto Heal will create metrics from the audit tracking contracts (blueprint-generated), save them to the project, then deploy Adobe Launch rules."
+                        }
+                        if (healGoalsSource?.fromIndustry) {
+                          return `${lead} auto-select industry KPI metrics for the selected issues, then deploy Adobe Launch configuration.`
+                        }
+                        return `${lead} auto-select related goals and deploy Adobe Launch configuration for the selected issue.`
+                      })()
                     })()}
                   </div>
                   {adobeHealValidation?.healScope?.warningMessage ? (
@@ -5112,7 +5403,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                       </ul>
                     </div>
                   ) : null}
-                  {deployPlatform === "adobe_launch" || deployPlatform === "aep_websdk" ? (
+                  {(deployPlatform === "adobe_launch" || deployPlatform === "aep_websdk") && (
                     <div className="mt-4 rounded-md border bg-background px-4 py-3">
                       <label
                         htmlFor="heal-publish-environment"
@@ -5137,14 +5428,11 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                         ))}
                       </select>
                       <p className="mt-2 text-xs text-muted-foreground">
-                        {healPublishEnvironment === "production"
-                          ? "Production publishes through Adobe’s full approval flow (dev → staging → production). Use only when the live site embed loads the production library."
-                          : healPublishEnvironment === "development"
-                            ? "Development builds the library in the dev environment only — fastest for testing with a dev embed script."
-                            : "Staging is the default for heal deploys. Use when the site loads the staging Launch embed."}
+                        {healPublishEnvironmentHint(healPublishEnvironment)}
                       </p>
                     </div>
-                  ) : deployPlatform === "gtm" ? (
+                  )}
+                  {deployPlatform === "gtm" && (
                     <div className="mt-4 rounded-md border bg-background px-4 py-3">
                       <div className="mb-1 text-xs font-semibold uppercase tracking-wide text-foreground">
                         Publish container
@@ -5154,14 +5442,14 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                         account, container, and workspace from Configuration → App Integrations.
                       </p>
                     </div>
-                  ) : null}
+                  )}
                   {healDeployError ? (
                     <div className="mt-3 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
                       {healDeployError}
                     </div>
                   ) : null}
                   {(() => {
-                    const bullets = getHealExplanationBullets(pendingHeal?.issueTypes || [])
+                    const bullets = getHealExplanationBullets(pendingHeal?.issueTypes ?? [])
                     if (!bullets.length) return null
                     return (
                       <div className="mt-4 rounded-md border bg-background px-4 py-3">
@@ -5216,18 +5504,17 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                 disabled={healDeploying}
                 onClick={(e) => {
                   e.preventDefault()
-                  void handleAutoHealProceed()
+                  handleAutoHealProceed().catch(() => {})
                 }}
               >
-                {healDeploying
-                  ? isEditorUser
-                    ? "Sending…"
-                    : "Starting deploy…"
-                  : isEditorUser
-                    ? "Send request"
-                    : deployPlatform === "aep_websdk"
-                      ? "Confirm & Apply"
-                      : "Proceed"}
+                {(() => {
+                  if (healDeploying) {
+                    return isEditorUser ? "Sending…" : "Starting deploy…"
+                  }
+                  if (isEditorUser) return "Send request"
+                  if (deployPlatform === "aep_websdk") return "Confirm & Apply"
+                  return "Proceed"
+                })()}
               </AlertDialogAction>
             </div>
           </AlertDialogFooter>
@@ -5235,7 +5522,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       </AlertDialog>
 
       <GtmDeployProgressDialog
-        key={activeImplementationId || "gtm-deploy-idle"}
+        key={activeImplementationId ?? "gtm-deploy-idle"}
         open={deployDialogOpen}
         implementationId={activeImplementationId}
         onOpenChange={(open) => {
@@ -5333,23 +5620,16 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         deployPlatform === "gtm") &&
         (healVerifyRunning || healVerifyError || healScoreDeltaBanner)) ? (
         <div
-          className={`mb-4 rounded-lg border px-4 py-3 text-sm ${
-            healVerifyError
-              ? "border-amber-200 bg-amber-50 text-amber-950"
-              : healScoreDeltaBanner
-                ? "border-emerald-200 bg-emerald-50 text-emerald-950"
-                : "border-indigo-200 bg-indigo-50 text-indigo-950"
-          }`}
+          className={`mb-4 rounded-lg border px-4 py-3 text-sm ${healVerifyBannerClass(
+            Boolean(healVerifyError),
+            Boolean(healScoreDeltaBanner)
+          )}`}
         >
           {healVerifyRunning ? (
             <div className="flex items-center gap-2">
               <div className="h-4 w-4 shrink-0 animate-spin rounded-full border-2 border-indigo-700 border-t-transparent" />
               <span>
-                {deployPlatform === "aep_websdk"
-                  ? "Verifying healed interactions — checking Edge /interact beacons…"
-                  : deployPlatform === "gtm"
-                    ? "Verifying healed interactions — checking GTM / GA4 / dataLayer…"
-                    : "Re-auditing healed URLs to verify Adobe Launch fixes…"}
+                {healVerifyRunningMessage(deployPlatform)}
               </span>
             </div>
           ) : null}
@@ -5364,15 +5644,6 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         </div>
       ) : null}
 
-      {scenariosLoading ? (
-        <div className="mb-4 flex items-center gap-3 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950">
-          <div className="h-4 w-4 shrink-0 animate-spin rounded-full border-2 border-amber-800 border-t-transparent" />
-          <span>
-            Loading detailed scenario results. Large GTM or multi-page audits can return many rows; this may take up to two minutes.
-          </span>
-        </div>
-      ) : null}
-
       <div className="mb-4">
         <div className="rounded-lg border border-gray-200 border-t-[3px] border-t-primary bg-white shadow-md">
           <div className="flex flex-wrap items-center justify-between gap-3 px-5 pb-3 pt-4">
@@ -5382,6 +5653,41 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                 <Badge variant="secondary" className="text-xs">AEP</Badge>
               )}
             </CardTitle>
+            <div className="flex flex-wrap items-center gap-2">
+              {canDownloadReport &&
+              auditData &&
+              isAuditRunFinished(auditData.overall_status, auditData) ? (
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="h-9 border-green-600 text-green-600 hover:bg-green-50 hover:text-green-700"
+                      disabled={isDownloadingReport || loading}
+                      title="Download audit report"
+                    >
+                      <FileDown className="mr-2 h-4 w-4" />
+                      Download Report
+                      <ChevronDown className="ml-2 h-4 w-4" />
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end">
+                    <DropdownMenuItem onClick={() => handleDownloadReport("csv").catch(() => {})}>
+                      <FileDown className="mr-2 h-4 w-4" />
+                      Download as CSV
+                    </DropdownMenuItem>
+                    <DropdownMenuItem onClick={() => handleDownloadReport("xlsx").catch(() => {})}>
+                      <FileDown className="mr-2 h-4 w-4" />
+                      Download as Excel
+                    </DropdownMenuItem>
+                    <DropdownMenuItem onClick={() => handleDownloadReport("pdf").catch(() => {})}>
+                      <FileDown className="mr-2 h-4 w-4" />
+                      Download as PDF
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              ) : null}
+            </div>
         </div>
 
           <div className="grid grid-cols-1 gap-4 px-5 pb-5 sm:grid-cols-2 xl:grid-cols-4">
@@ -5404,13 +5710,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                       <path
                         d={getArcPath(0, scoreAngle)}
                         fill="none"
-                        stroke={
-                          overallScore >= 90 ? "#22c55e" :
-                          overallScore >= 75 ? "#84cc16" :
-                          overallScore >= 60 ? "#eab308" :
-                          overallScore >= 40 ? "#f97316" :
-                          "#ef4444"
-                        }
+                        stroke={healthScoreStrokeColor(overallScore)}
                         strokeWidth="20"
                         strokeLinecap="round"
                       />
@@ -5664,18 +5964,6 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
           </div>
         ) : null}
 
-        {toolbarHealScope.isPartialSelection && toolbarHealScope.warningMessage ? (
-          <div
-            className={`rounded-lg border px-4 py-2 text-sm ${
-              toolbarHealScope.shouldWarnScope
-                ? "border-amber-300 bg-amber-50 text-amber-950"
-                : "border-slate-200 bg-slate-50 text-slate-800"
-            }`}
-          >
-            {toolbarHealScope.warningMessage}
-          </div>
-        ) : null}
-
           {urlGroups.length > 0 ? (
             <AuditResultsFiltersPanel
               filters={rowFilters}
@@ -5693,13 +5981,12 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
               onCollapseAll={toggleAllUrls}
               selectAllLabel={allHealableRowsSelected ? "Deselect All" : "Select All"}
               selectAllDisabled={selectableForAutoHealEntries.length === 0}
-              selectAllTitle={
-                !deployConfigured
-                  ? healConnectDisabledTitle
-                  : selectableForAutoHealEntries.length === 0
-                    ? "No issues available for Auto Heal (already healed rows are excluded)"
-                    : undefined
-              }
+              selectAllTitle={connectOrEmptyTitle(
+                deployConfigured,
+                healConnectDisabledTitle,
+                selectableForAutoHealEntries.length === 0,
+                "No issues available for Auto Heal (already healed rows are excluded)"
+              )}
               onSelectAll={() => {
                 if (!deployConfigured) {
                   openConnectForHeal()
@@ -5730,13 +6017,12 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                   : undefined
               }
               selectHealedDisabled={rollbackReadyEntries.length === 0}
-              selectHealedTitle={
-                !deployConfigured
-                  ? healConnectDisabledTitle
-                  : rollbackReadyEntries.length === 0
-                    ? "No auto-healed issues available to roll back"
-                    : undefined
-              }
+              selectHealedTitle={connectOrEmptyTitle(
+                deployConfigured,
+                healConnectDisabledTitle,
+                rollbackReadyEntries.length === 0,
+                "No auto-healed issues available to roll back"
+              )}
               allRowsSelected={allHealableRowsSelected}
               showRunActions={showRunActionsButton && !isViewerUser}
               selectedCount={selectedHealCount}
@@ -5759,21 +6045,19 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                 handleRunActions()
               }}
               autoHealDisabled={!effectiveProjectId}
-              autoHealTitle={
-                !effectiveProjectId
-                  ? "Project is required"
-                  : isEditorUser
-                    ? "Request a heal for all goals mapped to every selected issue"
-                    : "Deploy all goals mapped to every selected issue"
-              }
+              autoHealTitle={projectOrEditorTitle(
+                Boolean(effectiveProjectId),
+                isEditorUser,
+                "Request a heal for all goals mapped to every selected issue",
+                "Deploy all goals mapped to every selected issue"
+              )}
               runActionsDisabled={!effectiveProjectId}
-              runActionsTitle={
-                !effectiveProjectId
-                  ? "Project is required"
-                  : isEditorUser
-                    ? `Request auto heal for ${selectedHealCount} selected issues`
-                    : `Run auto heal for ${selectedHealCount} selected issues`
-              }
+              runActionsTitle={projectOrEditorTitle(
+                Boolean(effectiveProjectId),
+                isEditorUser,
+                `Request auto heal for ${selectedHealCount} selected issues`,
+                `Run auto heal for ${selectedHealCount} selected issues`
+              )}
               showAutoHealShimmer={deployConfigured && allHealableRowsSelected}
               showRollBackActions={showRollBackActionsButton && !isViewerUser}
               rollbackSelectedCount={selectedRollbackCount}
@@ -5785,13 +6069,12 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                 handleToolbarRollBack()
               }}
               rollBackActionsDisabled={!effectiveProjectId}
-              rollBackActionsTitle={
-                !effectiveProjectId
-                  ? "Project is required"
-                  : isEditorUser
-                    ? `Request rollback for ${selectedRollbackCount} selected issues`
-                    : `Roll back ${selectedRollbackCount} selected issues`
-              }
+              rollBackActionsTitle={projectOrEditorTitle(
+                Boolean(effectiveProjectId),
+                isEditorUser,
+                `Request rollback for ${selectedRollbackCount} selected issues`,
+                `Roll back ${selectedRollbackCount} selected issues`
+              )}
               allRollbackRowsSelected={allRollbackRowsSelected}
               onRollBackAll={
                 isViewerUser
@@ -5805,13 +6088,12 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                     }
               }
               rollBackAllDisabled={!effectiveProjectId}
-              rollBackAllTitle={
-                !effectiveProjectId
-                  ? "Project is required"
-                  : isEditorUser
-                    ? "Request rollback for all selected auto-healed issues"
-                    : "Roll back all selected auto-healed issues"
-              }
+              rollBackAllTitle={projectOrEditorTitle(
+                Boolean(effectiveProjectId),
+                isEditorUser,
+                "Request rollback for all selected auto-healed issues",
+                "Roll back all selected auto-healed issues"
+              )}
               showRollBackAllShimmer={deployConfigured && allRollbackRowsSelected}
               runActionsLabel={isEditorUser ? "Request Auto Heal" : undefined}
               rollBackActionsLabel={isEditorUser ? "Request Rollback" : undefined}
@@ -5829,7 +6111,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
           )}
 
           {visibleUrlGroups.map((ug, uIdx) => {
-              const urlGroupScenarioCount = (ug.allCategories || []).reduce(
+              const urlGroupScenarioCount = (ug.allCategories ?? []).reduce(
                 (count, cat) => count + (cat.iterations?.length ?? 0),
                 0
               )
@@ -5859,7 +6141,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
               <a
                     href={(() => {
                       try {
-                    const raw = String(ug.url || '');
+                    const raw = String(ug.url ?? '');
                         if (!raw) return '#';
                         return raw.startsWith('http') ? raw : `https://${raw}`;
                       } catch {
@@ -5871,14 +6153,14 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                     className="min-w-0 truncate text-sm font-medium text-emerald-700 hover:text-emerald-800 hover:underline"
                     title={ug.url}
                   >
-                    {String(ug.url || "")}
+                    {String(ug.url ?? "")}
                   </a>
                 </div>
               <div className="shrink-0 whitespace-nowrap text-sm text-gray-500">
                 {urlStillScanning
                   ? "Scanning…"
                   : (() => {
-                  const url = String(ug.url || "")
+                  const url = String(ug.url ?? "")
                   const allRows = filterAuditTableRows(
                     applyRowsForAudit(buildRowsForUrlGroup(ug, johariFilter)),
                     rowFilters,
@@ -5887,13 +6169,13 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                   )
                   const totalScenarios = allRows.length
                   const failScenarios = allRows.filter(
-                    (r) => String(r?.status || "").toUpperCase() === "FAIL"
+                    (r) => String(r?.status ?? "").toUpperCase() === "FAIL"
                   ).length
                   const warnScenarios = allRows.filter(
-                    (r) => String(r?.status || "").toUpperCase() === "WARN"
+                    (r) => String(r?.status ?? "").toUpperCase() === "WARN"
                   ).length
                   const orphanScenarios = allRows.filter(
-                    (r) => String(r?.status || "").toUpperCase() === "ORPHAN"
+                    (r) => String(r?.status ?? "").toUpperCase() === "ORPHAN"
                   ).length
                   const parts = [`${totalScenarios} scenario(s)`]
                   if (johariFilter === "blind") {
@@ -5962,7 +6244,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                         </thead>
                         <tbody>
                           {(() => {
-                            const url = String(ug.url || "")
+                            const url = String(ug.url ?? "")
                             const allRowsUnfiltered = applyRowsForAudit(
                               buildRowsForUrlGroup(ug, johariFilter)
                             )
@@ -5972,7 +6254,6 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                               healRecords,
                               url
                             )
-                            void interactionFiltersReady
 
                             const currentPage = Math.max(1, scenarioPageByUrl[ug.url] || 1)
                             const totalPages = Math.max(1, Math.ceil(allRows.length / ISSUE_LIST_SCENARIO_PAGE_SIZE))
@@ -5986,11 +6267,15 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                 {allRows.length === 0 ? (
                                   <tr>
                                     <td colSpan={9} className="px-4 py-6 text-center text-sm text-gray-500">
-                                      {allRowsUnfiltered.length === 0
-                                        ? urlStillScanning
-                                          ? "This page is still being audited. Results will appear here when it finishes."
-                                          : "No scenario rows found for this URL."
-                                        : "No rows match the current filters."}
+                                      {(() => {
+                                        if (allRowsUnfiltered.length === 0) {
+                                          if (urlStillScanning) {
+                                            return "This page is still being audited. Results will appear here when it finishes."
+                                          }
+                                          return "No scenario rows found for this URL."
+                                        }
+                                        return "No rows match the current filters."
+                                      })()}
                                     </td>
                                   </tr>
                                 ) : null}
@@ -6009,7 +6294,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                 row.recommendation,
                                 row.scenario_title,
                               ) */}
-                              const status = String(row.status || '').toUpperCase()
+                              const status = String(row.status ?? '').toUpperCase()
                               const rowKey = String(
                                 row.key ||
                                   buildIssueRowKey(
@@ -6023,16 +6308,27 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                               // heal_supported === false is stamped by the AEP audit engine on
                               // rows with no fix recipe (infrastructure findings like 404 page
                               // tagging) — offering the button there only produced an error.
-                              const showHealNow =
-                                !isTagScanAudit &&
-                                (status === "FAIL" || status === "WARN") &&
-                                row.heal_supported !== false
                               const healStorageKeyForGate = healRecordStorageKey(
                                 ug.url,
                                 rowKey
                               )
+                              const healRecordForGate =
+                                healRecords[healStorageKeyForGate]
+                              // After rollback, Adobe verification may have left the row as
+                              // PASS/Accurate — still offer Auto Heal so the cycle can restart.
+                              const rolledBackNeedsReheal =
+                                Boolean(healRecordForGate?.rolledBack) &&
+                                (healRecordForGate?.history ?? []).some(
+                                  (event) => event.action === "healed"
+                                )
+                              const showHealNow =
+                                !isTagScanAudit &&
+                                (status === "FAIL" ||
+                                  status === "WARN" ||
+                                  rolledBackNeedsReheal) &&
+                                row.heal_supported !== false
                               const showRollbackAction = isHealRecordReadyForRollback(
-                                healRecords[healStorageKeyForGate],
+                                healRecordForGate,
                                 deployPlatform
                               )
                               // Keep Select + Rollback visible after Adobe verification flips
@@ -6096,8 +6392,8 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                           </div>
                                         </TooltipTrigger>
                                         <TooltipContent side="top" className="max-w-xs p-2 text-xs bg-gray-900 text-white z-50">
-                                          <p className="font-medium">{row.scenario_title || "—"}</p>
-                                          <p className="mt-1 text-gray-300">Category: {row.category || "N/A"}</p>
+                                          <p className="font-medium">{row.scenario_title ?? "—"}</p>
+                                          <p className="mt-1 text-gray-300">Category: {row.category ?? "N/A"}</p>
                                           <p className="text-gray-400">Severity: {severity}</p>
                                         </TooltipContent>
                                       </Tooltip>
@@ -6110,7 +6406,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                           <div
                                             className={`line-clamp-3 cursor-help break-words ${
                                               /^(not applicable|-)$/i.test(
-                                                String(row.metadata || "").trim()
+                                                String(row.metadata ?? "").trim()
                                               )
                                                 ? "text-center text-gray-500"
                                                 : "text-gray-700"
@@ -6137,7 +6433,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                           className={`text-[0.65rem] font-medium whitespace-nowrap ${healPossibilityTextClass(
                                             row.healPossibilityLabel
                                           )}`}
-                                          title={`Heal confidence: ${row.healConfidence || "partial"}`}
+                                          title={`Heal confidence: ${row.healConfidence ?? "partial"}`}
                                         >
                                           {row.healPossibilityLabel}
                                         </span>
@@ -6159,11 +6455,11 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                       <Tooltip>
                                         <TooltipTrigger asChild>
                                           <div className="line-clamp-4 cursor-help whitespace-pre-line break-words text-gray-700">
-                                            {row.details || '—'}
+                                            {row.details ?? '—'}
                                           </div>
                                         </TooltipTrigger>
                                         <TooltipContent side="top" className="max-w-xl p-3 text-sm bg-gray-900 text-white z-50">
-                                          <p className="whitespace-pre-line">{row.details || '—'}</p>
+                                          <p className="whitespace-pre-line">{row.details ?? '—'}</p>
                                         </TooltipContent>
                                       </Tooltip>
                                     </TooltipProvider>
@@ -6187,11 +6483,11 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                       <Tooltip>
                                         <TooltipTrigger asChild>
                                           <div className="text-[0.7rem] text-gray-700 line-clamp-3 cursor-help whitespace-pre-line break-words">
-                                            {displayRecommendation || '—'}
+                                            {displayRecommendation ?? '—'}
                                           </div>
                                         </TooltipTrigger>
                                         <TooltipContent side="top" className="max-w-xl p-3 text-sm bg-gray-900 text-white z-50">
-                                          <p className="whitespace-pre-line">{displayRecommendation || '—'}</p>
+                                          <p className="whitespace-pre-line">{displayRecommendation ?? '—'}</p>
                                         </TooltipContent>
                                       </Tooltip>
                                     </TooltipProvider>
@@ -6239,16 +6535,16 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                         onChange={(e) => {
                                           if (!deployConfigured) return
                                           const checked = e.target.checked
-                                          const url = String(ug?.url || "")
+                                          const url = String(ug?.url ?? "")
                                           if (!url) return
                                           setSelectedIssuesByUrl((prev) => {
-                                            const perUrl = { ...(prev[url] || {}) }
+                                            const perUrl = { ...(prev[url] ?? {}) }
                                             if (!checked) {
                                               delete perUrl[rowKey]
                                             } else {
                                               perUrl[rowKey] = {
                                                 key: rowKey,
-                                                category: String(row.category || ""),
+                                                category: String(row.category ?? ""),
                                                 scenario_id: row.scenario_id,
                                                 scenario_title: row.scenario_title,
                                                 source_url: url,
@@ -6293,7 +6589,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                           return (
                                             <span
                                               className={`inline-flex max-w-[160px] items-center rounded border px-2 py-0.5 text-[0.6rem] leading-tight ${
-                                                requestChipToneClasses[description.tone] ||
+                                                requestChipToneClasses[description.tone] ??
                                                 requestChipToneClasses.muted
                                               }`}
                                               title={description.comment || description.label}
@@ -6322,46 +6618,30 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
 
                                         if (isRowHealInProgress) {
                                           const progress = Math.round(
-                                            deploySnapshot?.progress || 0
+                                            deploySnapshot?.progress ?? 0
                                           )
                                           const failed = Boolean(deploySnapshot?.failed)
                                           const cancelled = Boolean(
                                             deploySnapshot?.cancelled
                                           )
                                           const done = Boolean(deploySnapshot?.done)
-                                          const label = failed
-                                            ? "Failed"
-                                            : cancelled
-                                              ? "Cancelled"
-                                              : done
-                                                ? "Done"
-                                                : `${progress}%`
+                                          const { label, borderClass, fillClass } =
+                                            deployProgressUi({
+                                              failed,
+                                              cancelled,
+                                              done,
+                                              progress,
+                                            })
                                           return (
                                             <button
                                               type="button"
                                               onClick={() => setDeployDialogOpen(true)}
                                               title="Click to view deployment details"
-                                              className={`relative h-7 w-full max-w-[7.75rem] overflow-hidden rounded-md border text-xs font-medium tabular-nums transition-colors ${
-                                                failed
-                                                  ? "border-red-500 text-red-700"
-                                                  : cancelled
-                                                    ? "border-slate-400 text-slate-700"
-                                                    : done
-                                                      ? "border-emerald-600 text-emerald-700"
-                                                      : "border-green-600 text-green-700"
-                                              }`}
+                                              className={`relative h-7 w-full max-w-[7.75rem] overflow-hidden rounded-md border text-xs font-medium tabular-nums transition-colors ${borderClass}`}
                                             >
                                               <span
                                                 aria-hidden
-                                                className={`absolute inset-y-0 left-0 transition-[width] duration-300 ${
-                                                  failed
-                                                    ? "bg-red-100"
-                                                    : cancelled
-                                                      ? "bg-slate-100"
-                                                      : done
-                                                        ? "bg-emerald-100"
-                                                        : "bg-green-100"
-                                                }`}
+                                                className={`absolute inset-y-0 left-0 transition-[width] duration-300 ${fillClass}`}
                                                 style={{
                                                   width: `${Math.min(
                                                     100,
@@ -6381,17 +6661,17 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
 
                                         if (isRowRollbackInProgress) {
                                           const progress = Math.round(
-                                            rollbackSnapshot?.progress || 0
+                                            rollbackSnapshot?.progress ?? 0
                                           )
                                           const failed = Boolean(rollbackSnapshot?.failed)
                                           const done = Boolean(rollbackSnapshot?.done)
-                                          const label = failed
-                                            ? "Failed"
-                                            : done
-                                              ? "Done"
-                                              : rollbackSnapshot
-                                                ? `${progress}%`
-                                                : "Rolling back…"
+                                          const { label, borderClass, fillClass } =
+                                            rollbackProgressUi({
+                                              failed,
+                                              done,
+                                              progress,
+                                              hasSnapshot: Boolean(rollbackSnapshot),
+                                            })
                                           return (
                                             <button
                                               type="button"
@@ -6403,23 +6683,11 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                                 }
                                               }}
                                               title="Click to view rollback details"
-                                              className={`relative h-7 w-full max-w-[7.75rem] overflow-hidden rounded-md border text-xs font-medium tabular-nums transition-colors ${
-                                                failed
-                                                  ? "border-red-500 text-red-700"
-                                                  : done
-                                                    ? "border-emerald-600 text-emerald-700"
-                                                    : "border-amber-600 text-amber-800"
-                                              }`}
+                                              className={`relative h-7 w-full max-w-[7.75rem] overflow-hidden rounded-md border text-xs font-medium tabular-nums transition-colors ${borderClass}`}
                                             >
                                               <span
                                                 aria-hidden
-                                                className={`absolute inset-y-0 left-0 transition-[width] duration-300 ${
-                                                  failed
-                                                    ? "bg-red-100"
-                                                    : done
-                                                      ? "bg-emerald-100"
-                                                      : "bg-amber-100"
-                                                }`}
+                                                className={`absolute inset-y-0 left-0 transition-[width] duration-300 ${fillClass}`}
                                                 style={{
                                                   width: `${Math.min(
                                                     100,
@@ -6456,20 +6724,11 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                                   <span className="text-blue-700">Verifying…</span>
                                                 ) : (
                                                   <span
-                                                    className={
-                                                      healRecord.verificationStatus === "verified"
-                                                        ? "text-emerald-800"
-                                                        : healRecord.verificationStatus === "failed"
-                                                          ? "text-red-700"
-                                                          : healRecord.verificationStatus ===
-                                                                "inconclusive" ||
-                                                              healRecord.verificationStatus ===
-                                                                "partial"
-                                                            ? "text-amber-700"
-                                                            : "text-blue-800"
-                                                    }
+                                                    className={healVerificationStatusClass(
+                                                      healRecord.verificationStatus
+                                                    )}
                                                   >
-                                                    {healVerificationSummary(healRecord) ||
+                                                    {healVerificationSummary(healRecord) ??
                                                       "Published — verification pending"}
                                                   </span>
                                                 )}
@@ -6492,17 +6751,19 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                                   activeRollbackRowKeys.length > 0 ||
                                                   (deployConfigured && !effectiveProjectId)
                                                 }
-                                                title={
-                                                  !isRowSelected
-                                                    ? "Select this issue first to enable Rollback"
-                                                    : isEditorUser
-                                                    ? "Ask an admin to remove the Adobe Launch rules created by Auto Heal for this issue"
-                                                    : !deployConfigured
-                                                      ? healConnectDisabledTitle
-                                                      : !effectiveProjectId
-                                                        ? "Project is required"
-                                                        : "Remove Adobe Launch rules and data elements created by Auto Heal for this issue"
-                                                }
+                                                title={rowActionTitle({
+                                                  isRowSelected,
+                                                  selectFirstMessage:
+                                                    "Select this issue first to enable Rollback",
+                                                  isEditor: isEditorUser,
+                                                  editorMessage:
+                                                    "Ask an admin to remove the Adobe Launch rules created by Auto Heal for this issue",
+                                                  deployConfigured,
+                                                  connectTitle: healConnectDisabledTitle,
+                                                  hasProject: Boolean(effectiveProjectId),
+                                                  actionMessage:
+                                                    "Remove Adobe Launch rules and data elements created by Auto Heal for this issue",
+                                                })}
                                                 onClick={() => {
                                                   if (!isRowSelected) return
                                                   if (
@@ -6514,13 +6775,16 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                                   openRollbackConfirm(healStorageKey)
                                                 }}
                                               >
-                                                {rollingBackRowKey === healStorageKey
-                                                  ? isEditorUser
-                                                    ? "Requesting…"
-                                                    : "Rolling back…"
-                                                  : isEditorUser
-                                                    ? "Request Rollback"
-                                                    : "Rollback"}
+                                                {busyIdleEditorLabel(
+                                                  rollingBackRowKey === healStorageKey,
+                                                  isEditorUser,
+                                                  {
+                                                    busyEditor: "Requesting…",
+                                                    busyOther: "Rolling back…",
+                                                    idleEditor: "Request Rollback",
+                                                    idleOther: "Rollback",
+                                                  }
+                                                )}
                                               </Button>
                                             </div>
                                           )
@@ -6543,19 +6807,21 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                                 activeRollbackRowKeys.length > 0 ||
                                                 (deployConfigured && !effectiveProjectId)
                                               }
-                                              title={
-                                                !isRowSelected
-                                                  ? "Select this issue first to enable Rollback"
-                                                  : isEditorUser
-                                                  ? "Ask an admin to remove what Auto Heal created for this issue"
-                                                  : !deployConfigured
-                                                    ? healConnectDisabledTitle
-                                                    : !effectiveProjectId
-                                                      ? "Project is required"
-                                                      : deployPlatform === "aep_websdk"
-                                                        ? "Remove the Web SDK send-event rule and XDM data element created by Auto Heal for this issue"
-                                                        : "Remove GTM tags, triggers, and variables created by Auto Heal for this issue"
-                                              }
+                                              title={rowActionTitle({
+                                                isRowSelected,
+                                                selectFirstMessage:
+                                                  "Select this issue first to enable Rollback",
+                                                isEditor: isEditorUser,
+                                                editorMessage:
+                                                  "Ask an admin to remove what Auto Heal created for this issue",
+                                                deployConfigured,
+                                                connectTitle: healConnectDisabledTitle,
+                                                hasProject: Boolean(effectiveProjectId),
+                                                actionMessage:
+                                                  deployPlatform === "aep_websdk"
+                                                    ? "Remove the Web SDK send-event rule and XDM data element created by Auto Heal for this issue"
+                                                    : "Remove GTM tags, triggers, and variables created by Auto Heal for this issue",
+                                              })}
                                               onClick={() => {
                                                 if (!isRowSelected) return
                                                 if (
@@ -6567,13 +6833,16 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                                 openRollbackConfirm(healStorageKey)
                                               }}
                                             >
-                                              {rollingBackRowKey === healStorageKey
-                                                ? isEditorUser
-                                                  ? "Requesting…"
-                                                  : "Rolling back…"
-                                                : isEditorUser
-                                                  ? "Request Rollback"
-                                                  : "Rollback"}
+                                              {busyIdleEditorLabel(
+                                                rollingBackRowKey === healStorageKey,
+                                                isEditorUser,
+                                                {
+                                                  busyEditor: "Requesting…",
+                                                  busyOther: "Rolling back…",
+                                                  idleEditor: "Request Rollback",
+                                                  idleOther: "Rollback",
+                                                }
+                                              )}
                                             </Button>
                                           )
                                         }
@@ -6598,17 +6867,18 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                               !isRowSelected ||
                                               (deployConfigured && !effectiveProjectId)
                                             }
-                                            title={
-                                              !isRowSelected
-                                                ? "Select this issue first to enable Auto Heal"
-                                                : isEditorUser
-                                                ? "File an Auto Heal request — an admin reviews, approves and runs it"
-                                                : !deployConfigured
-                                                  ? healConnectDisabledTitle
-                                                  : !effectiveProjectId
-                                                    ? "Project is required"
-                                                    : `Open goals for this issue category: ${row.category || "—"}`
-                                            }
+                                            title={rowActionTitle({
+                                              isRowSelected,
+                                              selectFirstMessage:
+                                                "Select this issue first to enable Auto Heal",
+                                              isEditor: isEditorUser,
+                                              editorMessage:
+                                                "File an Auto Heal request — an admin reviews, approves and runs it",
+                                              deployConfigured,
+                                              connectTitle: healConnectDisabledTitle,
+                                              hasProject: Boolean(effectiveProjectId),
+                                              actionMessage: `Open goals for this issue category: ${row.category ?? "—"}`,
+                                            })}
                                             onClick={() => {
                                               if (!isRowSelected) return
                                               if (!deployConfigured && !isEditorUser) {
@@ -6638,14 +6908,14 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                                 prescriptive_mode: row.prescriptive_mode,
                                                 gap_code: row.gap_code,
                                               }
-                                              void openHealConfirm(
+                                              openHealConfirm(
                                                 ug.url,
                                                 [row.category].filter(Boolean),
                                                 [rowForHeal],
                                                 {
                                                   rowKeys: [healStorageKey],
                                                 }
-                                              )
+                                              ).catch(() => {})
                                             }}
                                           >
                                             {isEditorUser ? "Request Heal" : "Heal Now"}
@@ -6666,7 +6936,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                     ) : (
                                     <AuditHealStatusCell
                                       events={
-                                        healRecords[healStorageKeyForGate]?.history || []
+                                        healRecords[healStorageKeyForGate]?.history ?? []
                                       }
                                       displayEvent={buildHealStatusDisplayEvent(
                                         healRecords[healStorageKeyForGate]

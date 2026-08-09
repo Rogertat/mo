@@ -110,3 +110,16 @@ backend/celerybeat-schedule.bak
 backend/celerybeat-schedule.dat
 backend/celerybeat-schedule.dir
 docs/domain/*
+Dockerfile
+docs/v1/audit-results-table/*
+docs/v1/audit-results-table.zip
+docs/v2/audit-issues-tickets/*
+# Local Sonar pull artifacts
+tmp_sonar_pull/
+
+# Coverage reports (generate locally / in CI — do not commit)
+backend/coverage.xml
+backend/coverage.xml.bak
+backend/htmlcov/
+frontend/coverage/
+.scannerwork/

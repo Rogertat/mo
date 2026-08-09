@@ -17,6 +17,10 @@ from typing import Any, Awaitable, Callable, Dict, Optional
 
 from core.platform.aep_websdk.datastream import normalize_catalog_dataset_id
 
+
+KEY_META_XDM_TYPE = "meta:xdmType"
+META_ALTID = "meta:altId"
+
 OnStep = Callable[[str, str, Optional[Dict[str, Any]]], Awaitable[None]]
 
 # Datatype title suffix per module (e.g. "Acme Form Details").
@@ -31,25 +35,25 @@ _MEASURE = "https://ns.adobe.com/xdm/data/measure"
 # Property payloads per module — verbatim from the prior inline orchestrator code.
 DATATYPE_PROPERTIES: Dict[str, Dict[str, Any]] = {
     "form": {
-        "formType": {"title": "formType", "description": "", "type": "string", "meta:xdmType": "string"},
-        "formLoad": {"title": "formLoad", "description": "", "type": "object", "$ref": _MEASURE, "meta:xdmType": "object"},
-        "formStart": {"title": "formStart", "description": "", "type": "object", "$ref": _MEASURE, "meta:xdmType": "object"},
-        "formComplete": {"title": "formComplete", "description": "", "type": "object", "$ref": _MEASURE, "meta:xdmType": "object"},
-        "formStepsComplete": {"title": "formStepsComplete", "description": "", "type": "object", "$ref": _MEASURE, "meta:xdmType": "object"},
-        "formAbandonment": {"title": "formAbandonment", "description": "", "type": "object", "$ref": _MEASURE, "meta:xdmType": "object"},
-        "formCompletionTime": {"title": "formCompletionTime", "description": "", "type": "object", "$ref": _MEASURE, "meta:xdmType": "object"},
-        "formValidation": {"title": "formValidation", "description": "", "type": "object", "$ref": _MEASURE, "meta:xdmType": "object"},
-        "adandonmentFieldName": {"title": "adandonmentFieldName", "description": "", "type": "string", "meta:xdmType": "string"},
-        "errorMessage": {"title": "errorMessage", "description": "", "type": "string", "meta:xdmType": "string"},
+        "formType": {"title": "formType", "description": "", "type": "string", KEY_META_XDM_TYPE: "string"},
+        "formLoad": {"title": "formLoad", "description": "", "type": "object", "$ref": _MEASURE, KEY_META_XDM_TYPE: "object"},
+        "formStart": {"title": "formStart", "description": "", "type": "object", "$ref": _MEASURE, KEY_META_XDM_TYPE: "object"},
+        "formComplete": {"title": "formComplete", "description": "", "type": "object", "$ref": _MEASURE, KEY_META_XDM_TYPE: "object"},
+        "formStepsComplete": {"title": "formStepsComplete", "description": "", "type": "object", "$ref": _MEASURE, KEY_META_XDM_TYPE: "object"},
+        "formAbandonment": {"title": "formAbandonment", "description": "", "type": "object", "$ref": _MEASURE, KEY_META_XDM_TYPE: "object"},
+        "formCompletionTime": {"title": "formCompletionTime", "description": "", "type": "object", "$ref": _MEASURE, KEY_META_XDM_TYPE: "object"},
+        "formValidation": {"title": "formValidation", "description": "", "type": "object", "$ref": _MEASURE, KEY_META_XDM_TYPE: "object"},
+        "adandonmentFieldName": {"title": "adandonmentFieldName", "description": "", "type": "string", KEY_META_XDM_TYPE: "string"},
+        "errorMessage": {"title": "errorMessage", "description": "", "type": "string", KEY_META_XDM_TYPE: "string"},
     },
     "search": {
-        "withResult": {"title": "withResult", "description": "", "type": "object", "$ref": _MEASURE, "meta:xdmType": "object"},
-        "withOutResult": {"title": "withOutResult", "description": "", "type": "object", "$ref": _MEASURE, "meta:xdmType": "object"},
-        "resultClick": {"title": "resultClick", "description": "", "type": "object", "$ref": _MEASURE, "meta:xdmType": "object"},
+        "withResult": {"title": "withResult", "description": "", "type": "object", "$ref": _MEASURE, KEY_META_XDM_TYPE: "object"},
+        "withOutResult": {"title": "withOutResult", "description": "", "type": "object", "$ref": _MEASURE, KEY_META_XDM_TYPE: "object"},
+        "resultClick": {"title": "resultClick", "description": "", "type": "object", "$ref": _MEASURE, KEY_META_XDM_TYPE: "object"},
     },
     "webInteraction": {
-        "slot": {"title": "slot", "description": "", "type": "string", "meta:xdmType": "string"},
-        "title": {"title": "title", "description": "", "type": "string", "meta:xdmType": "string"},
+        "slot": {"title": "slot", "description": "", "type": "string", KEY_META_XDM_TYPE: "string"},
+        "title": {"title": "title", "description": "", "type": "string", KEY_META_XDM_TYPE: "string"},
     },
 }
 
@@ -238,15 +242,15 @@ async def ensure_aep_web_event_schema_for_connect(
             if selected_modules.get(module):
                 title = f"{project_title} {DATATYPE_TITLES[module]}"
                 res = await aep_client.create_datatype(title, DATATYPE_PROPERTIES[module])
-                datatype_ids[module] = str(res.get("$id") or res.get("meta:altId") or "").strip()
+                datatype_ids[module] = str(res.get("$id") or res.get(META_ALTID) or "").strip()
 
         fieldgroup = await aep_client.create_fieldgroup(
             tenant_id, datatype_ids, f"{project_title} Implementation Details"
         )
-        fieldgroup_id = str(fieldgroup.get("$id") or fieldgroup.get("meta:altId") or "").strip()
+        fieldgroup_id = str(fieldgroup.get("$id") or fieldgroup.get(META_ALTID) or "").strip()
         schema_title = f"{project_title} Web Events Schema"
         schema = await aep_client.create_web_event_schema(schema_title, fieldgroup_id)
-        schema_id = str(schema.get("$id") or schema.get("meta:altId") or "").strip()
+        schema_id = str(schema.get("$id") or schema.get(META_ALTID) or "").strip()
         if not schema_id:
             raise ValueError("AEP schema creation did not return a schema id")
         schema_version = str(schema.get("version") or schema_version).strip() or schema_version
@@ -369,7 +373,7 @@ async def run_aep_cloud_setup(
         if selected_modules.get(module):
             title = f"{project_title} {DATATYPE_TITLES[module]}"
             res = await aep_client.create_datatype(title, DATATYPE_PROPERTIES[module])
-            datatype_ids[module] = res.get("$id") or res.get("meta:altId")
+            datatype_ids[module] = res.get("$id") or res.get(META_ALTID)
     await report("datatypes", "completed", tagged({"selected_modules": selected_modules, "datatype_ids": datatype_ids}))
 
     # Step: field group
@@ -377,14 +381,14 @@ async def run_aep_cloud_setup(
     fieldgroup = await aep_client.create_fieldgroup(
         tenant_id, datatype_ids, f"{project_title} Implementation Details"
     )
-    fieldgroup_id = fieldgroup.get("$id") or fieldgroup.get("meta:altId")
+    fieldgroup_id = fieldgroup.get("$id") or fieldgroup.get(META_ALTID)
     await report("fieldgroup", "completed", tagged({"fieldgroup_id": fieldgroup_id}))
 
     # Step: web event schema
     await report("schema", "running")
     schema_title = f"{project_title} Web Events Schema"
     schema = await aep_client.create_web_event_schema(schema_title, fieldgroup_id)
-    schema_id = schema.get("$id") or schema.get("meta:altId")
+    schema_id = schema.get("$id") or schema.get(META_ALTID)
     await report("schema", "completed", tagged({"schema_id": schema_id, "schema_title": schema_title}))
 
     # Step: web event dataset

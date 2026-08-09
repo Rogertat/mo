@@ -119,6 +119,12 @@ class CdpBrowserSupervisor:
 
     async def open_tab(self, lease: NodriverBrowserLease, url: str = "about:blank") -> Any:
         tab = await self.client.new_tab(lease, url)
+        try:
+            from core.audit.cdp_slice.waits import bind_tab_timeouts
+
+            tab = bind_tab_timeouts(tab)
+        except Exception:
+            pass
         # Count only real navigations toward recycle thresholds.
         if str(url or "").strip().lower() not in {"", "about:blank"}:
             self.record_page(lease)

@@ -8,13 +8,11 @@ from typing import Any, Dict, List, Optional
 from sqlmodel import Session, select
 
 from models.interaction_management import (
-    DEFAULT_PLATFORMS,
     InteractionManagementDomainDB,
     InteractionManagementEntryDB,
     PROFILE_TYPE_DEFAULT,
     PROFILE_TYPE_DOMAIN,
     make_domain_tier_key,
-    normalize_platforms,
     parse_domain_tier_key,
 )
 
@@ -145,7 +143,6 @@ def _entry_domain_fields(payload: Dict[str, Any]) -> Dict[str, Optional[str]]:
 
 def create_entry(session: Session, payload: Dict[str, Any]) -> InteractionManagementEntryDB:
     now = datetime.now(timezone.utc)
-    scan_types = payload.get("scan_types") or {}
     domain_fields = _entry_domain_fields(payload)
     row = InteractionManagementEntryDB(
         profile_type=str(payload.get("profile_type") or PROFILE_TYPE_DEFAULT),
@@ -156,10 +153,6 @@ def create_entry(session: Session, payload: Dict[str, Any]) -> InteractionManage
         name=str(payload.get("name") or payload["interaction_key"]).strip(),
         category=payload.get("category"),
         category_key=payload.get("category_key"),
-        scan_page=bool(scan_types.get("page_scan", payload.get("scan_page", True))),
-        scan_deep=bool(scan_types.get("deep_scan", payload.get("scan_deep", True))),
-        scan_tag=bool(scan_types.get("tag_scan", payload.get("scan_tag", True))),
-        platforms=normalize_platforms(payload.get("platforms") or DEFAULT_PLATFORMS),
         is_active=bool(payload.get("is_active", True)),
         sort_order=int(payload.get("sort_order") or 0),
         description=payload.get("description"),
@@ -189,16 +182,6 @@ def update_entry(
         row.is_active = bool(payload["is_active"])
     if "sort_order" in payload and payload["sort_order"] is not None:
         row.sort_order = int(payload["sort_order"])
-    if "platforms" in payload and payload["platforms"] is not None:
-        row.platforms = normalize_platforms(payload["platforms"])
-    scan_types = payload.get("scan_types")
-    if isinstance(scan_types, dict):
-        if "page_scan" in scan_types:
-            row.scan_page = bool(scan_types["page_scan"])
-        if "deep_scan" in scan_types:
-            row.scan_deep = bool(scan_types["deep_scan"])
-        if "tag_scan" in scan_types:
-            row.scan_tag = bool(scan_types["tag_scan"])
     row.updated_at = datetime.now(timezone.utc)
     session.add(row)
     session.commit()
@@ -251,10 +234,6 @@ def seed_entries_if_empty(session: Session, seed_rows: List[Dict[str, Any]]) -> 
                 name=str(item.get("name") or item["interaction_key"]),
                 category=item.get("category"),
                 category_key=item.get("category_key"),
-                scan_page=bool(item.get("scan_page", True)),
-                scan_deep=bool(item.get("scan_deep", True)),
-                scan_tag=bool(item.get("scan_tag", True)),
-                platforms=normalize_platforms(item.get("platforms") or DEFAULT_PLATFORMS),
                 is_active=bool(item.get("is_active", True)),
                 sort_order=int(item.get("sort_order") or 0),
                 description=item.get("description"),
@@ -290,10 +269,6 @@ def sync_missing_default_entries(session: Session, seed_rows: List[Dict[str, Any
                 name=str(item.get("name") or key),
                 category=item.get("category"),
                 category_key=item.get("category_key"),
-                scan_page=bool(item.get("scan_page", True)),
-                scan_deep=bool(item.get("scan_deep", True)),
-                scan_tag=bool(item.get("scan_tag", True)),
-                platforms=normalize_platforms(item.get("platforms") or DEFAULT_PLATFORMS),
                 is_active=bool(item.get("is_active", True)),
                 sort_order=int(item.get("sort_order") or 0),
                 description=item.get("description"),

@@ -219,9 +219,9 @@ const transformMetricData = (metric: any, kpiId: number) => ({
     datalayer_trigger: "",
     datalayer_event_name: e.datalayer_event_name ?? "",
     aep_xdm_path: e.aep_xdm_path ?? null,
-    datalayer_path: e.datalayer_path || [],
+    datalayer_path: e.datalayer_path ?? [],
     unique_event_recording: "",
-    event_scope: e.event_scope || "Global",
+    event_scope: e.event_scope ?? "Global",
     event_trigger_type: e.event_trigger_type ?? "",
   })),
 });
@@ -246,7 +246,7 @@ const transformDimensionData = (dimension: any, kpiId: number) => ({
     key_notes: "",
     allocation: "",
     type: "",
-    datalayer_path: ev.data_layer_path || [],
+    datalayer_path: ev.data_layer_path ?? [],
   })),
   properties: dimension.properties.map((p: any) => ({
     id: p.property_id,
@@ -264,7 +264,7 @@ const transformDimensionData = (dimension: any, kpiId: number) => ({
 });
 
 const findUsedEvarInRelationships = (
-  newValue: number,
+  newValue: number | undefined,
   itemToEditId: number,
   allKpiRelationships: Record<number, KpiRelationshipData>
 ): { usedByDimension: any; usedByKpiId: number | null } => {
@@ -289,7 +289,7 @@ const findUsedEvarInRelationships = (
 };
 
 const findUsedEventInRelationships = (
-  newValue: number,
+  newValue: number | undefined,
   itemToEditId: number,
   allKpiRelationships: Record<number, KpiRelationshipData>
 ): { usedByMetric: any; usedByKpiId: number | null } => {
@@ -315,7 +315,7 @@ const findUsedEventInRelationships = (
 
 const createEvarSwapUpdate = (
   dimension: any,
-  targetEVarId: number,
+  targetEVarId: number | undefined,
   replacementEVarId: number,
   availableEVars: any[]
 ) => {
@@ -348,7 +348,7 @@ const createEventSwapUpdate = (
 const updateKpiDimensions = (
   kpiDimensions: any[],
   usedByDimension: any,
-  newValue: number,
+  newValue: number | undefined,
   previousValueInSlot: number,
   availableEVars: any[]
 ) => {
@@ -380,7 +380,7 @@ const processEvarSameKpiSwap = (
   itemToEdit: any,
   newEVars: any[],
   usedByDimension: any,
-  newValue: number,
+  newValue: number | undefined,
   previousValueInSlot: number,
   availableEVars: any[]
 ) => {
@@ -481,110 +481,17 @@ const buildDynamicPropertiesFromDimensions = (
   // Primary: use explicit datalayer_path keys (Adobe-style)
   if (availablePropertyKeys.length > 0) {
     const normalizePropertyKey = (rawKey: string): string => {
-      const k = String(rawKey || "").trim();
+      const k = String(rawKey ?? "").trim();
       const lower = k.toLowerCase();
-      // Normalize legacy search keys to `keyword`
-      if (
-        lower === "withresult" ||
-        lower === "withoutresult" ||
-        lower === "withoutresult" ||
-        lower === "withoutresult" ||
-        lower === "withoutresult" ||
-        lower === "withresult" ||
-        lower === "withresult" ||
-        lower === "resultclick" ||
-        lower === "withoutresult" ||
-        lower === "withoutresult" ||
-        lower === "withoutresult" ||
-        lower === "withoutresult" ||
-        lower === "withoutresult" ||
-        lower === "withoutresult" ||
-        lower === "withoutresult" ||
-        lower === "withoutresult" ||
-        lower === "withoutresult" ||
-        lower === "withoutresult" ||
-        lower === "withoutresult" ||
-        lower === "withoutresult" ||
-        lower === "withoutresult"
-      ) {
+      // Normalize legacy search keys to keyword
+      const legacySearchKeys = new Set([
+        "withresult",
+        "withoutresult",
+        "resultclick",
+      ]);
+      if (legacySearchKeys.has(lower)) {
         return "keyword";
       }
-      if (lower === "withoutresult" || lower === "withoutresult") return "keyword";
-      if (lower === "withoutresult" || lower === "withOutResult".toLowerCase()) return "keyword";
-      if (lower === "withoutresult") return "keyword";
-      if (lower === "withoutresult") return "keyword";
-      if (lower === "withoutresult") return "keyword";
-      if (lower === "withoutresult") return "keyword";
-      if (lower === "withoutresult") return "keyword";
-      if (lower === "withoutresult") return "keyword";
-      if (lower === "withoutresult") return "keyword";
-      if (lower === "withoutresult") return "keyword";
-      if (lower === "withoutresult") return "keyword";
-      if (lower === "withoutresult") return "keyword";
-      if (lower === "withoutresult") return "keyword";
-      if (lower === "withoutresult") return "keyword";
-      if (lower === "withoutresult") return "keyword";
-      if (lower === "withoutresult") return "keyword";
-      if (lower === "withoutresult") return "keyword";
-      if (lower === "withoutresult") return "keyword";
-      if (lower === "withoutresult") return "keyword";
-      if (lower === "withoutresult") return "keyword";
-      if (lower === "withoutresult") return "keyword";
-      if (lower === "withoutresult") return "keyword";
-      if (lower === "withoutresult") return "keyword";
-      if (lower === "withoutresult") return "keyword";
-      if (lower === "withoutresult") return "keyword";
-      if (lower === "withoutresult") return "keyword";
-      if (lower === "withoutresult") return "keyword";
-      if (lower === "withoutresult") return "keyword";
-      if (lower === "withoutresult") return "keyword";
-      if (lower === "withoutresult") return "keyword";
-      if (lower === "withoutresult") return "keyword";
-      if (lower === "withoutresult") return "keyword";
-      if (lower === "withoutresult") return "keyword";
-      if (lower === "withoutresult") return "keyword";
-      if (lower === "withoutresult") return "keyword";
-      if (lower === "withoutresult") return "keyword";
-      if (lower === "withoutresult") return "keyword";
-      if (lower === "withoutresult") return "keyword";
-      if (lower === "withoutresult") return "keyword";
-      if (lower === "withoutresult") return "keyword";
-      if (lower === "withoutresult") return "keyword";
-      if (lower === "withoutresult") return "keyword";
-      if (lower === "withoutresult") return "keyword";
-      if (lower === "withoutresult") return "keyword";
-      if (lower === "withoutresult") return "keyword";
-      if (lower === "withoutresult") return "keyword";
-      if (lower === "withoutresult") return "keyword";
-      if (lower === "withoutresult") return "keyword";
-      if (lower === "withoutresult") return "keyword";
-      if (lower === "withoutresult") return "keyword";
-      if (lower === "withoutresult") return "keyword";
-      if (lower === "withoutresult") return "keyword";
-      if (lower === "withoutresult") return "keyword";
-      if (lower === "withoutresult") return "keyword";
-      if (lower === "withoutresult") return "keyword";
-      if (lower === "withoutresult") return "keyword";
-      if (lower === "withoutresult") return "keyword";
-      if (lower === "withoutresult") return "keyword";
-      if (lower === "withoutresult") return "keyword";
-      if (lower === "withoutresult") return "keyword";
-      if (lower === "withoutresult") return "keyword";
-      if (lower === "withoutresult") return "keyword";
-      if (lower === "withoutresult") return "keyword";
-      if (lower === "withoutresult") return "keyword";
-      if (lower === "withoutresult") return "keyword";
-      if (lower === "withoutresult") return "keyword";
-      if (lower === "withoutresult") return "keyword";
-      if (lower === "withoutresult") return "keyword";
-      if (lower === "withoutresult") return "keyword";
-      if (lower === "withoutresult") return "keyword";
-      if (lower === "withoutresult") return "keyword";
-      if (lower === "withoutresult") return "keyword";
-      if (lower === "withoutresult") return "keyword";
-      if (lower === "withoutresult") return "keyword";
-      if (lower === "withoutresult") return "keyword";
-      if (lower === "withoutresult") return "keyword";
       return k;
     };
     availablePropertyKeys.forEach((propertyKey, index) => {
@@ -604,31 +511,13 @@ const buildDynamicPropertiesFromDimensions = (
 
   // GTM fallback: derive keys from dimension names (so doc isn't just `{ event: ... }`)
   if (options?.isGtm) {
-    const metricName = String(metric?.metric_name || "").trim().toLowerCase();
+    const metricName = String(metric?.metric_name ?? "").trim().toLowerCase();
     const isInternalCampaign = metricName.includes("internal campaign");
-
-    const gtmKeyForDimension = (dimensionName: string): string => {
-      const n = (dimensionName || "").trim().toLowerCase();
-      // Internal campaign: match the documented nested object keys
-      if (isInternalCampaign) {
-        if (n.includes("category")) return "category";
-        if (n.includes("title")) return "title";
-        if (n.includes("cta") && n.includes("text")) return "ctatext";
-        if (n.includes("slot")) return "slot";
-      }
-      if (n === "form name") return "name";
-      if (n === "form category") return "category";
-      if (n === "application status") return "applicationStatus";
-      if (n === "field abandonment") return "fieldAbandonment";
-      if (n.includes("validation error")) return "validationError";
-      if (n === "search keyword") return "keyword";
-      return toCamelCase(dimensionName);
-    };
 
     dimensions.forEach((d: any) => {
       const dimName = d?.dimension_name;
       if (!dimName) return;
-      const key = gtmKeyForDimension(dimName);
+      const key = gtmKeyForDimensionName(dimName, isInternalCampaign);
       if (!properties[key]) properties[key] = `<${dimName}>`;
     });
   }
@@ -705,7 +594,7 @@ const toCamelCase = (str: string): string => {
 
 // True when project analytics tool targets AEP / Web SDK XDM (not Adobe Analytics-only or GTM).
 const isAepAnalyticsTool = (tool: string | undefined): boolean => {
-  const t = (tool || "").trim().toLowerCase();
+  const t = (tool ?? "").trim().toLowerCase();
   if (!t) return false;
   if (t.includes("google tag manager") || t === "gtm") return false;
   if (t.includes("adobe analytics") && !t.includes("experience platform")) return false;
@@ -743,15 +632,15 @@ const processEventForExcel = (
     metricName,
     eventName,
     event.adobe_analytics_name || eventName,
-    event.type || "Custom Event",
-    event.visibility || "Visible",
-    event.unique_event_recording || "Once Per Visit",
+    event.type ?? "Custom Event",
+    event.visibility ?? "Visible",
+    event.unique_event_recording ?? "Once Per Visit",
     getDescription(event, "event", eventName),
   ];
 };
 
 const getAepUniqueRecordingForMetric = (metricName: string): string => {
-  const normalized = (metricName || "").trim().toLowerCase();
+  const normalized = (metricName ?? "").trim().toLowerCase();
   if (normalized.includes("search")) return "Once Per Visit";
   if (normalized.includes("form")) return "Once Per Event";
   if (normalized.includes("internal campaign")) return "Once Per Event";
@@ -767,15 +656,15 @@ const getAepEventPath = (event: any, metricName: string): string => {
 };
 
 const getAepDimensionPath = (dimensionName: string): string => {
-  return getDefineGoalsTechnicalPathForDimension(dimensionName) || "";
+  return getDefineGoalsTechnicalPathForDimension(dimensionName) ?? "";
 };
 
 const getAepEventDescription = (eventPath: string, metricName: string): string => {
-  const normalizedMetric = (metricName || "").trim();
+  const normalizedMetric = (metricName ?? "").trim();
   if (eventPath) {
     return `Tracks when ${eventPath} occurs`;
   }
-  return `Tracks when ${normalizedMetric || "event"} occurs`;
+  return `Tracks when ${normalizedMetric ?? "event"} occurs`;
 };
 
 const getAepDimensionDescription = (
@@ -812,11 +701,11 @@ const processEVarForExcel = (
     kpiName,
     dimensionName,
     evarName,
-    evar.adobe_analytics_name || `eVar${evar.id || ""}`,
-    evar.allocation || "Most Recent (Last)",
-    evar.expiration || "Visit",
-    evar.type || "Text String",
-    evar.status || "Enabled",
+    evar.adobe_analytics_name ?? `eVar${evar.id ?? ""}`,
+    evar.allocation ?? "Most Recent (Last)",
+    evar.expiration ?? "Visit",
+    evar.type ?? "Text String",
+    evar.status ?? "Enabled",
     getDescription(evar, "evar", evarName),
   ];
 };
@@ -893,13 +782,13 @@ const createKpiDetails = (
         events: m.events.map((e) => ({
           event_id: e.id,
           event_name: e.name,
-          event_scope: e.event_scope || "Global",
+          event_scope: e.event_scope ?? "Global",
           event_trigger_type: e.event_trigger_type ?? "",
-          datalayer_path: e.datalayer_path || [],
+          datalayer_path: e.datalayer_path ?? [],
           datalayer_event_name: e.datalayer_event_name,
           aep_xdm_path: e.aep_xdm_path ?? undefined,
         })),
-      })) || [];
+      })) ?? [];
 
   const dimensions: DimensionDetailsCreate[] =
     relationships?.dimensions
@@ -910,13 +799,13 @@ const createKpiDetails = (
         evars: d.evars.map((ev) => ({
           evar_id: ev.id,
           evar_name: ev.name,
-          data_layer_path: ev.datalayer_path || [],
+          data_layer_path: ev.datalayer_path ?? [],
         })),
         properties: d.properties.map((p) => ({
           property_id: p.id,
           property_name: p.name,
         })),
-      })) || [];
+      })) ?? [];
 
   return {
     kpi_id: kpi!.kpi_id,
@@ -1011,7 +900,7 @@ const detectEventConflict = (
     );
   } else {
     // Different KPI swap - use helper function
-    const result = findUsedEventInRelationships(newValue!, itemToEdit.metric_id, allKpiRelationships);
+    const result = findUsedEventInRelationships(newValue, itemToEdit.metric_id, allKpiRelationships);
     usedByMetric = result.usedByMetric;
     usedByKpiId = result.usedByKpiId;
 
@@ -1292,26 +1181,26 @@ const processMetricWithDimensions = (
       const evarName = firstEVar ? firstEVar.name : "";
 
       const excelRow = {
-        Goal: kpiData.goalName || "",
-        "KPI Category": kpiData.kpiCategoryName || "",
-        KPI: kpiData.kpiName || "",
-        Metrics: metric.metric_name || "",
-        Dimensions: dimension.dimension_name || "",
+        Goal: kpiData.goalName ?? "",
+        "KPI Category": kpiData.kpiCategoryName ?? "",
+        KPI: kpiData.kpiName ?? "",
+        Metrics: metric.metric_name ?? "",
+        Dimensions: dimension.dimension_name ?? "",
         Evar: evarName,
-        "Adobe Analytics Name": dimension.dimension_name || "",
+        "Adobe Analytics Name": dimension.dimension_name ?? "",
         Allocation: "Most Recent (Last)",
         Expiration: "Visit",
         Type: "Text String",
         Status: "Enabled",
         Event: eventCode,
-        Name: metric.metric_name || "",
+        Name: metric.metric_name ?? "",
         "Type.1": "Counter",
         Visibility: "Visible Everywhere",
         "Unique Event Recording": "Always Record Event",
         "Tech Spec Trigger": `On ${metric.metric_name}`,
         "Tech Spec Metric": `s.events="${eventCode}"`,
         "Tech Spec Dimension": `s.${evarName}`,
-        "Datalayer Trigger": metric.metric_name || "",
+        "Datalayer Trigger": metric.metric_name ?? "",
         "Datalayer event name": eventName,
         "Datalayer path": `${dimension.dimension_name
           ?.toLowerCase()
@@ -1346,10 +1235,10 @@ const processMetricWithoutDimensions = (
       : toCamelCase(metric.metric_name);
 
     const excelRow = {
-      Goal: kpiData.goalName || "",
-      "KPI Category": kpiData.kpiCategoryName || "",
-      KPI: kpiData.kpiName || "",
-      Metrics: metric.metric_name || "",
+      Goal: kpiData.goalName ?? "",
+      "KPI Category": kpiData.kpiCategoryName ?? "",
+      KPI: kpiData.kpiName ?? "",
+      Metrics: metric.metric_name ?? "",
       Dimensions: null,
       Evar: null,
       "Adobe Analytics Name": null,
@@ -1358,14 +1247,14 @@ const processMetricWithoutDimensions = (
       Type: null,
       Status: null,
       Event: eventCode,
-      Name: metric.metric_name || "",
+      Name: metric.metric_name ?? "",
       "Type.1": "Counter",
       Visibility: "Visible Everywhere",
       "Unique Event Recording": "Always Record Event",
       "Tech Spec Trigger": `On ${metric.metric_name}`,
       "Tech Spec Metric": `s.events="${eventCode}"`,
       "Tech Spec Dimension": null,
-      "Datalayer Trigger": metric.metric_name || "",
+      "Datalayer Trigger": metric.metric_name ?? "",
       "Datalayer event name": eventName,
       "Datalayer path": null,
       "Event Scope": "Multiple",
@@ -1378,42 +1267,69 @@ const processMetricWithoutDimensions = (
 
 // Helper function to get event name with multiple fallback options
 const getEventName = (metric: any, events: any[] = []): string => {
-  // Method 1: Check if metric has datalayer_event_name field directly
-  if (metric.datalayer_event_name?.trim()) {
-    return metric.datalayer_event_name.trim();
-  }
+  const direct = String(metric?.datalayer_event_name ?? "").trim()
+  if (direct) return direct
 
-  // Method 2: Check if metric has events with datalayer_event_name
-  if (metric.events?.length > 0) {
-    const firstEvent = metric.events[0];
-    if (firstEvent.datalayer_event_name?.trim()) {
-      return firstEvent.datalayer_event_name.trim();
-    }
-  }
+  const fromMetricEvents = String(metric?.events?.[0]?.datalayer_event_name ?? "").trim()
+  if (fromMetricEvents) return fromMetricEvents
 
-  // Method 3: Look for the metric in the database events data by metric_name
-  if (events?.length > 0 && metric.metric_name) {
-    const dbEvent = events.find(
-      (e) =>
-        e.tech_spec_trigger?.toLowerCase().includes(metric.metric_name.toLowerCase())
-    );
+  const fromDb = eventNameFromDbEvents(metric, events)
+  if (fromDb) return fromDb
 
-    if (dbEvent?.datalayer_event_name) {
-      return dbEvent.datalayer_event_name.trim();
-    }
-  }
-
-  // Fallback: Transform metric name to lowercase with no spaces
-  if (metric.metric_name?.trim()) {
-    const fallbackName = metric.metric_name
+  const metricName = String(metric?.metric_name ?? "").trim()
+  if (metricName) {
+    return metricName
       .toLowerCase()
       .replace(/[^a-zA-Z0-9\s]/g, "")
-      .replace(/\s+/g, "");
-    return fallbackName;
+      .replace(/\s+/g, "")
   }
 
-  return "customEvent";
-};
+  return "customEvent"
+}
+
+function eventNameFromDbEvents(metric: any, events: any[]): string {
+  if (!events?.length || !metric?.metric_name) return ""
+  const dbEvent = events.find((e) =>
+    e.tech_spec_trigger?.toLowerCase().includes(metric.metric_name.toLowerCase())
+  )
+  return String(dbEvent?.datalayer_event_name ?? "").trim()
+}
+
+function gtmKeyForDimensionName(
+  dimensionName: string,
+  isInternalCampaign: boolean
+): string {
+  const n = (dimensionName ?? "").trim().toLowerCase()
+  if (isInternalCampaign) {
+    if (n.includes("category")) return "category"
+    if (n.includes("title")) return "title"
+    if (n.includes("cta") && n.includes("text")) return "ctatext"
+    if (n.includes("slot")) return "slot"
+  }
+  if (n === "form name") return "name"
+  if (n === "form category") return "category"
+  if (n === "application status") return "applicationStatus"
+  if (n === "field abandonment") return "fieldAbandonment"
+  if (n.includes("validation error")) return "validationError"
+  if (n === "search keyword") return "keyword"
+  return toCamelCase(dimensionName)
+}
+
+function getAdobeFallbackEventName(name: string): string {
+  const n = name.trim().toLowerCase()
+  if (n === "form load" || n === "form loaded" || n.includes("form load")) return "formLoad"
+  if (n === "form start" || n.includes("form start")) return "formStart"
+  if (n === "form complete" || n.includes("form complete")) return "formComplete"
+  if (n.includes("form steps")) return "formStepsComplete"
+  if (n.includes("abandonment")) return "formAbandonment"
+  if (n.includes("completion time")) return "formCompletionTime"
+  if (n.includes("validation")) return "formValidationError"
+  if (n.includes("internal campaign")) return "internalcampaignClick"
+  if (n.includes("searches with result") || n.includes("search with result")) return "searchWithResult"
+  if (n.includes("searches without result") || n.includes("search without result")) return "searchWithoutResult"
+  if (n.includes("search result click")) return "searchResultClick"
+  return toCamelCase(name)
+}
 
 export default function GoalDefinition() {
   const params = useParams();
@@ -1527,7 +1443,7 @@ export default function GoalDefinition() {
   }, [project?.analyticsTool]);
 
   const isNoAnalyticsProject = useMemo(() => {
-    const tool = String(effectiveAnalyticsTool || "").trim().toLowerCase();
+    const tool = String(effectiveAnalyticsTool ?? "").trim().toLowerCase();
     return tool === "" || tool === "no analytics" || tool === "no analytics implementation";
   }, [effectiveAnalyticsTool]);
 
@@ -1546,7 +1462,7 @@ export default function GoalDefinition() {
     } catch (error: any) {
       toast({
         title: "Error",
-        description: error?.message || "Failed to update analytics tool. Please try again.",
+        description: error?.message ?? "Failed to update analytics tool. Please try again.",
         variant: "destructive",
       });
     } finally {
@@ -2099,7 +2015,7 @@ export default function GoalDefinition() {
           variant: "destructive",
           title: "❌ Reset Failed",
           description:
-            result.message || "Unable to reset the project. Please try again.",
+            result.message ?? "Unable to reset the project. Please try again.",
           duration: 6000,
           className: "border-red-200 bg-red-50 text-red-800",
         });
@@ -2315,13 +2231,13 @@ export default function GoalDefinition() {
         effectiveAnalyticsTool.toLowerCase().includes("google tag manager");
       const isAepExport = isAepAnalyticsTool(effectiveAnalyticsTool || project.analyticsTool);
       zip.file(
-        `${baseFileName}_${
-          isGtmExport
-            ? "Google_Analytics"
-            : isAepExport
-            ? "Adobe_Experience_Platform"
-            : "Adobe_Analytics"
-        }_Tech_Spec.docx`,
+        `${baseFileName}_${pickGtmAepAdobe(
+          isGtmExport,
+          isAepExport,
+          "Google_Analytics",
+          "Adobe_Experience_Platform",
+          "Adobe_Analytics"
+        )}_Tech_Spec.docx`,
         techSpecBlob
       );
 
@@ -2362,14 +2278,14 @@ export default function GoalDefinition() {
           // Log the Excel and datalayer data if available
           if (xrapperData.xdr_excel_json) {
             console.log("✓ XDR Excel JSON data available:", {
-              goals_count: xrapperData.xdr_excel_json.goals?.length || 0,
+              goals_count: xrapperData.xdr_excel_json.goals?.length ?? 0,
               project_title: xrapperData.xdr_excel_json.project_title,
             });
           }
 
           if (xrapperData.datalayer_json) {
             console.log("✓ Datalayer JSON data available:", {
-              events_count: xrapperData.datalayer_json.events?.length || 0,
+              events_count: xrapperData.datalayer_json.events?.length ?? 0,
             });
           }
         } catch (xrapperError) {
@@ -2527,7 +2443,7 @@ export default function GoalDefinition() {
   const handleDeleteMetric = (metricId: number, kpiId: number) => {
     // Check if this is the last metric - if so, don't allow deletion
     const currentMetrics =
-      kpiRelationships[kpiId]?.metrics.filter((m) => m.kpi_id === kpiId) || [];
+      kpiRelationships[kpiId]?.metrics.filter((m) => m.kpi_id === kpiId) ?? [];
     if (currentMetrics.length <= 1) {
       return; // Prevent deletion of last metric
     }
@@ -2634,7 +2550,7 @@ export default function GoalDefinition() {
           });
         };
         const details = {
-          goals: result.data.goals || [],
+          goals: result.data.goals ?? [],
           project_title: project.name,
           project_domain: project.domain,
           project_platform: project.platform,
@@ -2923,7 +2839,7 @@ export default function GoalDefinition() {
               <p className="text-sm text-muted-foreground">Analytics Tool</p>
               <div className="flex items-center gap-2">
                 <Select
-                  value={effectiveAnalyticsTool || "No analytics"}
+                  value={effectiveAnalyticsTool ?? "No analytics"}
                   onValueChange={handleAnalyticsToolForGoalsChange}
                   disabled={isUpdatingAnalyticsTool}
                 >
@@ -2948,7 +2864,7 @@ export default function GoalDefinition() {
             </div>
             <div>
               <p className="text-sm text-muted-foreground">Industry</p>
-              <p className="font-medium">{project.industry || "N/A"}</p>
+              <p className="font-medium">{project.industry ?? "N/A"}</p>
             </div>
           </div>
           <div className="mt-4 flex flex-wrap items-center gap-3 text-sm text-muted-foreground">
@@ -2958,7 +2874,7 @@ export default function GoalDefinition() {
             <Badge variant={goalStatusBadgeVariant} className="font-medium">
               Goal Status: {goalDefinitionStatus}
             </Badge>
-            <span>Created: {project.createdDate || "N/A"}</span>
+            <span>Created: {project.createdDate ?? "N/A"}</span>
           </div>
         </CardContent>
       </Card>
@@ -3116,7 +3032,7 @@ export default function GoalDefinition() {
                         const metricTech =
                           showAepFieldsColumn
                             ? getDefineGoalsTechnicalPathForMetric(
-                                metric.metric_name || ""
+                                metric.metric_name ?? ""
                               )
                             : undefined;
                         return (
@@ -3161,7 +3077,7 @@ export default function GoalDefinition() {
                         const dimTech =
                           showAepFieldsColumn
                             ? getDefineGoalsTechnicalPathForDimension(
-                                dimension.dimension_name || ""
+                                dimension.dimension_name ?? ""
                               )
                             : undefined;
                         return (
@@ -3306,7 +3222,7 @@ export default function GoalDefinition() {
                             const metricTech =
                               showAepFieldsColumn
                                 ? getDefineGoalsTechnicalPathForMetric(
-                                    metric.metric_name || ""
+                                    metric.metric_name ?? ""
                                   )
                                 : undefined;
                             return (
@@ -3328,7 +3244,7 @@ export default function GoalDefinition() {
                                     Events:{" "}
                                     {metric.events
                                       .map((e) => e.name)
-                                      .join(", ") || "N/A"}
+                                      .join(", ") ?? "N/A"}
                                   </p>
                                 )}
                               </div>
@@ -3410,7 +3326,7 @@ export default function GoalDefinition() {
                             const dimTech =
                               showAepFieldsColumn
                                 ? getDefineGoalsTechnicalPathForDimension(
-                                    dimension.dimension_name || ""
+                                    dimension.dimension_name ?? ""
                                   )
                                 : undefined;
                             return (
@@ -3432,7 +3348,7 @@ export default function GoalDefinition() {
                                     eVars:{" "}
                                     {dimension.evars
                                       .map((e) => e.name)
-                                      .join(", ") || "N/A"}
+                                      .join(", ") ?? "N/A"}
                                   </p>
                                 )}
                               </div>
@@ -3920,10 +3836,11 @@ function EditItemModal({
     eventIndex: number,
     newValue: number | undefined
   ) => {
+    if (!listData) return;
     if (!newValue) {
       // If clearing the event, just update the current metric
       const updatedListData = updateCurrentMetricEvent(
-        listData!,
+        listData,
         itemToEdit,
         eventIndex,
         null
@@ -3946,7 +3863,7 @@ function EditItemModal({
     const conflict = findEventConflict(
       newValue,
       itemToEdit.metric_id,
-      listData!,
+      listData,
       allKpiRelationships
     );
 
@@ -3958,7 +3875,7 @@ function EditItemModal({
         newValue,
         previousEventId,
         itemToEdit,
-        listData!,
+        listData,
         allKpiRelationships,
         showMessage
       );
@@ -3966,7 +3883,7 @@ function EditItemModal({
       if (conflict.isSameKPI) {
         // Same KPI swap - both metrics are in listData
         const updatedListData = swapEventsSameKPI(
-          listData!,
+          listData,
           itemToEdit,
           eventIndex,
           newValue,
@@ -3980,7 +3897,7 @@ function EditItemModal({
       } else if (conflict.usedByKpiId) {
         // Cross-KPI swap - update listData and prepare global update
         const swapResult = swapEventsCrossKPI(
-          listData!,
+          listData,
           itemToEdit,
           eventIndex,
           newValue,
@@ -4005,7 +3922,7 @@ function EditItemModal({
     } else {
       // NO CONFLICT - Simple update
       const updatedListData = updateCurrentMetricEvent(
-        listData!,
+        listData,
         itemToEdit,
         eventIndex,
         newEvent
@@ -4026,7 +3943,7 @@ function EditItemModal({
 
     // Check if the new value is already used by another dimension across ALL KPIs
     const usedEVars = getUsedEVars();
-    const isAlreadyUsed = usedEVars.includes(newValue!);
+    const isAlreadyUsed = newValue !== undefined && usedEVars.includes(newValue);
 
     let usedByDimension: any = null;
     let usedByKpiId: number | null = null;
@@ -4048,7 +3965,7 @@ function EditItemModal({
         );
       } else {
         // Different KPI swap - use helper function
-        const result = findUsedEvarInRelationships(newValue!, itemToEdit.dimension_id, allKpiRelationships);
+        const result = findUsedEvarInRelationships(newValue, itemToEdit.dimension_id, allKpiRelationships);
         usedByDimension = result.usedByDimension;
         usedByKpiId = result.usedByKpiId;
 
@@ -4074,7 +3991,7 @@ function EditItemModal({
         itemToEdit,
         newEVars,
         usedByDimension,
-        newValue!,
+        newValue,
         previousValueInSlot,
         availableEVars
       );
@@ -4105,7 +4022,7 @@ function EditItemModal({
           dimensions: updateKpiDimensions(
             allKpiRelationships[usedByKpiId].dimensions,
             usedByDimension,
-            newValue!,
+            newValue,
             previousValueInSlot,
             availableEVars
           ),
@@ -4199,7 +4116,7 @@ function EditItemModal({
               <Label>Events</Label>
               <div className="space-y-2">
                 {itemToEdit.events.map((event: any, index: number) => (
-                  <div key={event.id ?? `event-${index}-${event.name || ''}` } className="flex items-center space-x-2">
+                  <div key={event.id ?? `event-${index}-${event.name ?? ''}` } className="flex items-center space-x-2">
                     <div className="flex-grow">
                       <DropdownSelect
                         options={availableEvents.map((ae) => ({
@@ -4235,7 +4152,7 @@ function EditItemModal({
               <Label>eVars</Label>
               <div className="space-y-2">
                 {itemToEdit.evars?.map((evar: any, index: number) => (
-                  <div key={evar.id ?? `evar-${index}-${evar.name || ''}` } className="flex items-center space-x-2">
+                  <div key={evar.id ?? `evar-${index}-${evar.name ?? ''}` } className="flex items-center space-x-2">
                     <div className="flex-grow">
                       <DropdownSelect
                         options={availableEVars.map((av) => ({
@@ -4305,7 +4222,7 @@ const generateSdrExcel = (
   const applyBasicStyles = (ws: any, dataLength: number) => {
     // Apply header styling (row 1)
     if (ws["A1"]) {
-      const headerRange = XLSX.utils.decode_range(ws["!ref"] || "A1");
+      const headerRange = XLSX.utils.decode_range(ws["!ref"] ?? "A1");
       for (let col = headerRange.s.c; col <= headerRange.e.c; col++) {
         const cellAddress = XLSX.utils.encode_cell({ r: 0, c: col });
         if (ws[cellAddress]) {
@@ -4321,10 +4238,11 @@ const generateSdrExcel = (
 
   // Enhanced createEventsSheet function
   const createEventsSheet = () => {
-    const headers = isGtm
-      ? ["Goal", "KPI Category", "KPI", "Event Name"]
-      : isAep
-      ? [
+    const headers = pickGtmAepAdobe(
+      isGtm,
+      isAep,
+      ["Goal", "KPI Category", "KPI", "Event Name"],
+      [
           "Goal",
           "KPI Category",
           "KPI",
@@ -4334,8 +4252,8 @@ const generateSdrExcel = (
           "Visibility",
           "Unique Event Recording",
           "Description",
-        ]
-      : [
+        ],
+      [
           "Goal",
           "KPI Category",
           "KPI",
@@ -4346,7 +4264,8 @@ const generateSdrExcel = (
           "Visibility",
           "Unique Event Recording",
           "Description",
-        ];
+        ]
+    );
 
     const eventWorksheetData: any[][] = [headers];
     const processedEvents = new Set<string>();
@@ -4356,17 +4275,18 @@ const generateSdrExcel = (
 
     // Process data with enhanced error handling
     data.forEach((kpiData) => {
-      const goalName = kpiData.goalName || "Unknown Goal";
-      const categoryName = kpiData.kpiCategoryName || "Unknown Category";
-      const kpiName = kpiData.kpiName || "Unknown KPI";
+      const goalName = kpiData.goalName ?? "Unknown Goal";
+      const categoryName = kpiData.kpiCategoryName ?? "Unknown Category";
+      const kpiName = kpiData.kpiName ?? "Unknown KPI";
 
       // Handle case where no metrics exist
       if (!kpiData.metrics || kpiData.metrics.length === 0) {
         eventWorksheetData.push(
-          isGtm
-            ? [goalName, categoryName, kpiName, "No metrics available"]
-            : isAep
-            ? [
+          pickGtmAepAdobe(
+            isGtm,
+            isAep,
+            [goalName, categoryName, kpiName, "No metrics available"],
+            [
                 goalName,
                 categoryName,
                 kpiName,
@@ -4376,8 +4296,8 @@ const generateSdrExcel = (
                 "",
                 "",
                 "",
-              ]
-            : [
+              ],
+            [
                 goalName,
                 categoryName,
                 kpiName,
@@ -4389,13 +4309,14 @@ const generateSdrExcel = (
                 "",
                 "",
               ]
+          )
         );
         return;
       }
 
       // Process each metric
       kpiData.metrics.forEach((metric) => {
-        const metricName = metric.metric_name || "Unknown Metric";
+        const metricName = metric.metric_name ?? "Unknown Metric";
 
         // GTM: one row per metric (column 4 = metricName)
         if (isGtm) {
@@ -4416,12 +4337,12 @@ const generateSdrExcel = (
                   categoryName,
                   kpiName,
                   metricName,
-                  getDefineGoalsTechnicalPathForMetric(metricName) || "",
+                  getDefineGoalsTechnicalPathForMetric(metricName) ?? "",
                   "Custom Event",
                   "Visible",
                   getAepUniqueRecordingForMetric(metricName),
                   getAepEventDescription(
-                    getDefineGoalsTechnicalPathForMetric(metricName) || "",
+                    getDefineGoalsTechnicalPathForMetric(metricName) ?? "",
                     metricName
                   ),
                 ]
@@ -4443,7 +4364,7 @@ const generateSdrExcel = (
 
         // Process each event
         metric.events.forEach((event) => {
-          const eventName = event.name || "Unknown Event";
+          const eventName = event.name ?? "Unknown Event";
           const row = processEventForExcel(
             event,
             eventName,
@@ -4465,8 +4386,8 @@ const generateSdrExcel = (
                 kpiName,
                 metricName,
                 eventPath,
-                event.type || "Custom Event",
-                event.visibility || "Visible",
+                event.type ?? "Custom Event",
+                event.visibility ?? "Visible",
                 getAepUniqueRecordingForMetric(metricName),
                 getAepEventDescription(eventPath, metricName),
               ]);
@@ -4482,9 +4403,9 @@ const generateSdrExcel = (
     const dataRows = eventWorksheetData.slice(1);
     dataRows.sort((a, b) => {
       for (let i = 0; i < (isGtm ? 4 : 5); i++) {
-        const comparison = (a[i] || "")
+        const comparison = (a[i] ?? "")
           .toString()
-          .localeCompare((b[i] || "").toString());
+          .localeCompare((b[i] ?? "").toString());
         if (comparison !== 0) return comparison;
       }
       return 0;
@@ -4497,15 +4418,16 @@ const generateSdrExcel = (
     const ws = XLSX.utils.aoa_to_sheet(sortedWorksheetData);
 
     // Set column widths for better readability
-    ws["!cols"] = isGtm
-      ? [
+    ws["!cols"] = pickGtmAepAdobe(
+      isGtm,
+      isAep,
+      [
           { wch: 25 }, // Goal
           { wch: 20 }, // KPI Category
           { wch: 25 }, // KPI
           { wch: 25 }, // Event Name
-        ]
-      : isAep
-      ? [
+        ],
+      [
           { wch: 25 }, // Goal
           { wch: 20 }, // KPI Category
           { wch: 25 }, // KPI
@@ -4515,8 +4437,8 @@ const generateSdrExcel = (
           { wch: 15 }, // Visibility
           { wch: 20 }, // Unique Event Recording
           { wch: 45 }, // Description
-        ]
-      : [
+        ],
+      [
           { wch: 25 }, // Goal
           { wch: 20 }, // KPI Category
           { wch: 25 }, // KPI
@@ -4527,7 +4449,8 @@ const generateSdrExcel = (
           { wch: 15 }, // Visibility
           { wch: 20 }, // Unique Event Recording
           { wch: 35 }, // Description
-        ];
+        ]
+    );
 
     // Apply basic styling
     applyBasicStyles(ws, sortedWorksheetData.length);
@@ -4537,10 +4460,11 @@ const generateSdrExcel = (
 
   // Enhanced createEvarsSheet function
   const createEvarsSheet = () => {
-    const headers = isGtm
-      ? ["Goal", "KPI Category", "KPI", "Dimension"]
-      : isAep
-      ? [
+    const headers = pickGtmAepAdobe(
+      isGtm,
+      isAep,
+      ["Goal", "KPI Category", "KPI", "Dimension"],
+      [
           "Goal",
           "KPI Category",
           "KPI",
@@ -4549,8 +4473,8 @@ const generateSdrExcel = (
           "Type",
           "Status",
           "Description",
-        ]
-      : [
+        ],
+      [
           "Goal",
           "KPI Category",
           "KPI",
@@ -4562,24 +4486,26 @@ const generateSdrExcel = (
           "Type",
           "Status",
           "Description",
-        ];
+        ]
+    );
 
     const evarWorksheetData: any[][] = [headers];
     const processedEVars = new Set<string>();
 
     // Process data with enhanced error handling
     data.forEach((kpiData) => {
-      const goalName = kpiData.goalName || "Unknown Goal";
-      const categoryName = kpiData.kpiCategoryName || "Unknown Category";
-      const kpiName = kpiData.kpiName || "Unknown KPI";
+      const goalName = kpiData.goalName ?? "Unknown Goal";
+      const categoryName = kpiData.kpiCategoryName ?? "Unknown Category";
+      const kpiName = kpiData.kpiName ?? "Unknown KPI";
 
       // Handle case where no dimensions exist
       if (!kpiData.dimensions || kpiData.dimensions.length === 0) {
         evarWorksheetData.push(
-          isGtm
-            ? [goalName, categoryName, kpiName, "No dimensions available"]
-            : isAep
-            ? [
+          pickGtmAepAdobe(
+            isGtm,
+            isAep,
+            [goalName, categoryName, kpiName, "No dimensions available"],
+            [
                 goalName,
                 categoryName,
                 kpiName,
@@ -4588,8 +4514,8 @@ const generateSdrExcel = (
                 "",
                 "",
                 "",
-              ]
-            : [
+              ],
+            [
                 goalName,
                 categoryName,
                 kpiName,
@@ -4602,21 +4528,23 @@ const generateSdrExcel = (
                 "",
                 "",
               ]
+          )
         );
         return;
       }
 
       // Process each dimension
       kpiData.dimensions.forEach((dimension) => {
-        const dimensionName = dimension.dimension_name || "Unknown Dimension";
+        const dimensionName = dimension.dimension_name ?? "Unknown Dimension";
 
         // Handle case where no eVars exist
         if (!dimension.evars || dimension.evars.length === 0) {
           evarWorksheetData.push(
-            isGtm
-              ? [goalName, categoryName, kpiName, dimensionName]
-              : isAep
-              ? [
+            pickGtmAepAdobe(
+              isGtm,
+              isAep,
+              [goalName, categoryName, kpiName, dimensionName],
+              [
                   goalName,
                   categoryName,
                   kpiName,
@@ -4628,8 +4556,8 @@ const generateSdrExcel = (
                     getAepDimensionPath(dimensionName),
                     dimensionName
                   ),
-                ]
-              : [
+                ],
+              [
                   goalName,
                   categoryName,
                   kpiName,
@@ -4642,6 +4570,7 @@ const generateSdrExcel = (
                   "",
                   "",
                 ]
+            )
           );
           return;
         }
@@ -4664,7 +4593,7 @@ const generateSdrExcel = (
         } else {
           // Process each eVar
           dimension.evars.forEach((evar) => {
-            const evarName = evar.name || "Unknown eVar";
+            const evarName = evar.name ?? "Unknown eVar";
             const row = processEVarForExcel(
               evar,
               evarName,
@@ -4687,9 +4616,9 @@ const generateSdrExcel = (
     const dataRows = evarWorksheetData.slice(1);
     dataRows.sort((a, b) => {
       for (let i = 0; i < (isGtm ? 4 : 5); i++) {
-        const comparison = (a[i] || "")
+        const comparison = (a[i] ?? "")
           .toString()
-          .localeCompare((b[i] || "").toString());
+          .localeCompare((b[i] ?? "").toString());
         if (comparison !== 0) return comparison;
       }
       return 0;
@@ -4702,15 +4631,16 @@ const generateSdrExcel = (
     const ws = XLSX.utils.aoa_to_sheet(sortedWorksheetData);
 
     // Set column widths for better readability
-    ws["!cols"] = isGtm
-      ? [
+    ws["!cols"] = pickGtmAepAdobe(
+      isGtm,
+      isAep,
+      [
           { wch: 25 }, // Goal
           { wch: 20 }, // KPI Category
           { wch: 25 }, // KPI
           { wch: 25 }, // Dimension
-        ]
-      : isAep
-      ? [
+        ],
+      [
           { wch: 25 }, // Goal
           { wch: 20 }, // KPI Category
           { wch: 25 }, // KPI
@@ -4719,8 +4649,8 @@ const generateSdrExcel = (
           { wch: 15 }, // Type
           { wch: 15 }, // Status
           { wch: 45 }, // Description
-        ]
-      : [
+        ],
+      [
           { wch: 25 }, // Goal
           { wch: 20 }, // KPI Category
           { wch: 25 }, // KPI
@@ -4732,7 +4662,8 @@ const generateSdrExcel = (
           { wch: 15 }, // Type
           { wch: 15 }, // Status
           { wch: 35 }, // Description
-        ];
+        ]
+    );
 
     // Apply basic styling
     applyBasicStyles(ws, sortedWorksheetData.length);
@@ -4746,16 +4677,20 @@ const generateSdrExcel = (
     const evarsSheet = createEvarsSheet();
 
     // Add sheets to workbook
-    const eventsSheetName = isAep
-      ? "XDR-AEP-Event"
-      : isGtm
-      ? "XDR-GTM-Event"
-      : "XDR-Event";
-    const dimensionsSheetName = isAep
-      ? "XDR-AEP-Dimension"
-      : isGtm
-      ? "XDR-GTM-Dimension"
-      : "XDR-Evar";
+    const eventsSheetName = pickAepGtmAdobe(
+      isAep,
+      isGtm,
+      "XDR-AEP-Event",
+      "XDR-GTM-Event",
+      "XDR-Event"
+    );
+    const dimensionsSheetName = pickAepGtmAdobe(
+      isAep,
+      isGtm,
+      "XDR-AEP-Dimension",
+      "XDR-GTM-Dimension",
+      "XDR-Evar"
+    );
     XLSX.utils.book_append_sheet(wb, eventsSheet, eventsSheetName);
     XLSX.utils.book_append_sheet(wb, evarsSheet, dimensionsSheetName);
 
@@ -4856,7 +4791,7 @@ const generateDatalayerDoc = async (
     console.log("Generating heading for metric:", metricName, "KPI:", kpiName);
 
     if (!metricName || typeof metricName !== "string") {
-      return `On ${kpiName || "Event Trigger"}`;
+      return `On ${kpiName ?? "Event Trigger"}`;
     }
 
     // Clean the metric name for display
@@ -4904,8 +4839,8 @@ const generateDatalayerDoc = async (
       goalName: kpiData.goalName,
       kpiCategoryName: kpiData.kpiCategoryName,
       kpiName: kpiData.kpiName,
-      metricsCount: kpiData.metrics?.length || 0,
-      dimensionsCount: kpiData.dimensions?.length || 0,
+      metricsCount: kpiData.metrics?.length ?? 0,
+      dimensionsCount: kpiData.dimensions?.length ?? 0,
     });
 
     if (!kpiData.metrics || kpiData.metrics.length === 0) {
@@ -4928,24 +4863,8 @@ const generateDatalayerDoc = async (
       }
 
       // FIXED: Use the new getEventName function
-      const metricName = String(metric.metric_name || "");
+      const metricName = String(metric.metric_name ?? "");
       const eventNameFromDb = getEventName(metric);
-      const getAdobeFallbackEventName = (name: string): string => {
-        const n = name.trim().toLowerCase();
-        if (n === "form load" || n === "form loaded" || n.includes("form load")) return "formLoad";
-        if (n === "form start" || n.includes("form start")) return "formStart";
-        if (n === "form complete" || n.includes("form complete")) return "formComplete";
-        if (n.includes("form steps")) return "formStepsComplete";
-        if (n.includes("abandonment")) return "formAbandonment";
-        if (n.includes("completion time")) return "formCompletionTime";
-        if (n.includes("validation")) return "formValidationError";
-        if (n.includes("internal campaign")) return "internalcampaignClick";
-        // Normalize Search event naming: always "search..." (not "searches...")
-        if (n.includes("searches with result") || n.includes("search with result")) return "searchWithResult";
-        if (n.includes("searches without result") || n.includes("search without result")) return "searchWithoutResult";
-        if (n.includes("search result click")) return "searchResultClick";
-        return toCamelCase(name);
-      };
 
       const eventName =
         !isGtm && (!eventNameFromDb || eventNameFromDb === toCamelCase(metricName))
@@ -4953,7 +4872,7 @@ const generateDatalayerDoc = async (
           : eventNameFromDb;
       // Normalize legacy search event names (often stored in DB as searcheswithResult, etc.)
       const normalizedEventName = (() => {
-        const e = String(eventName || "").trim();
+        const e = String(eventName ?? "").trim();
         if (!e) return e;
         const lower = e.toLowerCase();
         if (lower === "searcheswithresult") return "searchWithResult";
@@ -4986,14 +4905,14 @@ const generateDatalayerDoc = async (
 
       // Build dynamic properties from actual dimensions
       let dynamicProperties = buildDynamicPropertiesFromDimensions(
-        kpiData.dimensions || [],
+        kpiData.dimensions ?? [],
         metric,
         { isGtm }
       );
 
       // Detect context wrapper dynamically
       const contextWrapper = detectContextWrapper(
-        kpiData.dimensions || [],
+        kpiData.dimensions ?? [],
         metric.metric_name,
         kpiData.kpiCategoryName,
         metric
@@ -5003,8 +4922,8 @@ const generateDatalayerDoc = async (
       // (form/internalCampaign/search*) from dimension names, so the doc isn't just `{ event: ... }`.
       let adobeFallbackWrapper: string | null = null;
       if (!isGtm && Object.keys(dynamicProperties).length === 0) {
-        const dims = (kpiData.dimensions || []).map((d: any) =>
-          String(d?.dimension_name || "").trim()
+        const dims = (kpiData.dimensions ?? []).map((d: any) =>
+          String(d?.dimension_name ?? "").trim()
         );
         const lower = metricName.toLowerCase();
 
@@ -5057,9 +4976,9 @@ const generateDatalayerDoc = async (
       const resolvedContextWrapper =
         isGtm && (!contextWrapper || contextWrapper === "data")
           ? (() => {
-              const metricName = String(metric.metric_name || "").toLowerCase();
-              const dimNames = (kpiData.dimensions || [])
-                .map((d: any) => String(d?.dimension_name || "").toLowerCase())
+              const metricName = String(metric.metric_name ?? "").toLowerCase();
+              const dimNames = (kpiData.dimensions ?? [])
+                .map((d: any) => String(d?.dimension_name ?? "").toLowerCase())
                 .join(" ");
               if (metricName.includes("form") || dimNames.includes("form")) return "form";
               if (metricName.includes("internal campaign") || dimNames.includes("internal campaign")) return "internalCampaign";
@@ -5085,7 +5004,7 @@ const generateDatalayerDoc = async (
         const isSearchKeywordOnly =
           Object.keys(dynamicProperties).length === 1 &&
           typeof (dynamicProperties as any).keyword === "string" &&
-          String(normalizedEventName || "").toLowerCase().startsWith("search");
+          String(normalizedEventName ?? "").toLowerCase().startsWith("search");
         if (isSearchKeywordOnly) {
           dataLayerObj["search"] = { keyword: (dynamicProperties as any).keyword };
           console.log("Forced search wrapper for keyword-only search event");
@@ -5215,11 +5134,13 @@ const generateTechSpec = async (
     analyticsTool.toLowerCase().includes("google tag manager");
   const isAep = isAepAnalyticsTool(analyticsTool);
 
-  const techSpecTitle = isGtm
-    ? "Google Analytics Tech Spec"
-    : isAep
-    ? "Adobe Experience Platform Tech Spec"
-    : "Adobe Analytics Tech Spec";
+  const techSpecTitle = pickGtmAepAdobe(
+    isGtm,
+    isAep,
+    "Google Analytics Tech Spec",
+    "Adobe Experience Platform Tech Spec",
+    "Adobe Analytics Tech Spec"
+  );
   const children: Paragraph[] = [
     new Paragraph({
       text: techSpecTitle,
@@ -5255,7 +5176,7 @@ const generateTechSpec = async (
         if (isGtm) {
           // GTM format: key/value lines (no s.events / s.eVar)
           const toLabel = (dimensionName: string): string => {
-            const n = (dimensionName || "").trim().toLowerCase();
+            const n = (dimensionName ?? "").trim().toLowerCase();
             if (n === "form name") return "Form Name";
             if (n === "form category") return "Form Category";
             if (n === "application status") return "Application Status";
@@ -5280,7 +5201,7 @@ const generateTechSpec = async (
             );
           };
 
-          emitLine(`EventName = ${metric.metric_name || ""}`);
+          emitLine(`EventName = ${metric.metric_name ?? ""}`);
 
           if (kpiData.dimensions?.length > 0) {
             kpiData.dimensions.forEach((dimension: any) => {
@@ -5307,7 +5228,7 @@ const generateTechSpec = async (
           };
 
           const toEventTypePath = (xdmPath: string): string => {
-            const p = (xdmPath || "").trim();
+            const p = (xdmPath ?? "").trim();
             if (!p) return p;
             if (p.endsWith(".value")) return p.slice(0, -6);
             if (p.endsWith(".time")) return p.slice(0, -5);
@@ -5317,13 +5238,13 @@ const generateTechSpec = async (
           if (metric.events?.length > 0) {
             metric.events.forEach((event) => {
               const eventPath =
-                event.aep_xdm_path ||
-                getDefineGoalsTechnicalPathForMetric(metric.metric_name || "");
+                event.aep_xdm_path ??
+                getDefineGoalsTechnicalPathForMetric(metric.metric_name ?? "");
               const eventTypePath = eventPath ? toEventTypePath(eventPath) : "";
               if (eventTypePath) {
                 emitLine(`eventType = "${eventTypePath}"`);
               } else {
-                emitLine(`eventType = "${event.name || metric.metric_name || ""}"`);
+                emitLine(`eventType = "${event.name ?? metric.metric_name ?? ""}"`);
               }
               if (eventPath) {
                 emitLine(`${eventPath}: 1`);
@@ -5331,13 +5252,13 @@ const generateTechSpec = async (
             });
           } else {
             const metricPath = getDefineGoalsTechnicalPathForMetric(
-              metric.metric_name || ""
+              metric.metric_name ?? ""
             );
             const eventTypePath = metricPath ? toEventTypePath(metricPath) : "";
             if (eventTypePath) {
               emitLine(`eventType = "${eventTypePath}"`);
             } else {
-              emitLine(`eventType = "${metric.metric_name || ""}"`);
+              emitLine(`eventType = "${metric.metric_name ?? ""}"`);
             }
             if (metricPath) {
               emitLine(`${metricPath}: 1`);
@@ -5346,7 +5267,7 @@ const generateTechSpec = async (
 
           if (kpiData.dimensions?.length > 0) {
             kpiData.dimensions.forEach((dimension: any) => {
-              const dimName = dimension?.dimension_name || "";
+              const dimName = dimension?.dimension_name ?? "";
               if (!dimName) return;
               const dimPath = getDefineGoalsTechnicalPathForDimension(dimName);
               if (dimPath) {
@@ -5362,7 +5283,7 @@ const generateTechSpec = async (
                 new Paragraph({
                   children: [
                     new TextRun({
-                      text: `s.events = ${event.name || ""}`,
+                      text: `s.events = ${event.name ?? ""}`,
                       font: "Courier New",
                       size: 20,
                     }),
@@ -5446,7 +5367,7 @@ const generateDatalayerJson = (data: PreviewKpiData[]) => {
     // Use dynamic context from datalayer_path if available
     if (metric) {
       const datalayerPaths =
-        metric.events?.flatMap((event: any) => event.datalayer_path || []) ||
+        metric.events?.flatMap((event: any) => event.datalayer_path ?? []) ||
         [];
       const contextCounts: Record<string, number> = {};
 
@@ -5455,7 +5376,7 @@ const generateDatalayerJson = (data: PreviewKpiData[]) => {
           const contextPart = path.split(".")[0];
           if (contextPart?.trim()) {
             contextCounts[contextPart.trim()] =
-              (contextCounts[contextPart.trim()] || 0) + 1;
+              (contextCounts[contextPart.trim()] ?? 0) + 1;
           }
         }
       });
@@ -5513,12 +5434,12 @@ const generateDatalayerJson = (data: PreviewKpiData[]) => {
       processedEvents.add(eventKey);
 
       const contextWrapper = detectContextWrapper(
-        kpiData.dimensions || [],
+        kpiData.dimensions ?? [],
         metric.metric_name,
         kpiData.kpiCategoryName,
         metric // Pass the metric object
       );
-      const properties = buildProperties(kpiData.dimensions || []);
+      const properties = buildProperties(kpiData.dimensions ?? []);
 
       const datalayerEvent: any = {
         label: metric.metric_name,
@@ -5573,4 +5494,16 @@ function getExportFileName(projectName: string) {
   )}_${pad(now.getHours())}_${pad(now.getMinutes())}`;
   const safeProjectName = projectName.replace(/[^a-zA-Z0-9]/g, "_");
   return `${safeProjectName}_${dateStr}`;
+}
+
+function pickGtmAepAdobe<T>(isGtm: boolean, isAep: boolean, gtm: T, aep: T, adobe: T): T {
+  if (isGtm) return gtm;
+  if (isAep) return aep;
+  return adobe;
+}
+
+function pickAepGtmAdobe<T>(isAep: boolean, isGtm: boolean, aep: T, gtm: T, adobe: T): T {
+  if (isAep) return aep;
+  if (isGtm) return gtm;
+  return adobe;
 }

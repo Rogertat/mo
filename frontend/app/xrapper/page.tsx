@@ -9,6 +9,7 @@ import { useEffect, useState, useMemo, useCallback } from "react"
 import { getProjectsPage, type Project, type ProjectStage, getXrapperValidatedProjectsCount } from "@/app/actions"
 import { Input } from "@/components/ui/input" // Added Input import
 import { useNavigate } from "react-router-dom"
+import { asString } from "@/lib/as-string"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -97,7 +98,7 @@ const getStageColor = (stage: ProjectStage) => {
 }
 
 const displayAnalyticsToolLabel = (toolRaw: unknown): string => {
-  const tool = String(toolRaw ?? "").trim()
+  const tool = asString(toolRaw)
   const lower = tool.toLowerCase()
   if (
     lower === "adobe experience platform web sdk" ||
@@ -215,7 +216,7 @@ export default function XrapperPage() {
   const validationApi = useValidationApi()
 
   const isValidationConflictError = (err: unknown) => {
-    const msg = err instanceof Error ? err.message : String(err)
+    const msg = err instanceof Error ? err.message : asString(err)
     return msg.includes("409") || msg.toLowerCase().includes("already in progress")
   }
 
@@ -303,19 +304,19 @@ export default function XrapperPage() {
 
   const handleBroadcastMessage = useCallback((event: MessageEvent) => {
     if (event.data.type === 'PROJECT_STATUS_UPDATED') {
-      void refreshProjectsData()
+      refreshProjectsData().catch(() => {})
     }
   }, [refreshProjectsData]);
 
   useEffect(() => {
-    void fetchProjectsPage()
+    fetchProjectsPage().catch(() => {})
   }, [fetchProjectsPage])
 
   useEffect(() => {
-    void fetchStatsProjects()
+    fetchStatsProjects().catch(() => {})
     setCurrentMainStep("xrapper");
     setCurrentSubStep("run-xrapper");
-    void fetchValidationCounts();
+    fetchValidationCounts().catch(() => {});
   }, [fetchStatsProjects, fetchValidationCounts, setCurrentMainStep, setCurrentSubStep]);
 
   // Separate effect for testing Python connection when validationApi is ready
@@ -942,19 +943,21 @@ export default function XrapperPage() {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {isProjectsLoading ? (
+              {isProjectsLoading && (
                 <TableRow>
                   <TableCell colSpan={8} className="text-center py-8 text-muted-foreground">
                     Loading projects...
                   </TableCell>
                 </TableRow>
-              ) : projects.length === 0 ? (
+              )}
+              {!isProjectsLoading && projects.length === 0 && (
                 <TableRow>
                   <TableCell colSpan={8} className="text-center py-8 text-muted-foreground">
                     No projects found
                   </TableCell>
                 </TableRow>
-              ) : (
+              )}
+              {!isProjectsLoading && projects.length > 0 &&
                 projects.map((project) => (
                   <TableRow key={project.id} className="border-b border-[#E8ECEF] hover:bg-[#F8F9FA]">
                     <TableCell className="px-5 py-3.5 font-medium text-[#202124]">{project.name}</TableCell>
@@ -978,7 +981,7 @@ export default function XrapperPage() {
                           title="View validation result"
                           onClick={() => {
                             setValidationError(null)
-                            sessionStorage.setItem("xrapper_project_id", String(project.id))
+                            sessionStorage.setItem("xrapper_project_id", asString(project.id))
                             sessionStorage.setItem("xrapper_project_name", project.name)
                             if (project.domain) {
                               sessionStorage.setItem("xrapper_project_domain", project.domain)
@@ -1009,7 +1012,7 @@ export default function XrapperPage() {
                             setValidationResponse(null)
                             setValidationResults(null)
                             setValidationLogs(null)
-                            sessionStorage.setItem("xrapper_project_id", String(project.id));
+                            sessionStorage.setItem("xrapper_project_id", asString(project.id));
                             sessionStorage.setItem("xrapper_project_name", project.name);
                             if (project.domain) {
                               sessionStorage.setItem("xrapper_project_domain", project.domain);
@@ -1036,8 +1039,7 @@ export default function XrapperPage() {
                       )}
                     </TableCell>
                   </TableRow>
-                ))
-              )}
+                ))}
             </TableBody>
           </Table>
         </div>

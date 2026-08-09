@@ -8,7 +8,8 @@
 **AEP Web SDK**, using a **config-driven, instance-agnostic** pipeline (no
 per-site regex tables or frontend fallback snippets).
 
-**Related:** [11-Universal-Contract-Logic.md](./tracking-discovery/datalayer/11-Universal-Contract-Logic.md)
+**Related:** [11-Universal-Contract-Logic.md](./tracking-discovery/datalayer/11-Universal-Contract-Logic.md)  
+**QA / behavior pack:** [audit-results-table/](./audit-results-table/) (flow, column tests, sample tables, all-interactions matrix, [before & after](./audit-results-table/05-before-after-implementation.md))
 
 ---
 

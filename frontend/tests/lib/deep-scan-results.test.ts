@@ -98,4 +98,27 @@ describe("deep-scan-results", () => {
     expect(readDeepScanInventoryCache(sampleAudit)?.seededUrls).toBe(12)
     expect(buildDeepScanCoverageStatLines(sampleAudit).length).toBeGreaterThan(0)
   })
+
+  it("surfaces inventory truncation without implying whole-site coverage", () => {
+    const truncatedAudit = {
+      ...sampleAudit,
+      evidence_summary: {
+        ...sampleAudit.evidence_summary,
+        completeness_status: "complete",
+        inventory_truncated: true,
+        coverage_summary: {
+          ...sampleAudit.evidence_summary.coverage_summary,
+          completeness_status: "complete",
+          inventory_truncated: true,
+          discovery_max_pages: 200,
+        },
+      },
+    }
+    const summary = readDeepScanVerificationSummary(truncatedAudit)
+    expect(summary.isPartial).toBe(true)
+    expect(summary.disclaimer).toMatch(/not the whole site/i)
+    expect(summary.statLines.some((line) => /truncated/i.test(line))).toBe(true)
+    const exported = buildDeepScanExportSummary(truncatedAudit)
+    expect(exported?.partialWarning).toMatch(/whole-site|capped/i)
+  })
 })

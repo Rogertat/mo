@@ -60,7 +60,7 @@ const ROLLBACK_STEPS: RollbackStep[] = [
   },
 ]
 
-type AepRollbackProgressDialogProps = {
+type AepRollbackProgressDialogProps = Readonly<{
   open: boolean
   phase: AepRollbackPhase
   error?: string | null
@@ -68,7 +68,7 @@ type AepRollbackProgressDialogProps = {
   onOpenChange: (open: boolean) => void
   /** Fired when progress changes so parents can show a background % chip. */
   onSnapshotChange?: (snapshot: RollbackProgressSnapshot | null) => void
-}
+}>
 
 type StepStatus = "pending" | "running" | "completed" | "error"
 
@@ -133,14 +133,17 @@ export function AepRollbackProgressDialog({
     })
   }, [activeStepIndex, phase])
 
-  const progress =
-    phase === "success"
-      ? 100
-      : phase === "error"
-        ? Math.round((activeStepIndex / ROLLBACK_STEPS.length) * 100)
-        : Math.round(
-            ((activeStepIndex + (phase === "running" ? 0.35 : 0)) / ROLLBACK_STEPS.length) * 100
-          )
+  let progress: number
+  if (phase === "success") {
+    progress = 100
+  } else if (phase === "error") {
+    progress = Math.round((activeStepIndex / ROLLBACK_STEPS.length) * 100)
+  } else {
+    const partial = phase === "running" ? 0.35 : 0
+    progress = Math.round(
+      ((activeStepIndex + partial) / ROLLBACK_STEPS.length) * 100
+    )
+  }
 
   useEffect(() => {
     if (phase === "idle") return
@@ -148,7 +151,7 @@ export function AepRollbackProgressDialog({
       progress,
       done: phase === "success",
       failed: phase === "error",
-      error: error || null,
+      error: error ?? null,
     })
   }, [phase, progress, error])
 
@@ -185,14 +188,18 @@ export function AepRollbackProgressDialog({
               const isDone = step.status === "completed"
               const isErr = step.status === "error"
               const isRunning = step.status === "running"
-              const Icon = isDone ? CheckCircle : isErr ? AlertCircle : isRunning ? RefreshCw : Clock
-              const iconClass = isDone
-                ? "text-green-500"
-                : isErr
-                  ? "text-red-500"
-                  : isRunning
-                    ? "text-blue-500 animate-spin"
-                    : "text-gray-400"
+              const Icon = (() => {
+                if (isDone) return CheckCircle
+                if (isErr) return AlertCircle
+                if (isRunning) return RefreshCw
+                return Clock
+              })()
+              const iconClass = (() => {
+                if (isDone) return "text-green-500"
+                if (isErr) return "text-red-500"
+                if (isRunning) return "text-blue-500 animate-spin"
+                return "text-gray-400"
+              })()
               return (
                 <div key={step.id} className="flex items-start gap-2 text-sm">
                   <Icon className={`mt-0.5 h-4 w-4 shrink-0 ${iconClass}`} />

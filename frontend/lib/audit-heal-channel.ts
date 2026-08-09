@@ -53,7 +53,7 @@ export function classifyRowHealChannel(
   },
   siteSignals: SiteTrackingSignals
 ): HealFixChannel {
-  const scenarioId = String(row.scenario_id || "").trim()
+  const scenarioId = String(row.scenario_id ?? "").trim()
   const requiresSiteDl = healSelectionRequiresSiteDataLayerPush(
     [{ scenario_id: scenarioId, category: "" }],
     scenarioId ? [scenarioId] : []
@@ -65,7 +65,7 @@ export function classifyRowHealChannel(
   const tagPresent = siteSignals.tagPresent
   const beaconPresent = hasSsBeacon(observed)
 
-  const gapCode = String(row.gap_code || "")
+  const gapCode = String(row.gap_code ?? "")
     .trim()
     .toLowerCase()
 

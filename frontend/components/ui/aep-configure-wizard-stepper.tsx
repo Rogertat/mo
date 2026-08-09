@@ -32,7 +32,11 @@ export function AepConfigureWizardStepper({
                   <div
                     className={cn(
                       "h-px flex-1",
-                      index === 0 ? "bg-transparent" : stepNumber <= activeStep ? "bg-[#249E5E]" : "bg-gray-200"
+                      (() => {
+                        if (index === 0) return "bg-transparent"
+                        if (stepNumber <= activeStep) return "bg-[#249E5E]"
+                        return "bg-gray-200"
+                      })()
                     )}
                   />
                   <div
@@ -48,7 +52,11 @@ export function AepConfigureWizardStepper({
                   <div
                     className={cn(
                       "h-px flex-1",
-                      isLast ? "bg-transparent" : isComplete ? "bg-[#249E5E]" : "bg-gray-200"
+                      (() => {
+                        if (isLast) return "bg-transparent"
+                        if (isComplete) return "bg-[#249E5E]"
+                        return "bg-gray-200"
+                      })()
                     )}
                   />
                 </div>

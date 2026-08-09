@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Fixture — SPA route change</title>
+  <meta name="fixture-id" content="page_spa_route" />
+</head>
+<body>
+  <h1>SPA route fixture</h1>
+  <nav>
+    <button id="go-home" type="button">Home</button>
+    <button id="go-products" type="button">Products</button>
+    <button id="go-checkout" type="button">Checkout</button>
+  </nav>
+  <div id="view">home</div>
+  <pre id="status">idle</pre>
+  <script>
+    (function () {
+      var BASE = "https://example.com/b/ss/examplersid/1/JS-2.22.0";
+      window.__cdpAuditRouteChanges = window.__cdpAuditRouteChanges || [];
+      window.__fixtureVirtualPageViews = [];
+
+      function setStatus(msg) {
+        var el = document.getElementById("status");
+        if (el) el.textContent = msg;
+      }
+
+      function fireVirtualPageView(path) {
+        var pageName = "spa:" + path.replace(/^\//, "").replace(/\//g, ":");
+        var url =
+          BASE +
+          "?AQB=1&ndh=1&pageName=" +
+          encodeURIComponent(pageName) +
+          "&g=" +
+          encodeURIComponent("https://example.com" + path) +
+          "&AQE=1";
+        var img = new Image();
+        img.src = url + "&_ts=" + Date.now();
+        window.__fixtureVirtualPageViews.push({ path: path, pageName: pageName, url: url, t: Date.now() });
+        setStatus("page_view:" + path);
+      }
+
+      function navigate(path) {
+        history.pushState({ path: path }, "", path);
+        window.__cdpAuditRouteChanges.push({
+          type: "pushState",
+          path: path,
+          t: Date.now()
+        });
+        document.getElementById("view").textContent = path;
+        fireVirtualPageView(path);
+      }
+
+      document.getElementById("go-home").addEventListener("click", function () { navigate("/"); });
+      document.getElementById("go-products").addEventListener("click", function () { navigate("/products"); });
+      document.getElementById("go-checkout").addEventListener("click", function () { navigate("/checkout"); });
+
+      window.addEventListener("popstate", function (ev) {
+        var path = (ev.state && ev.state.path) || location.pathname || "/";
+        window.__cdpAuditRouteChanges.push({ type: "popstate", path: path, t: Date.now() });
+        document.getElementById("view").textContent = path;
+        fireVirtualPageView(path);
+      });
+
+      // Initial virtual page view
+      window.addEventListener("load", function () {
+        fireVirtualPageView(location.pathname || "/");
+      });
+    })();
+  </script>
+</body>
+</html>

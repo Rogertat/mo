@@ -1,0 +1,16 @@
+{
+  "id": "cta_bootstrap_dropdown_toggle",
+  "description": "Primary CTA styled with Bootstrap dropdown-toggle — currently misclassified as hover.",
+  "tag": "button",
+  "class": "btn btn-primary dropdown-toggle",
+  "class_name": "btn btn-primary dropdown-toggle",
+  "text": "Apply Now",
+  "link_kind": "cta",
+  "href": null,
+  "selector": "button.btn.btn-primary.dropdown-toggle",
+  "placement_id": "body",
+  "parent_container": "main",
+  "aria_haspopup": "",
+  "interaction_kind": "",
+  "nav_role": ""
+}

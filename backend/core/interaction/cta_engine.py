@@ -20,6 +20,15 @@ from core.browser.web_proxy_settings import get_web_proxy_enabled, get_web_proxy
 from core.interaction.probes.probe_config import WHATSAPP_HOSTS, WHATSAPP_SCHEMES
 from core.interaction.probes.link_utils import resolve_link_kind
 from env_defaults import env_audit_attempt_max_secs, env_audit_cta_adaptive_wait_enabled
+from core.constants.discovery import SITE_CTA_BUTTON_SELECTOR, SITE_CTA_LINK_SELECTOR
+
+
+LABEL_BUTTON_CLICK = "Button Click"
+SCHEME_HTTPS = "https://"
+SCHEME_HTTP = "http://"
+LABEL_BUTTON_CLICK_TRACKING = "Button Click Tracking"
+LABEL_IMPLEMENT_BUTTON_CLICK_TRACKING_PROPERLY = "Implement button click tracking properly"
+CTA_2 = "<cta>"
 
 logger = logging.getLogger(__name__)
 LAUNCH_CTA_POST_CLICK_MAX_SECS = 3.0
@@ -48,6 +57,7 @@ async def _wait_for_cta_tracking(predicate, *, max_seconds: float, step_seconds:
 CTA_LOCATOR_SELECTOR = (
     "button, input[type='button'], input[type='submit'], [role='button'], "
     "a.button, a.btn, a[class*='btn'], a[class*='button'], a[class*='cta'], "
+    f"{SITE_CTA_BUTTON_SELECTOR}, {SITE_CTA_LINK_SELECTOR}, "
     "a[role='link'], a[href], [onclick], [data-action], [data-click], "
     "[data-track-click], [data-track], [data-adobe-id], [data-analytics-id], "
     "[data-tracking], [data-analytics]"
@@ -2222,8 +2232,8 @@ async def run_launch_cta_tracking_with_page(
     from core.interaction.detection_logger import get_run_for_logger
 
     detection_run = get_run_for_logger(audit_logger)
-    if not url.startswith(("http://", "https://")):
-        url = "https://" + url
+    if not url.startswith((SCHEME_HTTP, SCHEME_HTTPS)):
+        url = SCHEME_HTTPS + url
 
     interaction_calls: List[Dict[str, Any]] = []
     capture_enabled = False
@@ -2524,9 +2534,9 @@ def _build_launch_cta_analysis_response(
                 "scenario_id": "button_tracking_summary",
                 "scenario_title": "Button Click - Summary",
                 "status": "FAIL",
-                "category": "Button Click Tracking",
+                "category": LABEL_BUTTON_CLICK_TRACKING,
                 "details": details,
-                "recommendation": "Implement button click tracking properly",
+                "recommendation": LABEL_IMPLEMENT_BUTTON_CLICK_TRACKING_PROPERLY,
             }],
             probed_keys,
         )
@@ -2623,8 +2633,8 @@ async def run_cta_tracking_analysis(
                 )
 
         # Ensure URL has protocol
-        if not url.startswith(("http://", "https://")):
-            url = "https://" + url
+        if not url.startswith((SCHEME_HTTP, SCHEME_HTTPS)):
+            url = SCHEME_HTTPS + url
 
         use_shared_page = shared_page is not None and not proxies
         use_shared_browser = (
@@ -3310,8 +3320,8 @@ async def run_cta_tracking_analysis_with_page(
             request_target.on("response", on_response)
         except Exception:
             pass
-        if not url.startswith(("http://", "https://")):
-            url = "https://" + url
+        if not url.startswith((SCHEME_HTTP, SCHEME_HTTPS)):
+            url = SCHEME_HTTPS + url
         requested_url = url
         requested_key = _normalize_origin_path(requested_url)
 
@@ -3434,10 +3444,10 @@ async def run_cta_tracking_analysis_with_page(
                     }
                     """
                 )
-                label = (info or {}).get("label") or "<cta>"
+                label = (info or {}).get("label") or CTA_2
                 return str(label)[:120]
             except Exception:
-                return "<cta>"
+                return CTA_2
 
         async def _dismiss_open_overlay(reason: str) -> None:
             # Fix 2 (2026-07-03): a clicked CTA can open a modal (seen live: troweprice
@@ -3970,10 +3980,10 @@ async def run_cta_tracking_analysis_with_page(
                 logger.debug(f"AEP CTA click {i+1} failed: {e}")
                 if audit_logger:
                     audit_logger.info(f"AEP CTA click {i+1} error: {e}")
-                label = btn_label if btn_label else "<cta>"
+                label = btn_label if btn_label else CTA_2
                 cta_ctx: Dict[str, str] = {}
                 try:
-                    if not btn_label or btn_label == "<cta>":
+                    if not btn_label or btn_label == CTA_2:
                         label = await _get_clean_cta_label(btn)
                     cta_ctx = await read_cta_context_fields(btn)
                     element_metadata = merge_cta_element_metadata(
@@ -4320,7 +4330,7 @@ def _generate_cta_scenarios(
                     "(lnk_o) click tracking for this interaction"
                 )
             else:
-                recommendation = "Implement button click tracking properly"
+                recommendation = LABEL_IMPLEMENT_BUTTON_CLICK_TRACKING_PROPERLY
             
         else:
             # No s.tl() link tracking call fired
@@ -4333,7 +4343,7 @@ def _generate_cta_scenarios(
             if worker_result.error:
                 details_parts.append(f"Error: {worker_result.error}")
             
-            recommendation = "Implement button click tracking properly"
+            recommendation = LABEL_IMPLEMENT_BUTTON_CLICK_TRACKING_PROPERLY
         
         # Create single comprehensive scenario per interaction
         filter_key = "button_click"
@@ -4347,8 +4357,8 @@ def _generate_cta_scenarios(
             "text_link": "Text Link Click",
             "logo_home": "Logo/Home Click",
             "card_click": "Card Click",
-            "button_click": "Button Click",
-            "cta": "Button Click",
+            "button_click": LABEL_BUTTON_CLICK,
+            "cta": LABEL_BUTTON_CLICK,
             "hero_banner": "Hero Banner Click",
             "popup": "Popup Click",
         }
@@ -4356,17 +4366,17 @@ def _generate_cta_scenarios(
             "text_link": "Text Link Tracking",
             "logo_home": "Logo/Home Click Tracking",
             "card_click": "Card Click Tracking",
-            "button_click": "Button Click Tracking",
-            "cta": "Button Click Tracking",
+            "button_click": LABEL_BUTTON_CLICK_TRACKING,
+            "cta": LABEL_BUTTON_CLICK_TRACKING,
             "hero_banner": "Hero Banner Tracking",
             "popup": "Popup Tracking",
         }
-        subtype_label = subtype_titles.get(filter_key, "Button Click")
+        subtype_label = subtype_titles.get(filter_key, LABEL_BUTTON_CLICK)
         scenario_dict = {
             "scenario_id": interaction_id,
             "scenario_title": button_name or f"{subtype_label} - Interaction {i+1}",
             "status": status,
-            "category": subtype_categories.get(filter_key, "Button Click Tracking"),
+            "category": subtype_categories.get(filter_key, LABEL_BUTTON_CLICK_TRACKING),
             "interaction_filter_key": filter_key,
             "element_metadata": element_metadata,
             "evidence": [
@@ -4436,8 +4446,8 @@ async def main():
 
     # Get URL
     url = input("Enter the webpage URL to check: ").strip()
-    if not url.startswith(("http://", "https://")):
-        url = "https://" + url
+    if not url.startswith((SCHEME_HTTP, SCHEME_HTTPS)):
+        url = SCHEME_HTTPS + url
     
     if proxies:
         print(f"Loaded {len(proxies)} proxies")

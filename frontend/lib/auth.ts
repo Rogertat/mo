@@ -1,3 +1,4 @@
+import { asString } from "@/lib/as-string"
 // Authentication token utilities and session persistence.
 
 export type AuthUser = {
@@ -23,7 +24,7 @@ const MUST_CHANGE_PASSWORD_KEY = "mustChangePassword"
 const CLOCK_SKEW_SECONDS = 30
 
 function stripBearerPrefix(raw: string): string {
-  const trimmed = String(raw || "").trim()
+  const trimmed = asString(raw)
   const lower = trimmed.toLowerCase()
   if (lower.startsWith("bearer ")) {
     return trimmed.slice(7).trim()
@@ -58,14 +59,14 @@ export function decodeJwtPayload(token: string): Record<string, unknown> | null 
 }
 
 export function isUsableAuthToken(token: string | null | undefined): boolean {
-  const normalized = stripBearerPrefix(String(token || ""))
+  const normalized = stripBearerPrefix(asString(token))
   if (!normalized) return false
 
   const payload = decodeJwtPayload(normalized)
   if (!payload) return false
 
   const sub = payload.sub
-  if (sub === undefined || sub === null || String(sub).trim() === "") {
+  if (sub === undefined || sub === null || asString(sub) === "") {
     return false
   }
 
@@ -99,8 +100,8 @@ export function getAuthToken(): string | null {
   if (typeof window === "undefined") return null
   try {
     const raw =
-      sessionStorage.getItem(AUTH_TOKEN_KEY) ||
-      localStorage.getItem(AUTH_TOKEN_KEY) ||
+      sessionStorage.getItem(AUTH_TOKEN_KEY) ??
+      localStorage.getItem(AUTH_TOKEN_KEY) ??
       ""
     const token = stripBearerPrefix(raw)
     if (!token) return null
@@ -118,8 +119,8 @@ export function getStoredUser(): AuthUser | null {
   if (typeof window === "undefined") return null
   try {
     const raw =
-      sessionStorage.getItem(USER_KEY) ||
-      localStorage.getItem(USER_KEY) ||
+      sessionStorage.getItem(USER_KEY) ??
+      localStorage.getItem(USER_KEY) ??
       ""
     if (!raw) return null
     return JSON.parse(raw) as AuthUser

@@ -6,6 +6,7 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Upload, X, Plus, FileText } from "lucide-react"
 import * as XLSX from "xlsx"
+import { asString } from "@/lib/as-string"
 
 function extractUrlsFromSpreadsheet(buffer: ArrayBuffer): string[] {
   const workbook = XLSX.read(buffer, { type: "array" })
@@ -19,7 +20,7 @@ function extractUrlsFromSpreadsheet(buffer: ArrayBuffer): string[] {
   for (const row of rows) {
     if (!Array.isArray(row)) continue
     for (const cell of row) {
-      const val = String(cell ?? "").trim()
+      const val = asString(cell)
       if (val.length > 0) urls.push(val)
     }
   }
@@ -207,7 +208,7 @@ export function ManualUrlEntryPanel({
 
     const reader = new FileReader()
     reader.onload = (e) => {
-      const content = String(e.target?.result || "")
+      const content = asString(e.target?.result)
       parseUploadedUrls(content)
     }
     reader.readAsText(file)

@@ -1,7 +1,7 @@
 "use client"
 
 import { useState, useEffect, useMemo, useRef } from "react"
-import { Dialog, DialogContent } from "@/components/ui/dialog"
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
 import { AuditConfigWizardHeader } from "@/components/ui/audit-config-wizard-header"
 import { AuditConfigWizardFooter } from "@/components/ui/audit-config-wizard-footer"
 import type { AuditConfigWizardPhase } from "@/components/ui/audit-config-wizard-stepper"
@@ -155,7 +155,7 @@ export function AuditDepthDialog({
 }: AuditDepthDialogProps) {
   const [step, setStep] = useState<AuditWizardStep>(startStep)
   const [selectedScanType, setSelectedScanType] = useState<ScanType>(
-    initialScanType || SCAN_TYPE_PAGE
+    initialScanType ?? SCAN_TYPE_PAGE
   )
   const [pageScanMode, setPageScanMode] = useState<PageScanMode>("single")
   const [selectedToolIds, setSelectedToolIds] = useState<AuditWizardToolId[]>([])
@@ -192,7 +192,7 @@ export function AuditDepthDialog({
         selectedToolIds,
         defaultAuditType && resolvedAllowedAuditTypes.includes(defaultAuditType)
           ? defaultAuditType
-          : resolvedAllowedAuditTypes[0] || "adobe_launch"
+          : resolvedAllowedAuditTypes[0] ?? "adobe_launch"
       ),
     [selectedToolIds, defaultAuditType, resolvedAllowedAuditTypes]
   )
@@ -206,18 +206,16 @@ export function AuditDepthDialog({
 
   // Dynamic step count: Tool → Scan → [Interactions?] → [Review?]
   const interactionStepNumber = needsInteractionStep ? 3 : null
-  const reviewStepNumber = skipReviewStep
-    ? null
-    : needsInteractionStep
-      ? 4
-      : 3
-  const totalSteps = skipReviewStep
-    ? needsInteractionStep
-      ? 3
-      : 2
-    : needsInteractionStep
-      ? 4
-      : 3
+  let reviewStepNumber: number | null = null
+  if (!skipReviewStep) {
+    reviewStepNumber = needsInteractionStep ? 4 : 3
+  }
+  let totalSteps: number
+  if (skipReviewStep) {
+    totalSteps = needsInteractionStep ? 3 : 2
+  } else {
+    totalSteps = needsInteractionStep ? 4 : 3
+  }
 
   const isReviewStep = reviewStepNumber !== null && step === reviewStepNumber
   const isInteractionStep =
@@ -239,12 +237,12 @@ export function AuditDepthDialog({
     setStep(startStep)
     setInteractionScope(initialInteractionScope?.length ? [...initialInteractionScope] : [])
     const seededUrls = (initialManualUrls ?? [])
-      .map((u) => String(u || "").trim())
+      .map((u) => String(u ?? "").trim())
       .filter(Boolean)
       .slice(0, pageUrlLimit)
     setManualUrls(seededUrls.length > 0 ? seededUrls : [""])
 
-    let scanType: ScanType = initialScanType || SCAN_TYPE_PAGE
+    let scanType: ScanType = initialScanType ?? SCAN_TYPE_PAGE
     if (!initialScanType && initialDepth === "manual_entry") {
       scanType = SCAN_TYPE_PAGE
     } else if (!initialScanType && (initialDepth === "all" || initialDepth === "100")) {
@@ -272,7 +270,7 @@ export function AuditDepthDialog({
     const fallbackType =
       defaultAuditType && resolvedAllowedAuditTypes.includes(defaultAuditType)
         ? defaultAuditType
-        : resolvedAllowedAuditTypes[0] || "adobe_launch"
+        : resolvedAllowedAuditTypes[0] ?? "adobe_launch"
     const baseDetected = resolveAuditWizardDetectedToolIds({
       allowedAuditTypes: resolvedAllowedAuditTypes,
       detectedToolsRaw,
@@ -464,12 +462,13 @@ export function AuditDepthDialog({
     [auditType, interactionScope, selectedScanType]
   )
 
-  const confirmDisabled =
-    selectedScanType === SCAN_TYPE_TAG
-      ? false
-      : selectedScanType === SCAN_TYPE_DEEP
-        ? false
-        : interactionScope.length === 0
+  let confirmDisabled = false
+  if (
+    selectedScanType !== SCAN_TYPE_TAG &&
+    selectedScanType !== SCAN_TYPE_DEEP
+  ) {
+    confirmDisabled = interactionScope.length === 0
+  }
 
   return (
     <>
@@ -485,6 +484,7 @@ export function AuditDepthDialog({
           isInteractionStep ? "sm:max-w-[860px]" : "sm:max-w-[720px]"
         )}
       >
+        <DialogTitle className="sr-only">Configure audit</DialogTitle>
         <div className="flex flex-1 flex-col overflow-hidden px-6 pb-6 pt-6">
           <AuditConfigWizardHeader
             diagnosingDomain={diagnosingDomain}
@@ -627,11 +627,15 @@ export function AuditDepthDialog({
                     <span className="font-medium text-gray-900">Scan type:</span>{" "}
                     {scanTypeLabel(selectedScanType)}
                     <p className="mt-0.5 text-xs text-gray-600">
-                      {selectedScanType === SCAN_TYPE_TAG
-                        ? "Configuration assessment of deployed tag artifacts."
-                        : selectedScanType === SCAN_TYPE_DEEP
-                          ? "Site-wide runtime audit with all interactions."
-                          : "Runtime audit of selected page(s) with chosen interactions."}
+                      {(() => {
+                        if (selectedScanType === SCAN_TYPE_TAG) {
+                          return "Configuration assessment of deployed tag artifacts."
+                        }
+                        if (selectedScanType === SCAN_TYPE_DEEP) {
+                          return "Site-wide runtime audit with all interactions."
+                        }
+                        return "Runtime audit of selected page(s) with chosen interactions."
+                      })()}
                     </p>
                   </div>
                   <button

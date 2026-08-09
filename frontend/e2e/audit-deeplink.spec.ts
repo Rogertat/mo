@@ -1,6 +1,10 @@
 import { test, expect, type Page, type Route } from "@playwright/test"
 import { buildTestJwt, TEST_USER } from "./fixtures/auth"
 import { mockVendorApis } from "./fixtures/vendor-api"
+import {
+  dispatchMockRoutes,
+  type MockRouteHandler,
+} from "./fixtures/mock-route-dispatch"
 
 /**
  * Domain 04 — Audit F Deep-link / resume entry.
@@ -82,172 +86,202 @@ async function installDeeplinkMocks(page: Page, options: DeeplinkMockOptions = {
   const auditFetchStatus = options.auditFetchStatus ?? 200
 
   const apiHandler = async (route: Route) => {
-    const req = route.request()
-    const method = req.method()
-    const url = new URL(req.url())
-    const path = url.pathname
-
-    if (path.includes(".") && !path.includes("/api/")) {
-      return route.continue()
+  const handlers: MockRouteHandler[] = [
+    async ({ route, path, method, url, request }) => {
+      if (!(path.includes(".") && !path.includes("/api/"))) return false
+            await route.continue()
+            return true
+    
+    },
+    async ({ route, path, method, url, request }) => {
+      if (!(path.includes("/public/features") && method === "GET")) return false
+            await fulfill(route, { approval_enabled: false })
+            return true
+    
+    },
+    async ({ route, path, method, url, request }) => {
+      if (!(path.includes("/heal/interaction-mappings"))) return false
+            await fulfill(route, {
+              issue_type_to_interaction: {},
+              path_roots_by_interaction: {},
+            })
+            return true
+    
+    },
+    async ({ route, path, method, url, request }) => {
+      if (!(path.includes("/configuration/integrations/platform-status") && method === "GET")) return false
+            await fulfill(route, {
+              platforms: {
+                gtm: { integration: "gtm", connected: false, status: "disconnected" },
+                adobe_launch: {
+                  integration: "adobe_launch",
+                  connected: false,
+                  status: "disconnected",
+                },
+                adobe_experience_platform: {
+                  integration: "adobe_experience_platform",
+                  connected: false,
+                  status: "disconnected",
+                },
+              },
+            })
+            return true
+    
+    },
+    async ({ route, path, method, url, request }) => {
+      if (!(path.includes("/complete-details") && method === "GET")) return false
+            await fulfill(route, { project_id: PROJECT_ID, details: { goals: [] } })
+            return true
+    
+    },
+    async ({ route, path, method, url, request }) => {
+      if (!(path.includes("/autotag/by-project/") && method === "GET")) return false
+            await fulfill(route, { detail: "not found" }, 404)
+            return true
+    
+    },
+    async ({ route, path, method, url, request }) => {
+      if (!(path.includes("/analytics-presence-audit/dashboard") && method === "GET")) return false
+            await fulfill(route, {
+              count: 1,
+              total_records: 1,
+              total_pages: 1,
+              page: 1,
+              page_size: 10,
+              projects: [
+                {
+                  id: PROJECT_ID,
+                  title: "Deeplink Site",
+                  project_name: "Deeplink Site",
+                  project_domain_url: SITE_URL,
+                  project_analytics_tool: "Google Tag Manager",
+                  project_detected_tools: "Google Tag Manager",
+                  created_date: "2026-07-01T10:00:00+00:00",
+                  audits: [buildCompletedAudit()],
+                },
+              ],
+              summary: {
+                completed: 1,
+                completed_this_month: 1,
+                yet_to_start: 0,
+                cancelled: 0,
+                cancelled_this_quarter: 0,
+                action_needed: 0,
+              },
+            })
+            return true
+    
+    },
+    async ({ route, path, method, url, request }) => {
+      if (!((path === "/api/projects" || path.endsWith("/projects")) && method === "GET")) return false
+            await fulfill(route, {
+              projects: [
+                {
+                  id: PROJECT_ID,
+                  title: "Deeplink Site",
+                  project_name: "Deeplink Site",
+                  project_domain_url: SITE_URL,
+                  project_analytics_tool: "Google Tag Manager",
+                  project_detected_tools: "Google Tag Manager",
+                  created_date: "2026-07-01T10:00:00+00:00",
+                  audits: [],
+                },
+              ],
+              count: 1,
+            })
+            return true
+    
+    },
+    async ({ route, path, method, url, request }) => {
+      if (!(/\/projects\/\d+$/.test(path) && method === "GET")) return false
+            await fulfill(route, {
+              id: PROJECT_ID,
+              title: "Deeplink Site",
+              project_domain_url: SITE_URL,
+            })
+            return true
+    
+    },
+    async ({ route, path, method, url, request }) => {
+      if (!(path.includes("/analytics-presence-audit/by-id/") && method === "GET")) return false
+            const id = Number(path.split("/").pop())
+            if (auditFetchStatus !== 200 || id !== AUDIT_ID) {
+              await fulfill(
+                route,
+                { detail: "Audit not found" },
+                auditFetchStatus !== 200 ? auditFetchStatus : 404
+              )
+            return true
+            }
+            await fulfill(route, buildCompletedAudit())
+            return true
+    
+    },
+    async ({ route, path, method, url, request }) => {
+      if (!(/\/analytics-presence-audit\/[^/]+\/scenarios$/.test(path) && method === "GET")) return false
+            const key = path.split("/").slice(-2)[0]
+            if (key !== SESSION_ID && key !== String(AUDIT_ID)) {
+              await fulfill(route, [])
+            return true
+            }
+            await fulfill(route, [
+              {
+                id: 1,
+                audit_id: AUDIT_ID,
+                scenario_id: "page_load",
+                scenario_title: "Page Load Tracking",
+                category: "Interaction Tracking Audit",
+                status: "PASS",
+                url: SITE_URL,
+                evidence: {},
+                recommendation: "",
+              },
+            ])
+            return true
+    
+    },
+    async ({ route, path, method, url, request }) => {
+      if (!(/\/analytics-presence-audit\/[^/]+\/(status|logs)$/.test(path) && method === "GET")) return false
+            if (path.endsWith("/logs")) {
+              await fulfill(route, { logs: [] })
+            return true
+            }
+            await fulfill(route, {
+              status: "COMPLETED",
+              progress_percentage: 100,
+              current_activity: "Completed",
+            })
+            return true
+    
+    },
+    async ({ route, path, method, url, request }) => {
+      if (!(/\/analytics-presence-audit\/[^/?]+$/.test(path) && method === "GET")) return false
+            const sessionId = path.split("/").pop() ?? ""
+            if (auditFetchStatus !== 200 || sessionId !== SESSION_ID) {
+              // Non-404 errors fail closed without the 60s retry loop.
+              const status =
+                auditFetchStatus !== 200
+                  ? auditFetchStatus
+                  : options.unknownSession404
+                    ? 404
+                    : 500
+              await fulfill(route, { detail: "Audit not found" }, status)
+            return true
+            }
+            await fulfill(route, buildCompletedAudit())
+            return true
+    
+    },
+    async ({ route, path, method, url, request }) => {
+      if (!(path.includes("/audit/interaction-filters") && method === "GET")) return false
+            await fulfill(route, { filter_keys: [] })
+            return true
+    
     }
-
-    if (path.includes("/public/features") && method === "GET") {
-      return fulfill(route, { approval_enabled: false })
-    }
-
-    if (path.includes("/heal/interaction-mappings")) {
-      return fulfill(route, {
-        issue_type_to_interaction: {},
-        path_roots_by_interaction: {},
-      })
-    }
-
-    if (path.includes("/configuration/integrations/platform-status") && method === "GET") {
-      return fulfill(route, {
-        platforms: {
-          gtm: { integration: "gtm", connected: false, status: "disconnected" },
-          adobe_launch: {
-            integration: "adobe_launch",
-            connected: false,
-            status: "disconnected",
-          },
-          adobe_experience_platform: {
-            integration: "adobe_experience_platform",
-            connected: false,
-            status: "disconnected",
-          },
-        },
-      })
-    }
-
-    if (path.includes("/complete-details") && method === "GET") {
-      return fulfill(route, { project_id: PROJECT_ID, details: { goals: [] } })
-    }
-
-    if (path.includes("/autotag/by-project/") && method === "GET") {
-      return fulfill(route, { detail: "not found" }, 404)
-    }
-
-    if (path.includes("/analytics-presence-audit/dashboard") && method === "GET") {
-      return fulfill(route, {
-        count: 1,
-        total_records: 1,
-        total_pages: 1,
-        page: 1,
-        page_size: 10,
-        projects: [
-          {
-            id: PROJECT_ID,
-            title: "Deeplink Site",
-            project_name: "Deeplink Site",
-            project_domain_url: SITE_URL,
-            project_analytics_tool: "Google Tag Manager",
-            project_detected_tools: "Google Tag Manager",
-            created_date: "2026-07-01T10:00:00+00:00",
-            audits: [buildCompletedAudit()],
-          },
-        ],
-        summary: {
-          completed: 1,
-          completed_this_month: 1,
-          yet_to_start: 0,
-          cancelled: 0,
-          cancelled_this_quarter: 0,
-          action_needed: 0,
-        },
-      })
-    }
-
-    if ((path === "/api/projects" || path.endsWith("/projects")) && method === "GET") {
-      return fulfill(route, {
-        projects: [
-          {
-            id: PROJECT_ID,
-            title: "Deeplink Site",
-            project_name: "Deeplink Site",
-            project_domain_url: SITE_URL,
-            project_analytics_tool: "Google Tag Manager",
-            project_detected_tools: "Google Tag Manager",
-            created_date: "2026-07-01T10:00:00+00:00",
-            audits: [],
-          },
-        ],
-        count: 1,
-      })
-    }
-
-    if (/\/projects\/\d+$/.test(path) && method === "GET") {
-      return fulfill(route, {
-        id: PROJECT_ID,
-        title: "Deeplink Site",
-        project_domain_url: SITE_URL,
-      })
-    }
-
-    if (path.includes("/analytics-presence-audit/by-id/") && method === "GET") {
-      const id = Number(path.split("/").pop())
-      if (auditFetchStatus !== 200 || id !== AUDIT_ID) {
-        return fulfill(
-          route,
-          { detail: "Audit not found" },
-          auditFetchStatus !== 200 ? auditFetchStatus : 404
-        )
-      }
-      return fulfill(route, buildCompletedAudit())
-    }
-
-    if (/\/analytics-presence-audit\/[^/]+\/scenarios$/.test(path) && method === "GET") {
-      const key = path.split("/").slice(-2)[0]
-      if (key !== SESSION_ID && key !== String(AUDIT_ID)) {
-        return fulfill(route, [])
-      }
-      return fulfill(route, [
-        {
-          id: 1,
-          audit_id: AUDIT_ID,
-          scenario_id: "page_load",
-          scenario_title: "Page Load Tracking",
-          category: "Interaction Tracking Audit",
-          status: "PASS",
-          url: SITE_URL,
-          evidence: {},
-          recommendation: "",
-        },
-      ])
-    }
-
-    if (/\/analytics-presence-audit\/[^/]+\/(status|logs)$/.test(path) && method === "GET") {
-      if (path.endsWith("/logs")) {
-        return fulfill(route, { logs: [] })
-      }
-      return fulfill(route, {
-        status: "COMPLETED",
-        progress_percentage: 100,
-        current_activity: "Completed",
-      })
-    }
-
-    if (/\/analytics-presence-audit\/[^/?]+$/.test(path) && method === "GET") {
-      const sessionId = path.split("/").pop() || ""
-      if (auditFetchStatus !== 200 || sessionId !== SESSION_ID) {
-        // Non-404 errors fail closed without the 60s retry loop.
-        const status =
-          auditFetchStatus !== 200
-            ? auditFetchStatus
-            : options.unknownSession404
-              ? 404
-              : 500
-        return fulfill(route, { detail: "Audit not found" }, status)
-      }
-      return fulfill(route, buildCompletedAudit())
-    }
-
-    if (path.includes("/audit/interaction-filters") && method === "GET") {
-      return fulfill(route, { filter_keys: [] })
-    }
-
-    return fulfill(route, { ok: true })
-  }
+  ]
+  if (await dispatchMockRoutes(route, handlers)) return
+  await fulfill(route, { ok: true })
+}
 
   await page.route("http://localhost:8000/api/**", apiHandler)
   await page.route("http://127.0.0.1:8000/api/**", apiHandler)

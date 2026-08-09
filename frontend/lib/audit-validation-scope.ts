@@ -33,7 +33,7 @@ export function scopeIsExclusivelyInfrastructure(
   filterOptions: readonly AuditInteractionFilterKeySpec[] = []
 ): boolean {
   const scope = (interactionScope ?? [])
-    .map((key) => String(key || "").trim())
+    .map((key) => String(key ?? "").trim())
     .filter(Boolean)
   if (!scope.length) return false
   const infraKeys = new Set([
@@ -65,7 +65,7 @@ export function resolveShowInfrastructureIssues(
   }
   if (
     (interactionScope ?? []).some((key) =>
-      KNOWN_INFRASTRUCTURE_SCOPE_KEYS.has(String(key || "").trim())
+      KNOWN_INFRASTRUCTURE_SCOPE_KEYS.has(String(key ?? "").trim())
     )
   ) {
     return true
@@ -91,8 +91,8 @@ const PLATFORM_LABELS: Record<string, string> = {
 }
 
 export function platformLabelForAuditType(auditType: string): string {
-  const key = String(auditType || "").trim().toLowerCase()
-  return PLATFORM_LABELS[key] || auditType || "Adobe Launch"
+  const key = String(auditType ?? "").trim().toLowerCase()
+  return PLATFORM_LABELS[key] ?? auditType ?? "Adobe Launch"
 }
 
 export function buildAuditValidationSummary(
@@ -103,7 +103,7 @@ export function buildAuditValidationSummary(
   showPageLoadInfrastructure: boolean
 ): AuditValidationSummary {
   const labelByKey = new Map(filterOptions.map((item) => [item.key, item.label]))
-  const interactionLabels = interactionScope.map((key) => labelByKey.get(key) || key)
+  const interactionLabels = interactionScope.map((key) => labelByKey.get(key) ?? key)
   const includesPageLoad = scopeIncludesInfrastructureInteraction(
     interactionScope,
     filterOptions

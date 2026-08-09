@@ -20,7 +20,11 @@ from core.audit.tag_scan.schemas import (
     XdrMappingItem,
     XdrMappingResult,
 )
-from core.platform.launch.trigger_types import canonicalize_trigger_type
+from core.platform.launch.trigger_types import (
+    canonicalize_trigger_type,
+    draft_trigger_label_for_canonical,
+    trigger_kinds_compatible,
+)
 
 CLASSIFICATION_MAPPED = "mapped"
 CLASSIFICATION_MISSING = "missing"
@@ -44,6 +48,9 @@ from core.audit.coverage.completeness_gate import (
     determine_tag_scan_completeness_status,
 )
 
+
+LABEL_PAGE_LOAD_LOWER = "page load"
+
 _LAUNCH_PLATFORMS = frozenset({"adobe_launch", "adobe_dtm", "launch"})
 _GTM_PLATFORMS = frozenset({"gtm"})
 _AEP_PLATFORMS = frozenset({"aep", "aep_websdk", "aep_launch_hosted", "aep_standalone"})
@@ -58,6 +65,27 @@ _PAGE_VIEW_XDM_HINTS = frozenset(
 )
 
 _EVENT_NAME_RE = re.compile(r"\bevent\d+\b", re.IGNORECASE)
+_DE_REF_RE = re.compile(r"%([^%]+)%")
+_MIN_EVENT_TERM_LEN = 4
+
+# Trigger match three-state (Phase 5) — never treat unknown as wildcard MATCH.
+TRIGGER_MATCH = "match"
+TRIGGER_NO_MATCH = "no_match"
+TRIGGER_UNVERIFIABLE = "unverifiable"
+
+_SCROLL_CODE_TOKENS = frozenset(
+    {
+        "scroll",
+        "scrolldepth",
+        "scroll_depth",
+        "scroll-depth",
+        "onscroll",
+        "pageyoffset",
+        "scrolltop",
+        "scrollY".lower(),
+        "scrolly",
+    }
+)
 
 
 def load_launch_xdr_expectations(
@@ -518,33 +546,32 @@ def build_draft_blueprint_from_parse(
 
 
 def _draft_trigger_label(raw: str) -> str:
+    """Emit a Define Goals label that always round-trips via canonicalize_trigger_type."""
     canonical = canonicalize_trigger_type(raw)
-    if canonical == "pageload":
-        return "Pageload"
-    if canonical == "click":
-        return "Click"
-    if canonical == "scroll":
-        return "Scroll"
-    if canonical == "submit":
-        return "Submit"
-    if canonical == "focus":
-        return "Focus"
-    if canonical == "change":
-        return "Change"
-    if canonical == "blur":
-        return "Blur"
-    if canonical == "mouseover":
-        return "Mouseover"
-    if canonical == "interaction":
-        return "Click"
+    if canonical:
+        return draft_trigger_label_for_canonical(canonical)
     lowered = str(raw or "").strip().lower()
-    if lowered in {"pageload", "page_load", "pageview", "libraryloaded", "domready"}:
-        return "Pageload"
-    if lowered in {"page_view", "pageview"}:
-        return "Pageload"
-    if lowered:
-        return str(raw).strip()[:64] or "Click"
-    return "Click"
+    if lowered in {
+        "pageload",
+        "page_load",
+        "pageview",
+        "page_view",
+        "libraryloaded",
+        "domready",
+        "page-top",
+        "page-bottom",
+    }:
+        return draft_trigger_label_for_canonical("pageload")
+    if any(token in lowered for token in ("hover", "mouseover", "mouseenter")):
+        return draft_trigger_label_for_canonical("hover")
+    if any(token in lowered for token in ("scroll",)):
+        return draft_trigger_label_for_canonical("scroll")
+    if any(token in lowered for token in ("submit",)):
+        return draft_trigger_label_for_canonical("submit")
+    if any(token in lowered for token in ("focus", "blur", "change")):
+        return draft_trigger_label_for_canonical("form_field")
+    # Never emit free-text that cannot canonicalize — default to Click.
+    return draft_trigger_label_for_canonical("click")
 
 
 def _draft_metric_from_launch_rule(rule: LaunchRuleDetail, *, index: int) -> dict | None:
@@ -881,6 +908,7 @@ def _build_item(
     matched_rule: Optional[LaunchRuleDetail] = None,
     matched_tag: Optional[GtmTagDetail] = None,
     matched_marker: Optional[AepEventMarker] = None,
+    match_meta: Optional[dict] = None,
 ) -> XdrMappingItem:
     xdr_item = str(expectation.get("xdr_item") or expectation.get("event_name") or "")
     trigger = str(expectation.get("event_trigger_type") or "").strip()
@@ -895,7 +923,15 @@ def _build_item(
     elif matched_marker is not None:
         matched_id = matched_marker.marker_id
         matched_name = matched_marker.name or matched_marker.xdm_event_type or matched_marker.marker_id
-    return XdrMappingItem(
+    observed: Dict[str, Any] = {
+        "matched_rule_id": matched_id,
+        "matched_rule_name": matched_name,
+        "matched_tag_id": matched_id,
+        "matched_tag_name": matched_name,
+    }
+    if isinstance(match_meta, dict):
+        observed.update({k: v for k, v in match_meta.items() if v is not None})
+    item = XdrMappingItem(
         item_id=xdr_item,
         interaction_type=trigger,
         tracking_event=xdr_item,
@@ -906,15 +942,29 @@ def _build_item(
         reason_code=reason,
         source_refs=[source] if source else [],
         expected=dict(expectation),
-        observed={
-            "matched_rule_id": matched_id,
-            "matched_rule_name": matched_name,
-            "matched_tag_id": matched_id,
-            "matched_tag_name": matched_name,
-        },
+        observed=observed,
         matched_rule_id=matched_id,
         matched_rule_name=matched_name,
     )
+    try:
+        from core.audit.detection_trace import log_mapping_resolution
+
+        log_mapping_resolution(
+            metric=str(
+                expectation.get("metric_name")
+                or expectation.get("event_name")
+                or xdr_item
+                or ""
+            ),
+            matched_rule=matched_id,
+            matched_field=observed.get("event_match_field"),
+            trigger_resolution=observed.get("trigger_resolution"),
+            classification=classification,
+            reason_code=reason,
+        )
+    except Exception:
+        pass
+    return item
 
 
 def _classify_expectation(
@@ -923,7 +973,8 @@ def _classify_expectation(
     *,
     platform: str,
 ) -> XdrMappingItem:
-    expected_trigger = canonicalize_trigger_type(expectation.get("event_trigger_type"))
+    raw_trigger = str(expectation.get("event_trigger_type") or "").strip()
+    expected_trigger = canonicalize_trigger_type(raw_trigger)
     event_name = str(expectation.get("event_name") or "").strip()
     datalayer_event_name = str(expectation.get("datalayer_event_name") or "").strip()
     search_terms = _expectation_search_terms(event_name, datalayer_event_name)
@@ -933,6 +984,7 @@ def _classify_expectation(
         score = _score_rule_match(
             rule,
             expected_trigger=expected_trigger,
+            raw_expected_trigger=raw_trigger,
             search_terms=search_terms,
             datalayer_event_name=datalayer_event_name,
         )
@@ -940,25 +992,37 @@ def _classify_expectation(
             candidates.append((rule, score))
 
     if not candidates:
+        reason = "no_matching_launch_rule"
+        if raw_trigger and expected_trigger is None:
+            reason = "trigger_unverifiable_no_rule"
         return _build_item(
             platform=platform,
             expectation=expectation,
             classification=CLASSIFICATION_MISSING,
             confidence="high",
-            reason="no_matching_launch_rule",
+            reason=reason,
             source={"artifact_url": parse.artifact_url},
+            match_meta={
+                "trigger_resolution": (
+                    TRIGGER_UNVERIFIABLE
+                    if expected_trigger is None and raw_trigger
+                    else TRIGGER_NO_MATCH
+                ),
+                "expected_trigger_raw": raw_trigger or None,
+            },
         )
 
     candidates.sort(
         key=lambda pair: (
             pair[1]["confidence_rank"],
-            pair[1]["event_name_match"],
-            pair[1]["trigger_match"],
-            pair[1]["send_beacon"],
+            1 if pair[1]["event_name_match"] else 0,
+            1 if pair[1]["trigger_state"] == TRIGGER_MATCH else 0,
+            1 if pair[1]["send_beacon"] else 0,
         ),
         reverse=True,
     )
     best_rule, best_score = candidates[0]
+    match_meta = _match_meta_from_score(best_score, raw_trigger=raw_trigger)
 
     if best_score["unsupported"]:
         return _build_item(
@@ -969,6 +1033,7 @@ def _classify_expectation(
             reason="custom_code_only_match",
             source=_rule_source(parse, best_rule),
             matched_rule=best_rule,
+            match_meta=match_meta,
         )
 
     if best_score["mapped"]:
@@ -980,17 +1045,37 @@ def _classify_expectation(
             reason="rule_action_chain_match",
             source=_rule_source(parse, best_rule),
             matched_rule=best_rule,
+            match_meta=match_meta,
         )
+
+    reason = best_score.get("reason") or "partial_rule_match"
+    if best_score["trigger_state"] == TRIGGER_UNVERIFIABLE:
+        reason = "trigger_unverifiable"
+        if raw_trigger:
+            match_meta["trigger_unverifiable_detail"] = (
+                f"expected trigger could not be canonicalized: '{raw_trigger}'"
+            )
 
     return _build_item(
         platform=platform,
         expectation=expectation,
         classification=CLASSIFICATION_AMBIGUOUS,
         confidence="low",
-        reason=best_score.get("reason") or "partial_rule_match",
+        reason=reason,
         source=_rule_source(parse, best_rule),
         matched_rule=best_rule,
+        match_meta=match_meta,
     )
+
+
+def _match_meta_from_score(score: dict, *, raw_trigger: str = "") -> dict:
+    return {
+        "trigger_resolution": score.get("trigger_state") or TRIGGER_NO_MATCH,
+        "expected_trigger_raw": raw_trigger or None,
+        "event_match_field": score.get("event_match_field"),
+        "event_match_term": score.get("event_match_term"),
+        "custom_code_scroll_soft": bool(score.get("custom_code_scroll_soft")),
+    }
 
 
 def _expectation_search_terms(
@@ -999,9 +1084,9 @@ def _expectation_search_terms(
 ) -> Set[str]:
     terms: Set[str] = set()
     for value in (event_name, datalayer_event_name):
-        normalized = str(value or "").strip()
-        if normalized:
-            terms.add(normalized.lower())
+        normalized = str(value or "").strip().lower()
+        if len(normalized) >= _MIN_EVENT_TERM_LEN:
+            terms.add(normalized)
     return terms
 
 
@@ -1011,31 +1096,65 @@ def _score_rule_match(
     expected_trigger: Optional[str],
     search_terms: Set[str],
     datalayer_event_name: str,
+    raw_expected_trigger: str = "",
 ) -> dict:
     trigger_kinds = _infer_rule_trigger_kinds(rule)
-    blob = _rule_search_blob(rule).lower()
     event_keys = _rule_event_keys(rule)
+    index = _build_rule_event_index(rule)
 
-    event_name_match = any(term in blob for term in search_terms)
+    event_hit = _structured_event_match(index, search_terms)
     datalayer_match = bool(
         datalayer_event_name
+        and len(datalayer_event_name.strip()) >= _MIN_EVENT_TERM_LEN
         and datalayer_event_name.lower() in {key.lower() for key in event_keys}
     )
-    trigger_match = _trigger_matches(expected_trigger, trigger_kinds, event_keys)
-    send_beacon = _rule_has_send_beacon(rule)
-    custom_code_rule = _rule_uses_custom_code(rule)
+    if datalayer_match and event_hit is None:
+        event_hit = {
+            "field": "event_key",
+            "term": datalayer_event_name.lower(),
+            "score": 2,
+        }
 
-    considered = trigger_match or event_name_match or datalayer_match
+    event_name_match = event_hit is not None
+    custom_code_rule = _rule_uses_custom_code(rule)
+    code_blob = _rule_custom_code_blob(rule)
+    trigger_state = _trigger_matches(
+        expected_trigger,
+        trigger_kinds,
+        event_keys,
+        raw_expected=raw_expected_trigger,
+    )
+
+    custom_code_scroll_soft = False
+    if (
+        expected_trigger == "scroll"
+        and trigger_state == TRIGGER_NO_MATCH
+        and custom_code_rule
+        and _custom_code_has_scroll_tokens(code_blob)
+    ):
+        # Soft satisfaction only — never elevates to mapped/PASS.
+        custom_code_scroll_soft = True
+        trigger_state = TRIGGER_MATCH
+
+    trigger_ok = trigger_state == TRIGGER_MATCH and not custom_code_scroll_soft
+    trigger_soft_or_ok = trigger_state == TRIGGER_MATCH
+    send_beacon = _rule_has_send_beacon(rule)
+
+    considered = (
+        event_name_match
+        or trigger_ok
+        or custom_code_scroll_soft
+        or (trigger_state == TRIGGER_UNVERIFIABLE and event_name_match)
+    )
     unsupported = custom_code_rule and not send_beacon
-    if custom_code_rule and expected_trigger == "scroll":
-        considered = True
-        trigger_match = True
 
     mapped = (
         send_beacon
-        and trigger_match
-        and (event_name_match or datalayer_match)
+        and trigger_ok
+        and event_name_match
         and not unsupported
+        and not custom_code_scroll_soft
+        and trigger_state == TRIGGER_MATCH
     )
 
     reason = "partial_rule_match"
@@ -1046,13 +1165,22 @@ def _score_rule_match(
     elif unsupported:
         confidence_rank = 1
         reason = "custom_code_only_match"
-    elif trigger_match and (event_name_match or datalayer_match):
+    elif custom_code_scroll_soft and event_name_match:
+        confidence_rank = 2
+        reason = "custom_code_scroll_token_match"
+    elif custom_code_scroll_soft:
+        confidence_rank = 1
+        reason = "custom_code_scroll_token_match"
+    elif trigger_state == TRIGGER_UNVERIFIABLE and event_name_match:
+        confidence_rank = 2
+        reason = "trigger_unverifiable"
+    elif trigger_soft_or_ok and event_name_match:
         confidence_rank = 3
         reason = "trigger_and_identifier_without_beacon_chain"
-    elif trigger_match:
+    elif trigger_soft_or_ok:
         confidence_rank = 2
         reason = "trigger_match_only"
-    elif event_name_match or datalayer_match:
+    elif event_name_match:
         confidence_rank = 2
         reason = "identifier_match_only"
 
@@ -1060,8 +1188,12 @@ def _score_rule_match(
         "considered": considered,
         "mapped": mapped,
         "unsupported": unsupported,
-        "trigger_match": trigger_match,
-        "event_name_match": event_name_match or datalayer_match,
+        "trigger_match": trigger_ok,
+        "trigger_state": trigger_state,
+        "event_name_match": event_name_match,
+        "event_match_field": (event_hit or {}).get("field"),
+        "event_match_term": (event_hit or {}).get("term"),
+        "custom_code_scroll_soft": custom_code_scroll_soft,
         "send_beacon": send_beacon,
         "confidence_rank": confidence_rank,
         "reason": reason,
@@ -1072,25 +1204,34 @@ def _trigger_matches(
     expected_trigger: Optional[str],
     trigger_kinds: Set[str],
     event_keys: Set[str],
-) -> bool:
+    *,
+    raw_expected: str = "",
+) -> str:
+    """Return TRIGGER_MATCH | TRIGGER_NO_MATCH | TRIGGER_UNVERIFIABLE."""
     if not expected_trigger:
-        return bool(trigger_kinds)
+        # Missing or unknown expected trigger — never wildcard-match.
+        return TRIGGER_UNVERIFIABLE
 
     if expected_trigger == "pageload":
-        if "pageload" in trigger_kinds or "library_loaded" in trigger_kinds:
-            return True
-        return "datalayer" in trigger_kinds and bool(event_keys)
-
-    if expected_trigger == "click":
-        return "click" in trigger_kinds
-
-    if expected_trigger == "submit":
-        return "submit" in trigger_kinds
+        if trigger_kinds_compatible("pageload", trigger_kinds):
+            return TRIGGER_MATCH
+        if "datalayer" in trigger_kinds and bool(event_keys):
+            return TRIGGER_MATCH
+        return TRIGGER_NO_MATCH
 
     if expected_trigger == "scroll":
-        return "scroll" in trigger_kinds or "custom_code" in trigger_kinds
+        if "scroll" in trigger_kinds:
+            return TRIGGER_MATCH
+        # custom_code alone is NOT a scroll match (handled as soft path by caller).
+        return TRIGGER_NO_MATCH
 
-    return expected_trigger in trigger_kinds
+    if trigger_kinds_compatible(expected_trigger, trigger_kinds):
+        return TRIGGER_MATCH
+
+    if expected_trigger in trigger_kinds:
+        return TRIGGER_MATCH
+
+    return TRIGGER_NO_MATCH
 
 
 def _infer_rule_trigger_kinds(rule: LaunchRuleDetail) -> Set[str]:
@@ -1098,23 +1239,66 @@ def _infer_rule_trigger_kinds(rule: LaunchRuleDetail) -> Set[str]:
     for event in rule.events:
         path = str(event.module_path or "").lower()
         delegate = str(event.delegate_id or "").lower()
+        leaf = str(event.leaf or "").lower()
+        blob = f"{path} {delegate} {leaf}"
         settings = event.settings_summary or {}
 
         if "custom-code" in path or "custom-code" in delegate:
             kinds.add("custom_code")
-        if "click" in path or "click" in delegate:
+        if "click" in blob:
             kinds.add("click")
-        if "submit" in path or "submit" in delegate:
+        if "submit" in blob:
             kinds.add("submit")
-        if "scroll" in path or "scroll" in delegate:
+        if "scroll" in blob:
             kinds.add("scroll")
-        if "library-loaded" in path or "libraryloaded" in delegate:
+        if any(token in blob for token in ("hover", "mouseover", "mouseenter")):
+            kinds.add("hover")
+            kinds.add("mouseover")
+        if any(token in blob for token in ("focus", "blur", "change")):
+            kinds.add("form_field")
+            if "focus" in blob:
+                kinds.add("focus")
+            if "blur" in blob:
+                kinds.add("blur")
+            if "change" in blob:
+                kinds.add("change")
+        if any(token in blob for token in ("media", "video", "media-ended", "mediaended")):
+            kinds.add("media")
+        if any(token in blob for token in ("enters-viewport", "entersviewport", "viewport")):
+            kinds.add("viewport")
+        if any(token in blob for token in ("time-on-page", "timeonpage", "timer")):
+            kinds.add("time")
+        if any(
+            token in blob
+            for token in (
+                "library-loaded",
+                "libraryloaded",
+                "dom-ready",
+                "domready",
+                "page-top",
+                "pagetop",
+                "page-bottom",
+                "pagebottom",
+            )
+        ):
             kinds.add("pageload")
             kinds.add("library_loaded")
+        if "direct-call" in blob or "directcall" in blob:
+            kinds.add("direct_call")
+        if "data-element-changed" in blob or "dataelementchanged" in blob:
+            kinds.add("data_element_change")
+        if "history-change" in blob or "historychange" in blob:
+            kinds.add("history_change")
         if "datalayer" in path or "datalayerpush" in path:
             kinds.add("datalayer")
             event_key = str(settings.get("eventKey") or "").strip().lower()
-            if event_key in {"pageload", "page_load", "page load", "pageview"}:
+            if event_key in {
+                "pageload",
+                "page_load",
+                LABEL_PAGE_LOAD_LOWER,
+                "pageview",
+                "page_view",
+            }:
                 kinds.add("pageload")
 
     if rule.has_custom_code:
@@ -1131,7 +1315,131 @@ def _rule_event_keys(rule: LaunchRuleDetail) -> Set[str]:
     return keys
 
 
+def _build_rule_event_index(rule: LaunchRuleDetail) -> dict:
+    """Structured fields used for event-name matching (no arbitrary JSON blob)."""
+    rule_name = str(rule.name or "")
+    event_fields: List[str] = []
+    data_elements: List[str] = []
+
+    for event in rule.events:
+        settings = event.settings_summary if isinstance(event.settings_summary, dict) else {}
+        for key in ("eventKey", "eventName", "name", "type", "method"):
+            value = settings.get(key)
+            if value:
+                event_fields.append(str(value))
+        for ref in event.data_element_refs or []:
+            if ref:
+                data_elements.append(str(ref))
+        for match in _DE_REF_RE.findall(json.dumps(settings, default=str)):
+            data_elements.append(match)
+
+    for action in rule.actions:
+        settings = action.settings_summary if isinstance(action.settings_summary, dict) else {}
+        for key in (
+            "eventName",
+            "trackAction",
+            "actionName",
+            "linkName",
+            "name",
+            "events",
+        ):
+            value = settings.get(key)
+            if value is None:
+                continue
+            if isinstance(value, (list, tuple)):
+                event_fields.extend(str(v) for v in value if v)
+            else:
+                event_fields.append(str(value))
+        tracker = settings.get("trackerProperties")
+        if isinstance(tracker, dict):
+            for key in ("events", "eVar", "prop", "linkName", "pageName"):
+                value = tracker.get(key)
+                if value:
+                    event_fields.append(str(value))
+            blob = json.dumps(tracker, default=str)
+            event_fields.extend(_EVENT_NAME_RE.findall(blob))
+            data_elements.extend(_DE_REF_RE.findall(blob))
+        for ref in action.data_element_refs or []:
+            if ref:
+                data_elements.append(str(ref))
+        settings_blob = json.dumps(settings, default=str)
+        event_fields.extend(_EVENT_NAME_RE.findall(settings_blob))
+        data_elements.extend(_DE_REF_RE.findall(settings_blob))
+
+    return {
+        "rule_name": rule_name,
+        "event_fields": event_fields,
+        "data_elements": data_elements,
+    }
+
+
+def _token_boundary_match(haystack: str, term: str) -> bool:
+    if not haystack or not term:
+        return False
+    pattern = re.compile(rf"(?<![a-z0-9_]){re.escape(term)}(?![a-z0-9_])", re.IGNORECASE)
+    return bool(pattern.search(haystack))
+
+
+def _structured_event_match(
+    index: dict,
+    search_terms: Set[str],
+) -> Optional[dict]:
+    """Match search terms against rule name / event fields / DE refs only.
+
+    Scores: rule_name=3 > event_field=2 > data_element=1.
+    """
+    best: Optional[dict] = None
+    for term in search_terms:
+        if len(term) < _MIN_EVENT_TERM_LEN:
+            continue
+        if _token_boundary_match(str(index.get("rule_name") or ""), term):
+            hit = {"field": "rule_name", "term": term, "score": 3}
+            if best is None or hit["score"] > best["score"]:
+                best = hit
+            continue
+        for field in index.get("event_fields") or []:
+            if _token_boundary_match(str(field), term):
+                hit = {"field": "event_field", "term": term, "score": 2}
+                if best is None or hit["score"] > best["score"]:
+                    best = hit
+                break
+        for ref in index.get("data_elements") or []:
+            if _token_boundary_match(str(ref), term):
+                hit = {"field": "data_element", "term": term, "score": 1}
+                if best is None or hit["score"] > best["score"]:
+                    best = hit
+                break
+    return best
+
+
+def _rule_custom_code_blob(rule: LaunchRuleDetail) -> str:
+    parts: List[str] = []
+    for event in rule.events:
+        settings = event.settings_summary if isinstance(event.settings_summary, dict) else {}
+        for key in ("source", "code", "script", "js"):
+            value = settings.get(key)
+            if value:
+                parts.append(str(value))
+    for action in rule.actions:
+        settings = action.settings_summary if isinstance(action.settings_summary, dict) else {}
+        for key in ("source", "code", "script", "js"):
+            value = settings.get(key)
+            if value:
+                parts.append(str(value))
+    return " ".join(parts).lower()
+
+
+def _custom_code_has_scroll_tokens(code_blob: str) -> bool:
+    if not code_blob:
+        return False
+    for token in _SCROLL_CODE_TOKENS:
+        if _token_boundary_match(code_blob, token):
+            return True
+    return False
+
+
 def _rule_search_blob(rule: LaunchRuleDetail) -> str:
+    """Legacy blob helper retained for diagnostics; matching no longer uses it."""
     parts = [rule.name]
     for event in rule.events:
         parts.append(event.module_path)
@@ -1266,24 +1574,48 @@ def _score_gtm_tag_match(
     search_terms: Set[str],
     datalayer_event_name: str,
 ) -> dict:
-    blob = _gtm_tag_search_blob(tag, parse).lower()
-    event_name_match = any(term in blob for term in search_terms)
+    # Structured-ish fields: tag/trigger names and event names — not full JSON dump.
+    name_fields = [
+        tag.name,
+        tag.event_name,
+        tag.tag_id,
+        tag.function,
+    ]
+    trigger_lookup = {trigger.trigger_id: trigger for trigger in parse.trigger_details}
+    for trigger_id in tag.trigger_ids:
+        trigger = trigger_lookup.get(trigger_id)
+        if trigger is None:
+            continue
+        name_fields.extend([trigger.name, trigger.trigger_type, trigger.event_name])
+    index = {
+        "rule_name": " ".join(str(p) for p in name_fields if p),
+        "event_fields": [str(p) for p in name_fields if p],
+        "data_elements": [],
+    }
+    event_hit = _structured_event_match(index, search_terms)
     datalayer_match = bool(
         datalayer_event_name
-        and datalayer_event_name.lower() in blob
+        and len(datalayer_event_name.strip()) >= _MIN_EVENT_TERM_LEN
+        and _token_boundary_match(" ".join(str(p) for p in name_fields if p), datalayer_event_name.lower())
     )
+    if datalayer_match and event_hit is None:
+        event_hit = {"field": "event_field", "term": datalayer_event_name.lower(), "score": 2}
+    event_name_match = event_hit is not None
     trigger_kinds = _infer_gtm_tag_trigger_kinds(tag, parse)
-    trigger_match = _trigger_matches(expected_trigger, trigger_kinds, {tag.event_name})
+    trigger_state = _trigger_matches(expected_trigger, trigger_kinds, {tag.event_name or ""})
+    trigger_ok = trigger_state == TRIGGER_MATCH
     ga4_event = tag.is_ga4_event
     opaque = tag.has_custom_code or tag.disposition in {"ambiguous", "unsupported"}
 
-    considered = trigger_match or event_name_match or datalayer_match
-    unsupported = opaque and not (event_name_match or datalayer_match)
+    considered = trigger_ok or event_name_match or (
+        trigger_state == TRIGGER_UNVERIFIABLE and event_name_match
+    )
+    unsupported = opaque and not event_name_match
     mapped = (
         not unsupported
         and tag.disposition == "discovered"
-        and trigger_match
-        and (event_name_match or datalayer_match or tag.is_page_view)
+        and trigger_ok
+        and (event_name_match or tag.is_page_view)
     )
 
     reason = "partial_gtm_tag_match"
@@ -1294,13 +1626,16 @@ def _score_gtm_tag_match(
     elif unsupported:
         confidence_rank = 1
         reason = "opaque_gtm_tag_configuration"
-    elif trigger_match and (event_name_match or datalayer_match):
+    elif trigger_state == TRIGGER_UNVERIFIABLE and event_name_match:
+        confidence_rank = 2
+        reason = "trigger_unverifiable"
+    elif trigger_ok and event_name_match:
         confidence_rank = 3
         reason = "gtm_trigger_and_identifier_without_clear_tag_semantics"
-    elif trigger_match:
+    elif trigger_ok:
         confidence_rank = 2
         reason = "gtm_trigger_match_only"
-    elif event_name_match or datalayer_match:
+    elif event_name_match:
         confidence_rank = 2
         reason = "gtm_identifier_match_only"
 
@@ -1308,8 +1643,11 @@ def _score_gtm_tag_match(
         "considered": considered,
         "mapped": mapped,
         "unsupported": unsupported,
-        "trigger_match": trigger_match,
-        "event_name_match": event_name_match or datalayer_match,
+        "trigger_match": trigger_ok,
+        "trigger_state": trigger_state,
+        "event_name_match": event_name_match,
+        "event_match_field": (event_hit or {}).get("field"),
+        "event_match_term": (event_hit or {}).get("term"),
         "ga4_event": ga4_event,
         "confidence_rank": confidence_rank,
         "reason": reason,
@@ -1444,30 +1782,51 @@ def _score_aep_marker_match(
     search_terms: Set[str],
     datalayer_event_name: str,
 ) -> dict:
-    blob = _aep_marker_search_blob(marker).lower()
-    event_name_match = any(term in blob for term in search_terms)
+    name_fields = [
+        marker.name,
+        marker.xdm_event_type,
+        marker.datalayer_event_name,
+        marker.event_type,
+        marker.marker_id,
+    ]
+    index = {
+        "rule_name": " ".join(str(p) for p in name_fields if p),
+        "event_fields": [str(p) for p in name_fields if p],
+        "data_elements": [],
+    }
+    event_hit = _structured_event_match(index, search_terms)
     datalayer_match = bool(
         datalayer_event_name
-        and datalayer_event_name.lower() in blob
+        and len(datalayer_event_name.strip()) >= _MIN_EVENT_TERM_LEN
+        and _token_boundary_match(
+            " ".join(str(p) for p in name_fields if p),
+            datalayer_event_name.lower(),
+        )
     )
+    if datalayer_match and event_hit is None:
+        event_hit = {"field": "event_field", "term": datalayer_event_name.lower(), "score": 2}
+    event_name_match = event_hit is not None
     trigger_kinds = _infer_aep_marker_trigger_kinds(marker)
-    trigger_match = _trigger_matches(
+    trigger_state = _trigger_matches(
         expected_trigger,
         trigger_kinds,
         {marker.datalayer_event_name} if marker.datalayer_event_name else set(),
     )
+    trigger_ok = trigger_state == TRIGGER_MATCH
     send_event = _marker_has_send_event(marker)
     opaque = marker.disposition in {"ambiguous", "unsupported"} or marker.has_custom_code
     runtime_only = marker.disposition == "ambiguous" and not marker.xdm_event_type
 
-    considered = trigger_match or event_name_match or datalayer_match
-    unsupported = runtime_only or (opaque and not (event_name_match or datalayer_match))
+    considered = trigger_ok or event_name_match or (
+        trigger_state == TRIGGER_UNVERIFIABLE and event_name_match
+    )
+    unsupported = runtime_only or (opaque and not event_name_match)
     mapped = (
         not unsupported
         and marker.disposition == "discovered"
         and send_event
-        and trigger_match
-        and (event_name_match or datalayer_match or _marker_is_page_view(marker))
+        and trigger_ok
+        and (event_name_match or _marker_is_page_view(marker))
     )
 
     reason = "partial_aep_marker_match"
@@ -1478,13 +1837,16 @@ def _score_aep_marker_match(
     elif unsupported:
         confidence_rank = 1
         reason = "runtime_only_or_opaque_aep_configuration"
-    elif trigger_match and (event_name_match or datalayer_match):
+    elif trigger_state == TRIGGER_UNVERIFIABLE and event_name_match:
+        confidence_rank = 2
+        reason = "trigger_unverifiable"
+    elif trigger_ok and event_name_match:
         confidence_rank = 3
         reason = "aep_trigger_and_identifier_without_clear_sendevent"
-    elif trigger_match:
+    elif trigger_ok:
         confidence_rank = 2
         reason = "aep_trigger_match_only"
-    elif event_name_match or datalayer_match:
+    elif event_name_match:
         confidence_rank = 2
         reason = "aep_identifier_match_only"
 
@@ -1492,8 +1854,11 @@ def _score_aep_marker_match(
         "considered": considered,
         "mapped": mapped,
         "unsupported": unsupported,
-        "trigger_match": trigger_match,
-        "event_name_match": event_name_match or datalayer_match,
+        "trigger_match": trigger_ok,
+        "trigger_state": trigger_state,
+        "event_name_match": event_name_match,
+        "event_match_field": (event_hit or {}).get("field"),
+        "event_match_term": (event_hit or {}).get("term"),
         "send_event": send_event,
         "confidence_rank": confidence_rank,
         "reason": reason,
@@ -1517,7 +1882,7 @@ def _infer_aep_marker_trigger_kinds(marker: AepEventMarker) -> Set[str]:
         kinds.add("custom_code")
     if datalayer:
         kinds.add("datalayer")
-        if datalayer in {"pageload", "page_load", "page load", "pageview"}:
+        if datalayer in {"pageload", "page_load", LABEL_PAGE_LOAD_LOWER, "pageview"}:
             kinds.add("pageload")
     if marker.source == "launch_rule" and datalayer == "pageload":
         kinds.add("pageload")
@@ -1530,7 +1895,7 @@ def _marker_is_page_view(marker: AepEventMarker) -> bool:
     datalayer = (marker.datalayer_event_name or "").lower()
     if any(hint in xdm for hint in _PAGE_VIEW_XDM_HINTS):
         return True
-    if datalayer in {"pageload", "page_load", "page load", "pageview"}:
+    if datalayer in {"pageload", "page_load", LABEL_PAGE_LOAD_LOWER, "pageview"}:
         return True
     return "page view" in name or "pageview" in name
 

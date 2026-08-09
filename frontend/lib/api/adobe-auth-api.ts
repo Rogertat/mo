@@ -55,7 +55,7 @@ export async function getAdobeAuthToken(authData: AdobeAuthRequest): Promise<Ado
 
   if (!response.ok) {
     const errorData = await response.json().catch(() => ({}));
-    throw new Error(errorData.detail || 'Failed to authenticate with Adobe');
+    throw new Error(errorData.detail ?? 'Failed to authenticate with Adobe');
   }
 
   return response.json();
@@ -73,7 +73,7 @@ export async function listReactorCompanies(input: {
     body: JSON.stringify({
       access_token: input.access_token,
       api_key: input.api_key,
-      ims_org: input.ims_org || '',
+      ims_org: input.ims_org ?? '',
     }),
   });
   const data = await response.json().catch(() => ({}));
@@ -158,7 +158,7 @@ export async function createReactorProperty(input: {
         ims_org: input.ims_org,
         name: input.name,
         domains: input.domains,
-        platform: input.platform || 'web',
+        platform: input.platform ?? 'web',
       }),
     }
   );
@@ -168,7 +168,7 @@ export async function createReactorProperty(input: {
       typeof data?.detail === 'string' ? data.detail : 'Failed to create Adobe property'
     );
   }
-  return { property_id: String(data?.property_id || '') };
+  return { property_id: String(data?.property_id ?? '') };
 }
 
 /** Fetch property publish environments + Web SDK status. */
@@ -288,7 +288,7 @@ export async function createAdobeProperty(
 
     if (!response.ok) {
       const errorData = await response.json();
-      throw new Error(errorData.detail || 'Failed to create Adobe property');
+      throw new Error(errorData.detail ?? 'Failed to create Adobe property');
     }
 
     return await response.json();
@@ -319,7 +319,7 @@ export async function saveAutotagConfig(projectId: number, configData: any) {
 
     if (!response.ok) {
       const errorData = await response.json();
-      throw new Error(errorData.detail || 'Failed to save autotag configuration');
+      throw new Error(errorData.detail ?? 'Failed to save autotag configuration');
     }
 
     return await response.json();

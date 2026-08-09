@@ -24,8 +24,6 @@ _BLOCK_TEXT_TOKENS = (
 )
 
 _BLOCK_HREF_PREFIXES = (
-    "mailto:",
-    "tel:",
     "javascript:",
 )
 

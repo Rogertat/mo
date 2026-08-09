@@ -71,7 +71,7 @@ export function isMultiPlatformAuditResponse(
     typeof value === "object" &&
     value !== null &&
     "audit_group_id" in value &&
-    Array.isArray((value as MultiPlatformAuditResponse).platforms)
+    Array.isArray(value.platforms)
   )
 }
 
@@ -234,6 +234,31 @@ export interface AnalyticsPresenceScenario {
   expected_contract?: Record<string, unknown> | null
   observed_contract?: Record<string, unknown> | null
   prescriptive_mode?: boolean
+}
+
+export interface AuditPageLedgerEntry {
+  page_id: string
+  url: string
+  status: string
+  attempt: number
+  lease_token?: string
+  leased_at?: number
+  reason?: string
+  updated_at?: number
+  celery_task_id?: string
+  last_dispatch_at?: number
+}
+
+export interface AuditPageLedgerResponse {
+  audit_session_id: string
+  status: string
+  overall_status?: string
+  page_count: number
+  queued: number
+  leased: number
+  completed: number
+  failed: number
+  pages: AuditPageLedgerEntry[]
 }
 
 export interface AuditSummary {
@@ -608,6 +633,14 @@ export class AuditApiService {
       }
       throw e
     }
+  }
+
+  static async getAuditPages(
+    auditSessionId: string
+  ): Promise<AuditPageLedgerResponse> {
+    return ApiClient.get<AuditPageLedgerResponse>(
+      `/analytics-presence-audit/${auditSessionId}/pages`
+    )
   }
 
   // Cancel a running audit

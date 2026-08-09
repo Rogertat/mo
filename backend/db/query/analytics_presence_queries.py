@@ -11,6 +11,9 @@ from sqlmodel import Session, select
 
 from models import AnalyticsPresenceAuditDB
 
+
+STATUS_YET_TO_START = "Yet to start"
+
 # Max platform slots per grouped audit run (launch + gtm + aep + buffer).
 GROUP_LOOKUP_ROW_LIMIT = 20
 
@@ -34,7 +37,7 @@ _IN_PROGRESS_STATUSES = {"RUNNING", "IN_PROGRESS"}
 def clean_audit_dashboard_status(overall_status: Optional[str]) -> str:
     """Map DB overall_status to dashboard UI labels."""
     if not overall_status:
-        return "Yet to start"
+        return STATUS_YET_TO_START
     status = str(overall_status).upper().replace("-", "_")
     if status in _COMPLETED_STATUSES:
         return "Completed"
@@ -47,7 +50,7 @@ def clean_audit_dashboard_status(overall_status: Optional[str]) -> str:
     spaced = str(overall_status).upper().replace("-", " ")
     if spaced in {"IN PROGRESS"}:
         return "In Progress"
-    return "Yet to start"
+    return STATUS_YET_TO_START
 
 
 def resolve_dashboard_row_status(
@@ -63,11 +66,11 @@ def resolve_dashboard_row_status(
     session id is treated as Completed.
     """
     if not has_audit:
-        return "Yet to start"
+        return STATUS_YET_TO_START
     clean = clean_audit_dashboard_status(overall_status)
-    if clean == "Yet to start" and audit_session_id:
+    if clean == STATUS_YET_TO_START and audit_session_id:
         raw = str(overall_status or "").strip()
-        if raw and clean_audit_dashboard_status(raw) == "Yet to start":
+        if raw and clean_audit_dashboard_status(raw) == STATUS_YET_TO_START:
             return "Completed"
     return clean
 
@@ -183,7 +186,7 @@ def aggregate_dashboard_summary_from_meta(
                         action_needed += 1
                 except (TypeError, ValueError):
                     pass
-        elif status == "Yet to start":
+        elif status == STATUS_YET_TO_START:
             yet_to_start += 1
         elif status == "Cancelled":
             cancelled += 1

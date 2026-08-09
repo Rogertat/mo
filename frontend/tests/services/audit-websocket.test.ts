@@ -74,14 +74,25 @@ describe('AuditWebSocketService', () => {
       );
     });
 
-    test('should disconnect existing connection before connecting new one', () => {
+    test('should reuse existing connection for the same session', () => {
       const disconnectSpy = jest.spyOn(service, 'disconnect');
       const auditSessionId = 'test-session-123';
 
       service.connect(auditSessionId);
       service.connect(auditSessionId);
 
+      expect(globalThis.WebSocket).toHaveBeenCalledTimes(1);
+      expect(disconnectSpy).not.toHaveBeenCalled();
+    });
+
+    test('should disconnect existing connection before connecting a different session', () => {
+      const disconnectSpy = jest.spyOn(service, 'disconnect');
+
+      service.connect('session-a');
+      service.connect('session-b');
+
       expect(disconnectSpy).toHaveBeenCalled();
+      expect(globalThis.WebSocket).toHaveBeenCalledTimes(2);
     });
 
     test('should handle WebSocket creation failure', () => {

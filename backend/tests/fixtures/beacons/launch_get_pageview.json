@@ -1,0 +1,16 @@
+{
+  "id": "launch_get_pageview",
+  "description": "Adobe AppMeasurement GET page view: pageName in query, no pe.",
+  "platform": "launch",
+  "method": "GET",
+  "url": "https://example.com/b/ss/examplersid/1/JS-2.22.0?AQB=1&ndh=1&t=5%2F8%2F2026%2017%3A0%3A0%203%20330&pageName=home%3Aindex&g=https%3A%2F%2Fexample.com%2F&r=&s=2560x1440&c=24&j=1.6&v=N&k=Y&bw=1920&bh=969&AQE=1",
+  "body": "",
+  "headers": {
+    "content-type": ""
+  },
+  "expected": {
+    "is_page_view": true,
+    "is_click": false,
+    "is_scroll": false
+  }
+}

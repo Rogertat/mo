@@ -157,7 +157,7 @@ describe("audit-heal-records adobe verification", () => {
     expect(isHealRecordReadyForRollback(merged[storageKey], "adobe_launch")).toBe(true)
   })
 
-    it("drops orphan local heal records that are missing from backend history", () => {
+  it("preserves verifying local heal records while backend history still lags", () => {
     saveHealRecordsForBatch(projectId, {
       rowKeys: [storageKey],
       url: "https://example.com/apply",
@@ -167,6 +167,38 @@ describe("audit-heal-records adobe verification", () => {
       categories: ["Form & Engagement Tracking Audit"],
       platform: "adobe_launch",
     })
+
+    const merged = mergeAdobeHealRecordsFromBackend(projectId, {
+      configurations: [
+        {
+          auto_tag_schema_details: {
+            adobe_heal_history: [],
+          },
+        },
+      ],
+    })
+
+    expect(merged[storageKey]?.implementationId).toBe("adobe_impl_orphan")
+    expect(isHealRecordAwaitingProof(merged[storageKey])).toBe(true)
+    expect(isHealRecordReadyForRollback(merged[storageKey], "adobe_launch")).toBe(true)
+  })
+
+  it("drops settled orphan local heal records that are missing from backend history", () => {
+    saveHealRecordsForBatch(projectId, {
+      rowKeys: [storageKey],
+      url: "https://example.com/apply",
+      implementationId: "adobe_impl_orphan_settled",
+      configId: 9,
+      issueTypes: ["Form"],
+      categories: ["Form & Engagement Tracking Audit"],
+      platform: "adobe_launch",
+    })
+    const existing = readHealRecords(projectId)
+    existing[storageKey] = {
+      ...existing[storageKey],
+      verificationStatus: "verified",
+    }
+    writeHealRecords(projectId, existing)
 
     const merged = mergeAdobeHealRecordsFromBackend(projectId, {
       configurations: [

@@ -1,5 +1,8 @@
-import { test, expect, type Page, type Route } from "@playwright/test"
+﻿import { test, expect, type Page, type Route } from "@playwright/test"
 import { buildTestJwt, TEST_USER } from "./fixtures/auth"
+
+/** Mock-only credential for stubbed login API — not a production secret. */
+const E2E_LOGIN_PASSWORD = process.env.E2E_LOGIN_PASSWORD ?? "e2e-mock-login" // NOSONAR
 
 type LoginMockOptions = {
   loginStatus?: number
@@ -149,7 +152,7 @@ async function installLoginMocks(page: Page, options: LoginMockOptions = {}) {
     return fulfill(route, { success: true, data: [] })
   }
 
-  // Match backend only — `**/api/**` also hits Vite modules under /lib/api/
+  // Match backend only â€” `**/api/**` also hits Vite modules under /lib/api/
   await page.route("http://localhost:8000/api/**", apiHandler)
   await page.route("http://127.0.0.1:8000/api/**", apiHandler)
   await page.route("http://localhost:8000/**", apiHandler)
@@ -211,7 +214,7 @@ test.describe("Login /login", () => {
       page.getByText("Please enter a valid email address", { exact: true })
     ).toBeVisible()
 
-    await page.locator("#password").fill("password123")
+    await page.locator("#password").fill(E2E_LOGIN_PASSWORD)
     await page.getByRole("checkbox").nth(1).check()
     // HTML5 type=email may block submit; force JS validation path if needed
     const submitEnabled = await page.getByRole("button", { name: /^Sign in$/i }).isEnabled()
@@ -252,7 +255,7 @@ test.describe("Login /login", () => {
   test("1. privacy policy required before login API", async ({ page }) => {
     const state = await installLoginMocks(page)
     await gotoLogin(page)
-    await fillCredentials(page, "user@company.com", "password123", { privacy: false })
+    await fillCredentials(page, "user@company.com", E2E_LOGIN_PASSWORD, { privacy: false })
     await page.getByRole("button", { name: /^Sign in$/i }).click()
     await expect(
       page.getByText("You must acknowledge the Privacy Policy to continue.", {
@@ -266,7 +269,7 @@ test.describe("Login /login", () => {
   test("1. valid credentials persist session and navigate home", async ({ page }) => {
     const state = await installLoginMocks(page)
     await gotoLogin(page)
-    await fillCredentials(page, "user@company.com", "password123")
+    await fillCredentials(page, "user@company.com", E2E_LOGIN_PASSWORD)
     await page.getByRole("button", { name: /^Sign in$/i }).click()
     await expect(page).toHaveURL(/\/$/, { timeout: 15_000 })
     expect(state.loginCalls).toBe(1)
@@ -294,7 +297,7 @@ test.describe("Login /login", () => {
   test("1. network failure shows retryable error and stays on login", async ({ page }) => {
     await installLoginMocks(page, { loginAbort: true })
     await gotoLogin(page)
-    await fillCredentials(page, "user@company.com", "password123")
+    await fillCredentials(page, "user@company.com", E2E_LOGIN_PASSWORD)
     await page.getByRole("button", { name: /^Sign in$/i }).click()
     await expect(page.getByText("Login failed. Please try again.", { exact: true })).toBeVisible()
     await expect(page).toHaveURL(/\/login/)
@@ -303,7 +306,7 @@ test.describe("Login /login", () => {
   test("1. Remember me writes auth to localStorage", async ({ page }) => {
     await installLoginMocks(page)
     await gotoLogin(page)
-    await fillCredentials(page, "user@company.com", "password123", { rememberMe: true })
+    await fillCredentials(page, "user@company.com", E2E_LOGIN_PASSWORD, { rememberMe: true })
     await page.getByRole("button", { name: /^Sign in$/i }).click()
     await expect(page).toHaveURL(/\/$/, { timeout: 15_000 })
     const localToken = await page.evaluate(() => localStorage.getItem("authToken"))
@@ -315,16 +318,16 @@ test.describe("Login /login", () => {
   test("1. password visibility toggle does not change submitted value", async ({ page }) => {
     const state = await installLoginMocks(page)
     await gotoLogin(page)
-    await fillCredentials(page, "user@company.com", "password123")
+    await fillCredentials(page, "user@company.com", E2E_LOGIN_PASSWORD)
     await expect(page.locator("#password")).toHaveAttribute("type", "password")
     await page.getByRole("button", { name: /Show password/i }).click()
     await expect(page.locator("#password")).toHaveAttribute("type", "text")
-    await expect(page.locator("#password")).toHaveValue("password123")
+    await expect(page.locator("#password")).toHaveValue(E2E_LOGIN_PASSWORD)
     await page.getByRole("button", { name: /^Sign in$/i }).click()
     await expect(page).toHaveURL(/\/$/, { timeout: 15_000 })
     expect(state.lastLoginBody).toMatchObject({
       email: "user@company.com",
-      password: "password123",
+      password: E2E_LOGIN_PASSWORD,
     })
   })
 
@@ -451,7 +454,7 @@ test.describe("Login /login", () => {
     // Password form is usable immediately even while SSO is still checking
     await expect(page.locator("#email")).toBeVisible()
     await page.locator("#email").fill("ready@company.com")
-    await page.locator("#password").fill("password123")
+    await page.locator("#password").fill(E2E_LOGIN_PASSWORD)
     await expect(page.getByRole("button", { name: /^Sign in$/i })).toBeEnabled()
   })
 
@@ -517,7 +520,7 @@ test.describe("Login /login", () => {
   test("3. providers API failure still allows password login", async ({ page }) => {
     const state = await installLoginMocks(page, { ssoProvidersStatus: 500 })
     await gotoLogin(page)
-    await fillCredentials(page, "user@company.com", "password123")
+    await fillCredentials(page, "user@company.com", E2E_LOGIN_PASSWORD)
     await page.getByRole("button", { name: /^Sign in$/i }).click()
     await expect(page).toHaveURL(/\/$/, { timeout: 15_000 })
     expect(state.loginCalls).toBe(1)
@@ -597,7 +600,7 @@ test.describe("Login /login", () => {
     await gotoLogin(page)
     await expect(page.getByRole("heading", { name: /Sign in to TrueMeasure/i })).toBeVisible()
     await expect(
-      page.getByAltText(/TrueMeasure — Digital measurement assurance/i)
+      page.getByAltText(/TrueMeasure â€” Digital measurement assurance/i)
     ).toBeVisible()
   })
 
@@ -615,7 +618,7 @@ test.describe("Login /login", () => {
       timeout: 15_000,
     })
     await expect(
-      page.getByAltText(/Acme Analytics — Digital measurement assurance/i)
+      page.getByAltText(/Acme Analytics â€” Digital measurement assurance/i)
     ).toBeVisible()
   })
 })

@@ -26,14 +26,14 @@ import { cn } from "@/lib/utils"
 type PresetRange = "7d" | "3m" | "6m" | "custom"
 
 function normalizeDomainKey(raw: string): string {
-  let s = String(raw || "").trim().toLowerCase()
+  let s = String(raw ?? "").trim().toLowerCase()
   s = s.replace(/^https?:\/\//, "")
   s = s.replace(/\/+$/, "")
   return s
 }
 
 function projectCreatedTime(p: Project): number {
-  const d = parseISO(String(p.created_date || ""))
+  const d = parseISO(String(p.created_date ?? ""))
   return isValid(d) ? d.getTime() : 0
 }
 
@@ -51,12 +51,12 @@ function uniqueProjectOptions(projects: Project[]): Array<{ id: number; label: s
     if (!byId.has(id)) byId.set(id, p)
   }
   const list = [...byId.values()]
-  const baseName = (p: Project) => (p.title || p.project_name || `Project ${p.id}`).trim()
+  const baseName = (p: Project) => (p.title ?? p.project_name ?? `Project ${p.id}`).trim()
   const norm = (s: string) => s.toLowerCase()
 
   const groupKey = (p: Project) => {
     const name = norm(baseName(p))
-    const dom = normalizeDomainKey(p.project_domain_url || "")
+    const dom = normalizeDomainKey(p.project_domain_url ?? "")
     if (dom) return `${name}||${dom}`
     return `${name}||__nodomain__||${p.id}`
   }
@@ -79,7 +79,7 @@ function uniqueProjectOptions(projects: Project[]): Array<{ id: number; label: s
   const merged = [...bestByGroup.values()]
   const rows = merged.map((p) => {
     const name = baseName(p)
-    const raw = String(p.project_domain_url || "").trim()
+    const raw = String(p.project_domain_url ?? "").trim()
     const displayDomain = raw
       ? raw.replace(/^https?:\/\//i, "").replace(/\/+$/, "")
       : ""
@@ -88,11 +88,11 @@ function uniqueProjectOptions(projects: Project[]): Array<{ id: number; label: s
   })
   const labelCount = new Map<string, number>()
   for (const r of rows) {
-    labelCount.set(r.label, (labelCount.get(r.label) || 0) + 1)
+    labelCount.set(r.label, (labelCount.get(r.label) ?? 0) + 1)
   }
   return rows
     .map((r) =>
-      (labelCount.get(r.label) || 0) > 1 ? { ...r, label: `${r.label} (#${r.id})` } : r
+      (labelCount.get(r.label) ?? 0) > 1 ? { ...r, label: `${r.label} (#${r.id})` } : r
     )
     .sort((a, b) => a.label.localeCompare(b.label, undefined, { sensitivity: "base" }))
 }
@@ -141,7 +141,7 @@ function buildChartRows(audits: AnalyticsPresenceAudit[]) {
       warn: safeNumber(a.warning_scenarios),
       fail: safeNumber(a.failed_scenarios),
       total: safeNumber(a.total_scenarios),
-      overall_status: String(a.overall_status || ""),
+      overall_status: String(a.overall_status ?? ""),
       auditId: a.id,
     }
   })
@@ -233,8 +233,12 @@ export default function AuditTrendsPage() {
         try {
           const proj = await ProjectsApi.getProjectById(selectedProjectId)
           if (!cancelled) {
-            const raw = String((proj as any)?.project_domain_url || "").trim()
-            setProjectWebsite(raw ? (raw.startsWith("http") ? raw : `https://${raw}`) : "")
+            const raw = String((proj as any)?.project_domain_url ?? "").trim()
+            let website = ""
+            if (raw) {
+              website = raw.startsWith("http") ? raw : `https://${raw}`
+            }
+            setProjectWebsite(website)
           }
         } catch {
           if (!cancelled) setProjectWebsite("")
@@ -242,11 +246,11 @@ export default function AuditTrendsPage() {
         // Backend default is 50; trends need full history (API max 500).
         const res = await AuditApiService.getProjectAudits(selectedProjectId, { limit: 500 })
         if (cancelled) return
-        setProjectName(res.project_name || `Project ${selectedProjectId}`)
+        setProjectName(res.project_name ?? `Project ${selectedProjectId}`)
         setAllAudits(Array.isArray(res.audits) ? res.audits : [])
       } catch (e: any) {
         if (cancelled) return
-        setError(e?.message || "Failed to load periodic report.")
+        setError(e?.message ?? "Failed to load periodic report.")
       } finally {
         if (!cancelled) setLoading(false)
       }
@@ -373,12 +377,15 @@ export default function AuditTrendsPage() {
     if (johariTrendRows.length === 0) return { domainMin: 0, domainTop: 100, ticks: [0, 25, 50, 75, 100] }
 
     const maxV = (johariTrendRows as any[]).reduce((m, r) => {
-      return Math.max(m, Number(r.healthy || 0), Number(r.inconsistent || 0), Number(r.blindSpot || 0))
+      return Math.max(m, Number(r.healthy ?? 0), Number(r.inconsistent ?? 0), Number(r.blindSpot ?? 0))
     }, 0)
 
     // Dynamic axis so close counts remain visually separable.
     // Keep a nice, predictable step based on scale.
-    const step = maxV <= 10 ? 1 : maxV <= 25 ? 5 : maxV <= 60 ? 10 : 25
+    let step = 25
+    if (maxV <= 10) step = 1
+    else if (maxV <= 25) step = 5
+    else if (maxV <= 60) step = 10
     const top = Math.max(step * 4, Math.ceil(maxV / step) * step)
     const ticks: number[] = []
     for (let t = 0; t <= top; t += step) ticks.push(t)
@@ -418,12 +425,13 @@ export default function AuditTrendsPage() {
               </h2>
             </div>
             <p className="text-sm text-gray-600">
-              {!hasProject
-                ? "Select a project to view trends, or open Periodic Analysis from Audit Results."
-                : loading
-                  ? "Loading periodic analysis…"
-                  : projectWebsite
-                    ? (
+              {(() => {
+                if (!hasProject) {
+                  return "Select a project to view trends, or open Periodic Analysis from Audit Results."
+                }
+                if (loading) return "Loading periodic analysis…"
+                if (projectWebsite) {
+                  return (
                         <a
                           href={projectWebsite}
                           target="_blank"
@@ -433,8 +441,10 @@ export default function AuditTrendsPage() {
                         >
                           {projectWebsite}
                         </a>
-                      )
-                    : projectName || "—"}
+                  )
+                }
+                return projectName ?? "—"
+              })()}
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -571,12 +581,14 @@ export default function AuditTrendsPage() {
             <div
               className={cn(
                 "line-clamp-2 min-h-[2.25rem] text-[15px] font-bold leading-tight tabular-nums",
-                !johariVariance.hasEnoughInRange
-                  ? "text-gray-500"
-                  : (johariVariance.healthyPct ?? 0) >= 0 ||
-                      (johariVariance.first.healthy === 0 && (johariVariance.last.healthy ?? 0) > 0)
-                    ? "text-[#16a34a]"
-                    : "text-[#dc2626]"
+                (() => {
+                  if (!johariVariance.hasEnoughInRange) return "text-gray-500"
+                  const healthyUp =
+                    (johariVariance.healthyPct ?? 0) >= 0 ||
+                    (johariVariance.first.healthy === 0 &&
+                      (johariVariance.last.healthy ?? 0) > 0)
+                  return healthyUp ? "text-[#16a34a]" : "text-[#dc2626]"
+                })()
               )}
               title={
                 johariVariance.hasEnoughInRange
@@ -623,11 +635,12 @@ export default function AuditTrendsPage() {
             <div
               className={cn(
                 "line-clamp-2 min-h-[2.25rem] text-[15px] font-bold leading-tight tabular-nums",
-                !johariVariance.hasEnoughInRange
-                  ? "text-gray-500"
-                  : (johariVariance.inconsistentPct ?? 0) <= 0
+                (() => {
+                  if (!johariVariance.hasEnoughInRange) return "text-gray-500"
+                  return (johariVariance.inconsistentPct ?? 0) <= 0
                     ? "text-[#16a34a]"
                     : "text-[#dc2626]"
+                })()
               )}
               title={
                 johariVariance.hasEnoughInRange
@@ -677,11 +690,12 @@ export default function AuditTrendsPage() {
             <div
               className={cn(
                 "line-clamp-2 min-h-[2.25rem] text-[15px] font-bold leading-tight tabular-nums",
-                !johariVariance.hasEnoughInRange
-                  ? "text-gray-500"
-                  : (johariVariance.blindSpotPct ?? 0) <= 0
+                (() => {
+                  if (!johariVariance.hasEnoughInRange) return "text-gray-500"
+                  return (johariVariance.blindSpotPct ?? 0) <= 0
                     ? "text-[#16a34a]"
                     : "text-amber-600"
+                })()
               )}
               title={
                 johariVariance.hasEnoughInRange
@@ -736,7 +750,7 @@ export default function AuditTrendsPage() {
                   <Tooltip
                     formatter={(v: any) => [`${v}%`, "Health score"]}
                     labelFormatter={(_, payload) => {
-                      const p = payload?.[0]?.payload as any
+                      const p = payload?.[0]?.payload
                       if (p?.iso) return format(new Date(p.iso), "dd MMM yyyy, HH:mm")
                       const n = Number(p?.ts)
                       return Number.isFinite(n) ? format(new Date(n), "dd MMM yyyy, HH:mm") : "—"
@@ -781,9 +795,9 @@ export default function AuditTrendsPage() {
                   />
                   <Tooltip
                     cursor={false}
-                    formatter={(v: any, name: any) => [Number(v), String(name || "")]}
+                    formatter={(v: any, name: any) => [Number(v), String(name ?? "")]}
                     labelFormatter={(_, payload) => {
-                      const p = payload?.[0]?.payload as any
+                      const p = payload?.[0]?.payload
                       if (p?.iso) return format(new Date(p.iso), "dd MMM yyyy, HH:mm")
                       const n = Number(p?.ts)
                       return Number.isFinite(n) ? format(new Date(n), "dd MMM yyyy, HH:mm") : "—"

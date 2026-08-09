@@ -2,13 +2,10 @@
 
 from __future__ import annotations
 
-from core.audit.deep_scan.discovery.bfs_frontier import (
-    FakeRedisClient,
-    RedisDiscoveryFrontier,
-    create_frontier as create_frontier_plan_path,
-)
 from core.audit.deep_scan.frontier import (
+    FakeRedisClient,
     MemoryDiscoveryFrontier,
+    RedisDiscoveryFrontier,
     RedisDiscoveryFrontier as RedisFrontier,
     clear_memory_frontier,
     create_frontier,
@@ -100,7 +97,7 @@ def test_redis_frontier_survives_process_restart_via_shared_client():
 
 def test_plan_path_bfs_frontier_reexport():
     store = FakeRedisClient()
-    fr = create_frontier_plan_path("plan-path", client=store)
+    fr = create_frontier("plan-path", client=store)
     assert fr.enqueue(["https://example.com/a"]) == 1
     assert fr.lease_next() == "https://example.com/a"
 

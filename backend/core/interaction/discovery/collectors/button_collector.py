@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from typing import Any, List
 
-from core.constants.discovery import interaction_discovery_limit
+from core.constants.discovery import SITE_CTA_BUTTON_SELECTOR, interaction_discovery_limit
 from core.interaction.cta_placement import read_cta_placement
 from core.interaction.discovery.models import RawInteractionCandidate
 
@@ -17,7 +17,8 @@ BUTTON_SELECTOR = (
     "button, input[type='button'], input[type='submit'], "
     "[role='button'], a.button, a.btn, [onclick], [data-action], "
     "[data-click], [data-track-click], [data-track], [data-adobe-id], "
-    "[data-analytics-id], [data-tracking], [data-analytics]"
+    "[data-analytics-id], [data-tracking], [data-analytics], "
+    f"{SITE_CTA_BUTTON_SELECTOR}"
 )
 
 

@@ -14,6 +14,10 @@ from core.interaction.probes.probe_common import (
     subtype_keys_for_scope,
 )
 
+
+LABEL_EL_EL_TAGNAME_TOLOWERCASE = "el => (el.tagName || '').toLowerCase()"
+LABEL_APPLY_NOW = "Apply Now"
+
 logger = logging.getLogger(__name__)
 
 MAX_PROBES_PER_SUBTYPE = 2
@@ -416,7 +420,7 @@ async def _run_selector_subtype(
         try:
             if not await control.is_visible():
                 continue
-            tag = (await control.evaluate("el => (el.tagName || '').toLowerCase()") or "").strip()
+            tag = (await control.evaluate(LABEL_EL_EL_TAGNAME_TOLOWERCASE) or "").strip()
             label = (await control.inner_text() or "").strip()
             aria = (await control.get_attribute("aria-label") or "").strip()
             control_label = label or aria or f"{tag} overlay"
@@ -464,7 +468,7 @@ async def _read_popup_control_label(control, *, fallback: str = "") -> str:
         if lowered == "view profile":
             return "View Profile"
         if lowered == "apply now":
-            return "Apply Now"
+            return LABEL_APPLY_NOW
         if lowered == "express interest":
             return "Express Interest"
         return phrase
@@ -488,7 +492,7 @@ async def _read_popup_control_label(control, *, fallback: str = "") -> str:
         if heading_text and ("team-card" in cls or await control.get_attribute("data-leader-id")):
             return "View Profile"
         if await control.get_attribute("data-product"):
-            return "Apply Now"
+            return LABEL_APPLY_NOW
     except Exception:
         pass
     cleaned = " ".join(raw.split())
@@ -550,9 +554,9 @@ async def _gather_modal_wired_openers(page) -> List[tuple[Any, str, str, Dict[st
         control = page.locator(f'[{_POPUP_OPENER_STAMP_ATTR}="{stamp}"]').first
         label = str(meta.get("text") or "").strip()
         if not label:
-            label = str(meta.get("modalTitle") or "Apply Now").strip()
+            label = str(meta.get("modalTitle") or LABEL_APPLY_NOW).strip()
         label = await _read_popup_control_label(control, fallback=label)
-        tag = (await control.evaluate("el => (el.tagName || '').toLowerCase()") or "button").strip()
+        tag = (await control.evaluate(LABEL_EL_EL_TAGNAME_TOLOWERCASE) or "button").strip()
         modal_meta = {
             "stamp": stamp,
             "modal_title": str(meta.get("modalTitle") or "").strip(),
@@ -589,7 +593,7 @@ async def _gather_popup_opener_controls(page) -> List[tuple[Any, str, str, Dict[
                 return
             if await _is_dropdown_menu_opener(control):
                 return
-            tag = (await control.evaluate("el => (el.tagName || '').toLowerCase()") or "").strip()
+            tag = (await control.evaluate(LABEL_EL_EL_TAGNAME_TOLOWERCASE) or "").strip()
             class_name = str(await control.get_attribute("class") or "")
             label = await _read_popup_control_label(
                 control,

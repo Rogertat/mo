@@ -123,11 +123,13 @@ def record_dead_letter(
     max_entries = _dlq_max_entries()
 
     redis_client = client if client is not None else _redis_client()
+    stored_in_redis = False
     if redis_client is not None:
         try:
             redis_client.rpush(key, payload)
             # Trim oldest when over capacity (keep newest max_entries).
             redis_client.ltrim(key, -max_entries, -1)
+            stored_in_redis = True
             logger.info(
                 "audit DLQ recorded session=%s page_id=%s url=%s reason=%s",
                 audit_session_id,
@@ -135,22 +137,22 @@ def record_dead_letter(
                 url,
                 reason,
             )
-            return entry
         except Exception as exc:
             logger.warning("audit DLQ Redis write failed, using memory: %s", exc)
 
-    with _MEMORY_LOCK:
-        bucket = _MEMORY_DLQ.setdefault(audit_session_id, [])
-        bucket.append(payload)
-        if len(bucket) > max_entries:
-            del bucket[: len(bucket) - max_entries]
-    logger.info(
-        "audit DLQ (memory) recorded session=%s page_id=%s url=%s reason=%s",
-        audit_session_id,
-        page_id,
-        url,
-        reason,
-    )
+    if not stored_in_redis:
+        with _MEMORY_LOCK:
+            bucket = _MEMORY_DLQ.setdefault(audit_session_id, [])
+            bucket.append(payload)
+            if len(bucket) > max_entries:
+                del bucket[: len(bucket) - max_entries]
+        logger.info(
+            "audit DLQ (memory) recorded session=%s page_id=%s url=%s reason=%s",
+            audit_session_id,
+            page_id,
+            url,
+            reason,
+        )
     return entry
 
 

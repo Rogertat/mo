@@ -2,6 +2,7 @@ import { enrichProjectFromAudits } from "@/lib/audit-project-status"
 import type { AnalyticsPresenceAudit, AuditDashboardProject, AuditType } from "@/lib/audit-api"
 import { backendTypeToFrontend } from "@/lib/audit-multi-platform"
 import { isScanType, scanTypeLabel, type ScanType } from "@/lib/scan-types"
+import { asString, firstString } from "@/lib/as-string"
 
 type DashboardAudit = AnalyticsPresenceAudit & {
   audit_type?: string
@@ -28,7 +29,7 @@ type DashboardRow = Record<string, unknown> & {
 export function resolveAuditScanType(audit: DashboardAudit): ScanType | null {
   const technical = audit.technical_details
   if (technical && typeof technical === "object") {
-    const raw = String((technical as Record<string, unknown>).scan_type || "")
+    const raw = asString((technical as Record<string, unknown>).scan_type)
       .trim()
       .toLowerCase()
     if (isScanType(raw)) {
@@ -61,12 +62,8 @@ export type BuildAuditDashboardRowsOptions = {
 }
 
 function getAuditGroupKey(audit: DashboardAudit): string | null {
-  const key = String(
-    audit.audit_group_id ||
-      audit.technical_details?.audit_group_id ||
-      ""
-  ).trim()
-  return key || null
+  const key = firstString(audit.audit_group_id, audit.technical_details?.audit_group_id)
+  return key ?? null
 }
 
 function resolveAuditType(
@@ -76,14 +73,14 @@ function resolveAuditType(
 ): AuditType | "" {
   return (
     normalizeAuditType(
-      audit.technical_details?.audit_type ||
-        audit.audit_type ||
-        audit.analytics_tool ||
-        audit.selected_tool ||
+      audit.technical_details?.audit_type ??
+        audit.audit_type ??
+        audit.analytics_tool ??
+        audit.selected_tool ??
         audit.tool
     ) ||
     normalizeAuditType(
-      persistedAuditTypeBySession[String(audit.audit_session_id || "")]
+      persistedAuditTypeBySession[asString(audit.audit_session_id)]
     ) ||
     ""
   )
@@ -91,12 +88,12 @@ function resolveAuditType(
 
 function auditRunTimestamp(audit: DashboardAudit, project: AuditDashboardProject): string | null {
   const value =
-    audit.created_date ||
-    audit.created_at ||
-    audit.updated_at ||
-    audit.finished_at ||
-    audit.started_at ||
-    project.created_date ||
+    audit.created_date ??
+    audit.created_at ??
+    audit.updated_at ??
+    audit.finished_at ??
+    audit.started_at ??
+    project.created_date ??
     null
   return typeof value === "string" ? value : null
 }
@@ -104,7 +101,7 @@ function auditRunTimestamp(audit: DashboardAudit, project: AuditDashboardProject
 function runTimestampMs(audits: DashboardAudit[], project: AuditDashboardProject): number {
   let max = 0
   for (const audit of audits) {
-    const ts = new Date(String(auditRunTimestamp(audit, project) || 0)).getTime()
+    const ts = new Date(firstString(auditRunTimestamp(audit, project), 0)).getTime()
     if (Number.isFinite(ts) && ts > max) max = ts
   }
   return max
@@ -112,7 +109,7 @@ function runTimestampMs(audits: DashboardAudit[], project: AuditDashboardProject
 
 function groupRowStatus(audits: DashboardAudit[]): string {
   const statuses = audits.map((audit) =>
-    String(audit.overall_status || "").toUpperCase()
+    asString(audit.overall_status).toUpperCase()
   )
   if (statuses.some((status) => status === "RUNNING" || status === "IN PROGRESS")) {
     return "In Progress"
@@ -176,16 +173,16 @@ function buildSingleAuditRow(
     ...project,
     latest_health_score: healthScore,
     latest_status: cleanStatus,
-    latest_audit_session_id: auditSessionId || audit.audit_session_id,
+    latest_audit_session_id: auditSessionId ?? audit.audit_session_id,
     latest_audit_type: resolvedAuditType,
     latest_audit_types: resolvedAuditType ? [resolvedAuditType] : [],
     latest_scan_type: resolvedScanType,
     latest_scan_type_label: formatAuditScanTypeLabel([resolvedScanType]),
     is_multi_platform: false,
-    created_date: runCreatedAt || project.created_date,
+    created_date: runCreatedAt ?? project.created_date,
     audit_run_created_at: runCreatedAt,
     audit_id: audit.id,
-    audit_row_id: `project-${project.id}-audit-${audit.audit_session_id || audit.id || index}`,
+    audit_row_id: `project-${project.id}-audit-${audit.audit_session_id ?? audit.id ?? index}`,
   }
 }
 
@@ -197,8 +194,8 @@ function buildGroupedAuditRow(
   persistedAuditTypeBySession: Record<string, string>
 ): DashboardRow {
   const sortedAudits = [...audits].sort((a, b) => {
-    const aTime = new Date(String(auditRunTimestamp(a, project) || 0)).getTime()
-    const bTime = new Date(String(auditRunTimestamp(b, project) || 0)).getTime()
+    const aTime = new Date(String(auditRunTimestamp(a, project) ?? 0)).getTime()
+    const bTime = new Date(String(auditRunTimestamp(b, project) ?? 0)).getTime()
     return bTime - aTime
   })
   const primary = sortedAudits[0]
@@ -221,12 +218,12 @@ function buildGroupedAuditRow(
           )
           if (resolved) return resolved
           return backendTypeToFrontend(
-            String(audit.technical_details?.audit_type || "launch")
+            asString(audit.technical_details?.audit_type) || "launch"
           )
         })
-        .filter(Boolean)
+        .filter((platform): platform is AuditType => Boolean(platform))
     )
-  ) as AuditType[]
+  )
 
   const runCreatedAt = auditRunTimestamp(primary, project)
   const primaryType = platformTypes[0] || resolveAuditType(primary, normalizeAuditType, persistedAuditTypeBySession)
@@ -237,7 +234,7 @@ function buildGroupedAuditRow(
     ...project,
     latest_health_score: groupHealthScore(sortedAudits),
     latest_status: groupRowStatus(sortedAudits),
-    latest_audit_session_id: auditSessionId || primary.audit_session_id,
+    latest_audit_session_id: auditSessionId ?? primary.audit_session_id,
     latest_audit_type: primaryType,
     latest_audit_types: platformTypes,
     latest_scan_type: primaryScanType,
@@ -247,7 +244,7 @@ function buildGroupedAuditRow(
     group_audit_session_ids: sortedAudits
       .map((audit) => audit.audit_session_id)
       .filter((id): id is string => Boolean(id)),
-    created_date: runCreatedAt || project.created_date,
+    created_date: runCreatedAt ?? project.created_date,
     audit_run_created_at: runCreatedAt,
     audit_id: primary.id,
     audit_row_id: `project-${project.id}-group-${groupId}`,
@@ -271,7 +268,7 @@ function collectCandidateRuns(
   for (const audit of audits) {
     const groupKey = getAuditGroupKey(audit)
     if (groupKey) {
-      const existing = groups.get(groupKey) || []
+      const existing = groups.get(groupKey) ?? []
       existing.push(audit)
       groups.set(groupKey, existing)
     } else {
@@ -325,7 +322,7 @@ function buildRowsForProject(
         latest_scan_type: null,
         latest_scan_type_label: "—",
         audit_row_id: `project-${project.id}-no-audit`,
-        audit_run_created_at: project.created_date || null,
+        audit_run_created_at: project.created_date ?? null,
         is_multi_platform: false,
       },
     ]
@@ -399,8 +396,8 @@ export function buildAuditDashboardRows(
   )
 
   return projectRows.sort((a, b) => {
-    const aTime = a.audit_run_created_at ? new Date(String(a.audit_run_created_at)).getTime() : 0
-    const bTime = b.audit_run_created_at ? new Date(String(b.audit_run_created_at)).getTime() : 0
+    const aTime = a.audit_run_created_at ? new Date(asString(a.audit_run_created_at)).getTime() : 0
+    const bTime = b.audit_run_created_at ? new Date(asString(b.audit_run_created_at)).getTime() : 0
     return bTime - aTime
   })
 }

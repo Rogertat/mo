@@ -1,3 +1,4 @@
+import { asString, firstString } from "@/lib/as-string"
 /** Release 6 — unified re-check result helpers (presence vs interaction proof). */
 
 export type RecheckMethod = "presence_scan" | "interaction_proof";
@@ -26,13 +27,13 @@ export function recheckMethodLabel(method?: RecheckMethod | string | null): stri
 export function recheckStatusLabel(result: DeployRecheckResult): string {
   if (result.regression_detected) return "Regression detected";
   const method = result.recheck_method;
-  const status = String(result.status || "").toLowerCase();
+  const status = asString(result.status).toLowerCase();
   if (method === "presence_scan") {
     if (status === "passed") return "Platform tag present (presence-only)";
     if (status === "failed") return "Platform tag missing (presence-only)";
     return "Presence-only re-check inconclusive";
   }
-  const verification = String(result.verification_status || "").toUpperCase();
+  const verification = asString(result.verification_status).toUpperCase();
   if (verification === "VERIFIED" || status === "passed") return "Interaction still verified";
   if (verification === "PROOF_FAILED" || status === "failed") return "Interaction proof failed";
   if (verification === "PROOF_INCONCLUSIVE" || status === "error") return "Interaction proof inconclusive";
@@ -42,7 +43,7 @@ export function recheckStatusLabel(result: DeployRecheckResult): string {
 export function formatRecheckSummary(result: DeployRecheckResult): string {
   const headline = recheckStatusLabel(result);
   const method = recheckMethodLabel(result.recheck_method);
-  const summary = String(result.summary || "").trim();
+  const summary = asString(result.summary);
   if (result.presence_label) {
     return `${headline} · ${result.presence_label}`;
   }
@@ -62,7 +63,7 @@ export function mapCanonicalVerificationStatus(
   | "verifying"
   | "published_unverified"
   | undefined {
-  const value = String(raw || "")
+  const value = asString(raw)
     .trim()
     .toUpperCase()
     .replace(/-/g, "_");
@@ -87,13 +88,13 @@ export function resolveCompletionVerificationStatus(
     completion.proof && typeof completion.proof === "object"
       ? (completion.proof as Record<string, unknown>)
       : {};
-  const proofStatus = String(proof.status || proof.result || "")
+  const proofStatus = firstString(proof.status, proof.result)
     .trim()
     .toLowerCase();
   if (proofStatus === "passed" || proofStatus === "pass") return "verified";
   if (proofStatus === "failed" || proofStatus === "fail") return "failed";
   const raw = proof.verification_status || completion.verification_status;
-  return mapCanonicalVerificationStatus(String(raw || ""));
+  return mapCanonicalVerificationStatus(asString(raw));
 }
 
 export type ProofHistoryEntry = {

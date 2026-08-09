@@ -16,7 +16,7 @@ function lazyPage(importFn: () => Promise<{ default: React.ComponentType }>) {
     retryDynamicImport(() => importFn().then((m) => ({ Component: m.default })))
 }
 
-function RedirectPreserveSearch({ to }: { to: string }) {
+function RedirectPreserveSearch({ to }: Readonly<{ to: string }>) {
   const { search, hash } = useLocation()
   return <Navigate to={`${to}${search}${hash}`} replace />
 }

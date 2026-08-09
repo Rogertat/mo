@@ -44,6 +44,18 @@ from core.platform.registry import PlatformRegistry
 from playwright.async_api import async_playwright  # Import Playwright for shared browser
 from core.browser.audit_browser import get_chromium_launch_args
 
+
+LABEL_ADOBE_ANALYTICS = "Adobe Analytics"
+LABEL_ADOBE_LAUNCH = "Adobe Launch"
+LABEL_ADOBE_DTM = "Adobe DTM"
+MSG_ADD_CONSENT_MANAGEMENT_FOR_GDPR_COMPLIANCE = "Add consent management for GDPR compliance"
+MSG_IMPLEMENT_LAZY_LOADING_FOR_ANALYTICS_SCRIPTS = "Implement lazy loading for analytics scripts"
+LABEL_CONSOLIDATE_DUPLICATE_TRACKING_CODES = "Consolidate duplicate tracking codes"
+MSG_IMPLEMENT_ERROR_BOUNDARY_FOR_TAG_FAILURES = "Implement error boundary for tag failures"
+LABEL_OPTIMIZE_DATA_LAYER_STRUCTURE = "Optimize data layer structure"
+LABEL_IMPLEMENT_TAG_LOAD_TIMEOUT_HANDLING = "Implement tag load timeout handling"
+LABEL_ADD_PERFORMANCE_MONITORING_FOR_TAGS = "Add performance monitoring for tags"
+
 logger = logging.getLogger(__name__)
 
 DISCOVERY_REACHABILITY_CONCURRENCY = 12
@@ -109,6 +121,8 @@ async def _filter_deduped_urls_by_reachability(
     deduped_urls: List[str],
     url_limit: int,
     audit_logger: AuditLogger,
+    *,
+    audit_session_id: Optional[str] = None,
 ) -> List[str]:
     """Keep base URL first; drop discovery URLs that fail a quick HTTP reachability check."""
     if not deduped_urls:
@@ -130,6 +144,22 @@ async def _filter_deduped_urls_by_reachability(
     timeout = httpx.Timeout(DISCOVERY_REACHABILITY_TIMEOUT_SEC, connect=5.0)
     semaphore = asyncio.Semaphore(DISCOVERY_REACHABILITY_CONCURRENCY)
 
+    try:
+        from env_defaults import env_audit_reachability_budget_s
+
+        reachability_budget_s = float(env_audit_reachability_budget_s())
+    except Exception:
+        reachability_budget_s = 300.0
+    reachability_budget_s = max(1.0, reachability_budget_s)
+
+    def _cancel_requested() -> bool:
+        if not audit_session_id:
+            return False
+        try:
+            return bool(ComprehensiveAuditService.is_audit_cancelled(audit_session_id))
+        except Exception:
+            return False
+
     async with httpx.AsyncClient(
         headers=headers,
         timeout=timeout,
@@ -138,18 +168,52 @@ async def _filter_deduped_urls_by_reachability(
 
         async def _check_one(target: str) -> Tuple[str, bool]:
             async with semaphore:
+                if _cancel_requested():
+                    # Prefer keeping depth usable when Cancel interrupts probing.
+                    return target, True
                 ok = await _discovery_url_reachable(client, target)
                 return target, ok
 
-        raw = await asyncio.gather(*(_check_one(u) for u in rest), return_exceptions=True)
+        tasks = [asyncio.create_task(_check_one(u)) for u in rest]
+        done, pending = await asyncio.wait(tasks, timeout=reachability_budget_s)
+        reachable_map: Dict[str, bool] = {}
+        task_to_url = {t: u for t, u in zip(tasks, rest)}
 
-    reachable_map: Dict[str, bool] = {}
-    for item in raw:
-        if isinstance(item, Exception):
-            logger.warning("Discovery reachability: check task failed error=%s", item)
-            continue
-        url_key, is_ok = item
-        reachable_map[url_key] = is_ok
+        for task in done:
+            url_key = task_to_url.get(task)
+            try:
+                result = task.result()
+            except Exception as item:
+                logger.warning(
+                    "Discovery reachability: check task failed error=%s", item
+                )
+                if url_key:
+                    # Unprobed/failed → treat as reachable (backfill philosophy).
+                    reachable_map[url_key] = True
+                continue
+            if isinstance(result, Exception):
+                logger.warning(
+                    "Discovery reachability: check task failed error=%s", result
+                )
+                if url_key:
+                    reachable_map[url_key] = True
+                continue
+            checked_url, is_ok = result
+            reachable_map[checked_url] = is_ok
+
+        unprobed_count = len(pending)
+        for task in pending:
+            task.cancel()
+            url_key = task_to_url.get(task)
+            if url_key:
+                # Budget expired: treat unprobed candidates as reachable.
+                reachable_map[url_key] = True
+        if pending:
+            await asyncio.gather(*pending, return_exceptions=True)
+            audit_logger.warning(
+                f"Discovery reachability budget expired after {reachability_budget_s:.0f}s; "
+                f"treating {unprobed_count} unprobed URL(s) as reachable"
+            )
 
     selected: List[str] = [base_url]
     skipped_unreachable = 0
@@ -297,10 +361,30 @@ class ComprehensiveAuditService:
     # Short-lived cache for durable (DB) cancel checks — avoids a query on every probe.
     _cancellation_db_cache: Dict[str, tuple] = {}  # session_id -> (is_cancelled, monotonic_ts)
     _CANCELLATION_DB_CACHE_TTL_SEC = 1.0
-    
+    # Phase 9: per-session live score accumulators (O(1) page updates).
+    _live_run_states: Dict[str, Any] = {}
+
     def __init__(self, db: Optional[Session] = None):
         self.db = db
-    
+
+    @classmethod
+    def _get_live_run_state(cls, audit_session_id: str):
+        from core.audit.scoring import LiveAuditRunState
+
+        sid = str(audit_session_id or "").strip()
+        if not sid:
+            return LiveAuditRunState()
+        state = cls._live_run_states.get(sid)
+        if state is None:
+            state = LiveAuditRunState()
+            cls._live_run_states[sid] = state
+        return state
+
+    @classmethod
+    def _clear_live_run_state(cls, audit_session_id: str) -> None:
+        sid = str(audit_session_id or "").strip()
+        if sid:
+            cls._live_run_states.pop(sid, None)    
     @classmethod
     def cancel_audit(cls, audit_session_id: str):
         """Set cancellation flag for an audit session"""
@@ -574,15 +658,26 @@ class ComprehensiveAuditService:
         interaction_scope: Optional[List[str]] = None,
         show_infrastructure_issues: bool = False,
         discovery_mode: str = DEFAULT_DISCOVERY_MODE,
+        persist_final_scenarios: bool = True,
     ) -> Dict[str, Any]:
         """
         Create a comprehensive audit using real audit engine with real-time monitoring.
         Supports launch (Adobe Launch/Analytics) or aep_websdk (AEP Web SDK) audit types.
+
+        When ``persist_final_scenarios`` is False (Deep in-process), skip final scenario
+        replace-all so ``runtime_session.finish`` / ``persist_finish_scenario_rows`` owns it.
         """
         # Use provided session ID or generate new one
         if not audit_session_id:
             audit_session_id = str(uuid.uuid4())
-        audit_logger = AuditLogger(audit_session_id, project_id)
+        # Normalize before logger init so session files land in the right
+        # logs/main/<adobe|gtm|aep>_crawl/ folder.
+        audit_type_normalized = normalize_platform_id(audit_type)
+        audit_logger = AuditLogger(
+            audit_session_id,
+            project_id,
+            audit_type=audit_type_normalized,
+        )
         
         # Check for cancellation before starting
         if self.is_audit_cancelled(audit_session_id):
@@ -602,8 +697,6 @@ class ComprehensiveAuditService:
         timing.start_stage(STAGE_AUDIT)
         
         try:
-            # Wrap: alias adobe_launch/aep/… → canonical launch|gtm|aep_websdk (Step 2.0).
-            audit_type_normalized = normalize_platform_id(audit_type)
             # Step 2.8: registry audit adapters are the sole engine source (no if/else fallback).
             platform_plugin = PlatformRegistry.try_get(audit_type_normalized)
             if platform_plugin is not None:
@@ -625,6 +718,41 @@ class ComprehensiveAuditService:
 
             from core.audit.interaction_scope import InteractionScopeRunner
 
+            async def _stamp_http_discovery_progress(**kwargs) -> None:
+                """Persist mid-crawl counters for status polling (legacy HTTP discovery)."""
+                try:
+                    from core.audit.coverage.stamp import stamp_live_progress_counters
+
+                    found = int(kwargs.get("found") or 0)
+                    activity = str(
+                        kwargs.get("activity")
+                        or f"Discovering URLs… {found} found"
+                    )
+                    stamp_live_progress_counters(
+                        audit_id=audit_id,
+                        audit_session_id=audit_session_id,
+                        total_urls=max(1, found),
+                        completed_urls=0,
+                        current_activity=activity,
+                        discovery_in_progress=True,
+                        discovered_urls=[url],
+                        discovery_source="legacy_http_crawler",
+                    )
+                    audit_logger.info(
+                        activity,
+                        {
+                            "event": "discovery_progress",
+                            "total_urls": max(1, found),
+                            "completed_urls": 0,
+                            "discovered_urls": max(1, found),
+                            "unique_urls": max(1, found),
+                            "current_activity": activity,
+                        },
+                    )
+                except Exception as stamp_err:
+                    logger.debug(
+                        "HTTP discovery progress stamp failed: %s", stamp_err
+                    )
             scope_runner = (
                 InteractionScopeRunner(interaction_scope)
                 if interaction_scope
@@ -643,12 +771,15 @@ class ComprehensiveAuditService:
             audit_logger.info(f"Discovery mode: {discovery_mode_normalized}")
 
             # Normalize audit_depth to ensure consistent string comparison
-            audit_depth_normalized = str(audit_depth).strip().lower() if audit_depth else "single"
-            if audit_depth_normalized == "entire":
-                audit_depth_normalized = "all"
+            from core.audit.depth_limits import (
+                apply_safety_cap_to_urls,
+                normalize_audit_depth,
+            )
+
+            audit_depth_normalized = normalize_audit_depth(audit_depth)
             audit_logger.info(f"Audit depth received: '{audit_depth}' (normalized: '{audit_depth_normalized}')")
             
-            # Get the URL limit based on audit depth
+            # Get the URL limit based on audit depth (sizes crawl expansion/discovery only)
             url_limit = self._convert_audit_depth_to_limit(audit_depth_normalized)
             audit_logger.info(f"URL limit calculated: {url_limit} (for depth: '{audit_depth_normalized}')")
             
@@ -656,23 +787,22 @@ class ComprehensiveAuditService:
             normalized_base_url = self._normalize_url(url)
             
             # Decide URL set:
-            # - If an explicit list is provided (urls[]), audit those pages (deduped/normalized),
-            #   optionally capped by audit_depth (10/50/100/all). For depth "single", the web UI
-            #   submits a single URL; other API clients may still send multiple URLs with depth
-            #   "single" (e.g. manual URL entry), in which case we honor the full explicit list.
-            # - Otherwise, use crawl/discovery based on audit_depth.
+            # - Explicit lists (urls[]) are authoritative: only AUDIT_MAX_PAGES_PER_RUN may
+            #   truncate them. Depth tiers do NOT slice user-provided lists.
+            # - Depth still sizes crawl expansion when the explicit list is smaller than the
+            #   requested page target (and for discovery when no list is provided).
             urls_to_process = [normalized_base_url]  # default
+            url_selection_meta: Dict[str, Any] = {
+                "requested_url_count": 1,
+                "audited_url_count": 1,
+                "truncated": False,
+            }
             explicit_urls = [u for u in (urls or []) if isinstance(u, str) and u.strip()]
             if explicit_urls:
                 audit_logger.info(f"Explicit URL list provided: {len(explicit_urls)} URL(s)")
                 normalized_explicit = [self._normalize_url(u) for u in explicit_urls]
                 urls_to_process = list(OrderedDict.fromkeys(normalized_explicit))
-
-                # Apply depth cap only when it meaningfully restricts (10/50/100/all).
-                # Depth "single" does not slice an explicit list (supports manual multi-URL flows).
-                if audit_depth_normalized != "single" and len(urls_to_process) > url_limit:
-                    urls_to_process = urls_to_process[:url_limit]
-                    audit_logger.info(f"Limited explicit URL list to {url_limit} URLs as per audit depth")
+                urls_to_process, url_selection_meta = apply_safety_cap_to_urls(urls_to_process)
 
                 # If the explicit list is smaller than the requested depth, expand via crawling.
                 # Skip expansion for scoped diagnosis: the user chose specific interaction
@@ -710,7 +840,11 @@ class ComprehensiveAuditService:
                                 crawl_url,
                                 audit_logger=audit_logger,
                                 max_links=discovery_limit,
+                                audit_session_id=audit_session_id,
+                                progress_callback=_stamp_http_discovery_progress,
                             )
+                            if getattr(discovered_urls, "discovery_truncated", False):
+                                url_selection_meta["discovery_truncated"] = True
                             normalized_discovered = [self._normalize_url(u) for u in discovered_urls]
 
                             candidate_list = list(OrderedDict.fromkeys(urls_to_process + normalized_discovered))
@@ -720,6 +854,7 @@ class ComprehensiveAuditService:
                                     candidate_list,
                                     url_limit,
                                     audit_logger,
+                                    audit_session_id=audit_session_id,
                                 )
                             except Exception as reachability_error:
                                 audit_logger.error(
@@ -786,7 +921,11 @@ class ComprehensiveAuditService:
                         crawl_url,
                         audit_logger=audit_logger,
                         max_links=discovery_limit,
+                        audit_session_id=audit_session_id,
+                        progress_callback=_stamp_http_discovery_progress,
                     )
+                    if getattr(discovered_urls, "discovery_truncated", False):
+                        url_selection_meta["discovery_truncated"] = True
                     audit_logger.info(f"Discovered {len(discovered_urls)} URLs")
                     logger.info(
                         "Comprehensive audit crawl: discovered_urls_count=%s crawl_url=%s audit_session_id=%s",
@@ -815,6 +954,7 @@ class ComprehensiveAuditService:
                             deduped_urls,
                             url_limit,
                             audit_logger,
+                            audit_session_id=audit_session_id,
                         )
                     except Exception as reachability_error:
                         audit_logger.error(
@@ -947,6 +1087,7 @@ class ComprehensiveAuditService:
                 # Process URLs in parallel batches
                 total_urls = len(urls_to_process)
                 self._init_url_progress_tracker(audit_session_id, total_urls)
+                self._get_live_run_state(audit_session_id)  # ensure accumulator exists
                 completed_count = 0
                 completed_urls = set()  # Track which specific URLs have been completed
 
@@ -968,12 +1109,13 @@ class ComprehensiveAuditService:
                     batch_timeout,
                 )
 
+                persistence_fatal = False
                 for batch_start in range(0, total_urls, batch_size):
                     # Check for cancellation before processing each batch
                     if self.is_audit_cancelled(audit_session_id):
                         audit_logger.info(f"Audit cancelled by user. Stopping at batch {batch_start//batch_size + 1}")
                         # Validate progress calculation for cancellation
-                        if total_urls > 0 and len(completed_urls) >= 0 and len(completed_urls) <= total_urls:
+                        if total_urls > 0 and len(completed_urls) <= total_urls:
                             progress = int((len(completed_urls) / total_urls) * 100)
                         else:
                             progress = 0
@@ -988,6 +1130,7 @@ class ComprehensiveAuditService:
                         # Clear the cancellation flag
                         self.clear_cancellation_flag(audit_session_id)
                         self._clear_url_progress_tracker(audit_session_id)
+                        self._clear_live_run_state(audit_session_id)
                         return {
                             "audit_session_id": audit_session_id,
                             "status": "CANCELLED",
@@ -1061,13 +1204,26 @@ class ComprehensiveAuditService:
                             })
                     
                     # Process results and update progress
+                    from core.audit.scoring import LivePersistenceFatalError
+
                     for i, result in enumerate(batch_results):
                         target_url = batch_urls[i]
                         url_index = batch_start + i + 1
                         # Per-URL completion summary surfaced to the loading UI as each URL finishes.
                         url_result_summary = None
 
-                        if isinstance(result, Exception):
+                        if isinstance(result, LivePersistenceFatalError):
+                            persistence_fatal = True
+                            audit_logger.error(
+                                "Stopping audit after live persistence failures: %s", result
+                            )
+                            failed_urls.append({
+                                "url": target_url,
+                                "url_index": url_index,
+                                "error": str(result),
+                                "error_type": "LivePersistenceFatalError",
+                            })
+                        elif isinstance(result, Exception):
                             # Handle unexpected exceptions
                             error_msg = f"Unexpected error processing URL {url_index}/{total_urls} ({target_url}): {str(result)}"
                             audit_logger.error(error_msg)
@@ -1090,23 +1246,70 @@ class ComprehensiveAuditService:
                                 'error': str(result),
                             }
                         elif result.get('success', False):
-                            # Collect successful results
-                            url_scenarios = result.get('scenario_results', [])
-                            all_scenario_results.extend(url_scenarios)
+                            # Collect successful results (Phase 12.3: do not retain full
+                            # scenario/inventory lists in RAM across the whole run).
+                            url_scenarios = result.get('scenario_results', []) or []
                             discovered_for_url = result.get("discovered_interactions") or []
-                            if discovered_for_url:
-                                all_discovered_interactions.extend(discovered_for_url)
+                            try:
+                                from core.audit.page_scan.cdp_runner import (
+                                    persist_page_collection_to_audit,
+                                )
+                                from core.audit.scoring import LIVE_PERSIST_FAILURE_LIMIT
+
+                                if audit_id and (url_scenarios or discovered_for_url):
+                                    persist_page_collection_to_audit(
+                                        audit_id=audit_id,
+                                        audit_session_id=audit_session_id,
+                                        url=target_url,
+                                        scenarios=url_scenarios,
+                                        inventory=list(discovered_for_url),
+                                        ok=True,
+                                    )
+                                live_state = self._get_live_run_state(audit_session_id)
+                                live_state.consecutive_persist_failures = 0
+                            except Exception as page_persist_err:
+                                audit_logger.error(
+                                    "Page collection persist failed for %s: %s",
+                                    target_url,
+                                    page_persist_err,
+                                )
+                                live_state = self._get_live_run_state(audit_session_id)
+                                live_state.consecutive_persist_failures += 1
+                                failures = live_state.consecutive_persist_failures
+                                if failures >= LIVE_PERSIST_FAILURE_LIMIT:
+                                    persistence_fatal = True
+                                    audit_logger.error(
+                                        "Stopping audit after page-collection "
+                                        "persist failures (%s/%s): %s",
+                                        failures,
+                                        LIVE_PERSIST_FAILURE_LIMIT,
+                                        page_persist_err,
+                                    )
+                                    failed_urls.append({
+                                        "url": target_url,
+                                        "url_index": url_index,
+                                        "error": str(page_persist_err),
+                                        "error_type": "LivePersistenceFatalError",
+                                    })
+                                    break
+                                # Soft-fail this page's collection; continue audit.
+                                failed_urls.append({
+                                    "url": target_url,
+                                    "url_index": url_index,
+                                    "error": f"page_collection_persist_failed: {page_persist_err}",
+                                    "error_type": "PageCollectionPersistError",
+                                })
+                                continue
                             all_technical_details.append({
                                 'url': target_url,
-                                'details': result.get("technical_details", {})
+                                'scenario_count': len(url_scenarios),
+                                'inventory_count': len(discovered_for_url),
+                                'ok': True,
                             })
-                            if discovered_for_url:
-                                all_technical_details[-1]["discovered_interactions"] = discovered_for_url
 
                             # Collect recommendations from engine results if available
                             engine_recommendations = result.get('recommendations', [])
                             if engine_recommendations and isinstance(engine_recommendations, list):
-                                # Store engine recommendations in technical details for later aggregation
                                 all_technical_details[-1]['engine_recommendations'] = engine_recommendations
 
                             # Send WebSocket updates for scenarios
@@ -1180,11 +1383,39 @@ class ComprehensiveAuditService:
                             "total_urls": total_urls,
                             "completed_urls": completed_count
                         })
-                    
+
+                    if persistence_fatal:
+                        audit_logger.error(
+                            "Aborting remaining URL batches after live persistence fatal error"
+                        )
+                        break
+
                     audit_logger.info(f"Completed batch: {len(batch_urls)} URLs processed")
+
+                if persistence_fatal:
+                    self._clear_url_progress_tracker(audit_session_id)
+                    self._clear_live_run_state(audit_session_id)
+                    await websocket_manager.send_audit_status_update(audit_session_id, {
+                        "status": "FAILED",
+                        "progress_percentage": int(
+                            (len(completed_urls) / total_urls) * 100
+                        )
+                        if total_urls
+                        else 0,
+                        "current_activity": "Audit failed: live persistence errors",
+                        "url": url,
+                        "total_urls": total_urls,
+                        "completed_urls": len(completed_urls),
+                    })
+                    return {
+                        "audit_session_id": audit_session_id,
+                        "status": "FAILED",
+                        "error": "Live persistence failed repeatedly",
+                        "error_type": "LivePersistenceFatalError",
+                    }
                 
-                # If batch aggregation lost scenario rows (race/exception), recover from live DB writes.
-                if not all_scenario_results and audit_id:
+                # Phase 12.3: assemble final scenarios from DB (bounded), not in-RAM run lists.
+                if audit_id:
                     try:
                         from sqlmodel import select
                         from core.audit.scoring import scenarios_dicts_from_db_rows
@@ -1197,13 +1428,13 @@ class ComprehensiveAuditService:
                             ).all()
                             if persisted:
                                 all_scenario_results = scenarios_dicts_from_db_rows(persisted)
-                                audit_logger.warning(
-                                    "Recovered %s scenario row(s) from live persistence for final save",
+                                audit_logger.info(
+                                    "Final save loaded %s scenario row(s) from DB",
                                     len(all_scenario_results),
                                 )
                     except Exception as recovery_err:
                         audit_logger.warning(
-                            "Failed to recover live-persisted scenarios for final save: %s",
+                            "Failed to load persisted scenarios for final save: %s",
                             recovery_err,
                         )
 
@@ -1225,6 +1456,31 @@ class ComprehensiveAuditService:
                 category_scores_calc = category_scores_to_percentage_map(category_breakdown_calc)
                 overall_status_calc = overall_status_from_weighted_score(health_score_calc)
 
+                # Phase 9: one full recompute is authoritative; log accumulator drift.
+                try:
+                    live_state = self._live_run_states.get(str(audit_session_id or ""))
+                    if live_state is not None:
+                        live_snap = live_state.snapshot(total_urls=total_urls)
+                        live_health = int(live_snap.get("health_score", 0))
+                        if live_health != health_score_calc:
+                            audit_logger.warning(
+                                "Live score accumulator drift at completion: "
+                                "accumulator=%s final=%s (using final)",
+                                live_health,
+                                health_score_calc,
+                            )
+                        elif int(live_snap.get("total_scenarios", 0)) != total_scenarios_calc:
+                            audit_logger.warning(
+                                "Live scenario-count drift at completion: "
+                                "accumulator=%s final=%s (using final)",
+                                live_snap.get("total_scenarios"),
+                                total_scenarios_calc,
+                            )
+                except Exception as drift_err:
+                    logger.warning("Live accumulator reconciliation failed: %s", drift_err)
+                finally:
+                    self._clear_live_run_state(audit_session_id)
+
                 failed_url_set = {f.get("url", "") for f in failed_urls if f.get("url")}
                 requested_urls = list(urls_to_process)
                 successful_urls = [u for u in requested_urls if u not in failed_url_set]
@@ -1241,6 +1497,19 @@ class ComprehensiveAuditService:
                     "warning_scenarios": warning_scenarios_calc,
                     "category_scores": category_scores_calc,
                 }
+                if url_selection_meta:
+                    evidence_summary_calc["url_selection"] = dict(url_selection_meta)
+                    if url_selection_meta.get("truncated"):
+                        evidence_summary_calc["requested_url_count"] = url_selection_meta.get(
+                            "requested_url_count"
+                        )
+                        evidence_summary_calc["audited_url_count"] = url_selection_meta.get(
+                            "audited_url_count"
+                        )
+                        evidence_summary_calc["url_list_truncated"] = True
+                        evidence_summary_calc["truncation_reason"] = url_selection_meta.get(
+                            "truncation_reason"
+                        )
                 # Persist issue count aligned with Audit UI / Excel Summary (category-based, not raw rows)
                 evidence_summary_calc["total_issues_found"] = count_ui_aligned_total_issues(
                     all_scenario_results,
@@ -1274,17 +1543,52 @@ class ComprehensiveAuditService:
                     "audit_type": audit_type_normalized,
                     "discovery_mode": discovery_mode_normalized,
                 }
-                if all_discovered_interactions:
+                if url_selection_meta:
+                    technical_details_calc["url_selection"] = dict(url_selection_meta)
+                # Phase 12: inventory from page-collection rows (not in-RAM concatenation).
+                try:
+                    from core.audit.page_collections import (
+                        aggregate_inventory_from_rows,
+                        list_page_collections,
+                    )
                     from core.interaction.discovery.discovery_engine import summarize_discoveries
 
-                    technical_details_calc["discovered_interactions"] = all_discovered_interactions
-                    technical_details_calc["discovered_summary"] = summarize_discoveries(
-                        all_discovered_interactions
+                    with get_db_session() as inv_db:
+                        page_rows = list_page_collections(
+                            inv_db,
+                            audit_id=audit_id,
+                            audit_session_id=audit_session_id,
+                        )
+                    discovered = aggregate_inventory_from_rows(page_rows)
+                    technical_details_calc["page_collections_storage"] = (
+                        "audit_page_collections"
                     )
-                    technical_details_calc["discovery_graph"] = (
-                        technical_details_calc["discovered_summary"].get("discovery_graph")
-                        or {}
+                    if discovered:
+                        # Summary only — full inventory lives in audit_page_collections.
+                        technical_details_calc["discovered_summary"] = summarize_discoveries(
+                            discovered
+                        )
+                        technical_details_calc["discovery_graph"] = (
+                            technical_details_calc["discovered_summary"].get("discovery_graph")
+                            or {}
+                        )
+                        technical_details_calc.pop("discovered_interactions", None)
+                except Exception as inv_err:
+                    audit_logger.warning(
+                        "Failed to load page-collection inventory for final save: %s",
+                        inv_err,
                     )
+                    if all_discovered_interactions:
+                        from core.interaction.discovery.discovery_engine import (
+                            summarize_discoveries,
+                        )
+
+                        technical_details_calc["discovered_interactions"] = (
+                            all_discovered_interactions
+                        )
+                        technical_details_calc["discovered_summary"] = summarize_discoveries(
+                            all_discovered_interactions
+                        )
                 if scope_runner is not None:
                     technical_details_calc.update(scope_runner.to_metadata())
                 technical_details_calc["show_infrastructure_issues"] = show_infrastructure_issues
@@ -1556,125 +1860,74 @@ class ComprehensiveAuditService:
                 
                 audit_db.flush()  # Get the audit ID
                 
-                # Delete existing scenarios for this audit to replace data instead of creating new entries
-                # BUT: Skip if audit is CANCELLED
+                # Scenario rows: shared finish helper, or defer when finish spine owns replace.
                 if audit.overall_status != "CANCELLED":
                     scenario_results = audit_data.get("scenario_results", [])
                     existing_scenario_count = audit_db.query(AnalyticsPresenceScenarioDB).filter(
                         AnalyticsPresenceScenarioDB.audit_id == audit.id
                     ).count()
 
-                    if not scenario_results and existing_scenario_count > 0:
+                    count_source = None
+                    if not persist_final_scenarios:
+                        if scenario_results:
+                            count_source = scenario_results
+                        elif existing_scenario_count > 0:
+                            count_source = audit_db.query(AnalyticsPresenceScenarioDB).filter(
+                                AnalyticsPresenceScenarioDB.audit_id == audit.id
+                            ).all()
+                    elif not scenario_results and existing_scenario_count > 0:
                         audit_logger.warning(
                             "Final save received empty scenario_results but %s scenario row(s) "
                             "already exist for audit %s; preserving live-persisted rows",
                             existing_scenario_count,
                             audit.id,
                         )
-                        persisted_rows = audit_db.query(AnalyticsPresenceScenarioDB).filter(
+                        count_source = audit_db.query(AnalyticsPresenceScenarioDB).filter(
                             AnalyticsPresenceScenarioDB.audit_id == audit.id
                         ).all()
-                        audit.total_scenarios = len(persisted_rows)
-                        audit.passed_scenarios = len(
-                            [s for s in persisted_rows if s.status == "PASS"]
-                        )
-                        audit.failed_scenarios = len(
-                            [s for s in persisted_rows if s.status == "FAIL"]
-                        )
-                        audit.warning_scenarios = len(
-                            [s for s in persisted_rows if s.status == "WARN"]
-                        )
-                        if isinstance(evidence_summary, dict):
-                            evidence_summary = dict(evidence_summary)
-                            evidence_summary["total_scenarios"] = audit.total_scenarios
-                            evidence_summary["passed_scenarios"] = audit.passed_scenarios
-                            evidence_summary["failed_scenarios"] = audit.failed_scenarios
-                            evidence_summary["warning_scenarios"] = audit.warning_scenarios
-                            audit.evidence_summary = evidence_summary
                     else:
-                        audit_db.query(AnalyticsPresenceScenarioDB).filter(
-                            AnalyticsPresenceScenarioDB.audit_id == audit.id
-                        ).delete()
+                        from core.audit.aggregation.runtime_finish import (
+                            persist_finish_scenario_rows,
+                        )
 
-                        # Create scenario results (single commit after inserts — avoids empty DB window)
-                        logger.info(f"Audit data keys: {list(audit_data.keys())}")
-                        logger.info(f"Scenario results count: {len(scenario_results)}")
-                        logger.info(f"Scenario results type: {type(scenario_results)}")
-
-                        if not scenario_results:
-                            logger.warning("No scenario results found in audit_data!")
-                            logger.info(f"Available keys: {list(audit_data.keys())}")
-
-                        for idx, scenario_data in enumerate(scenario_results):
-                            # Truncate fields to fit database constraints
-                            details = scenario_data.get("details", "")
-                            recommendation = scenario_data.get("recommendation", "")
-                            evidence = scenario_data.get("evidence", []) or []  # Ensure it's always a list
-                            source_url = scenario_data.get("source_url", "")
+                        normalized_rows = []
+                        for scenario_data in scenario_results:
+                            row = dict(scenario_data)
+                            source_url = row.get("source_url", "")
                             if source_url:
-                                source_url = self._normalize_url(str(source_url))
-                            
-                            # Store source_url in evidence array as metadata (for retrieval without DB changes)
-                            # Format: "__METADATA_SOURCE_URL__:<url>__" so frontend can extract it
-                            truncated_evidence = []
-                            if source_url:
-                                # Add source URL as metadata marker in evidence (escape any special characters in URL)
-                                # URL is safe to include as-is since we control the format
-                                metadata_marker = f"__METADATA_SOURCE_URL__:{source_url}__"
-                                truncated_evidence.append(metadata_marker)
-                            
-                            # Add regular evidence items
-                            if evidence and isinstance(evidence, list):
-                                for item in evidence:
-                                    if isinstance(item, str) and len(item) > 2000:
-                                        truncated_evidence.append(item[:1997] + "...")
-                                    else:
-                                        truncated_evidence.append(item)
-                            
-                            # Truncate details and recommendation to 1000 characters
-                            if len(details) > 1000:
-                                details = details[:997] + "..."
-                            if len(recommendation) > 1000:
-                                recommendation = recommendation[:997] + "..."
-                            
-                            element_metadata = None
-                            try:
-                                from core.audit.prescriptive_audit_fields import (
-                                    merge_prescriptive_element_metadata,
-                                )
+                                row["source_url"] = self._normalize_url(str(source_url))
+                            normalized_rows.append(row)
 
-                                merged_meta = merge_prescriptive_element_metadata(scenario_data)
-                                element_metadata = merged_meta or None
-                            except Exception:
-                                raw_meta = scenario_data.get("element_metadata")
-                                element_metadata = raw_meta if isinstance(raw_meta, dict) else None
+                        persist_finish_scenario_rows(
+                            audit_db,
+                            audit_id=int(audit.id),
+                            scenarios=normalized_rows,
+                        )
+                        count_source = normalized_rows
+                        audit_db.commit()
 
-                            scenario = AnalyticsPresenceScenarioDB(
-                                audit_id=audit.id,
-                                scenario_id=scenario_data["scenario_id"],
-                                scenario_title=scenario_data["scenario_title"],
-                                status=scenario_data["status"],
-                                evidence=truncated_evidence,
-                                details=details,
-                                recommendation=recommendation,
-                                source_url=source_url or None,
-                                interaction_filter_key=scenario_data.get("interaction_filter_key"),
-                                category=scenario_data.get("category"),
-                                ui_details=scenario_data.get("ui_details"),
-                                element_metadata=element_metadata,
+                    if count_source is not None:
+                        audit.total_scenarios = len(count_source)
+                        if count_source and hasattr(count_source[0], "status"):
+                            audit.passed_scenarios = len(
+                                [s for s in count_source if s.status == "PASS"]
                             )
-                            audit_db.add(scenario)
-
-                        audit.total_scenarios = len(scenario_results)
-                        audit.passed_scenarios = len(
-                            [s for s in scenario_results if s.get("status") == "PASS"]
-                        )
-                        audit.failed_scenarios = len(
-                            [s for s in scenario_results if s.get("status") == "FAIL"]
-                        )
-                        audit.warning_scenarios = len(
-                            [s for s in scenario_results if s.get("status") == "WARN"]
-                        )
+                            audit.failed_scenarios = len(
+                                [s for s in count_source if s.status == "FAIL"]
+                            )
+                            audit.warning_scenarios = len(
+                                [s for s in count_source if s.status == "WARN"]
+                            )
+                        else:
+                            audit.passed_scenarios = len(
+                                [s for s in count_source if s.get("status") == "PASS"]
+                            )
+                            audit.failed_scenarios = len(
+                                [s for s in count_source if s.get("status") == "FAIL"]
+                            )
+                            audit.warning_scenarios = len(
+                                [s for s in count_source if s.get("status") == "WARN"]
+                            )
                         if isinstance(evidence_summary, dict):
                             evidence_summary = dict(evidence_summary)
                             evidence_summary["total_scenarios"] = audit.total_scenarios
@@ -1683,9 +1936,6 @@ class ComprehensiveAuditService:
                             evidence_summary["warning_scenarios"] = audit.warning_scenarios
                             audit.evidence_summary = evidence_summary
 
-                        audit_db.commit()
-                    
-                    # Set audit status to COMPLETED only if not already CANCELLED
                     if audit.overall_status != "CANCELLED":
                         audit.overall_status = "COMPLETED"
                     audit_db.commit()
@@ -1886,6 +2136,51 @@ class ComprehensiveAuditService:
                 "Live URL seed for partial results failed (non-fatal): %s", seed_error
             )
 
+    def _mark_audit_failed_persistence(
+        self,
+        *,
+        audit_id: Optional[int],
+        audit_session_id: str,
+        error: str,
+    ) -> None:
+        """Terminal failure when live persistence cannot keep up (Phase 9.4)."""
+        try:
+            from sqlalchemy.orm.attributes import flag_modified
+            from sqlmodel import select
+
+            with get_db_session() as live_db:
+                audit = None
+                if audit_id:
+                    audit = live_db.exec(
+                        select(AnalyticsPresenceAuditDB).where(
+                            AnalyticsPresenceAuditDB.id == audit_id
+                        )
+                    ).first()
+                if audit is None and audit_session_id:
+                    audit = live_db.exec(
+                        select(AnalyticsPresenceAuditDB).where(
+                            AnalyticsPresenceAuditDB.audit_session_id == audit_session_id
+                        )
+                    ).first()
+                if audit is None or audit.overall_status == "CANCELLED":
+                    return
+                audit.overall_status = "FAILED"
+                live_es = dict(audit.evidence_summary or {})
+                live_es["live_persistence_failed"] = True
+                live_es["persistence_error"] = str(error)[:2000]
+                audit.evidence_summary = live_es
+                flag_modified(audit, "evidence_summary")
+                live_db.add(audit)
+                live_db.commit()
+        except Exception as mark_err:
+            logger.error(
+                "Failed to mark audit FAILED after persistence errors: %s", mark_err
+            )
+        try:
+            self.cancel_audit(audit_session_id)
+        except Exception:
+            pass
+
     def _persist_completed_url_live(
         self,
         *,
@@ -1895,188 +2190,184 @@ class ComprehensiveAuditService:
         new_scenarios: List[Dict[str, Any]],
         total_urls: int,
         audit_type: str,
+        aggregate_snapshot: Optional[Dict[str, Any]] = None,
     ) -> None:
-        """Persist ONE just-finished URL's full scenario rows immediately, plus refreshed
-        running aggregates, so the Results ("Diagnostic Score") page can render that page's
-        findings live while the rest of the concurrent batch is still running.
+        """Persist ONE just-finished URL's scenario rows + O(1) aggregate UPDATE.
 
-        Why this lives inside the per-URL task (and not the outer batch loop): URLs run in
-        concurrent batches of MAX_CONCURRENT_AUDITS, and the outer loop only executes after the
-        whole batch returns from asyncio.wait(). For a typical audit (URLs <= batch size) that
-        means "after everything finishes" — so partial results would never appear mid-run.
-
-        Idempotent per source_url: any prior live rows for THIS url are deleted before re-insert,
-        so retries / re-entry never duplicate rows. Aggregates (score/counts/evidence) are
-        recomputed from ALL scenarios persisted so far for this audit, keeping them consistent
-        even when several URLs finish at nearly the same time. The final _save_audit_data() wipes
-        and re-inserts the canonical set at the end, so everything written here is transient.
-        Never raises — live persistence must not break the audit.
+        Aggregates come from the in-memory accumulator (Phase 9) — never reload all
+        scenario rows. Raises on failure so the async wrapper can enforce the
+        consecutive-failure terminal threshold.
         """
-        try:
-            from sqlalchemy.orm.attributes import flag_modified
-            from sqlmodel import select
-            with get_db_session() as live_db:
-                audit = None
-                if audit_id:
-                    audit = live_db.exec(
-                        select(AnalyticsPresenceAuditDB).where(AnalyticsPresenceAuditDB.id == audit_id)
-                    ).first()
-                if audit is None and audit_session_id:
-                    audit = live_db.exec(
-                        select(AnalyticsPresenceAuditDB).where(
-                            AnalyticsPresenceAuditDB.audit_session_id == audit_session_id
-                        )
-                    ).first()
-                # Never touch a cancelled audit (cancellation owns the final state).
-                if audit is None or audit.overall_status == "CANCELLED":
-                    return
+        from sqlalchemy.orm.attributes import flag_modified
+        from sqlmodel import select
 
-                # Idempotency: replace any prior live rows for THIS url before re-inserting,
-                # so a retried URL (or a duplicate call) never produces duplicate scenario rows.
-                if source_url:
-                    normalized_source = self._normalize_url(source_url)
-                    delete_urls = self._url_delete_variants(source_url)
-                    live_db.query(AnalyticsPresenceScenarioDB).filter(
-                        AnalyticsPresenceScenarioDB.audit_id == audit.id,
-                        AnalyticsPresenceScenarioDB.source_url.in_(delete_urls),
-                    ).delete(synchronize_session=False)
-
-                # Insert just THIS url's scenarios, mirroring the final-save formatting
-                # (source-url metadata marker + field truncation + interaction_filter_key)
-                # so the Results page groups and renders them identically to a completed audit.
-                # interaction_filter_key is required: Live Results applies diagnosis-scope
-                # filtering and drops every row when the key is missing.
-                for scenario_data in (new_scenarios or []):
-                    details = scenario_data.get("details", "") or ""
-                    recommendation = scenario_data.get("recommendation", "") or ""
-                    evidence = scenario_data.get("evidence", []) or []
-                    row_source_url = scenario_data.get("source_url", "") or source_url or ""
-                    if row_source_url:
-                        row_source_url = self._normalize_url(str(row_source_url))
-
-                    truncated_evidence = []
-                    if row_source_url:
-                        truncated_evidence.append(f"__METADATA_SOURCE_URL__:{row_source_url}__")
-                    if isinstance(evidence, list):
-                        for item in evidence:
-                            if isinstance(item, str) and len(item) > 2000:
-                                truncated_evidence.append(item[:1997] + "...")
-                            else:
-                                truncated_evidence.append(item)
-
-                    if len(details) > 1000:
-                        details = details[:997] + "..."
-                    if len(recommendation) > 1000:
-                        recommendation = recommendation[:997] + "..."
-
-                    element_metadata = None
-                    try:
-                        from core.audit.prescriptive_audit_fields import (
-                            merge_prescriptive_element_metadata,
-                        )
-
-                        merged_meta = merge_prescriptive_element_metadata(scenario_data)
-                        element_metadata = merged_meta or None
-                    except Exception:
-                        raw_meta = scenario_data.get("element_metadata")
-                        element_metadata = raw_meta if isinstance(raw_meta, dict) else None
-
-                    live_db.add(AnalyticsPresenceScenarioDB(
-                        audit_id=audit.id,
-                        scenario_id=scenario_data.get("scenario_id", ""),
-                        scenario_title=scenario_data.get("scenario_title", ""),
-                        status=scenario_data.get("status", "UNKNOWN"),
-                        evidence=truncated_evidence,
-                        details=details,
-                        recommendation=recommendation,
-                        source_url=row_source_url or None,
-                        interaction_filter_key=scenario_data.get("interaction_filter_key"),
-                        category=scenario_data.get("category"),
-                        ui_details=scenario_data.get("ui_details"),
-                        element_metadata=element_metadata,
-                    ))
-                live_db.flush()
-
-                # Recompute running aggregates from EVERYTHING persisted so far for this audit.
-                # Reading the DB (rather than an in-memory list) keeps the score/counts correct
-                # even when multiple URLs finish concurrently. Mirrors the final passed/total
-                # health-score formula.
-                persisted = live_db.exec(
-                    select(AnalyticsPresenceScenarioDB).where(
-                        AnalyticsPresenceScenarioDB.audit_id == audit.id
+        with get_db_session() as live_db:
+            audit = None
+            if audit_id:
+                audit = live_db.exec(
+                    select(AnalyticsPresenceAuditDB).where(
+                        AnalyticsPresenceAuditDB.id == audit_id
                     )
-                ).all()
-                total_s = len(persisted)
-                passed_s = len([s for s in persisted if s.status == "PASS"])
-                failed_s = len([s for s in persisted if s.status == "FAIL"])
-                warning_s = len([s for s in persisted if s.status == "WARN"])
-                from core.audit.scoring import (
-                    calculate_weighted_health_score,
-                    category_scores_to_percentage_map,
-                    scenarios_dicts_from_db_rows,
-                )
+                ).first()
+            if audit is None and audit_session_id:
+                audit = live_db.exec(
+                    select(AnalyticsPresenceAuditDB).where(
+                        AnalyticsPresenceAuditDB.audit_session_id == audit_session_id
+                    )
+                ).first()
+            # Never touch a cancelled audit (cancellation owns the final state).
+            if audit is None or audit.overall_status == "CANCELLED":
+                return
+            if str(audit.overall_status or "").upper() == "FAILED":
+                return
 
-                scenario_dicts = scenarios_dicts_from_db_rows(persisted)
-                weighted_live = calculate_weighted_health_score(scenario_dicts)
-                health = int(weighted_live.get("health_score", 0))
-                category_breakdown_live = weighted_live.get("category_scores") or {}
-                category_scores_live = category_scores_to_percentage_map(
-                    category_breakdown_live
-                )
-                completed_pages = len({s.source_url for s in persisted if s.source_url})
+            try:
+                from models.base import utc_now
 
-                audit.health_score = health
-                audit.total_scenarios = total_s
-                audit.passed_scenarios = passed_s
-                audit.failed_scenarios = failed_s
-                audit.warning_scenarios = warning_s
-                # Keep status RUNNING so the Results page knows this is live/partial.
-                audit.overall_status = "RUNNING"
+                if hasattr(audit, "last_progress_at"):
+                    audit.last_progress_at = utc_now()
+            except Exception:
+                pass
+            # Idempotency: replace any prior live rows for THIS url before re-inserting.
+            from core.audit.aggregation.runtime_finish import persist_live_scenario_rows
 
-                live_es = dict(audit.evidence_summary or {})
-                live_es.update({
-                    "total_pages_scanned": total_urls,
-                    "requested_pages": total_urls,
-                    "successfully_analyzed_pages": completed_pages,
-                    "total_scenarios": total_s,
-                    "passed_scenarios": passed_s,
-                    "failed_scenarios": failed_s,
-                    "warning_scenarios": warning_s,
-                    "category_scores": category_scores_live,
-                    "live_partial": True,
-                    "completed_urls": completed_pages,
-                    "total_urls": total_urls,
-                })
-                audit.evidence_summary = live_es
-                flag_modified(audit, "evidence_summary")
+            delete_urls = self._url_delete_variants(source_url) if source_url else []
+            fallback_url = self._normalize_url(str(source_url)) if source_url else ""
+            normalized_scenarios = []
+            for scenario_data in (new_scenarios or []):
+                row = dict(scenario_data)
+                row_source_url = row.get("source_url", "") or source_url or ""
+                if row_source_url:
+                    row["source_url"] = self._normalize_url(str(row_source_url))
+                normalized_scenarios.append(row)
 
-                live_td = dict(audit.technical_details or {})
-                live_td["category_breakdown"] = category_breakdown_live
-                live_td["live_partial"] = True
-                live_td["multi_url_analysis"] = total_urls > 1
-                if audit_type:
-                    live_td["audit_type"] = audit_type
-                # Ensure the just-completed URL is part of requested_urls. The Results page seeds
-                # its URL groups from requested_urls and DROPS any scenario whose source_url falls
-                # outside that set, so without this a depth/crawl audit (whose requested_urls
-                # initially holds only the base URL) would hide every crawled page's live rows.
-                if source_url:
-                    existing_requested = list(live_td.get("requested_urls") or [])
-                    existing_norm = {
-                        self._normalize_url(u)
-                        for u in existing_requested
-                        if isinstance(u, str) and u
-                    }
-                    if self._normalize_url(source_url) not in existing_norm:
-                        existing_requested.append(source_url)
-                        live_td["requested_urls"] = existing_requested
-                audit.technical_details = live_td
-                flag_modified(audit, "technical_details")
+            persist_live_scenario_rows(
+                live_db,
+                audit_id=int(audit.id),
+                scenarios=normalized_scenarios,
+                delete_source_urls=delete_urls,
+                fallback_source_url=fallback_url,
+            )
+            live_db.flush()
 
-                live_db.add(audit)
-                live_db.commit()
+            # Always read the latest accumulator snapshot under the lock so out-of-order
+            # thread commits cannot overwrite a newer aggregate with a stale one.
+            live_state = self._live_run_states.get(str(audit_session_id or ""))
+            if live_state is not None:
+                snap = live_state.snapshot(total_urls=total_urls)
+            else:
+                snap = aggregate_snapshot or {}
+            health = int(snap.get("health_score", 0) or 0)
+            total_s = int(snap.get("total_scenarios", 0) or 0)
+            passed_s = int(snap.get("passed_scenarios", 0) or 0)
+            failed_s = int(snap.get("failed_scenarios", 0) or 0)
+            warning_s = int(snap.get("warning_scenarios", 0) or 0)
+            completed_pages = int(snap.get("completed_pages", 0) or 0)
+            category_scores_live = snap.get("category_scores") or {}
+            category_breakdown_live = snap.get("category_breakdown") or {}
+
+            audit.health_score = health
+            audit.total_scenarios = total_s
+            audit.passed_scenarios = passed_s
+            audit.failed_scenarios = failed_s
+            audit.warning_scenarios = warning_s
+            # Keep status RUNNING so the Results page knows this is live/partial.
+            audit.overall_status = "RUNNING"
+
+            live_es = dict(audit.evidence_summary or {})
+            live_es.update({
+                "total_pages_scanned": total_urls,
+                "requested_pages": total_urls,
+                "successfully_analyzed_pages": completed_pages,
+                "total_scenarios": total_s,
+                "passed_scenarios": passed_s,
+                "failed_scenarios": failed_s,
+                "warning_scenarios": warning_s,
+                "category_scores": category_scores_live,
+                "live_partial": True,
+                "completed_urls": completed_pages,
+                "total_urls": total_urls,
+            })
+            audit.evidence_summary = live_es
+            flag_modified(audit, "evidence_summary")
+
+            live_td = dict(audit.technical_details or {})
+            live_td["category_breakdown"] = category_breakdown_live
+            live_td["live_partial"] = True
+            live_td["multi_url_analysis"] = total_urls > 1
+            if audit_type:
+                live_td["audit_type"] = audit_type
+            if source_url:
+                existing_requested = list(live_td.get("requested_urls") or [])
+                existing_norm = {
+                    self._normalize_url(u)
+                    for u in existing_requested
+                    if isinstance(u, str) and u
+                }
+                if self._normalize_url(source_url) not in existing_norm:
+                    existing_requested.append(source_url)
+                    live_td["requested_urls"] = existing_requested
+            audit.technical_details = live_td
+            flag_modified(audit, "technical_details")
+
+            live_db.add(audit)
+            live_db.commit()
+
+    async def _persist_completed_url_live_async(
+        self,
+        *,
+        audit_id: Optional[int],
+        audit_session_id: str,
+        source_url: str,
+        new_scenarios: List[Dict[str, Any]],
+        total_urls: int,
+        audit_type: str,
+    ) -> None:
+        """Update accumulator on the event loop, then offload DB I/O to a thread."""
+        from core.audit.scoring import (
+            LIVE_PERSIST_FAILURE_LIMIT,
+            LivePersistenceFatalError,
+        )
+
+        normalized_source = self._normalize_url(source_url) if source_url else ""
+        live_state = self._get_live_run_state(audit_session_id)
+        snapshot = live_state.apply_url(
+            normalized_source,
+            new_scenarios or [],
+            total_urls=total_urls,
+        )
+
+        try:
+            await asyncio.to_thread(
+                self._persist_completed_url_live,
+                audit_id=audit_id,
+                audit_session_id=audit_session_id,
+                source_url=normalized_source or source_url,
+                new_scenarios=new_scenarios or [],
+                total_urls=total_urls,
+                audit_type=audit_type,
+                aggregate_snapshot=snapshot,
+            )
+            live_state.consecutive_persist_failures = 0
         except Exception as persist_error:
-            logger.warning(f"Live partial persistence failed (non-fatal): {persist_error}")
+            live_state.consecutive_persist_failures += 1
+            failures = live_state.consecutive_persist_failures
+            logger.error(
+                "Live partial persistence failed (%s/%s): %s",
+                failures,
+                LIVE_PERSIST_FAILURE_LIMIT,
+                persist_error,
+            )
+            if failures >= LIVE_PERSIST_FAILURE_LIMIT:
+                self._mark_audit_failed_persistence(
+                    audit_id=audit_id,
+                    audit_session_id=audit_session_id,
+                    error=str(persist_error),
+                )
+                self._clear_live_run_state(audit_session_id)
+                raise LivePersistenceFatalError(
+                    f"Live persistence failed {failures} consecutive times: {persist_error}"
+                ) from persist_error
 
     async def _process_single_url(
         self,
@@ -2221,6 +2512,17 @@ class ComprehensiveAuditService:
             audit_logger.info(f"   Scenario results count: {len(audit_data.get('scenario_results', []))}")
             audit_logger.info(f"   Health score: {audit_data.get('health_score', 0)}%")
             audit_logger.info(f"   Overall status: {audit_data.get('overall_status', 'UNKNOWN')}")
+
+            try:
+                detection_run = get_interaction_detection_run(audit_session_id)
+                if detection_run is not None:
+                    detection_run.page_interaction_rollup(
+                        url,
+                        inventory=list(audit_data.get("discovered_interactions") or []),
+                        scenarios=list(audit_data.get("scenario_results") or []),
+                    )
+            except Exception:
+                pass
             
             # Send WebSocket updates during audit
             for scenario in audit_data.get('scenario_results', []):
@@ -2458,6 +2760,13 @@ class ComprehensiveAuditService:
                         data={"completed_url_result": url_summary},
                     )
                     if detection_run is not None:
+                        detection_run.page_interaction_rollup(
+                            normalized_url,
+                            inventory=list(
+                                audit_data.get("discovered_interactions") or []
+                            ),
+                            scenarios=list(scenario_results),
+                        )
                         detection_run.url_result(
                             normalized_url,
                             url_index=url_index,
@@ -2478,7 +2787,7 @@ class ComprehensiveAuditService:
                 # outer batch loop: that loop only runs after the whole concurrent batch of
                 # MAX_CONCURRENT_AUDITS URLs returns from asyncio.wait(), so anything persisted
                 # there only appears once the entire batch (often the whole audit) is done.
-                self._persist_completed_url_live(
+                await self._persist_completed_url_live_async(
                     audit_id=audit_id,
                     audit_session_id=audit_session_id,
                     source_url=normalized_url,
@@ -2508,7 +2817,11 @@ class ComprehensiveAuditService:
                 }
                     
             except Exception as e:
+                from core.audit.scoring import LivePersistenceFatalError
                 from core.audit.step_tracker import STEP_VALIDATION
+
+                if isinstance(e, LivePersistenceFatalError):
+                    raise
 
                 error_msg = f"Failed to process URL {url_index}/{total_urls} ({normalized_url}): {str(e)}"
                 failing_step = audit_logger.step_tracker_for(normalized_url).current_step or STEP_VALIDATION
@@ -2553,7 +2866,7 @@ class ComprehensiveAuditService:
 
                 # Refresh live aggregates/evidence for this failed URL too (no scenario rows to
                 # add, but keeps the running score/counts and completed-page evidence consistent).
-                self._persist_completed_url_live(
+                await self._persist_completed_url_live_async(
                     audit_id=audit_id,
                     audit_session_id=audit_session_id,
                     source_url=normalized_url,
@@ -2604,11 +2917,61 @@ class ComprehensiveAuditService:
             return await _process_with_semaphore()
         
         # Apply semaphore if provided, otherwise run directly
-        if semaphore:
-            async with semaphore:
-                return await _run_with_single_retry_for_closed_target()
-        else:
+        from core.audit.cdp_slice.waits import (
+            PageBudgetExceeded,
+            env_page_total_budget_s,
+            page_budget_exceeded_scenarios,
+            run_with_page_budget,
+        )
+
+        async def _run_bounded():
+            if semaphore:
+                async with semaphore:
+                    return await _run_with_single_retry_for_closed_target()
             return await _run_with_single_retry_for_closed_target()
+
+        try:
+            return await run_with_page_budget(
+                _run_bounded(),
+                url=normalized_url,
+                timeout_s=env_page_total_budget_s(),
+            )
+        except PageBudgetExceeded as budget_exc:
+            audit_logger.warning(
+                f"Page budget exceeded for URL {url_index}/{total_urls} "
+                f"({normalized_url}): {budget_exc} — continuing audit"
+            )
+            scenarios = page_budget_exceeded_scenarios(
+                normalized_url,
+                timeout_s=budget_exc.timeout_s,
+                platform_id=audit_type or "launch",
+            )
+            await self._persist_completed_url_live_async(
+                audit_id=audit_id,
+                audit_session_id=audit_session_id,
+                source_url=normalized_url,
+                new_scenarios=scenarios,
+                total_urls=total_urls,
+                audit_type=audit_type,
+            )
+            await self._emit_per_url_progress(
+                audit_session_id=audit_session_id,
+                audit_logger=audit_logger,
+                total_urls=total_urls,
+                url_index=url_index,
+                normalized_url=normalized_url,
+                success=False,
+            )
+            return {
+                "success": False,
+                "url": normalized_url,
+                "url_index": url_index,
+                "error": str(budget_exc),
+                "error_type": "page_budget_exceeded",
+                "scenario_results": scenarios,
+                "technical_details": {"blocked_reason": "page_budget_exceeded"},
+                "result_logged": True,
+            }
     
     def _get_enhanced_audit_data(self, url: str, audit_logger: AuditLogger, audit_depth: str = "single") -> Dict[str, Any]:
         """
@@ -2658,11 +3021,11 @@ class ComprehensiveAuditService:
             "error_rate": round((failed_scenarios / total_scenarios * 100) if total_scenarios > 0 else 0, 1),
             "total_events_tracked": random.randint(1000, 50000),
             "missing_parameters": random.randint(0, 10),
-            "analytics_tool": "Adobe Analytics",
+            "analytics_tool": LABEL_ADOBE_ANALYTICS,
             "tracking_id": "N/A",
             "data_layer_configured": random.choice([True, False]),
             "custom_events": random.randint(5, 20),
-            "tag_manager": random.choice(["Adobe Launch", "Adobe DTM", "Direct Implementation"])
+            "tag_manager": random.choice([LABEL_ADOBE_LAUNCH, LABEL_ADOBE_DTM, "Direct Implementation"])
         }
         
         # Generate recommendations based on results
@@ -2682,7 +3045,7 @@ class ComprehensiveAuditService:
         recommendations.extend([
             "Optimize tag loading performance",
             "Implement proper error handling for analytics",
-            "Add consent management for GDPR compliance",
+            MSG_ADD_CONSENT_MANAGEMENT_FOR_GDPR_COMPLIANCE,
             "Regular monitoring and maintenance of analytics setup"
         ])
         
@@ -2699,9 +3062,9 @@ class ComprehensiveAuditService:
                 "Calculator Tracking": random.randint(0, 2)
             },
             "tag_performance": {
-                "Adobe Analytics": {"status": random.choice(["Excellent", "Good", "Fair", "Poor"]), "score": random.randint(70, 100)},
-                "Adobe Launch": {"status": random.choice(["Excellent", "Good", "Fair", "Poor"]), "score": random.randint(70, 100)},
-                "Adobe DTM": {"status": random.choice(["Excellent", "Good", "Fair", "Poor"]), "score": random.randint(60, 90)}
+                LABEL_ADOBE_ANALYTICS: {"status": random.choice(["Excellent", "Good", "Fair", "Poor"]), "score": random.randint(70, 100)},
+                LABEL_ADOBE_LAUNCH: {"status": random.choice(["Excellent", "Good", "Fair", "Poor"]), "score": random.randint(70, 100)},
+                LABEL_ADOBE_DTM: {"status": random.choice(["Excellent", "Good", "Fair", "Poor"]), "score": random.randint(60, 90)}
             },
             "key_issues": [
                 "Missing analytics tracking on key pages",
@@ -2766,49 +3129,49 @@ class ComprehensiveAuditService:
         scenarios = [
             {
                 'scenario_id': 'adobe_analytics_beacons',
-                'category': 'Adobe Analytics',
+                'category': LABEL_ADOBE_ANALYTICS,
                 'title': 'Adobe Analytics Beacons Detection',
                 'implementation': 'Detect /b/ss/ API calls in network requests',
                 'detection_method': 'Monitor network requests for Adobe Analytics beacons'
             },
             {
                 'scenario_id': 'adobe_analytics_js',
-                'category': 'Adobe Analytics',
+                'category': LABEL_ADOBE_ANALYTICS,
                 'title': 'Adobe Analytics JavaScript Objects',
                 'implementation': 'Check for window.s and AppMeasurement objects',
                 'detection_method': 'Evaluate JavaScript window object'
             },
             {
                 'scenario_id': 'adobe_launch',
-                'category': 'Adobe Analytics',
+                'category': LABEL_ADOBE_ANALYTICS,
                 'title': 'Adobe Launch Container',
                 'implementation': 'Detect launch-*.min.js scripts and _satellite object',
                 'detection_method': 'Check network requests and JavaScript objects'
             },
             {
                 'scenario_id': 'adobe_dtm',
-                'category': 'Adobe Analytics',
+                'category': LABEL_ADOBE_ANALYTICS,
                 'title': 'Adobe DTM (Legacy)',
                 'implementation': 'Detect satelliteLib-*.js scripts',
                 'detection_method': 'Check network requests for DTM scripts'
             },
             {
                 'scenario_id': 'multiple_server_calls',
-                'category': 'Adobe Analytics',
+                'category': LABEL_ADOBE_ANALYTICS,
                 'title': 'Multiple Server Call Analysis',
                 'implementation': 'Analyze timing of multiple /b/ss/ calls',
                 'detection_method': 'Monitor beacon timing and frequency'
             },
             {
                 'scenario_id': 'rsid_detection',
-                'category': 'Adobe Analytics',
+                'category': LABEL_ADOBE_ANALYTICS,
                 'title': 'RSID Detection and Validation',
                 'implementation': 'Extract RSID from beacon URLs',
                 'detection_method': 'Parse /b/ss/ URL parameters'
             },
             {
                 'scenario_id': 'pagename_detection',
-                'category': 'Adobe Analytics',
+                'category': LABEL_ADOBE_ANALYTICS,
                 'title': 'PageName Detection and Validation',
                 'implementation': 'Extract pageName from beacon parameters',
                 'detection_method': 'Parse pageName and gn parameters'
@@ -2867,8 +3230,8 @@ class ComprehensiveAuditService:
             "error_rate": round((failed_scenarios / total_scenarios * 100) if total_scenarios > 0 else 0, 1),
             "total_events_tracked": random.randint(1000, 50000),
             "missing_parameters": random.randint(0, 10),
-            "analytics_tool": "Adobe Analytics",
-            "tag_manager": random.choice(["Adobe Launch", "Adobe DTM", "Direct Implementation"])
+            "analytics_tool": LABEL_ADOBE_ANALYTICS,
+            "tag_manager": random.choice([LABEL_ADOBE_LAUNCH, LABEL_ADOBE_DTM, "Direct Implementation"])
         }
         
         # Generate recommendations
@@ -2884,7 +3247,7 @@ class ComprehensiveAuditService:
         recommendations.extend([
             "Optimize tag loading performance",
             "Implement proper error handling for analytics",
-            "Add consent management for GDPR compliance",
+            MSG_ADD_CONSENT_MANAGEMENT_FOR_GDPR_COMPLIANCE,
             "Regular monitoring and maintenance of analytics setup"
         ])
         
@@ -2922,7 +3285,7 @@ class ComprehensiveAuditService:
         
         performance = {}
         # GTM support removed; only include currently supported tools
-        tag_tools = ["Google Analytics", "Facebook Pixel", "Adobe Analytics"]
+        tag_tools = ["Google Analytics", "Facebook Pixel", LABEL_ADOBE_ANALYTICS]
         
         for tool in tag_tools:
             performance[tool] = {
@@ -2958,38 +3321,15 @@ class ComprehensiveAuditService:
         return scenario_results
     
     def _convert_audit_depth_to_limit(self, audit_depth: str) -> int:
-        """Centralized conversion of audit_depth string to numeric limit.
+        """Convert audit_depth string to numeric page limit (crawl/discovery sizing).
 
-        The mapping is aligned with the UI labels:
-        - "single" → 1 page
-        - "10"     → 10 pages (Quick Audit)
-        - "25"     → 25 pages (Focused Audit)
-        - "50"     → 50 pages (Standard Audit)
-        - "100"    → 100 pages (Deep Audit)
-        - "all"    → effectively all pages (very high cap)
+        Tiers: single/10/25/50/100/all. Positive integer strings are accepted.
+        Unknown values fall back to AUDIT_MAX_PAGES_PER_RUN (not 1) at execution time;
+        API/schedule validation should reject unknowns before they reach here.
         """
-        # Normalize input to handle case sensitivity and whitespace
-        depth = str(audit_depth).strip().lower() if audit_depth else "single"
+        from core.audit.depth_limits import parse_audit_depth_to_limit
 
-        if depth == "single":
-            return 1
-        if depth == "10":
-            return 10
-        if depth == "25":
-            return 25
-        if depth == "50":
-            return 50
-        if depth == "100":
-            return 100
-        if depth in ("all", "entire"):
-            # Use a very high cap so Full Audit can cover large sites
-            # (e.g. 2,000+ pages) while still preventing runaway crawls.
-            return 100000
-
-        logger.warning(
-            f"Unknown audit_depth value: '{audit_depth}' (normalized: '{depth}'), defaulting to 1"
-        )
-        return 1  # Default fallback to single page
+        return parse_audit_depth_to_limit(audit_depth, unknown_fallback="safety_cap")
     
     def _should_crawl_urls(self, audit_depth: str) -> bool:
         """Determine if we should crawl URLs or process single URL"""
@@ -3021,7 +3361,7 @@ class ComprehensiveAuditService:
                 "error_rate": 0.8,
                 "total_events_tracked": 24567,
                 "missing_parameters": 3,
-                "analytics_tool": "Adobe Analytics",
+                "analytics_tool": LABEL_ADOBE_ANALYTICS,
                 "tracking_id": "N/A",
                 "data_layer_configured": True,
                 "custom_events": 12
@@ -3030,14 +3370,14 @@ class ComprehensiveAuditService:
                 "Optimize Tag Loading: Use async loading for non-critical tags",
                 "Add UTM Parameters: Implement campaign tracking on all landing pages",
                 "Remove Duplicate Tags: Consolidate duplicate tracking on checkout flow",
-                "Implement lazy loading for analytics scripts",
+                MSG_IMPLEMENT_LAZY_LOADING_FOR_ANALYTICS_SCRIPTS,
                 "Use async loading for third-party tags",
-                "Consolidate duplicate tracking codes",
-                "Implement error boundary for tag failures",
-                "Add consent management for GDPR compliance",
-                "Optimize data layer structure",
-                "Implement tag load timeout handling",
-                "Add performance monitoring for tags"
+                LABEL_CONSOLIDATE_DUPLICATE_TRACKING_CODES,
+                MSG_IMPLEMENT_ERROR_BOUNDARY_FOR_TAG_FAILURES,
+                MSG_ADD_CONSENT_MANAGEMENT_FOR_GDPR_COMPLIANCE,
+                LABEL_OPTIMIZE_DATA_LAYER_STRUCTURE,
+                LABEL_IMPLEMENT_TAG_LOAD_TIMEOUT_HANDLING,
+                LABEL_ADD_PERFORMANCE_MONITORING_FOR_TAGS
             ],
             "technical_details": {
                 "issues_by_category": {
@@ -3245,11 +3585,11 @@ class ComprehensiveAuditService:
                 # Technical Recommendation Issues
                 {
                     "scenario_id": "technical_001",
-                    "scenario_title": "Implement lazy loading for analytics scripts",
+                    "scenario_title": MSG_IMPLEMENT_LAZY_LOADING_FOR_ANALYTICS_SCRIPTS,
                     "status": "WARN",
                     "evidence": ["Analytics scripts not using lazy loading"],
                     "details": "Analytics scripts should use lazy loading for better performance",
-                    "recommendation": "Implement lazy loading for analytics scripts"
+                    "recommendation": MSG_IMPLEMENT_LAZY_LOADING_FOR_ANALYTICS_SCRIPTS
                 },
                 {
                     "scenario_id": "technical_002",
@@ -3261,51 +3601,51 @@ class ComprehensiveAuditService:
                 },
                 {
                     "scenario_id": "technical_003",
-                    "scenario_title": "Consolidate duplicate tracking codes",
+                    "scenario_title": LABEL_CONSOLIDATE_DUPLICATE_TRACKING_CODES,
                     "status": "FAIL",
                     "evidence": ["/checkout has duplicate tracking codes"],
                     "details": "Duplicate tracking codes found on checkout page",
-                    "recommendation": "Consolidate duplicate tracking codes"
+                    "recommendation": LABEL_CONSOLIDATE_DUPLICATE_TRACKING_CODES
                 },
                 {
                     "scenario_id": "technical_004",
-                    "scenario_title": "Implement error boundary for tag failures",
+                    "scenario_title": MSG_IMPLEMENT_ERROR_BOUNDARY_FOR_TAG_FAILURES,
                     "status": "WARN",
                     "evidence": ["No error boundary for tag failures"],
                     "details": "Error boundary should be implemented for tag failures",
-                    "recommendation": "Implement error boundary for tag failures"
+                    "recommendation": MSG_IMPLEMENT_ERROR_BOUNDARY_FOR_TAG_FAILURES
                 },
                 {
                     "scenario_id": "technical_005",
-                    "scenario_title": "Add consent management for GDPR compliance",
+                    "scenario_title": MSG_ADD_CONSENT_MANAGEMENT_FOR_GDPR_COMPLIANCE,
                     "status": "FAIL",
                     "evidence": ["/* pages missing GDPR consent management"],
                     "details": "GDPR consent management is required for all pages",
-                    "recommendation": "Add consent management for GDPR compliance"
+                    "recommendation": MSG_ADD_CONSENT_MANAGEMENT_FOR_GDPR_COMPLIANCE
                 },
                 {
                     "scenario_id": "technical_006",
-                    "scenario_title": "Optimize data layer structure",
+                    "scenario_title": LABEL_OPTIMIZE_DATA_LAYER_STRUCTURE,
                     "status": "WARN",
                     "evidence": ["/* pages need data layer optimization"],
                     "details": "Data layer structure needs optimization",
-                    "recommendation": "Optimize data layer structure"
+                    "recommendation": LABEL_OPTIMIZE_DATA_LAYER_STRUCTURE
                 },
                 {
                     "scenario_id": "technical_007",
-                    "scenario_title": "Implement tag load timeout handling",
+                    "scenario_title": LABEL_IMPLEMENT_TAG_LOAD_TIMEOUT_HANDLING,
                     "status": "WARN",
                     "evidence": ["No timeout handling for tag loading"],
                     "details": "Tag load timeout handling should be implemented",
-                    "recommendation": "Implement tag load timeout handling"
+                    "recommendation": LABEL_IMPLEMENT_TAG_LOAD_TIMEOUT_HANDLING
                 },
                 {
                     "scenario_id": "technical_008",
-                    "scenario_title": "Add performance monitoring for tags",
+                    "scenario_title": LABEL_ADD_PERFORMANCE_MONITORING_FOR_TAGS,
                     "status": "WARN",
                     "evidence": ["No performance monitoring for tags"],
                     "details": "Performance monitoring should be added for tags",
-                    "recommendation": "Add performance monitoring for tags"
+                    "recommendation": LABEL_ADD_PERFORMANCE_MONITORING_FOR_TAGS
                 }
             ]
         }

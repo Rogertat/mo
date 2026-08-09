@@ -234,7 +234,11 @@ export function AuditWizardInteractionPicker({
       <div className="flex items-center justify-between rounded-xl border border-gray-200 bg-gray-50 px-4 py-2.5">
         <label className="flex cursor-pointer items-center gap-2.5">
           <Checkbox
-            checked={allSelected ? true : someSelected ? "indeterminate" : false}
+            checked={(() => {
+              if (allSelected) return true
+              if (someSelected) return "indeterminate"
+              return false
+            })()}
             onCheckedChange={toggleSelectAll}
             className="border-gray-300 data-[state=checked]:border-[#249E5E] data-[state=checked]:bg-[#249E5E]"
           />
@@ -344,11 +348,15 @@ export function AuditWizardInteractionPicker({
                         className={cn(
                           "flex items-center gap-2.5 rounded-xl border px-3 py-2.5 transition-all",
                           supported ? "cursor-pointer" : "cursor-not-allowed opacity-60",
-                          selected
-                            ? "border-[#249E5E] bg-[#F7FBF9] ring-1 ring-[#249E5E]/15"
-                            : supported
-                              ? "border-gray-200 bg-white hover:border-gray-300"
-                              : "border-gray-200 bg-gray-50"
+                          (() => {
+                            if (selected) {
+                              return "border-[#249E5E] bg-[#F7FBF9] ring-1 ring-[#249E5E]/15"
+                            }
+                            if (supported) {
+                              return "border-gray-200 bg-white hover:border-gray-300"
+                            }
+                            return "border-gray-200 bg-gray-50"
+                          })()
                         )}
                       >
                         <Checkbox

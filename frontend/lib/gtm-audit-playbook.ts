@@ -107,15 +107,15 @@ const GTM_SCENARIO_RECOMMENDATION: Record<string, Partial<Record<'PASS' | 'WARN'
 }
 
 function normalizeScenarioId(scenarioId: string | undefined): string {
-  return String(scenarioId || '').trim().toLowerCase()
+  return String(scenarioId ?? '').trim().toLowerCase()
 }
 
 function normalizeStatus(status: string | undefined): string {
-  return String(status || '').toUpperCase()
+  return String(status ?? '').toUpperCase()
 }
 
 export function isGtmAuditType(auditType?: string | null): boolean {
-  const t = String(auditType || '').toLowerCase()
+  const t = String(auditType ?? '').toLowerCase()
   return t === 'gtm'
 }
 
@@ -127,7 +127,7 @@ export function getGtmAuditImpact(
   const s = normalizeStatus(status)
   if (s === 'PASS' || s === 'INFO') return ''
   const id = normalizeScenarioId(scenarioId)
-  return GTM_SCENARIO_IMPACT[id] || ''
+  return GTM_SCENARIO_IMPACT[id] ?? ''
 }
 
 export function getGtmAuditRecommendation(
@@ -139,5 +139,5 @@ export function getGtmAuditRecommendation(
   const id = normalizeScenarioId(scenarioId)
   const byStatus = GTM_SCENARIO_RECOMMENDATION[id]
   if (!byStatus) return ''
-  return byStatus[s] || byStatus.WARN || byStatus.FAIL || ''
+  return byStatus[s] ?? byStatus.WARN ?? byStatus.FAIL ?? ''
 }

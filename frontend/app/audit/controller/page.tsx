@@ -9,6 +9,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { useToast } from "@/components/ui/use-toast"
 import { AuditApiService, AuditSchedule } from "@/lib/audit-api"
+import { asString } from "@/lib/as-string"
 import {
   resolveReAuditDialogTypesFromProject,
   scheduleAuditTypeSelectOptions,
@@ -19,14 +20,14 @@ import { getStoredUserRole, isViewerRole } from "@/lib/user-roles"
 type ScheduleFilter = "all" | "active" | "inactive"
 
 function inferAuditTypeFromTool(toolRaw: string): "launch" | "aep_websdk" | "gtm" {
-  const tool = String(toolRaw || "").trim().toLowerCase()
+  const tool = asString(toolRaw).toLowerCase()
   if (tool.includes("google tag manager") || tool === "gtm") return "gtm"
   if (tool.includes("web sdk") || tool.includes("aep")) return "aep_websdk"
   return "launch"
 }
 
 function isNoAnalyticsTool(toolRaw: string): boolean {
-  return String(toolRaw || "").trim().toLowerCase().includes("no analytics")
+  return asString(toolRaw).toLowerCase().includes("no analytics")
 }
 
 function parseBackendDateTime(value?: string | null): Date | null {
@@ -67,16 +68,16 @@ function isPastDateTimeInput(value: string): boolean {
 
 function getScheduleTimingLabel(schedule: AuditSchedule): string {
   if (schedule.schedule_type === "interval_days") {
-    return `Next run: ${formatControllerDateTime(schedule.next_run_at || schedule.run_at)}`
+    return `Next run: ${formatControllerDateTime(schedule.next_run_at ?? schedule.run_at)}`
   }
   if (schedule.last_run_at) {
     return `Ran at: ${formatControllerDateTime(schedule.last_run_at)}`
   }
-  return `Scheduled at: ${formatControllerDateTime(schedule.run_at || schedule.next_run_at)}`
+  return `Scheduled at: ${formatControllerDateTime(schedule.run_at ?? schedule.next_run_at)}`
 }
 
 function formatStatusLabel(schedule: AuditSchedule): string {
-  const normalized = String(schedule.last_status || "scheduled").trim().toLowerCase()
+  const normalized = (asString(schedule.last_status) || "scheduled").toLowerCase()
 
   // If user stops a schedule, backend currently marks it inactive while last_status
   // may still stay as "scheduled". Show a clearer status in UI.
@@ -94,10 +95,10 @@ export default function AuditControllerPage() {
   const [searchParams] = useSearchParams()
   const { toast } = useToast()
 
-  const projectId = Number(searchParams.get("projectId") || "0")
-  const projectName = searchParams.get("projectName") || "Project"
-  const initialTargetUrl = searchParams.get("targetUrl") || ""
-  const analyticsTool = searchParams.get("analyticsTool") || ""
+  const projectId = Number(searchParams.get("projectId") ?? "0")
+  const projectName = searchParams.get("projectName") ?? "Project"
+  const initialTargetUrl = searchParams.get("targetUrl") ?? ""
+  const analyticsTool = searchParams.get("analyticsTool") ?? ""
   const noAnalytics = isNoAnalyticsTool(analyticsTool)
 
   const [targetUrl, setTargetUrl] = useState<string>(initialTargetUrl)
@@ -156,7 +157,7 @@ export default function AuditControllerPage() {
   )
 
   const withUrlScheme = (value: string): string => {
-    const trimmed = String(value || "").trim()
+    const trimmed = asString(value)
     if (!trimmed) return ""
     return trimmed.startsWith("http://") || trimmed.startsWith("https://") ? trimmed : `https://${trimmed}`
   }
@@ -183,16 +184,16 @@ export default function AuditControllerPage() {
   const loadSchedules = async (nextPage: number = page, filter: ScheduleFilter = scheduleFilter) => {
     if (invalidProject) return
     const response = await AuditApiService.getProjectAuditSchedules(projectId, true, nextPage, pageSize, filter)
-    setSchedules(response.schedules || [])
+    setSchedules(response.schedules ?? [])
     setPage(response.page || nextPage)
     setTotalPages(response.total_pages || 1)
-    setTotalCount(response.count || 0)
+    setTotalCount(response.count ?? 0)
   }
 
   const loadScheduleSummary = async () => {
     if (invalidProject) return
     const response = await AuditApiService.getProjectAuditSchedules(projectId, true, 1, 200, "all")
-    setSummarySchedules(response.schedules || [])
+    setSummarySchedules(response.schedules ?? [])
   }
 
   useEffect(() => {
@@ -227,12 +228,12 @@ export default function AuditControllerPage() {
     const applyAutoFill = async () => {
       // Priority 1: Latest schedule with URL list.
       const latestScheduleWithUrlList = [...summarySchedules]
-        .sort((a, b) => Number(b.id || 0) - Number(a.id || 0))
+        .sort((a, b) => Number(b.id ?? 0) - Number(a.id ?? 0))
         .find((schedule) => Array.isArray(schedule.target_urls) && schedule.target_urls.length > 0)
 
       if (latestScheduleWithUrlList && Array.isArray(latestScheduleWithUrlList.target_urls)) {
         const normalized = Array.from(
-          new Set(latestScheduleWithUrlList.target_urls.map((u) => withUrlScheme(String(u || "").trim())).filter(Boolean))
+          new Set(latestScheduleWithUrlList.target_urls.map((u) => withUrlScheme(asString(u))).filter(Boolean))
         ).slice(0, 25)
         if (!isCancelled && normalized.length > 0) {
           setTargetUrlsText(normalized.join("\n"))
@@ -252,7 +253,7 @@ export default function AuditControllerPage() {
             ? (latestAudit as any).technical_details.requested_urls
             : []
           const requestedUrls = Array.from(
-            new Set(requestedUrlsRaw.map((u: unknown) => withUrlScheme(String(u || "").trim())).filter(Boolean))
+            new Set(requestedUrlsRaw.map((u: unknown) => withUrlScheme(asString(u))).filter(Boolean))
           ).slice(0, 25)
           if (!isCancelled && requestedUrls.length > 0) {
             setTargetUrlsText(requestedUrls.join("\n"))
@@ -394,11 +395,11 @@ export default function AuditControllerPage() {
   }).length
   const completedScheduleCount = summarySchedules.filter((schedule) => {
     if (schedule.last_run_at) return true
-    const lastStatus = String(schedule.last_status || "").toLowerCase()
+    const lastStatus = asString(schedule.last_status).toLowerCase()
     return ["triggered", "manual_triggered", "completed"].includes(lastStatus)
   }).length
   const cancelledScheduleCount = summarySchedules.filter((schedule) => {
-    const lastStatus = String(schedule.last_status || "").toLowerCase()
+    const lastStatus = asString(schedule.last_status).toLowerCase()
     return (
       lastStatus === "cancelled" ||
       lastStatus === "stopped" ||
@@ -578,17 +579,21 @@ export default function AuditControllerPage() {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {isLoading ? (
+                {isLoading && (
                   <TableRow>
                     <TableCell colSpan={4} className="text-sm text-muted-foreground">
                       Loading schedules...
                     </TableCell>
                   </TableRow>
-                ) : schedules.length > 0 ? (
+                )}
+                {!isLoading && schedules.length > 0 &&
                   schedules.map((schedule) => (
                     (() => {
-                      const normalizedStatus = String(schedule.last_status || "").trim().toLowerCase()
+                      const normalizedStatus = asString(schedule.last_status).toLowerCase()
                       const isScheduleRunning = ["running", "triggered", "manual_triggered"].includes(normalizedStatus)
+                      let scheduleStatusLabel = "Inactive"
+                      if (isScheduleRunning) scheduleStatusLabel = "Running"
+                      else if (schedule.is_active) scheduleStatusLabel = "Active"
                       return (
                     <TableRow key={schedule.id}>
                       <TableCell className="font-medium text-xs">
@@ -614,14 +619,15 @@ export default function AuditControllerPage() {
                       <TableCell className="text-xs">{formatStatusLabel(schedule)}</TableCell>
                       <TableCell>
                         <div className="flex justify-end gap-1">
-                          {isViewerUser ? (
+                          {isViewerUser && (
                             <span
                               className="text-xs text-muted-foreground"
                               title="Viewers have read-only access"
                             >
-                              {isScheduleRunning ? "Running" : schedule.is_active ? "Active" : "Inactive"}
+                              {scheduleStatusLabel}
                             </span>
-                          ) : isScheduleRunning ? (
+                          )}
+                          {!isViewerUser && isScheduleRunning && (
                             <>
                               <Button size="sm" variant="outline" disabled>
                                 Running
@@ -630,7 +636,8 @@ export default function AuditControllerPage() {
                                 Stop
                               </Button>
                             </>
-                          ) : schedule.is_active ? (
+                          )}
+                          {!isViewerUser && !isScheduleRunning && schedule.is_active && (
                             <>
                               <Button
                                 size="sm"
@@ -643,7 +650,8 @@ export default function AuditControllerPage() {
                                 Stop
                               </Button>
                             </>
-                          ) : (
+                          )}
+                          {!isViewerUser && !isScheduleRunning && !schedule.is_active && (
                             <Badge variant="secondary">Inactive</Badge>
                           )}
                         </div>
@@ -651,8 +659,8 @@ export default function AuditControllerPage() {
                     </TableRow>
                       )
                     })()
-                  ))
-                ) : (
+                  ))}
+                {!isLoading && schedules.length === 0 && (
                   <TableRow>
                     <TableCell colSpan={4} className="text-sm text-muted-foreground">
                       No schedules configured.

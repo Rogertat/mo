@@ -19,10 +19,15 @@ def _eager_and_flag(monkeypatch):
     monkeypatch.setenv("AUDIT_CELERY_TASK_ALWAYS_EAGER", "1")
     clear_state_machine("eager-sess")
     clear_page_ledger("eager-sess")
+    from core.jobs import audit_tasks
     from core.jobs.audit_celery_app import audit_celery_app
 
     audit_celery_app.conf.task_always_eager = True
     audit_celery_app.conf.task_eager_propagates = True
+    # Eager smoke tests use audit_id=1 without a DB row — skip durable writes.
+    monkeypatch.setattr(audit_tasks, "_persist_page_result_to_db", lambda **kwargs: None)
+    monkeypatch.setattr(audit_tasks, "_persist_page_collection_to_audit", lambda **kwargs: None)
+    monkeypatch.setattr(audit_tasks, "persist_one_url_live", lambda **kwargs: None)
     yield
     clear_state_machine("eager-sess")
     clear_page_ledger("eager-sess")
@@ -33,6 +38,21 @@ def test_orchestrate_and_scan_page_eager(monkeypatch):
     from core.jobs import audit_tasks
 
     monkeypatch.setattr(audit_tasks, "durable_orchestration_enabled", lambda: True)
+    monkeypatch.setattr(
+        audit_tasks,
+        "execute_page_collection",
+        lambda url, platforms=None, interaction_scope=None: {
+            "ok": True,
+            "mode": "stub_no_browser",
+            "url": url,
+            "scenario_count": 0,
+            "failed_count": 0,
+            "scenarios": [],
+            "inventory": [],
+        },
+    )
+    # Prevent orchestrate top-up from completing pages before the explicit scan_page calls.
+    monkeypatch.setattr(audit_tasks, "_top_up_page_dispatches", lambda *args, **kwargs: 0)
 
     result = audit_tasks.orchestrate_deep_scan_task.apply(
         args=["eager-sess", 1, "https://example.com/"],
@@ -77,6 +97,7 @@ def test_aggregate_waits_until_ledger_drained(monkeypatch):
     from core.jobs import audit_tasks
 
     monkeypatch.setattr(audit_tasks, "durable_orchestration_enabled", lambda: True)
+    monkeypatch.setattr(audit_tasks, "_top_up_page_dispatches", lambda *args, **kwargs: 0)
     audit_tasks.orchestrate_deep_scan_task.apply(
         args=["eager-sess", 1, "https://example.com/"],
         kwargs={"urls": ["https://example.com/", "https://example.com/about"]},
@@ -130,8 +151,165 @@ def test_scan_page_runs_collection_helper(monkeypatch):
     assert out["collection"]["mode"] == "stub_no_browser"
 
 
-def test_scan_page_terminal_failure_records_dlq(monkeypatch):
+def test_dispatch_aggregate_if_drained_delegates(monkeypatch):
+    from core.jobs import audit_tasks
+
+    called = {}
+
+    def _fake(**kwargs):
+        called.update(kwargs)
+        return {"dispatched": True}
+
+    monkeypatch.setattr(
+        "core.jobs.audit_watchdog.maybe_dispatch_aggregate",
+        _fake,
+    )
+    assert audit_tasks._dispatch_aggregate_if_drained("sess-a", 9) is True
+    assert called["audit_session_id"] == "sess-a"
+    assert called["audit_id"] == 9
+
+
+def test_scan_page_no_lease_still_checks_aggregate(monkeypatch):
     monkeypatch.setenv("AUDIT_DEEP_DURABLE_ORCHESTRATION", "1")
+    monkeypatch.setenv("AUDIT_DEEP_PAGE_LEDGER_REDIS", "false")
+    from core.jobs import audit_tasks
+    from core.audit.deep_scan.page_ledger import clear_page_ledger, get_page_ledger
+
+    clear_page_ledger("eager-no-lease-agg")
+    ledger = get_page_ledger("eager-no-lease-agg")
+    ledger.enqueue_urls(["https://a.example/"])
+    # Complete the only page so ledger is drained; a stray scan_page gets no_lease.
+    leased = ledger.lease_page(url="https://a.example/", worker_id="w")
+    assert leased is not None
+    assert ledger.complete(leased.page_id, lease_token=leased.lease_token)
+
+    monkeypatch.setattr(audit_tasks, "durable_orchestration_enabled", lambda: True)
+    monkeypatch.setattr(audit_tasks, "is_cancel_requested", lambda session_id: False)
+    dispatched = {"n": 0}
+
+    def _agg(session_id, audit_id):
+        dispatched["n"] += 1
+        return True
+
+    monkeypatch.setattr(audit_tasks, "_dispatch_aggregate_if_drained", _agg)
+    out = audit_tasks.scan_page_task.apply(
+        args=["eager-no-lease-agg", 1, "", "https://missing.example/"],
+    ).get()
+    assert out["ok"] is False
+    assert out["reason"] == "no_lease"
+    assert dispatched["n"] == 1
+    clear_page_ledger("eager-no-lease-agg")
+
+
+def test_orchestrate_stamps_journeys_and_defers_empty_urls(monkeypatch):
+    monkeypatch.setenv("AUDIT_DEEP_DURABLE_ORCHESTRATION", "1")
+    from core.jobs import audit_tasks
+
+    monkeypatch.setattr(audit_tasks, "durable_orchestration_enabled", lambda: True)
+    monkeypatch.setattr(audit_tasks, "is_cancel_requested", lambda session_id: False)
+
+    stamped = {}
+
+    def _stamp(**kwargs):
+        stamped.update(kwargs)
+        return True
+
+    monkeypatch.setattr(
+        "core.audit.deep_scan.request_meta.stamp_durable_deep_scan_request_meta",
+        _stamp,
+    )
+    monkeypatch.setattr(
+        "core.audit.deep_scan.orchestrator.prepare_durable_deep_scan",
+        lambda **kwargs: {
+            "durable_orchestration": True,
+            "state": "DISCOVERING",
+            "page_ledger": {"page_count": 0},
+        },
+    )
+    delayed = {"discover": 0, "pages": 0}
+    monkeypatch.setattr(
+        audit_tasks,
+        "discover_urls_task",
+        type(
+            "T",
+            (),
+            {"delay": staticmethod(lambda *a, **k: delayed.__setitem__("discover", 1))},
+        )(),
+    )
+    monkeypatch.setattr(
+        audit_tasks,
+        "_top_up_page_dispatches",
+        lambda *a, **k: delayed.__setitem__("pages", delayed["pages"] + 1),
+    )
+    monkeypatch.setattr(audit_tasks, "publish_progress_event", lambda *a, **k: True)
+    monkeypatch.setattr(
+        "core.audit.deep_scan.orchestrator.durable_progress_event",
+        lambda *a, **k: {},
+    )
+
+    result = audit_tasks.orchestrate_deep_scan_task.apply(
+        args=["sess-j", 9, "https://example.com/"],
+        kwargs={
+            "urls": None,
+            "journeys": [{"id": "home", "steps": []}],
+            "inventory_seeds": ["https://example.com/seed"],
+        },
+    ).get()
+    assert result["ok"] is True
+    assert stamped["journeys"] == [{"id": "home", "steps": []}]
+    assert stamped["entry_url"] == "https://example.com/"
+    assert delayed["discover"] == 1
+    assert delayed["pages"] == 0
+
+
+def test_scan_page_leases_target_url_not_fifo(monkeypatch):
+    """Dispatched URL B must lease B even when A is first in the ledger queue."""
+    monkeypatch.setenv("AUDIT_DEEP_DURABLE_ORCHESTRATION", "1")
+    monkeypatch.setenv("AUDIT_DEEP_PAGE_LEDGER_REDIS", "false")
+    from core.jobs import audit_tasks
+    from core.audit.deep_scan.page_ledger import clear_page_ledger, get_page_ledger
+
+    clear_page_ledger("eager-lease-order")
+    ledger = get_page_ledger("eager-lease-order")
+    ledger.enqueue_urls(["https://a.example/", "https://b.example/"])
+
+    monkeypatch.setattr(audit_tasks, "durable_orchestration_enabled", lambda: True)
+    monkeypatch.setattr(audit_tasks, "is_cancel_requested", lambda session_id: False)
+    monkeypatch.setattr(
+        audit_tasks,
+        "execute_page_collection",
+        lambda url, platforms=None, interaction_scope=None: {
+            "ok": True,
+            "mode": "stub_no_browser",
+            "url": url,
+            "scenario_count": 0,
+            "failed_count": 0,
+            "scenarios": [],
+            "inventory": [],
+        },
+    )
+    monkeypatch.setattr(audit_tasks, "_persist_page_result_to_db", lambda **kwargs: None)
+    monkeypatch.setattr(
+        audit_tasks, "_persist_page_collection_to_audit", lambda **kwargs: None
+    )
+    monkeypatch.setattr(audit_tasks, "persist_one_url_live", lambda **kwargs: None)
+
+    out = audit_tasks.scan_page_task.apply(
+        args=["eager-lease-order", 1, "", "https://b.example/"],
+    ).get()
+    assert out["ok"] is True
+    assert out["url"] == "https://b.example/"
+    assert out["status"] == "completed"
+    snap = ledger.snapshot()
+    by_url = {p.url: p.status for p in snap.pages}
+    assert by_url["https://b.example/"] == "completed"
+    assert by_url["https://a.example/"] == "queued"
+    clear_page_ledger("eager-lease-order")
+
+
+def test_scan_page_first_failure_defers_second_records_dlq(monkeypatch):
+    monkeypatch.setenv("AUDIT_DEEP_DURABLE_ORCHESTRATION", "1")
+    monkeypatch.setenv("AUDIT_DEEP_PAGE_LEDGER_REDIS", "false")
     from core.jobs import audit_tasks
     from core.jobs.audit_dead_letter import clear_dead_letters, list_dead_letters
     from core.audit.deep_scan.page_ledger import clear_page_ledger, get_page_ledger
@@ -143,17 +321,33 @@ def test_scan_page_terminal_failure_records_dlq(monkeypatch):
 
     monkeypatch.setattr(audit_tasks, "durable_orchestration_enabled", lambda: True)
     monkeypatch.setattr(audit_tasks, "is_cancel_requested", lambda session_id: False)
-    monkeypatch.setattr(audit_tasks, "_is_retryable", lambda exc: False)
 
     def _boom(url, platforms=None, interaction_scope=None):
         raise RuntimeError("permanent failure")
 
     monkeypatch.setattr(audit_tasks, "execute_page_collection", _boom)
-    out = audit_tasks.scan_page_task.apply(
+    monkeypatch.setattr(audit_tasks, "_persist_page_result_to_db", lambda **kwargs: None)
+    monkeypatch.setattr(audit_tasks, "_top_up_page_dispatches", lambda *a, **k: {})
+
+    first = audit_tasks.scan_page_task.apply(
         args=["eager-dlq", 42, "", "https://example.com/fail"],
     ).get()
-    assert out["ok"] is False
-    assert out.get("dead_lettered") is True
+    assert first["ok"] is False
+    assert first.get("deferred") is True
+    assert first.get("dead_lettered") is False
+    assert list_dead_letters("eager-dlq") == []
+    snap = ledger.snapshot()
+    # Single-page audits promote the deferred page immediately when primary drains.
+    assert snap.failed_count == 0
+    if snap.deferred_count:
+        ledger.promote_deferred_pages()
+    assert ledger.snapshot().queued_count == 1
+
+    second = audit_tasks.scan_page_task.apply(
+        args=["eager-dlq", 42, "", "https://example.com/fail"],
+    ).get()
+    assert second["ok"] is False
+    assert second.get("dead_lettered") is True
     entries = list_dead_letters("eager-dlq")
     assert any(e.url == "https://example.com/fail" for e in entries)
     clear_dead_letters("eager-dlq")

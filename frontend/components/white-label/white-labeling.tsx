@@ -39,12 +39,12 @@ function ColorField({
   label,
   value,
   onChange,
-}: {
+}: Readonly<{
   id: string
   label: string
   value: string
   onChange: (v: string) => void
-}) {
+}>) {
   return (
     <div className="grid gap-1.5">
       <Label htmlFor={id} className="text-xs text-muted-foreground">
@@ -81,7 +81,7 @@ function BrandUploadTile({
   onReplace,
   onUseDefault,
   busy,
-}: {
+}: Readonly<{
   title: string
   hint: string
   previewUrl: string | null
@@ -90,14 +90,14 @@ function BrandUploadTile({
   onReplace: (file: File) => void
   onUseDefault: () => void
   busy?: boolean
-}) {
+}>) {
   const inputRef = useRef<HTMLInputElement>(null)
   return (
     <div className="rounded-xl border border-dashed border-border bg-background p-4">
       <div className="mb-3 text-sm font-medium text-foreground">{title}</div>
       <div className="mb-3 flex h-20 items-center justify-center overflow-hidden rounded-lg border border-border bg-muted/40">
         <img
-          src={previewUrl || fallbackSrc}
+          src={previewUrl ?? fallbackSrc}
           alt={title}
           className="max-h-16 max-w-full object-contain"
         />
@@ -136,16 +136,16 @@ function BrandUploadTile({
   )
 }
 
-function LivePreview({ draft }: { draft: WhiteLabelConfig }) {
+function LivePreview({ draft }: Readonly<{ draft: WhiteLabelConfig }>) {
   const theme = draft.theme
   const typography = draft.typography
   const layout = draft.layout
   const brand = draft.brand
   const logoUrl =
-    resolveWhiteLabelAssetUrl(draft.assetUrls?.sidebar_logo || draft.assetUrls?.logo) ||
+    resolveWhiteLabelAssetUrl(draft.assetUrls?.sidebar_logo ?? draft.assetUrls?.logo) ??
     trueMeasureLockupSvgUrl
   const faviconUrl =
-    resolveWhiteLabelAssetUrl(draft.assetUrls?.favicon) || trueMeasureMarkIconSvgUrl
+    resolveWhiteLabelAssetUrl(draft.assetUrls?.favicon) ?? trueMeasureMarkIconSvgUrl
   const poweredByUrl = resolveWhiteLabelAssetUrl(draft.assetUrls?.powered_by)
 
   const shellBg = theme.linearGradient
@@ -191,7 +191,7 @@ function LivePreview({ draft }: { draft: WhiteLabelConfig }) {
               <div className="flex h-9 items-center justify-center border-b border-border px-2">
                 <img
                   src={logoUrl}
-                  alt={brand.brandName || "Logo"}
+                  alt={brand.brandName ?? "Logo"}
                   className="max-h-6 max-w-full object-contain"
                 />
               </div>
@@ -241,7 +241,7 @@ function LivePreview({ draft }: { draft: WhiteLabelConfig }) {
                         Brand Customisation
                       </div>
                       <div className="mt-0.5 text-[7px] text-muted-foreground">
-                        Personalise how {brand.brandName || "your brand"} looks
+                        Personalise how {brand.brandName ?? "your brand"} looks
                       </div>
                     </div>
                     <div
@@ -323,7 +323,7 @@ function cloneConfig(c: WhiteLabelConfig): WhiteLabelConfig {
   return JSON.parse(JSON.stringify(c)) as WhiteLabelConfig
 }
 
-export function WhiteLabelingSettings({ embedded = false }: { embedded?: boolean } = {}) {
+export function WhiteLabelingSettings({ embedded: _embedded = false }: Readonly<{ embedded?: boolean }> = {}) {
   const queryClient = useQueryClient()
   const { setConfig: applyGlobal, refresh: refreshGlobal } = useWhiteLabel()
   const [tab, setTab] = useState("theme")
@@ -449,7 +449,7 @@ export function WhiteLabelingSettings({ embedded = false }: { embedded?: boolean
   const asset = (key: WhiteLabelAssetKey) => resolveWhiteLabelAssetUrl(draft.assetUrls?.[key] ?? null)
 
   return (
-    <div className={embedded ? "space-y-4" : "space-y-4"}>
+    <div className="space-y-4">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <div className="mb-1 text-2xl font-semibold tracking-tight">White Labeling</div>

@@ -77,18 +77,53 @@ def build_cdp_inventory_item(
         limitations.append("closed_shadow_root")
     if control.get("inaccessible_frame"):
         limitations.append("inaccessible_frame")
+    signals: Dict[str, Any] = {
+        "rule": "cdp_catalog_inventory",
+        "category": str(category or "").strip(),
+        "action": str(action or "").strip(),
+    }
+    for source in (
+        control.get("classification_signals"),
+        metadata.get("classification_signals"),
+    ):
+        if isinstance(source, dict) and source:
+            signals.update({k: v for k, v in source.items() if v is not None})
+    conf = classification_confidence
+    if control.get("classification_confidence") is not None:
+        try:
+            conf = float(control.get("classification_confidence"))
+        except (TypeError, ValueError):
+            pass
+    elif metadata.get("classification_confidence") is not None:
+        try:
+            conf = float(metadata.get("classification_confidence"))
+        except (TypeError, ValueError):
+            pass
+    from core.interaction.metadata_log import stamp_canonical_element_metadata
+
+    key = str(interaction_filter_key or "").strip().lower()
+    stamped = stamp_canonical_element_metadata(
+        metadata,
+        filter_key=key,
+        category=str(category or "").strip().lower(),
+        control_present=True,
+        action=str(action or "").strip(),
+    )
+    if not stamped.get("control_label") and label:
+        stamped["control_label"] = label
+    for field in ("tag", "href", "id", "aria_label", "placement_id"):
+        if not stamped.get(field) and control.get(field):
+            stamped[field] = control.get(field)
+
     return {
         "discovery_id": discovery_id,
         "page_url": str(page_url or "").strip(),
-        "interaction_filter_key": str(interaction_filter_key or "").strip().lower(),
-        "classification_confidence": float(classification_confidence or 0.0),
-        "classification_signals": {
-            "rule": "cdp_catalog_inventory",
-            "category": str(category or "").strip(),
-            "action": str(action or "").strip(),
-        },
+        "interaction_filter_key": key,
+        "category": str(category or "").strip().lower(),
+        "classification_confidence": float(conf or 0.0),
+        "classification_signals": signals,
         "element": control,
-        "element_metadata": metadata,
+        "element_metadata": stamped,
         "discovery_source": discovery_source,
         "locator": locator,
         "tracking_contract": None,

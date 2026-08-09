@@ -13,12 +13,15 @@ from util.inventory_utils import (
 from core.interaction.probes.prescriptive_probe import evaluate_probe_interaction
 from core.interaction.probes.probe_config import probe_config_for_project
 
+
+LABEL_BACK_TO_TOP = "Back to top"
+
 logger = logging.getLogger(__name__)
 
 MAX_BACK_TO_TOP_PROBES = 2
 
 
-async def _live_control_label(control, fallback: str = "Back to top") -> str:
+async def _live_control_label(control, fallback: str = LABEL_BACK_TO_TOP) -> str:
     """Prefer aria-label / visible text so XDM name attribution matches alloy."""
     try:
         live = await control.evaluate(
@@ -48,7 +51,7 @@ async def _config_click_to_top_targets(
     targets: List[Tuple[Any, Optional[Dict[str, Any]]]] = []
     for entry in cfg["back_to_top_controls"]:
         selector = str(entry.get("selector") or "").strip()
-        fallback_label = str(entry.get("label") or "Back to top").strip()
+        fallback_label = str(entry.get("label") or LABEL_BACK_TO_TOP).strip()
         if not selector:
             continue
         locator = page.locator(selector)
@@ -125,7 +128,7 @@ async def run_click_to_top_probe(
     for control, item in targets:
         if tested >= MAX_BACK_TO_TOP_PROBES:
             break
-        fallback = discovery_label(item, fallback="Back to top") if item else "Back to top"
+        fallback = discovery_label(item, fallback=LABEL_BACK_TO_TOP) if item else LABEL_BACK_TO_TOP
         label = await _live_control_label(control, fallback)
         matched_count += 1
         if len(matched_samples) < 3:

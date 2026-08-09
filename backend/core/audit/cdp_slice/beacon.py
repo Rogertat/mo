@@ -20,24 +20,60 @@ def is_aep_tracking_url(url: str) -> bool:
     return bool(_AEP_EDGE_PATH_RE.search(path))
 
 
+def _is_ga4_collect_shape(url: str) -> bool:
+    """True when path is /g/collect or /mp/collect and tid/en params look like GA4."""
+    try:
+        parsed = urlparse(str(url or ""))
+    except Exception:
+        return False
+    lower_path = (parsed.path or "").lower().rstrip("/")
+    if not (lower_path.endswith("/g/collect") or lower_path.endswith("/mp/collect")):
+        return False
+    params = parse_qs(parsed.query)
+    tid = (params.get("tid") or [""])[0]
+    en = (params.get("en") or [""])[0]
+    return tid.upper().startswith("G-") or bool(en)
+
+
 def classify_platform(url: str) -> str:
     lower = str(url or "").lower()
     if "/b/ss/" in lower:
         return PLATFORM_LAUNCH
+    # Fast path: known GA hosts / GTM tokens
     if "g/collect" in lower or "/collect?" in lower or lower.endswith("/collect"):
         if "google" in lower or "analytics" in lower or "gtm" in lower or "g/collect" in lower:
             return PLATFORM_GTM
-    if is_aep_tracking_url(url):
-        return PLATFORM_AEP_WEBSDK
     if "google-analytics.com" in lower or "googletagmanager.com" in lower:
         if "collect" in lower:
             return PLATFORM_GTM
+    # First-party / proxy: path + param shape (tid=G- / en=) regardless of host
+    if _is_ga4_collect_shape(url):
+        return PLATFORM_GTM
+    if is_aep_tracking_url(url):
+        return PLATFORM_AEP_WEBSDK
     return ""
+
+
+def extract_beacon_params(platform: str, url: str, body: str) -> Dict[str, List[str]]:
+    """Merge URL query params with POST body params (AppMeasurement posts
+    a form-encoded query string as the body). Body values win on conflict."""
+    params = parse_qs(urlparse(str(url or "")).query)
+    if body and platform == PLATFORM_LAUNCH:
+        # AppMeasurement POST bodies are usually x-www-form-urlencoded, but
+        # other platforms or transports may supply non-query bodies.
+        try:
+            body_params = parse_qs(str(body).strip())
+            if body_params and any(body_params.values()):
+                params = {**params, **body_params}
+        except Exception:
+            # If body is not parseable, fall back to URL query params only.
+            pass
+    return params
 
 
 def extract_payload_summary(platform: str, url: str, body: str) -> Dict[str, Any]:
     detail: Dict[str, Any] = {"platform": platform}
-    params = parse_qs(urlparse(url).query)
+    params = extract_beacon_params(platform, url, body)
     if platform == PLATFORM_GTM:
         for key, out_key in (("en", "event"), ("tid", "measurement_id"), ("dl", "page_url"), ("dt", "page_title")):
             value = (params.get(key) or [""])[0]
@@ -111,12 +147,16 @@ def extract_payload_summary(platform: str, url: str, body: str) -> Dict[str, Any
 
 
 def is_page_view_beacon(platform: str, url: str, body: str) -> bool:
-    params = parse_qs(urlparse(url).query)
+    params = extract_beacon_params(platform, url, body)
     if platform == PLATFORM_GTM:
         return (params.get("en") or [""])[0].lower() in ("page_view", "pageview")
     if platform == PLATFORM_LAUNCH:
         pe = (params.get("pe") or [""])[0].lower()
-        return not pe.startswith("lnk_")
+        if pe.startswith("lnk_"):
+            return False  # definitively a link/click beacon
+        if params.get("pageName") or params.get("g"):
+            return True  # page view markers present
+        return False  # unknown → not a confirmed page view
     if platform == PLATFORM_AEP_WEBSDK:
         blob = f"{url} {body}".lower()
         if "webpagedetails.pageviews" in blob.replace("_", "").replace("-", ""):
@@ -132,7 +172,7 @@ def is_page_view_beacon(platform: str, url: str, body: str) -> bool:
 
 
 def is_scroll_beacon(platform: str, url: str, body: str) -> bool:
-    params = parse_qs(urlparse(url).query)
+    params = extract_beacon_params(platform, url, body)
     if platform == PLATFORM_GTM:
         return (params.get("en") or [""])[0].lower() == "scroll"
     if platform == PLATFORM_LAUNCH:
@@ -150,7 +190,7 @@ def is_scroll_beacon(platform: str, url: str, body: str) -> bool:
 
 
 def is_click_beacon(platform: str, url: str, body: str) -> bool:
-    params = parse_qs(urlparse(url).query)
+    params = extract_beacon_params(platform, url, body)
     if platform == PLATFORM_GTM:
         en = (params.get("en") or [""])[0].lower()
         return en in ("click", "select_content", "link_click", "cta_click") or en.endswith("click")
@@ -175,9 +215,59 @@ def filter_platform_beacons(
 ) -> List[Dict[str, Any]]:
     matched: List[Dict[str, Any]] = []
     for item in beacons[since:]:
+        if item.get("is_duplicate"):
+            continue
         if str(item.get("platform") or "") == platform_id:
             matched.append(item)
     return matched
+
+
+def is_aep_identity_or_consent_beacon(url: str, body: str) -> bool:
+    """True for AEP Edge calls that are identity/consent/config — not interaction evidence."""
+    summary = extract_payload_summary(PLATFORM_AEP_WEBSDK, url, body)
+    et = str(summary.get("event_type") or "").strip().lower()
+    if not et:
+        return True
+    if et in {"identity", "consent"}:
+        return True
+    # Tolerate dotted / namespaced variants.
+    if et.endswith(".identity") or et.endswith(".consent"):
+        return True
+    if "consent" in et and "interaction" not in et:
+        return True
+    return False
+
+
+def classify_beacon_kind(platform: str, url: str, body: str) -> str:
+    if platform == PLATFORM_AEP_WEBSDK and is_aep_identity_or_consent_beacon(url, body):
+        return "identity"
+    if is_click_beacon(platform, url, body):
+        return "click"
+    if is_scroll_beacon(platform, url, body):
+        return "scroll"
+    if is_page_view_beacon(platform, url, body):
+        return "page_view"
+    return "other"
+
+
+def summarize_observed_kinds(
+    beacons: List[Dict[str, Any]],
+    platform_id: str,
+    *,
+    since: int = 0,
+) -> str:
+    """Compact label for verdict text, e.g. ``page_view×2, identity×1``."""
+    counts: Dict[str, int] = {}
+    for item in filter_platform_beacons(beacons, platform_id, since=since):
+        kind = classify_beacon_kind(
+            platform_id,
+            str(item.get("url") or ""),
+            str(item.get("body") or ""),
+        )
+        counts[kind] = counts.get(kind, 0) + 1
+    if not counts:
+        return "none"
+    return ", ".join(f"{k}×{counts[k]}" for k in sorted(counts.keys()))
 
 
 def pick_evidence_beacon(
@@ -186,24 +276,38 @@ def pick_evidence_beacon(
     *,
     prefer: Optional[str] = None,
 ) -> Optional[Dict[str, Any]]:
-    """prefer: page_view | click | scroll | any"""
+    """prefer: page_view | click | scroll | any
+
+    When prefer is a specific kind and none match, returns None (never falls back
+    to an unrelated beacon). AEP identity/consent calls are excluded from selection.
+    """
     candidates = filter_platform_beacons(beacons, platform_id)
+    if platform_id == PLATFORM_AEP_WEBSDK:
+        candidates = [
+            item
+            for item in candidates
+            if not is_aep_identity_or_consent_beacon(
+                str(item.get("url") or ""),
+                str(item.get("body") or ""),
+            )
+        ]
     if not candidates:
         return None
-    if prefer == "page_view":
-        for item in candidates:
-            if is_page_view_beacon(platform_id, str(item.get("url") or ""), str(item.get("body") or "")):
-                return item
-    if prefer == "scroll":
-        for item in candidates:
-            if is_scroll_beacon(platform_id, str(item.get("url") or ""), str(item.get("body") or "")):
-                return item
-    if prefer == "click":
-        for item in candidates:
-            if is_click_beacon(platform_id, str(item.get("url") or ""), str(item.get("body") or "")):
-                return item
-        return candidates[0] if candidates else None
-    return candidates[0]
+
+    want = (prefer or "any").strip().lower() or "any"
+    if want == "any":
+        return candidates[0]
+
+    for item in candidates:
+        url = str(item.get("url") or "")
+        body = str(item.get("body") or "")
+        if want == "page_view" and is_page_view_beacon(platform_id, url, body):
+            return item
+        if want == "scroll" and is_scroll_beacon(platform_id, url, body):
+            return item
+        if want == "click" and is_click_beacon(platform_id, url, body):
+            return item
+    return None
 
 
 def aep_verdict_for_window(
@@ -218,7 +322,41 @@ def aep_verdict_for_window(
     from util.aep_xdm_utils import parse_aep_post_data, push_is_xdm_interaction
 
     aep_beacons = filter_platform_beacons(beacons, PLATFORM_AEP_WEBSDK)
-    best = aep_beacons[0] if aep_beacons else None
+    prefer = "any"
+    key = str(filter_key or "").lower()
+    if "scroll" in key:
+        prefer = "scroll"
+    elif key == "page_load" or key.endswith("_page_view") or key == "page_view":
+        prefer = "page_view"
+    elif any(
+        token in key
+        for token in (
+            "click",
+            "button",
+            "link",
+            "cta",
+            "logo",
+            "card",
+            "tab",
+            "modal",
+            "drawer",
+            "filter",
+            "popup",
+            "hero",
+            "image",
+            "phone",
+            "whatsapp",
+            "dropdown",
+        )
+    ):
+        prefer = "click"
+
+    best = pick_evidence_beacon(beacons, PLATFORM_AEP_WEBSDK, prefer=prefer)
+    if best is None and prefer != "any":
+        # Prefer-specific miss: still allow interaction-shaped traffic for verdict
+        # scoring, but do not present identity as evidence.
+        best = pick_evidence_beacon(beacons, PLATFORM_AEP_WEBSDK, prefer="any")
+
     if not aep_beacons:
         return ("FAIL", "No AEP Edge beacon observed after interaction.", None)
 
@@ -243,6 +381,7 @@ def aep_verdict_for_window(
         # Still have AEP edge calls — treat as interaction for unconstrained keys
         pass
 
+    other_kinds = summarize_observed_kinds(beacons, PLATFORM_AEP_WEBSDK)
     verdict = aep_signal_verdict(filter_key, capture, control_label=control_label)
     if verdict is None:
         from core.interaction.probes.expected_signals import (
@@ -291,10 +430,15 @@ def aep_verdict_for_window(
             return (
                 "FAIL",
                 "No expected AEP interaction signal after action "
-                f"(expected {expected}; destination page view alone is not proof).",
+                f"(expected {expected}; destination page view alone is not proof"
+                f"; other kinds seen: {other_kinds}).",
                 best,
             )
         # Unconstrained key with only page-view / empty Edge traffic → Dark Data.
-        return ("FAIL", "No AEP interaction XDM observed after action.", best)
+        return (
+            "FAIL",
+            f"No AEP interaction XDM observed after action; other kinds seen: {other_kinds}.",
+            best,
+        )
     status, detail = verdict
     return (str(status), str(detail), best)

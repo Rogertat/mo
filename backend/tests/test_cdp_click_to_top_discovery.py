@@ -214,7 +214,7 @@ async def test_deferred_control_from_button_click_is_exercised_as_click_to_top(m
 
 @pytest.mark.asyncio
 async def test_same_back_to_top_cta_is_not_emitted_twice(monkeypatch):
-    """One physical Back to top control → one scenario, even if rediscovered later."""
+    """One physical Back to top control → execute once, fan-out mapped scenarios."""
 
     async def fake_warm(_tab) -> None:
         return None
@@ -323,9 +323,16 @@ async def test_same_back_to_top_cta_is_not_emitted_twice(monkeypatch):
     )
 
     click_to_top_rows = [r for r in rows if r["interaction_filter_key"] == "click_to_top"]
+    button_rows = [r for r in rows if r["interaction_filter_key"] == "button_click"]
     assert len(click_to_top_rows) == 1
+    assert len(button_rows) == 1
     assert perform_calls["n"] == 1
     assert "Could not exercise" not in str(click_to_top_rows[0].get("details") or "")
+    meta = button_rows[0].get("element_metadata") or {}
+    assert meta.get("shared_execution") is True
+    assert meta.get("executed_as_filter_key") == "click_to_top"
+    assert "button_click" in (meta.get("mapped_interaction_keys") or [])
+    assert "shared execution via click_to_top" in str(button_rows[0].get("details") or "")
 
 
 @pytest.mark.asyncio

@@ -251,6 +251,11 @@ class CaptureResult:
     beacons: List[CapturedBeacon] = field(default_factory=list)
     datalayer_pushes: List[Dict[str, Any]] = field(default_factory=list)
     datalayer_candidates: List[Dict[str, Any]] = field(default_factory=list)
+    alloy_calls: List[Dict[str, Any]] = field(default_factory=list)
+    tracking_capture: Dict[str, Any] = field(default_factory=dict)
+    dom_events: List[Dict[str, Any]] = field(default_factory=list)
+    event_capture: Dict[str, Any] = field(default_factory=dict)
+    correlation: Dict[str, Any] = field(default_factory=dict)
     capture_window: Dict[str, Any] = field(default_factory=dict)
 
     @property
@@ -271,6 +276,14 @@ class CaptureResult:
             for b in self.beacons
             if beacon_is_interaction(b) and not beacon_positively_rejected(b)
         )
+
+    @property
+    def alloy_call_count(self) -> int:
+        return len(self.alloy_calls)
+
+    @property
+    def dom_event_count(self) -> int:
+        return len(self.dom_events)
 
 
 async def _read_datalayer_pushes(page) -> List[Dict[str, Any]]:
@@ -412,11 +425,16 @@ async def capture_tracking_during(
     ``quiesce`` drains beacons still in flight from a PREVIOUS interaction before opening this
     window, so they cannot be misattributed to this one (see :func:`quiesce_tracking_traffic`).
     """
+    from core.audit.collectors.event_collector import EventCollector
+    from core.audit.collectors.tracking_collector import TrackingCollector
+
     if quiesce:
         await quiesce_tracking_traffic(page)
+    tracking_mark = await TrackingCollector.mark_window_start(page)
+    event_mark = await EventCollector.mark_window_start(page)
     before_pushes = await _read_datalayer_pushes(page)
     before_count = len(before_pushes)
-    candidate_before_count = await _read_capture_sequence(page)
+    candidate_before_count = tracking_mark.capture_sequence
     start_monotonic_ms = await _read_page_monotonic_ms(page)
     sendbeacon_before = await _read_sendbeacon_count(page)
     beacons: List[CapturedBeacon] = []
@@ -504,27 +522,70 @@ async def capture_tracking_during(
         if status is not None:
             beacon.response_status = status
 
+    tracking = await TrackingCollector.drain(page, tracking_mark)
+    events = await EventCollector.drain(page, event_mark, action_succeeded=True)
     after_pushes = await _read_datalayer_pushes(page)
     new_pushes = after_pushes[before_count:] if len(after_pushes) > before_count else []
-    after_candidates = await _read_datalayer_candidates(page)
-    candidate_after_count = await _read_capture_sequence(page)
-    new_candidates = [
-        entry
-        for entry in after_candidates
-        if int(entry.get("index", -1)) >= candidate_before_count
-        and int(entry.get("index", -1)) < candidate_after_count
-        and entry.get("capture_kind") != "existing"
-    ]
+    # Prefer TrackingCollector windowing when available; fall back to legacy slice.
+    if tracking.pushes or tracking.satellite_tracks:
+        new_candidates = list(tracking.pushes) + list(tracking.satellite_tracks)
+        # Keep payload-only list aligned with prior consumers.
+        new_pushes = [
+            dict(entry.get("payload") or {})
+            for entry in new_candidates
+            if isinstance(entry.get("payload"), dict)
+        ] or new_pushes
+    else:
+        after_candidates = await _read_datalayer_candidates(page)
+        candidate_after_count = await _read_capture_sequence(page)
+        new_candidates = [
+            entry
+            for entry in after_candidates
+            if int(entry.get("index", -1)) >= candidate_before_count
+            and int(entry.get("index", -1)) < candidate_after_count
+            and entry.get("capture_kind") != "existing"
+        ]
     end_monotonic_ms = await _read_page_monotonic_ms(page)
+    try:
+        from core.audit.collectors.evidence_correlate import correlate_collectors
+
+        correlation = correlate_collectors(
+            events=events.to_evidence_dict(),
+            tracking=tracking.to_evidence_dict(),
+            network_matched=any(
+                beacon_is_interaction(b) and not beacon_positively_rejected(b)
+                for b in beacons
+            ),
+            network_beacon_count=len(beacons),
+            best_beacon_url=next(
+                (
+                    b.url
+                    for b in beacons
+                    if beacon_is_interaction(b) and not beacon_positively_rejected(b)
+                ),
+                (beacons[0].url if beacons else ""),
+            ),
+        )
+    except Exception:
+        correlation = {}
     return CaptureResult(
         beacons=beacons,
         datalayer_pushes=new_pushes,
         datalayer_candidates=new_candidates,
+        alloy_calls=list(tracking.alloy_calls),
+        tracking_capture=tracking.to_evidence_dict(),
+        dom_events=list(events.events),
+        event_capture=events.to_evidence_dict(),
+        correlation=correlation,
         capture_window={
             "before_count": candidate_before_count,
-            "after_count": candidate_after_count,
+            "after_count": tracking.end_capture_sequence or candidate_before_count,
             "start_monotonic_ms": start_monotonic_ms,
             "end_monotonic_ms": end_monotonic_ms,
+            "alloy_before_count": tracking_mark.alloy_sequence,
+            "alloy_after_count": tracking.end_alloy_sequence,
+            "event_before_count": event_mark.event_sequence,
+            "event_after_count": events.end_event_sequence,
         },
     )
 

@@ -1,0 +1,16 @@
+{
+  "id": "aep_interact_linkclick",
+  "description": "AEP Web SDK interact call with web.webinteraction.linkClicks.",
+  "platform": "aep_websdk",
+  "method": "POST",
+  "url": "https://edge.adobedc.net/ee/v1/interact?configId=aaaa1111-bbbb-2222-cccc-dddd3333eeee",
+  "body": "{\"events\":[{\"xdm\":{\"eventType\":\"web.webinteraction.linkClicks\",\"web\":{\"webInteraction\":{\"name\":\"Apply Now\",\"type\":\"other\",\"URL\":\"https://example.com/apply\",\"linkClicks\":{\"value\":1}},\"webPageDetails\":{\"URL\":\"https://example.com/\",\"name\":\"home:index\"}},\"timestamp\":\"2026-08-05T12:00:01.000Z\"}}]}",
+  "headers": {
+    "content-type": "application/json"
+  },
+  "expected": {
+    "is_page_view": false,
+    "is_click": true,
+    "is_scroll": false
+  }
+}

@@ -1,4 +1,5 @@
 import { ProjectsApi } from "@/lib/api/projects-api"
+import { asString } from "@/lib/as-string"
 import {
   AUDIT_WIZARD_TOOL_CATALOG,
   normalizeWizardToolIds,
@@ -7,7 +8,7 @@ import {
 
 function wizardToolIdToProjectLabel(id: AuditWizardToolId): string | null {
   const tool = AUDIT_WIZARD_TOOL_CATALOG.find((entry) => entry.id === id)
-  return tool?.name?.trim() || null
+  return tool?.name?.trim() ?? null
 }
 
 /** Map audit wizard tool selection to the project `analyticsTool` string. */
@@ -30,7 +31,7 @@ export function wizardToolIdsToProjectAnalyticsTool(
 
 /** When wizard tool ids are unavailable (e.g. non-admin quick audit). */
 export function auditTypeToProjectAnalyticsTool(auditType: string): string | null {
-  const normalized = String(auditType || "").trim().toLowerCase()
+  const normalized = asString(auditType).toLowerCase()
   if (normalized === "gtm") return "GTM & GA4"
   if (normalized === "aep_websdk") return "Adobe Experience Platform Web SDK"
   if (normalized === "launch" || normalized === "adobe_launch") return "Adobe Analytics"
@@ -52,7 +53,7 @@ export function resolveProjectAnalyticsToolFromSelection(input: {
 
 /** Human-readable label for a stored project analytics tool value. */
 export function displayAnalyticsToolLabel(toolRaw: unknown): string {
-  const tool = String(toolRaw ?? "").trim()
+  const tool = asString(toolRaw)
   const lower = tool.toLowerCase()
   if (lower === "adobe experience platform web sdk" || lower.includes("experience platform web sdk")) {
     return "AEP"
@@ -65,7 +66,7 @@ export async function persistProjectSelectedTool(
   projectId: number,
   analyticsTool: string
 ): Promise<void> {
-  const trimmed = String(analyticsTool || "").trim()
+  const trimmed = asString(analyticsTool)
   if (!projectId || !trimmed) return
   await ProjectsApi.updateProject(projectId, { analyticsTool: trimmed })
 }

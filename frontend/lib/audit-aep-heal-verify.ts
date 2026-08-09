@@ -40,7 +40,7 @@ export type AepHealVerificationSummary = {
 }
 
 function mapProofRowStatus(raw?: string | null): HealVerificationStatus {
-  const normalized = String(raw || "")
+  const normalized = String(raw ?? "")
     .trim()
     .toUpperCase()
   // Binary UX: correct /interact for this interaction = passed; anything else = failed.
@@ -60,17 +60,17 @@ function matchProofRow(
   scenarioId: string,
   storageKey: string
 ): AepProofRow | undefined {
-  const scenario = String(scenarioId || "").trim().toLowerCase()
-  const key = String(storageKey || "").trim().toLowerCase()
+  const scenario = String(scenarioId ?? "").trim().toLowerCase()
+  const key = String(storageKey ?? "").trim().toLowerCase()
   if (scenario) {
     const byScenario = rows.find(
-      (row) => String(row.scenario_id || "").trim().toLowerCase() === scenario
+      (row) => String(row.scenario_id ?? "").trim().toLowerCase() === scenario
     )
     if (byScenario) return byScenario
   }
   if (key) {
     const byKey = rows.find((row) => {
-      const rowKey = String(row.row_key || "").trim().toLowerCase()
+      const rowKey = String(row.row_key ?? "").trim().toLowerCase()
       return rowKey && (rowKey === key || key.includes(rowKey) || rowKey === scenario)
     })
     if (byKey) return byKey
@@ -87,19 +87,19 @@ export function buildAepHealVerificationResults(input: {
   const results: Record<string, HealVerificationResult> = {}
   const proofRows = proofRowsFromResponse(input.proof)
   const topStatus = mapCanonicalVerificationStatus(input.proof.verification_status)
-  const proofStatus = String(input.proof.status || "").trim().toLowerCase()
+  const proofStatus = String(input.proof.status ?? "").trim().toLowerCase()
   const skippedOrUnverifiable =
     proofStatus === "skipped" || proofStatus === "unverifiable"
 
   const keys =
     input.rowKeys.length > 0
       ? input.rowKeys
-      : Object.keys(input.beforeSnapshots || {})
+      : Object.keys(input.beforeSnapshots ?? {})
 
   keys.forEach((storageKey) => {
     const snapshot = input.beforeSnapshots[storageKey]
-    const scenarioId = String(snapshot?.scenarioId || "").trim()
-    const url = String(snapshot?.url || storageKey.split("::")[0] || "").trim()
+    const scenarioId = String(snapshot?.scenarioId ?? "").trim()
+    const url = String(snapshot?.url ?? storageKey.split("::")[0] ?? "").trim()
     const matched = matchProofRow(proofRows, scenarioId, storageKey)
 
     let verificationStatus: HealVerificationStatus
@@ -121,10 +121,10 @@ export function buildAepHealVerificationResults(input: {
     if (input.proof.reason) errors.push(String(input.proof.reason))
 
     results[storageKey] = {
-      scenarioId: scenarioId || matched?.scenario_id || storageKey,
+      scenarioId: scenarioId ?? matched?.scenario_id ?? storageKey,
       url,
       category: snapshot?.category,
-      beforeStatus: String(snapshot?.status || "FAIL"),
+      beforeStatus: String(snapshot?.status ?? "FAIL"),
       afterStatus,
       verificationStatus,
       analyticsProof: {
@@ -155,7 +155,7 @@ export async function runAepHealRuntimeProof(input: {
   if (!response.ok) {
     const text = await response.text().catch(() => "")
     throw new Error(
-      text || `AEP heal runtime proof failed (${response.status}).`
+      text ?? `AEP heal runtime proof failed (${response.status}).`
     )
   }
   return (await response.json()) as AepHealRuntimeProofResponse
@@ -211,7 +211,7 @@ export async function runAepPostHealVerification(input: {
     signal: input.signal,
   })
 
-  const beforeSnapshots = input.beforeSnapshots || {}
+  const beforeSnapshots = input.beforeSnapshots ?? {}
   const rowResults = buildAepHealVerificationResults({
     beforeSnapshots,
     rowKeys: input.rowKeys,
@@ -225,7 +225,7 @@ export async function runAepPostHealVerification(input: {
   return {
     rowResults,
     verificationStatus: mapCanonicalVerificationStatus(proof.verification_status),
-    error: proof.reason || null,
+    error: proof.reason ?? null,
   }
 }
 
@@ -246,7 +246,7 @@ export function buildAepVerificationBanner(input: {
   fallbackError?: string | null
 }): AepVerificationBanner | null {
   const statuses = input.verificationStatuses
-    .map((status) => String(status || "").trim().toLowerCase())
+    .map((status) => String(status ?? "").trim().toLowerCase())
     .filter(Boolean)
 
   let verified = statuses.filter((status) => status === "verified").length
@@ -255,10 +255,10 @@ export function buildAepVerificationBanner(input: {
   ).length
 
   if (statuses.length === 0) {
-    verified = Number(input.fallbackVerified || 0)
-    failed = Number(input.fallbackFailed || 0)
+    verified = Number(input.fallbackVerified ?? 0)
+    failed = Number(input.fallbackFailed ?? 0)
     if (verified <= 0 && failed <= 0) {
-      const err = String(input.fallbackError || "").trim()
+      const err = String(input.fallbackError ?? "").trim()
       return err ? { kind: "failed", message: err } : null
     }
   }

@@ -1,5 +1,8 @@
 @echo off
 REM Start Celery Beat for audit schedule sweeps (audit.sweep_due_schedules).
+REM Not required for FastAPI-only audits — see OPERATOR_FASTAPI_ONLY_AUDITS.md
+REM and run-backend-fastapi-only.bat (AUDIT_SCHEDULE_API_LOOP_ENABLED=1,
+REM AUDIT_SCHEDULE_BEAT_ENABLED=0).
 REM Loads backend/.env automatically (REDIS_URL, AUDIT_SCHEDULE_BEAT_*, ...).
 REM Requires Redis + a worker listening on audit-orchestrator.
 REM FastAPI does NOT need to be running for due schedules to fire.

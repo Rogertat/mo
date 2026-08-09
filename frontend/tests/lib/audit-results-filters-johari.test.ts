@@ -186,4 +186,61 @@ describe("healableRowsInFilterScope rollback-ready Accurate rows", () => {
     expect(withHeal).toHaveLength(1)
     expect(withHeal[0]?.status).toBe("PASS")
   })
+
+  it("keeps PASS rows selectable after rollback so Auto Heal can return", () => {
+    const url = "https://example.com/"
+    const ug = {
+      url,
+      allCategories: [
+        {
+          category: "Page Lifecycle",
+          iterations: [
+            {
+              scenario_id: "adobe_page_view",
+              scenario_title: "Adobe Analytics Page Load",
+              status: "PASS",
+              interaction_filter_key: "page_load",
+            },
+          ],
+        },
+      ],
+    }
+    const rowKey = "Page Lifecycle::adobe_page_view::0"
+    const storageKey = `${url}::${rowKey}`
+    const healRecords = {
+      [storageKey]: {
+        url,
+        rowKey,
+        rolledBack: true,
+        rolledBackAt: "2026-08-03T11:00:00.000Z",
+        history: [
+          {
+            action: "healed" as const,
+            at: "2026-08-03T10:00:00.000Z",
+            implementationId: "impl-adobe-1",
+            verificationStatus: "verified" as const,
+          },
+          {
+            action: "rolled_back" as const,
+            at: "2026-08-03T11:00:00.000Z",
+            implementationId: "impl-adobe-1",
+          },
+        ],
+      },
+    }
+
+    const rows = healableRowsInFilterScope(
+      ug,
+      "all",
+      defaultAuditResultsRowFilters(),
+      healRecords,
+      [],
+      "adobe_launch",
+      true,
+      ["page_load"],
+      "adobe_launch"
+    )
+    expect(rows).toHaveLength(1)
+    expect(rows[0]?.status).toBe("PASS")
+  })
 })

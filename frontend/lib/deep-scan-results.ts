@@ -1,3 +1,4 @@
+import { asString } from "@/lib/as-string"
 /** Deep Scan results helpers — coverage, badges, export (Phase 7 / G-070–G-075). */
 
 export type DeepScanAuditLike = {
@@ -56,6 +57,9 @@ export type DeepScanCoverageSummary = Record<string, unknown> & {
   exact_validation_run?: boolean
   exact_validation_pass?: boolean | null
   frontier_empty?: boolean
+  inventory_truncated?: boolean
+  discovery_max_pages?: number
+  requested_page_target?: number
   skipped_items?: DeepScanSkippedItem[]
 }
 
@@ -109,10 +113,10 @@ function readCoverageNumber(
 
 export function isDeepScanAuditData(audit: DeepScanAuditLike | null | undefined): boolean {
   if (!audit) return false
-  const evidenceScanType = String(audit.evidence_summary?.scan_type || "")
+  const evidenceScanType = asString(audit.evidence_summary?.scan_type)
     .trim()
     .toLowerCase()
-  const technicalScanType = String(audit.technical_details?.scan_type || "")
+  const technicalScanType = asString(audit.technical_details?.scan_type)
     .trim()
     .toLowerCase()
   return evidenceScanType === "deep_scan" || technicalScanType === "deep_scan"
@@ -136,7 +140,7 @@ export function normalizeDeepScanValidationStatus(
   value: unknown,
   audit?: DeepScanAuditLike | null
 ): DeepScanValidationStatus {
-  const normalized = String(value || "").trim().toLowerCase()
+  const normalized = asString(value).toLowerCase()
   if (normalized === "valid" || normalized === "passed") return "no_issues"
   if (normalized === "invalid") return "issues_found"
   if (
@@ -160,14 +164,14 @@ export function normalizeDeepScanValidationStatus(
 export function readDeepScanCompletenessStatus(
   audit: DeepScanAuditLike | null | undefined
 ): DeepScanCompletenessStatus {
-  const raw = String(audit?.evidence_summary?.completeness_status || "")
+  const raw = asString(audit?.evidence_summary?.completeness_status)
     .trim()
     .toLowerCase()
   if (raw === "complete" || raw === "partial" || raw === "failed") {
     return raw
   }
   const coverage = readDeepScanCoverageSummary(audit)
-  const fromCoverage = String(coverage?.completeness_status || "")
+  const fromCoverage = asString(coverage?.completeness_status)
     .trim()
     .toLowerCase()
   if (fromCoverage === "complete" || fromCoverage === "partial" || fromCoverage === "failed") {
@@ -254,11 +258,11 @@ export function readDeepScanSkippedItems(
   const coverage = readDeepScanCoverageSummary(audit)
   const fromCoverage = coverage?.skipped_items
   if (Array.isArray(fromCoverage)) {
-    return fromCoverage.filter((item) => item && typeof item === "object") as DeepScanSkippedItem[]
+    return fromCoverage.filter((item) => item && typeof item === "object")
   }
   const fromEvidence = audit?.evidence_summary?.skipped_items
   if (Array.isArray(fromEvidence)) {
-    return fromEvidence.filter((item) => item && typeof item === "object") as DeepScanSkippedItem[]
+    return fromEvidence.filter((item): item is DeepScanSkippedItem => Boolean(item) && typeof item === "object")
   }
   return []
 }
@@ -269,19 +273,17 @@ export function readDeepScanInventoryCache(
   const technical = audit?.technical_details
   if (!technical || typeof technical !== "object") return null
   const reconciliation =
-    (technical as Record<string, unknown>).inventory_reconciliation ||
-    (technical as Record<string, unknown>).discovery_meta
+    technical.inventory_reconciliation ??
+    technical.discovery_meta
   if (!reconciliation || typeof reconciliation !== "object") {
-    const direct = (technical as Record<string, unknown>).inventory_cache
+    const direct = technical.inventory_cache
     if (!direct || typeof direct !== "object") return null
     const hit = Boolean((direct as Record<string, unknown>).hit)
     const seeded = Number((direct as Record<string, unknown>).seeded_urls)
     return {
       hit,
       seededUrls: Number.isFinite(seeded) ? seeded : 0,
-      invalidationReason: String(
-        (direct as Record<string, unknown>).invalidation_reason || ""
-      ),
+      invalidationReason: asString((direct as Record<string, unknown>).invalidation_reason),
     }
   }
   const cache = (reconciliation as Record<string, unknown>).inventory_cache
@@ -291,9 +293,7 @@ export function readDeepScanInventoryCache(
   return {
     hit,
     seededUrls: Number.isFinite(seeded) ? seeded : 0,
-    invalidationReason: String(
-      (cache as Record<string, unknown>).invalidation_reason || ""
-    ),
+    invalidationReason: asString((cache as Record<string, unknown>).invalidation_reason),
   }
 }
 
@@ -316,6 +316,14 @@ export function buildDeepScanCoverageStatLines(
       `Pages — found: ${declared ?? "—"} · checked: ${checked ?? "—"}` +
         (failed != null ? ` · could not check: ${failed}` : "") +
         (skipped != null ? ` · skipped: ${skipped}` : "")
+    )
+  }
+  if (coverage.inventory_truncated === true) {
+    const cap = readCoverageNumber(coverage, "discovery_max_pages")
+    lines.push(
+      cap != null
+        ? `Inventory truncated at discovery cap (${cap} pages) — not whole-site.`
+        : "Inventory truncated at discovery cap — not whole-site."
     )
   }
   const discovered = readCoverageNumber(coverage, "interactions_discovered")
@@ -350,6 +358,15 @@ export function readDeepScanDisclaimer(
   if (typeof fromEvidence === "string" && fromEvidence.trim()) {
     return fromEvidence.trim()
   }
+  const truncated =
+    audit?.evidence_summary?.inventory_truncated === true ||
+    readDeepScanCoverageSummary(audit)?.inventory_truncated === true
+  if (truncated) {
+    return (
+      "Inventory capped — audited declared pages only, not the whole site. " +
+      "Raise AUDIT_DEEP_CDP_DISCOVERY_MAX_PAGES or depth to cover more pages."
+    )
+  }
   return (
     "Runtime browser assessment of declared pages, eligible interactions, and journeys. " +
     "Partial coverage means some items were skipped, failed, or excluded for safety."
@@ -367,19 +384,22 @@ export function readDeepScanVerificationSummary(
     audit?.evidence_summary?.exact_validation_run === true
   const passRaw =
     coverage?.exact_validation_pass ?? audit?.evidence_summary?.exact_validation_pass
-  const exactValidationPass =
-    passRaw === true ? true : passRaw === false ? false : null
+  let exactValidationPass: boolean | null = null
+  if (passRaw === true) exactValidationPass = true
+  else if (passRaw === false) exactValidationPass = false
   const cache = readDeepScanInventoryCache(audit)
   let inventoryCacheLine: string | null = null
   if (cache) {
-    inventoryCacheLine = cache.hit
-      ? `URL inventory cache reused (${cache.seededUrls} seeded URL${
-          cache.seededUrls === 1 ? "" : "s"
-        }). New pages are still discovered via rendered crawl.`
-      : cache.invalidationReason
-        ? `URL inventory cache missed (${cache.invalidationReason}).`
-        : null
+    if (cache.hit) {
+      const plural = cache.seededUrls === 1 ? "" : "s"
+      inventoryCacheLine = `URL inventory cache reused (${cache.seededUrls} seeded URL${plural}). New pages are still discovered via rendered crawl.`
+    } else if (cache.invalidationReason) {
+      inventoryCacheLine = `URL inventory cache missed (${cache.invalidationReason}).`
+    }
   }
+  const inventoryTruncated =
+    audit?.evidence_summary?.inventory_truncated === true ||
+    coverage?.inventory_truncated === true
 
   return {
     completenessStatus,
@@ -393,7 +413,10 @@ export function readDeepScanVerificationSummary(
     skippedItems: readDeepScanSkippedItems(audit),
     statLines: buildDeepScanCoverageStatLines(audit),
     inventoryCacheLine,
-    isPartial: completenessStatus === "partial" || completenessStatus === "failed",
+    isPartial:
+      completenessStatus === "partial" ||
+      completenessStatus === "failed" ||
+      inventoryTruncated,
   }
 }
 
@@ -404,9 +427,15 @@ export function buildDeepScanExportSummary(
   const verification = readDeepScanVerificationSummary(audit)
   const coverage = verification.coverage
   const cache = readDeepScanInventoryCache(audit)
-  const partialWarning = verification.isPartial
-    ? "PARTIAL RESULTS — this export does not claim full site coverage."
-    : null
+  let partialWarning: string | null = null
+  if (verification.isPartial) {
+    const truncated =
+      verification.coverage?.inventory_truncated === true ||
+      audit?.evidence_summary?.inventory_truncated === true
+    partialWarning = truncated
+      ? "PARTIAL RESULTS — inventory was capped; this export does not claim whole-site coverage."
+      : "PARTIAL RESULTS — this export does not claim full site coverage."
+  }
   return {
     completenessStatus: verification.completenessStatus,
     completenessLabel: verification.completenessLabel,

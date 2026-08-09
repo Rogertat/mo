@@ -5,14 +5,21 @@ from pathlib import Path
 from datetime import datetime
 import json
 
+
+LOG_FORMAT_STANDARD = "%(asctime)s - %(name)s - %(levelname)s - %(message)s"
+
 # Set ENABLE_LOGS=true to emit logs to console and a per-run text file (default: false).
 # Set INTERACTION_LOG=true (with ENABLE_LOGS) to emit crawl/heal .txt run files (default: false).
 # Set ENABLE_RESPONSE_LOGS=true to dump HTTP responses under logs/responses/ (default: false).
+# Set ENABLE_CELERY_LOGS=true to write Celery worker/beat logs under logs/celery/ (default: false).
 _ENABLE_LOGS_VALUES = frozenset({"true", "1", "yes"})
 INTERACTION_LOG_ENV = "INTERACTION_LOG"
 RESPONSE_LOG_ENV = "ENABLE_RESPONSE_LOGS"
+CELERY_LOG_ENV = "ENABLE_CELERY_LOGS"
 
 _current_run_log_path: Path | None = None
+_current_celery_log_path: Path | None = None
+_celery_file_handler: logging.Handler | None = None
 
 # Per-platform crawl / heal logs live under logs/main/<folder>/.
 CRAWL_LOG_FOLDERS = {
@@ -61,6 +68,27 @@ def get_main_logs_dir(base_logs_dir: Path | None = None) -> Path:
     logs_dir.mkdir(exist_ok=True)
     main_dir = logs_dir / "main"
     main_dir.mkdir(exist_ok=True)
+    return main_dir
+
+
+def ensure_platform_log_folders(base_logs_dir: Path | None = None) -> Path:
+    """Create logs/main crawl + heal/rollback folders for launch, GTM, and AEP.
+
+    Layout::
+
+        logs/main/adobe_crawl/
+        logs/main/gtm_crawl/
+        logs/main/aep_crawl/
+        logs/main/adobe_heal/{deploy,rollback}/
+        logs/main/gtm_heal/{deploy,rollback}/
+        logs/main/aep_heal/{deploy,rollback}/
+    """
+    main_dir = get_main_logs_dir(base_logs_dir)
+    for folder in sorted(set(CRAWL_LOG_FOLDERS.values())):
+        (main_dir / folder).mkdir(parents=True, exist_ok=True)
+    for folder in sorted(set(HEAL_LOG_FOLDERS.values())):
+        for kind in ("deploy", "rollback"):
+            (main_dir / folder / kind).mkdir(parents=True, exist_ok=True)
     return main_dir
 
 
@@ -134,9 +162,69 @@ def is_response_logging_enabled() -> bool:
     return os.getenv(RESPONSE_LOG_ENV, "false").strip().lower() in _ENABLE_LOGS_VALUES
 
 
+def is_celery_logging_enabled() -> bool:
+    """Return True when ENABLE_CELERY_LOGS is set (default: false).
+
+    Gates Celery worker/beat text files under logs/celery/.
+    """
+    return os.getenv(CELERY_LOG_ENV, "false").strip().lower() in _ENABLE_LOGS_VALUES
+
+
+def get_celery_logs_dir(base_logs_dir: Path | None = None) -> Path:
+    """Return logs/celery/ (creates the directory)."""
+    logs_dir = base_logs_dir or Path("logs")
+    celery_dir = logs_dir / "celery"
+    celery_dir.mkdir(parents=True, exist_ok=True)
+    return celery_dir
+
+
+def get_current_celery_log_path() -> Path | None:
+    """Return the Celery log file for this process, if ENABLE_CELERY_LOGS is on."""
+    return _current_celery_log_path
+
+
 def _generate_run_log_path(logs_dir: Path, prefix: str = "application") -> Path:
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     return logs_dir / f"{prefix}_{timestamp}.log"
+
+
+def _generate_celery_log_path(logs_dir: Path) -> Path:
+    """Unique per process so concurrent solo workers do not clobber one file."""
+    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    return logs_dir / f"celery_{timestamp}_{os.getpid()}.log"
+
+
+def attach_celery_file_handler(logger: logging.Logger | None = None) -> Path | None:
+    """Attach a shared FileHandler under logs/celery/ when ENABLE_CELERY_LOGS is true.
+
+    Default false: no directory created, no file. Idempotent per process.
+    Does not replace Celery console handlers.
+    """
+    global _current_celery_log_path, _celery_file_handler
+
+    if not is_celery_logging_enabled():
+        return None
+
+    target = logger if logger is not None else logging.getLogger()
+    if _celery_file_handler is not None:
+        if _celery_file_handler not in target.handlers:
+            target.addHandler(_celery_file_handler)
+        return _current_celery_log_path
+
+    celery_dir = get_celery_logs_dir()
+    path = _generate_celery_log_path(celery_dir)
+    handler = logging.FileHandler(path, mode="w", encoding="utf-8")
+    handler.setLevel(logging.INFO)
+    handler.setFormatter(
+        logging.Formatter(
+            LOG_FORMAT_STANDARD,
+            datefmt="%Y-%m-%d %H:%M:%S",
+        )
+    )
+    target.addHandler(handler)
+    _celery_file_handler = handler
+    _current_celery_log_path = path
+    return path
 
 
 def _clear_root_handlers(root_logger: logging.Logger) -> None:
@@ -314,7 +402,7 @@ def _configure_root_logging(
     root_logger.setLevel(logging.INFO)
 
     text_formatter = logging.Formatter(
-        "%(asctime)s - %(name)s - %(levelname)s - %(message)s",
+        LOG_FORMAT_STANDARD,
         datefmt="%Y-%m-%d %H:%M:%S",
     )
 
@@ -322,7 +410,7 @@ def _configure_root_logging(
     console_handler.setLevel(logging.INFO)
     console_handler.setFormatter(
         ColoredFormatter(
-            "%(asctime)s - %(name)s - %(levelname)s - %(message)s",
+            LOG_FORMAT_STANDARD,
             datefmt="%Y-%m-%d %H:%M:%S",
         )
     )
@@ -343,7 +431,7 @@ def _configure_root_logging(
 
 def setup_application_logging() -> None:
     """Setup application logging for the primary API service."""
-    main_logs_dir = get_main_logs_dir()
+    main_logs_dir = ensure_platform_log_folders()
     _configure_root_logging(logs_dir=main_logs_dir, log_prefix="application")
 
 

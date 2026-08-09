@@ -1,8 +1,14 @@
-"""Detect missing Celery Beat/worker when scheduled audits rely on them.
+"""Detect missing schedule timers / Celery Beat+worker when schedules need them.
 
-When ``AUDIT_SCHEDULE_API_LOOP_ENABLED=0``, FastAPI does not poll due schedules.
-Operators must run Celery Beat (``audit.sweep_due_schedules``) and a worker on
-``audit-orchestrator``. This module logs clear errors when that stack is absent.
+Operators need exactly one working schedule timer:
+
+- FastAPI-only: ``AUDIT_SCHEDULE_API_LOOP_ENABLED=1`` (see
+  ``OPERATOR_FASTAPI_ONLY_AUDITS.md`` next to ``run-backend.bat``).
+- Celery path: ``AUDIT_SCHEDULE_BEAT_ENABLED=1`` plus Beat + worker on
+  ``audit-orchestrator``.
+
+Both timers off is always a hard misconfiguration (``no_schedule_timer``).
+When the API loop is off, this module also probes Beat heartbeat and workers.
 """
 
 from __future__ import annotations
@@ -83,10 +89,11 @@ def assess_schedule_runtime_health() -> Dict[str, Any]:
     stale_threshold = _stale_sweep_threshold_seconds()
 
     issues: List[str] = []
-    if active_schedules > 0 and not api_loop:
-        if not beat_enabled:
-            issues.append("no_schedule_timer")
-        elif sweep_age is None:
+    # Both timers off = fail loud (misconfig even with zero active schedules).
+    if not api_loop and not beat_enabled:
+        issues.append("no_schedule_timer")
+    elif active_schedules > 0 and not api_loop:
+        if sweep_age is None:
             issues.append("beat_not_running")
         elif sweep_age > stale_threshold:
             issues.append("beat_stale")
@@ -127,8 +134,11 @@ def _issue_message(issue: str, report: Dict[str, Any]) -> str:
     if issue == "no_schedule_timer":
         return (
             f"AUDIT_SCHEDULE_RUNTIME_ERROR code=no_schedule_timer active_schedules={active} — "
-            "API schedule loop is disabled and AUDIT_SCHEDULE_BEAT_ENABLED=0. "
-            "Scheduled audits will never fire. Enable Beat or set AUDIT_SCHEDULE_API_LOOP_ENABLED=1."
+            "Both schedule timers are off (AUDIT_SCHEDULE_API_LOOP_ENABLED=0 and "
+            "AUDIT_SCHEDULE_BEAT_ENABLED=0). Scheduled audits will never fire. "
+            "FastAPI-only: set AUDIT_SCHEDULE_API_LOOP_ENABLED=1 "
+            "(see OPERATOR_FASTAPI_ONLY_AUDITS.md / run-backend-fastapi-only.bat). "
+            "Or enable Beat and run run-audit-beat.bat + run-audit-worker.bat."
         )
     if issue == "beat_not_running":
         return (
@@ -175,10 +185,13 @@ def log_schedule_runtime_health(*, force: bool = False) -> Dict[str, Any]:
         if force or issue_frozen != _last_logged_issues:
             for issue in sorted(issues):
                 logger.error(_issue_message(issue, report))
-            logger.error(
-                "AUDIT_SCHEDULE_RUNTIME_HINT See backend/core/jobs/README.md — "
-                "run run-audit-worker.bat and run-audit-beat.bat while API loop is disabled."
+            hint = (
+                "AUDIT_SCHEDULE_RUNTIME_HINT FastAPI-only: OPERATOR_FASTAPI_ONLY_AUDITS.md "
+                "or run-backend-fastapi-only.bat (API loop on, Beat off, durable off). "
+                "Celery path: backend/core/jobs/README.md — run-audit-worker.bat + "
+                "run-audit-beat.bat while API loop is disabled."
             )
+            logger.error(hint)
         _last_logged_issues = issue_frozen
     else:
         if _last_logged_issues:

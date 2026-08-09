@@ -3,6 +3,9 @@ from typing import Dict, List, Tuple, Any, Optional
 from datetime import datetime
 from playwright.async_api import async_playwright, Frame, Page
 
+
+TARGET_EDGE = "Target/Edge"
+
 # ==================== CONFIG ====================
 HEADLESS    = True
 MANUAL_MODE = False  # Set to True to pause for manual testing
@@ -106,7 +109,7 @@ def _parse_post(body: str):
 def _platform(url: str):
     if "/b/ss/" in url: return "AA"
     if any(x in url for x in ["/collect","/interact","/ee/"]): return "AEP"
-    if any(x in url for x in ["/delivery","/xdm","/event"]): return "Target/Edge"
+    if any(x in url for x in ["/delivery","/xdm","/event"]): return TARGET_EDGE
     if "adobedtm.com" in url: return "Launch"
     return "Adobe"
 
@@ -124,7 +127,7 @@ def describe_form_phase_miss_reason(
     adobeish = [
         h
         for h in rows
-        if str(h.get("platform") or "") in {"AEP", "AA", "Adobe", "Launch", "Target/Edge"}
+        if str(h.get("platform") or "") in {"AEP", "AA", "Adobe", "Launch", TARGET_EDGE}
     ]
     if not adobeish:
         other = [h for h in rows if str(h.get("url") or "").strip()]
@@ -1062,7 +1065,7 @@ async def run_form_tracking_analysis(
                     # Prefer Edge/AEP beacons — AEP form rows require platform=="AEP".
                     # DataLayer-only matches were counting as PASS here but then FAIL in aep.py.
                     matched_hit = None
-                    for prefer in ("AEP", "AA", "Adobe", "Launch", "Target/Edge", "DataLayer"):
+                    for prefer in ("AEP", "AA", "Adobe", "Launch", TARGET_EDGE, "DataLayer"):
                         for h in hits:
                             if h.get("etype") == phase and h.get("platform") == prefer:
                                 matched_hit = h

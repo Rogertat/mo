@@ -63,6 +63,10 @@ from core.contract.blueprint.registry import invalidate_tracking_blueprint_cache
 from models import TrackingBlueprintDB  # noqa: E402
 from db.query.tracking_blueprint_queries import seed_default_tracking_blueprints  # noqa: E402
 
+
+WEB_WEBINTERACTION_HOVER = "web.webinteraction.hover"
+WEB_WEBINTERACTION_FIELDCHANGE = "web.webinteraction.fieldChange"
+
 logging.basicConfig(level=logging.INFO, format="%(message)s")
 logger = logging.getLogger(__name__)
 
@@ -70,18 +74,18 @@ PLATFORM = "aep_websdk"
 
 # key -> eventType the re-shaped catalog must produce (None = row must be ABSENT after the run)
 EXPECTED: Dict[str, Optional[str]] = {
-    "hover": "web.webinteraction.hover",
-    "hover_animation": "web.webinteraction.hover",
-    "hover_tooltip": "web.webinteraction.hover",
-    "hover_dropdown": "web.webinteraction.hover",
-    "hover_zoom": "web.webinteraction.hover",
+    "hover": WEB_WEBINTERACTION_HOVER,
+    "hover_animation": WEB_WEBINTERACTION_HOVER,
+    "hover_tooltip": WEB_WEBINTERACTION_HOVER,
+    "hover_dropdown": WEB_WEBINTERACTION_HOVER,
+    "hover_zoom": WEB_WEBINTERACTION_HOVER,
     "form": "web.webinteraction.formSubmit",
     "search": "web.webinteraction.internalSearch",
-    "text_input": "web.webinteraction.fieldChange",
-    "checkbox_selection": "web.webinteraction.fieldChange",
-    "radio_button_selection": "web.webinteraction.fieldChange",
-    "date_picker": "web.webinteraction.fieldChange",
-    "otp_input": "web.webinteraction.fieldChange",
+    "text_input": WEB_WEBINTERACTION_FIELDCHANGE,
+    "checkbox_selection": WEB_WEBINTERACTION_FIELDCHANGE,
+    "radio_button_selection": WEB_WEBINTERACTION_FIELDCHANGE,
+    "date_picker": WEB_WEBINTERACTION_FIELDCHANGE,
+    "otp_input": WEB_WEBINTERACTION_FIELDCHANGE,
     "file_upload": "web.webinteraction.fileUpload",
     "fullscreen_overlay": "web.overlay.impression",
     # F2 re-apply: observe-only feedback keys carry no AEP contract row

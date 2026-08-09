@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import type { Project } from "@/app/actions";
+import { asString, firstString } from "@/lib/as-string"
 import {
   Card,
   CardContent,
@@ -55,12 +56,12 @@ function FormFieldLabel({
   children,
   required,
   optional,
-}: {
+}: Readonly<{
   htmlFor?: string;
   children: ReactNode;
   required?: boolean;
   optional?: boolean;
-}) {
+}>) {
   return (
     <Label htmlFor={htmlFor}>
       {children}
@@ -77,7 +78,7 @@ function normalizeInitialSchema(raw: Record<string, unknown> | null | undefined)
   const pick = (...keys: string[]) => {
     for (const key of keys) {
       const value = raw[key];
-      if (value != null && String(value).trim()) return String(value);
+      if (value != null && asString(value)) return asString(value);
     }
     return "";
   };
@@ -91,7 +92,7 @@ function normalizeInitialSchema(raw: Record<string, unknown> | null | undefined)
     workspace_id: pick("gtm_workspace_id", "workspaceId", "workspace_id"),
     workspace_name: pick("gtm_workspace_name", "workspaceName", "workspace_name"),
     measurement_id: pick("gtm_measurement_id", "measurementId", "measurement_id"),
-    deploy_type: pick("gtm_deploy_type", "deployType", "deploy_type") || "client",
+    deploy_type: pick("gtm_deploy_type", "deployType", "deploy_type") ?? "client",
     web_container_public_id: pick(
       "gtm_web_container_public_id",
       "webContainerPublicId",
@@ -127,27 +128,311 @@ function readOAuthPendingRefreshToken(projectId?: number, integrationMode = fals
       const resume = peekGtmOAuthResumeStep2(projectId);
       if (resume?.refresh_token) return resume.refresh_token;
     }
-    const raw = sessionStorage.getItem("gtm_oauth_pending_result");
-    if (!raw) return "";
-    const parsed = JSON.parse(raw) as {
-      project_id?: number;
-      integration?: boolean;
-      refresh_token?: string;
-    };
-    if (integrationMode && parsed.integration && parsed.refresh_token) {
-      return parsed.refresh_token;
-    }
-    if (
-      projectId &&
-      Number(parsed.project_id) === projectId &&
-      parsed.refresh_token
-    ) {
-      return parsed.refresh_token;
-    }
+    return readPendingResultRefreshToken(projectId, integrationMode);
   } catch {
     /* ignore */
   }
   return "";
+}
+
+function readPendingResultRefreshToken(
+  projectId: number | undefined,
+  integrationMode: boolean
+): string {
+  const raw = sessionStorage.getItem("gtm_oauth_pending_result");
+  if (!raw) return "";
+  const parsed = JSON.parse(raw) as {
+    project_id?: number;
+    integration?: boolean;
+    refresh_token?: string;
+  };
+  if (integrationMode && parsed.integration && parsed.refresh_token) {
+    return parsed.refresh_token;
+  }
+  if (projectId && Number(parsed.project_id) === projectId && parsed.refresh_token) {
+    return parsed.refresh_token;
+  }
+  return "";
+}
+
+function toastRequired(title: string, description: string): void {
+  toast({ title, description, variant: "destructive" });
+}
+
+function apiErrorMessage(data: unknown, fallback: string): string {
+  const detail = (data as { detail?: unknown } | null)?.detail;
+  return typeof detail === "string" ? detail : fallback;
+}
+
+type GtmCredsBody = {
+  client_id: string;
+  client_secret: string;
+  refresh_token: string;
+};
+
+async function resolveGtmContainerStep(input: {
+  credsBody: GtmCredsBody;
+  accountId: string;
+  containerName: string;
+  deployType: "client" | "server";
+  serverTaggingUrl: string;
+  setContainerId: (id: string) => void;
+  setContainerName: (name: string) => void;
+  setContainerMode: (mode: "existing" | "new") => void;
+  setStep: (step: GtmWizardStep) => void;
+  setIsBusy: (busy: boolean) => void;
+}): Promise<void> {
+  const {
+    credsBody,
+    accountId,
+    containerName,
+    deployType,
+    serverTaggingUrl,
+    setContainerId,
+    setContainerName,
+    setContainerMode,
+    setStep,
+    setIsBusy,
+  } = input;
+  if (!containerName.trim()) {
+    toastRequired("Container name required", "Enter a container name to create or reuse.");
+    return;
+  }
+  setIsBusy(true);
+  try {
+    const response = await fetch(`${API_CONFIG.AUTOTAG_API_BASE}/gtm/resolve-container`, {
+      method: "POST",
+      headers: getAuthRequestHeaders(),
+      body: JSON.stringify({
+        ...credsBody,
+        account_id: accountId.trim(),
+        container_name: containerName.trim(),
+        deploy_type: deployType,
+        tagging_server_url: deployType === "server" ? serverTaggingUrl.trim() : "",
+      }),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      throw new Error(apiErrorMessage(data, "Failed to create or reuse container"));
+    }
+    const resolvedId = asString(data.container_id);
+    if (!resolvedId) throw new Error("Container resolved but container_id is missing");
+    setContainerId(resolvedId);
+    if (data.name) setContainerName(asString(data.name));
+    setContainerMode("existing");
+    toast({
+      title: data.created ? "Container created" : "Container ready",
+      description: data.created
+        ? `Created container "${data.name || containerName}" (${resolvedId}).`
+        : `Using existing container "${data.name || containerName}" (${resolvedId}).`,
+    });
+    setStep(4);
+  } catch (error) {
+    toast({
+      title: "Container setup failed",
+      description: error instanceof Error ? error.message : "Could not create container",
+      variant: "destructive",
+    });
+  } finally {
+    setIsBusy(false);
+  }
+}
+
+async function resolveGtmWorkspaceStep(input: {
+  credsBody: GtmCredsBody;
+  accountId: string;
+  containerId: string;
+  workspaceName: string;
+  setWorkspaceId: (id: string) => void;
+  setWorkspaceName: (name: string) => void;
+  setWorkspaceMode: (mode: "existing" | "new") => void;
+  setStep: (step: GtmWizardStep) => void;
+  setIsBusy: (busy: boolean) => void;
+}): Promise<void> {
+  const {
+    credsBody,
+    accountId,
+    containerId,
+    workspaceName,
+    setWorkspaceId,
+    setWorkspaceName,
+    setWorkspaceMode,
+    setStep,
+    setIsBusy,
+  } = input;
+  if (!workspaceName.trim()) {
+    toastRequired("Workspace name required", "Enter a workspace name to create or reuse.");
+    return;
+  }
+  if (!containerId.trim()) {
+    toastRequired(
+      "Container required",
+      "Select or create a GTM container before creating a workspace."
+    );
+    return;
+  }
+  setIsBusy(true);
+  try {
+    const response = await fetch(`${API_CONFIG.AUTOTAG_API_BASE}/gtm/resolve-workspace`, {
+      method: "POST",
+      headers: getAuthRequestHeaders(),
+      body: JSON.stringify({
+        ...credsBody,
+        account_id: accountId.trim(),
+        container_id: containerId.trim(),
+        workspace_name: workspaceName.trim(),
+      }),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      throw new Error(apiErrorMessage(data, "Failed to create or reuse workspace"));
+    }
+    const resolvedId = asString(data.workspace_id);
+    if (!resolvedId) throw new Error("Workspace resolved but workspace_id is missing");
+    setWorkspaceId(resolvedId);
+    if (data.name) setWorkspaceName(asString(data.name));
+    setWorkspaceMode("existing");
+    toast({
+      title: data.created ? "Workspace created" : "Workspace ready",
+      description: data.created
+        ? `Created workspace "${data.name || workspaceName}" (${resolvedId}).`
+        : `Using existing workspace "${data.name || workspaceName}" (${resolvedId}).`,
+    });
+    setStep(5);
+  } catch (error) {
+    toast({
+      title: "Workspace setup failed",
+      description: error instanceof Error ? error.message : "Could not create workspace",
+      variant: "destructive",
+    });
+  } finally {
+    setIsBusy(false);
+  }
+}
+
+async function saveGtmIntegrationConfig(input: {
+  onIntegrationConnect?: (credentials: Record<string, string>) => Promise<void>;
+  clientId: string;
+  clientSecret: string;
+  refreshToken: string;
+  accountId: string;
+  containerId: string;
+  containerName: string;
+  workspaceId: string;
+  workspaceName: string;
+  measurementId: string;
+  deployType: "client" | "server";
+  webContainerPublicId: string;
+  serverTaggingUrl: string;
+  setConfigSaved: (saved: boolean) => void;
+}): Promise<void> {
+  if (!input.onIntegrationConnect) {
+    throw new Error("Integration connect handler is not configured.");
+  }
+  await input.onIntegrationConnect({
+    clientId: input.clientId.trim(),
+    clientSecret: input.clientSecret.trim(),
+    refreshToken: input.refreshToken.trim(),
+    accountId: input.accountId.trim(),
+    containerId: input.containerId.trim(),
+    containerName: input.containerName.trim(),
+    workspaceId: input.workspaceId.trim(),
+    workspaceName: input.workspaceName.trim(),
+    measurementId: input.measurementId.trim(),
+    deployType: input.deployType,
+    webContainerPublicId:
+      input.deployType === "server" ? input.webContainerPublicId.trim() : "",
+    serverTaggingUrl: input.deployType === "server" ? input.serverTaggingUrl.trim() : "",
+  });
+  input.setConfigSaved(true);
+  clearGtmOAuthResumeStep2();
+  toast({
+    title: "GTM connected",
+    description: "Google Tag Manager configuration saved to App Integrations.",
+  });
+}
+
+async function saveGtmProjectConfig(input: {
+  projectId: number;
+  schemaDetails: Record<string, unknown>;
+  refreshToken: string;
+  clientId: string;
+  clientSecret: string;
+  deployType: "client" | "server";
+  setConfigSaved: (saved: boolean) => void;
+  onConfigurationSaved?: () => void;
+}): Promise<void> {
+  const projectDetailsStr = sessionStorage.getItem("project_complete_details");
+  const projectDetails = projectDetailsStr ? JSON.parse(projectDetailsStr) : {};
+  const response = await fetch(`${API_CONFIG.AUTOTAG_API_BASE}/gtm/configure`, {
+    method: "POST",
+    headers: getAuthRequestHeaders(),
+    body: JSON.stringify({
+      project_id: input.projectId,
+      auto_tag_schema_details: input.schemaDetails,
+      auto_tag_project_details: projectDetails,
+    }),
+  });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(apiErrorMessage(result, "Failed to save configuration"));
+  }
+  if (input.refreshToken) {
+    saveGtmOAuthResumeStep2({
+      project_id: input.projectId,
+      refresh_token: input.refreshToken,
+      client_id: input.clientId.trim(),
+      client_secret: input.clientSecret.trim(),
+      gtm_deploy_side: input.deployType,
+    });
+  }
+  input.setConfigSaved(true);
+  clearGtmOAuthResumeStep2();
+  input.onConfigurationSaved?.();
+  const connectivityMessage =
+    result?.connectivity?.credentials_details ?? result?.connectivity?.details;
+  toast({
+    title: "Configuration saved",
+    description: connectivityMessage
+      ? `GTM configuration saved. ${connectivityMessage}`
+      : "GTM configuration is ready for Auto Heal. Deployment uses this saved config later.",
+  });
+}
+
+const GTM_STEP_TITLES: Record<GtmWizardStep, string> = {
+  1: "GTM Credentials",
+  2: "GTM Account",
+  3: "GTM Container",
+  4: "GTM Workspace",
+  5: "Deploy Configuration",
+  6: "Review & Save",
+};
+
+function gtmStepDescription(
+  step: GtmWizardStep,
+  deployType: "client" | "server",
+  integrationMode: boolean
+): string {
+  if (step === 1) {
+    return "Enter your Google OAuth client credentials, then connect with Google. Configuration verifies access only — nothing is deployed until Auto Heal.";
+  }
+  if (step === 2) {
+    return "Select the Tag Manager account that owns your containers. Loaded automatically after OAuth.";
+  }
+  if (step === 3) {
+    return "Choose an existing container or provide a name to create or reuse one when you click Next.";
+  }
+  if (step === 4) {
+    return "Choose an existing workspace or provide a name to create or reuse one when you click Next.";
+  }
+  if (step === 5) {
+    return deployType === "server"
+      ? "Server-side GTM needs a GA4 measurement ID, an allowed web container, and optionally a tagging server URL."
+      : "Client-side GTM needs your GA4 measurement ID for event tags created during Auto Heal.";
+  }
+  return integrationMode
+    ? "Confirm your selections. Saving stores credentials in App Integrations for all projects."
+    : "Confirm your selections. Save validates GTM access, provisions missing resources, and stores configuration for future Auto Heal runs.";
 }
 
 function readOAuthDraftCreds(projectId?: number, integrationMode = false) {
@@ -165,27 +450,27 @@ function readOAuthDraftCreds(projectId?: number, integrationMode = false) {
     const matchesIntegration = integrationMode && draft.integration;
     if (!matchesProject && !matchesIntegration) return { clientId: "", clientSecret: "" };
     return {
-      clientId: String(draft.client_id || "").trim(),
-      clientSecret: String(draft.client_secret || "").trim(),
+      clientId: asString(draft.client_id),
+      clientSecret: asString(draft.client_secret),
     };
   } catch {
     return { clientId: "", clientSecret: "" };
   }
 }
 
-export type GtmConfigureWizardProps = {
-  readonly projectId?: number;
-  readonly project?: Project | null;
-  readonly connectOnly?: boolean;
-  readonly saveMode?: "project" | "integration";
-  readonly initialSchema?: Record<string, unknown> | null;
-  readonly isConnected?: boolean;
-  readonly oauthAuditReturnUrl?: string;
-  readonly onConfigurationSaved?: () => void;
-  readonly onIntegrationConnect?: (credentials: Record<string, string>) => Promise<void>;
-  readonly onDisconnect?: () => Promise<void>;
-  readonly onSetupPhaseChange?: (phase: "credentials" | "configuration" | "saved") => void;
-};
+export type GtmConfigureWizardProps = Readonly<{
+  projectId?: number;
+  project?: Project | null;
+  connectOnly?: boolean;
+  saveMode?: "project" | "integration";
+  initialSchema?: Record<string, unknown> | null;
+  isConnected?: boolean;
+  oauthAuditReturnUrl?: string;
+  onConfigurationSaved?: () => void;
+  onIntegrationConnect?: (credentials: Record<string, string>) => Promise<void>;
+  onDisconnect?: () => Promise<void>;
+  onSetupPhaseChange?: (phase: "credentials" | "configuration" | "saved") => void;
+}>;
 
 export function GtmConfigureWizard({
   projectId,
@@ -213,16 +498,16 @@ export function GtmConfigureWizard({
   const [configSaved, setConfigSaved] = useState(false);
 
   const [clientId, setClientId] = useState(
-    String(restored.client_id || oauthDraft.clientId || "")
+    firstString(restored.client_id, oauthDraft.clientId)
   );
   const [clientSecret, setClientSecret] = useState(
-    String(restored.client_secret || oauthDraft.clientSecret || "")
+    firstString(restored.client_secret, oauthDraft.clientSecret)
   );
   const [refreshToken, setRefreshToken] = useState(
-    String(restored.refresh_token || oauthRefresh || "")
+    firstString(restored.refresh_token, oauthRefresh)
   );
 
-  const [accountId, setAccountId] = useState(String(restored.account_id || ""));
+  const [accountId, setAccountId] = useState(asString(restored.account_id));
   const [accountOptions, setAccountOptions] = useState<GtmAccountOption[]>([]);
   const [accountsLoading, setAccountsLoading] = useState(false);
   const [accountsError, setAccountsError] = useState<string | null>(null);
@@ -230,28 +515,28 @@ export function GtmConfigureWizard({
   const [containerMode, setContainerMode] = useState<"existing" | "new">(
     restored.container_name && !restored.container_id ? "new" : "existing"
   );
-  const [containerId, setContainerId] = useState(String(restored.container_id || ""));
-  const [containerName, setContainerName] = useState(String(restored.container_name || ""));
+  const [containerId, setContainerId] = useState(asString(restored.container_id));
+  const [containerName, setContainerName] = useState(asString(restored.container_name));
   const [containerOptions, setContainerOptions] = useState<GtmContainerOption[]>([]);
   const [containersLoading, setContainersLoading] = useState(false);
 
   const [workspaceMode, setWorkspaceMode] = useState<"existing" | "new">(
     restored.workspace_name && !restored.workspace_id ? "new" : "existing"
   );
-  const [workspaceId, setWorkspaceId] = useState(String(restored.workspace_id || ""));
-  const [workspaceName, setWorkspaceName] = useState(String(restored.workspace_name || ""));
+  const [workspaceId, setWorkspaceId] = useState(asString(restored.workspace_id));
+  const [workspaceName, setWorkspaceName] = useState(asString(restored.workspace_name));
   const [workspaceOptions, setWorkspaceOptions] = useState<GtmWorkspaceOption[]>([]);
   const [workspacesLoading, setWorkspacesLoading] = useState(false);
 
   const [deployType, setDeployType] = useState<"client" | "server">(
     restored.deploy_type === "server" ? "server" : "client"
   );
-  const [measurementId, setMeasurementId] = useState(String(restored.measurement_id || ""));
+  const [measurementId, setMeasurementId] = useState(asString(restored.measurement_id));
   const [webContainerPublicId, setWebContainerPublicId] = useState(
-    String(restored.web_container_public_id || "")
+    asString(restored.web_container_public_id)
   );
   const [serverTaggingUrl, setServerTaggingUrl] = useState(
-    String(restored.server_tagging_url || "")
+    asString(restored.server_tagging_url)
   );
   const [webContainerOptions, setWebContainerOptions] = useState<GtmContainerOption[]>([]);
   const [webContainersLoading, setWebContainersLoading] = useState(false);
@@ -302,7 +587,7 @@ export function GtmConfigureWizard({
         sessionStorage.setItem(GTM_OAUTH_RETURN_INTEGRATION_KEY, "1");
         sessionStorage.removeItem("gtm_oauth_return_project_id");
       } else if (projectId) {
-        sessionStorage.setItem("gtm_oauth_return_project_id", String(projectId));
+        sessionStorage.setItem("gtm_oauth_return_project_id", asString(projectId));
         sessionStorage.removeItem(GTM_OAUTH_RETURN_INTEGRATION_KEY);
       }
       sessionStorage.setItem(
@@ -445,7 +730,7 @@ export function GtmConfigureWizard({
   }, [containerMode, workspaceMode]);
 
   useEffect(() => {
-    if (step === 2) void loadAccounts();
+    if (step === 2) loadAccounts().catch(() => {});
   }, [step, loadAccounts]);
 
   useEffect(() => {
@@ -483,7 +768,7 @@ export function GtmConfigureWizard({
 
   useEffect(() => {
     if (step !== 4 || workspaceMode !== "existing" || !containerId.trim()) return;
-    void loadWorkspaces();
+    loadWorkspaces().catch(() => {});
   }, [step, workspaceMode, containerId, loadWorkspaces]);
 
   useEffect(() => {
@@ -513,11 +798,7 @@ export function GtmConfigureWizard({
   const handleNext = async () => {
     if (step === 2) {
       if (!accountId.trim()) {
-        toast({
-          title: "Account required",
-          description: "Select a GTM account to continue.",
-          variant: "destructive",
-        });
+        toastRequired("Account required", "Select a GTM account to continue.");
         return;
       }
       setStep(3);
@@ -527,161 +808,63 @@ export function GtmConfigureWizard({
     if (step === 3) {
       if (containerMode === "existing") {
         if (!containerId.trim()) {
-          toast({
-            title: "Container required",
-            description: "Select a GTM container to continue.",
-            variant: "destructive",
-          });
+          toastRequired("Container required", "Select a GTM container to continue.");
           return;
         }
         setStep(4);
         return;
       }
-      if (!containerName.trim()) {
-        toast({
-          title: "Container name required",
-          description: "Enter a container name to create or reuse.",
-          variant: "destructive",
-        });
-        return;
-      }
-      setIsBusy(true);
-      try {
-        const response = await fetch(`${API_CONFIG.AUTOTAG_API_BASE}/gtm/resolve-container`, {
-          method: "POST",
-          headers: getAuthRequestHeaders(),
-          body: JSON.stringify({
-            ...credsBody,
-            account_id: accountId.trim(),
-            container_name: containerName.trim(),
-            deploy_type: deployType,
-            tagging_server_url: deployType === "server" ? serverTaggingUrl.trim() : "",
-          }),
-        });
-        const data = await response.json().catch(() => ({}));
-        if (!response.ok) {
-          throw new Error(
-            typeof data.detail === "string" ? data.detail : "Failed to create or reuse container"
-          );
-        }
-        const resolvedId = String(data.container_id || "").trim();
-        if (!resolvedId) {
-          throw new Error("Container resolved but container_id is missing");
-        }
-        setContainerId(resolvedId);
-        if (data.name) setContainerName(String(data.name));
-        setContainerMode("existing");
-        toast({
-          title: data.created ? "Container created" : "Container ready",
-          description: data.created
-            ? `Created container "${data.name || containerName}" (${resolvedId}).`
-            : `Using existing container "${data.name || containerName}" (${resolvedId}).`,
-        });
-        setStep(4);
-      } catch (error) {
-        toast({
-          title: "Container setup failed",
-          description: error instanceof Error ? error.message : "Could not create container",
-          variant: "destructive",
-        });
-      } finally {
-        setIsBusy(false);
-      }
+      await resolveGtmContainerStep({
+        credsBody,
+        accountId,
+        containerName,
+        deployType,
+        serverTaggingUrl,
+        setContainerId,
+        setContainerName,
+        setContainerMode,
+        setStep,
+        setIsBusy,
+      });
       return;
     }
 
     if (step === 4) {
       if (workspaceMode === "existing") {
         if (!workspaceId.trim()) {
-          toast({
-            title: "Workspace required",
-            description: "Select a GTM workspace to continue.",
-            variant: "destructive",
-          });
+          toastRequired("Workspace required", "Select a GTM workspace to continue.");
           return;
         }
         setStep(5);
         return;
       }
-      if (!workspaceName.trim()) {
-        toast({
-          title: "Workspace name required",
-          description: "Enter a workspace name to create or reuse.",
-          variant: "destructive",
-        });
-        return;
-      }
-      if (!containerId.trim()) {
-        toast({
-          title: "Container required",
-          description: "Select or create a GTM container before creating a workspace.",
-          variant: "destructive",
-        });
-        return;
-      }
-      setIsBusy(true);
-      try {
-        const response = await fetch(`${API_CONFIG.AUTOTAG_API_BASE}/gtm/resolve-workspace`, {
-          method: "POST",
-          headers: getAuthRequestHeaders(),
-          body: JSON.stringify({
-            ...credsBody,
-            account_id: accountId.trim(),
-            container_id: containerId.trim(),
-            workspace_name: workspaceName.trim(),
-          }),
-        });
-        const data = await response.json().catch(() => ({}));
-        if (!response.ok) {
-          throw new Error(
-            typeof data.detail === "string" ? data.detail : "Failed to create or reuse workspace"
-          );
-        }
-        const resolvedId = String(data.workspace_id || "").trim();
-        if (!resolvedId) {
-          throw new Error("Workspace resolved but workspace_id is missing");
-        }
-        setWorkspaceId(resolvedId);
-        if (data.name) setWorkspaceName(String(data.name));
-        setWorkspaceMode("existing");
-        toast({
-          title: data.created ? "Workspace created" : "Workspace ready",
-          description: data.created
-            ? `Created workspace "${data.name || workspaceName}" (${resolvedId}).`
-            : `Using existing workspace "${data.name || workspaceName}" (${resolvedId}).`,
-        });
-        setStep(5);
-      } catch (error) {
-        toast({
-          title: "Workspace setup failed",
-          description: error instanceof Error ? error.message : "Could not create workspace",
-          variant: "destructive",
-        });
-      } finally {
-        setIsBusy(false);
-      }
+      await resolveGtmWorkspaceStep({
+        credsBody,
+        accountId,
+        containerId,
+        workspaceName,
+        setWorkspaceId,
+        setWorkspaceName,
+        setWorkspaceMode,
+        setStep,
+        setIsBusy,
+      });
       return;
     }
 
-    if (step === 5) {
-      if (!measurementId.trim()) {
-        toast({
-          title: "Measurement ID required",
-          description: "Enter your GA4 measurement ID (G-XXXXXXXX).",
-          variant: "destructive",
-        });
-        return;
-      }
-      if (deployType === "server" && !webContainerPublicId.trim()) {
-        toast({
-          title: "Web container required",
-          description: "Select the client-side web container for server GTM.",
-          variant: "destructive",
-        });
-        return;
-      }
-      setStep(6);
+    if (step !== 5) return;
+    if (!measurementId.trim()) {
+      toastRequired("Measurement ID required", "Enter your GA4 measurement ID (G-XXXXXXXX).");
+      return;
     }
+    if (deployType === "server" && !webContainerPublicId.trim()) {
+      toastRequired(
+        "Web container required",
+        "Select the client-side web container for server GTM."
+      );
+      return;
+    }
+    setStep(6);
   };
 
   const handleBack = () => {
@@ -690,7 +873,7 @@ export function GtmConfigureWizard({
 
   const buildSchemaDetails = () => ({
     project_id: projectId,
-    project_name: project?.name || (projectId ? `Project ${projectId}` : "GTM Integration"),
+    project_name: project?.name ?? (projectId ? `Project ${projectId}` : "GTM Integration"),
     created_at: new Date().toISOString(),
     gtm_deploy_type: deployType,
     gtm_account_id: accountId.trim(),
@@ -710,74 +893,35 @@ export function GtmConfigureWizard({
     setIsBusy(true);
     try {
       if (integrationMode) {
-        if (!onIntegrationConnect) {
-          throw new Error("Integration connect handler is not configured.");
-        }
-        await onIntegrationConnect({
-          clientId: clientId.trim(),
-          clientSecret: clientSecret.trim(),
-          refreshToken: refreshToken.trim(),
-          accountId: accountId.trim(),
-          containerId: containerId.trim(),
-          containerName: containerName.trim(),
-          workspaceId: workspaceId.trim(),
-          workspaceName: workspaceName.trim(),
-          measurementId: measurementId.trim(),
+        await saveGtmIntegrationConfig({
+          onIntegrationConnect,
+          clientId,
+          clientSecret,
+          refreshToken,
+          accountId,
+          containerId,
+          containerName,
+          workspaceId,
+          workspaceName,
+          measurementId,
           deployType,
-          webContainerPublicId: deployType === "server" ? webContainerPublicId.trim() : "",
-          serverTaggingUrl: deployType === "server" ? serverTaggingUrl.trim() : "",
-        });
-        setConfigSaved(true);
-        clearGtmOAuthResumeStep2();
-        toast({
-          title: "GTM connected",
-          description: "Google Tag Manager configuration saved to App Integrations.",
+          webContainerPublicId,
+          serverTaggingUrl,
+          setConfigSaved,
         });
         return;
       }
 
       if (!projectId) throw new Error("Project ID is required to save configuration.");
-
-      const projectDetailsStr = sessionStorage.getItem("project_complete_details");
-      const projectDetails = projectDetailsStr ? JSON.parse(projectDetailsStr) : {};
-      const payload = {
-        project_id: projectId,
-        auto_tag_schema_details: buildSchemaDetails(),
-        auto_tag_project_details: projectDetails,
-      };
-
-      const response = await fetch(`${API_CONFIG.AUTOTAG_API_BASE}/gtm/configure`, {
-        method: "POST",
-        headers: getAuthRequestHeaders(),
-        body: JSON.stringify(payload),
-      });
-      const result = await response.json().catch(() => ({}));
-      if (!response.ok) {
-        throw new Error(
-          typeof result?.detail === "string" ? result.detail : "Failed to save configuration"
-        );
-      }
-
-      if (projectId && refreshToken) {
-        saveGtmOAuthResumeStep2({
-          project_id: projectId,
-          refresh_token: refreshToken,
-          client_id: clientId.trim(),
-          client_secret: clientSecret.trim(),
-          gtm_deploy_side: deployType,
-        });
-      }
-
-      setConfigSaved(true);
-      clearGtmOAuthResumeStep2();
-      onConfigurationSaved?.();
-      const connectivityMessage =
-        result?.connectivity?.credentials_details || result?.connectivity?.details;
-      toast({
-        title: "Configuration saved",
-        description: connectivityMessage
-          ? `GTM configuration saved. ${connectivityMessage}`
-          : "GTM configuration is ready for Auto Heal. Deployment uses this saved config later.",
+      await saveGtmProjectConfig({
+        projectId,
+        schemaDetails: buildSchemaDetails(),
+        refreshToken,
+        clientId,
+        clientSecret,
+        deployType,
+        setConfigSaved,
+        onConfigurationSaved,
       });
     } catch (error) {
       // Parent integrations/onboarding handler already toasts on connect failure.
@@ -803,31 +947,9 @@ export function GtmConfigureWizard({
 
       <Card>
         <CardHeader>
-          <CardTitle>
-            {step === 1 && "GTM Credentials"}
-            {step === 2 && "GTM Account"}
-            {step === 3 && "GTM Container"}
-            {step === 4 && "GTM Workspace"}
-            {step === 5 && "Deploy Configuration"}
-            {step === 6 && "Review & Save"}
-          </CardTitle>
+          <CardTitle>{GTM_STEP_TITLES[step]}</CardTitle>
           <CardDescription>
-            {step === 1 &&
-              "Enter your Google OAuth client credentials, then connect with Google. Configuration verifies access only — nothing is deployed until Auto Heal."}
-            {step === 2 &&
-              "Select the Tag Manager account that owns your containers. Loaded automatically after OAuth."}
-            {step === 3 &&
-              "Choose an existing container or provide a name to create or reuse one when you click Next."}
-            {step === 4 &&
-              "Choose an existing workspace or provide a name to create or reuse one when you click Next."}
-            {step === 5 &&
-              (deployType === "server"
-                ? "Server-side GTM needs a GA4 measurement ID, an allowed web container, and optionally a tagging server URL."
-                : "Client-side GTM needs your GA4 measurement ID for event tags created during Auto Heal.")}
-            {step === 6 &&
-              (integrationMode
-                ? "Confirm your selections. Saving stores credentials in App Integrations for all projects."
-                : "Confirm your selections. Save validates GTM access, provisions missing resources, and stores configuration for future Auto Heal runs.")}
+            {gtmStepDescription(step, deployType, integrationMode)}
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
@@ -881,7 +1003,7 @@ export function GtmConfigureWizard({
                   GTM account
                 </FormFieldLabel>
                 <Select
-                  value={accountId || undefined}
+                  value={accountId ?? undefined}
                   onValueChange={(v) => {
                     setAccountId(v);
                     setContainerId("");
@@ -894,13 +1016,11 @@ export function GtmConfigureWizard({
                 >
                   <SelectTrigger id="gtmAccount">
                     <SelectValue
-                      placeholder={
-                        accountsLoading
-                          ? "Loading accounts…"
-                          : accountOptions.length === 0
-                            ? "No accounts found"
-                            : "Select account"
-                      }
+                      placeholder={(() => {
+                        if (accountsLoading) return "Loading accounts…"
+                        if (accountOptions.length === 0) return "No accounts found"
+                        return "Select account"
+                      })()}
                     />
                   </SelectTrigger>
                   <SelectContent>
@@ -941,7 +1061,7 @@ export function GtmConfigureWizard({
                     GTM container
                   </FormFieldLabel>
                   <Select
-                    value={containerId || undefined}
+                    value={containerId ?? undefined}
                     onValueChange={setContainerId}
                     disabled={containersLoading || containerOptions.length === 0}
                   >
@@ -1017,11 +1137,11 @@ export function GtmConfigureWizard({
                     GTM workspace
                   </FormFieldLabel>
                   <Select
-                    value={workspaceId || undefined}
+                    value={workspaceId ?? undefined}
                     onValueChange={setWorkspaceId}
                     disabled={workspacesLoading || workspaceOptions.length === 0}
                     onOpenChange={(open) => {
-                      if (open) void loadWorkspaces();
+                      if (open) loadWorkspaces().catch(() => {});
                     }}
                   >
                     <SelectTrigger id="gtmWorkspace">
@@ -1097,7 +1217,7 @@ export function GtmConfigureWizard({
                       Web container public ID
                     </FormFieldLabel>
                     <Select
-                      value={webContainerPublicId || undefined}
+                      value={webContainerPublicId ?? undefined}
                       onValueChange={setWebContainerPublicId}
                       disabled={
                         webContainersLoading ||
@@ -1146,7 +1266,7 @@ export function GtmConfigureWizard({
               <div>
                 <dt className="text-muted-foreground">Account</dt>
                 <dd className="font-medium">
-                  {selectedAccount ? `${selectedAccount.name} (${accountId})` : accountId || "—"}
+                  {selectedAccount ? `${selectedAccount.name} (${accountId})` : accountId ?? "—"}
                 </dd>
               </div>
               <div>
@@ -1173,17 +1293,17 @@ export function GtmConfigureWizard({
               </div>
               <div>
                 <dt className="text-muted-foreground">Measurement ID</dt>
-                <dd className="font-medium">{measurementId || "—"}</dd>
+                <dd className="font-medium">{measurementId ?? "—"}</dd>
               </div>
               {deployType === "server" && (
                 <>
                   <div>
                     <dt className="text-muted-foreground">Web container</dt>
-                    <dd className="font-medium">{webContainerPublicId || "—"}</dd>
+                    <dd className="font-medium">{webContainerPublicId ?? "—"}</dd>
                   </div>
                   <div>
                     <dt className="text-muted-foreground">Tagging server URL</dt>
-                    <dd className="font-medium">{serverTaggingUrl || "—"}</dd>
+                    <dd className="font-medium">{serverTaggingUrl ?? "—"}</dd>
                   </div>
                 </>
               )}
@@ -1211,13 +1331,13 @@ export function GtmConfigureWizard({
               Disconnect
             </Button>
           ) : null}
-          {step === 1 ? (
-            refreshToken ? (
+          {step === 1 && refreshToken ? (
               <Button type="button" onClick={() => setStep(2)} disabled={isBusy}>
                 Continue
                 <ArrowRight className="w-4 h-4 ml-2" />
               </Button>
-            ) : (
+          ) : null}
+          {step === 1 && !refreshToken ? (
               <Button
                 type="button"
                 onClick={() => void handleStartOAuth()}
@@ -1226,31 +1346,30 @@ export function GtmConfigureWizard({
                 {isBusy ? "Redirecting…" : "Connect with Google"}
                 <ArrowRight className="w-4 h-4 ml-2" />
               </Button>
-            )
-          ) : step < 6 ? (
+          ) : null}
+          {step !== 1 && step < 6 ? (
             <Button type="button" onClick={() => void handleNext()} disabled={isBusy}>
               {isBusy && (step === 3 || step === 4) ? "Working…" : "Next"}
               <ArrowRight className="w-4 h-4 ml-2" />
             </Button>
-          ) : (
+          ) : null}
+          {step !== 1 && step >= 6 ? (
             <Button
               type="button"
               variant="outline"
               onClick={() => void handleSave()}
               disabled={isBusy || (configSaved && !connectOnly)}
             >
-              {isBusy
-                ? "Saving…"
-                : saveMode === "integration"
-                  ? configSaved
-                    ? "Connected"
-                    : "Connect & Save"
-                  : configSaved
-                    ? "Saved"
-                    : "Save Configuration"}
+              {(() => {
+                if (isBusy) return "Saving…"
+                if (saveMode === "integration") {
+                  return configSaved ? "Connected" : "Connect & Save"
+                }
+                return configSaved ? "Saved" : "Save Configuration"
+              })()}
               <Database className="w-4 h-4 ml-2" />
             </Button>
-          )}
+          ) : null}
         </div>
       </div>
     </div>

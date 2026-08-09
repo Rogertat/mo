@@ -186,7 +186,7 @@ def append_adobe_heal_history(
             if deploy_status == ADOBE_HEAL_DEPLOY_STATUS_FAILED
             else (
                 str(heal_manifest.get("status") or "").strip()
-                or ("published_unverified" if is_completed else "published_unverified")
+                or ("published_unverified" if is_completed else "pending")
             )
         ),
     )

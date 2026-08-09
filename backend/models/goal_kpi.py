@@ -6,6 +6,13 @@ import pytz
 
 from models.base import utc_now
 
+
+GOALS_ID = "goals.id"
+KPIS_ID = "kpis.id"
+KPI_CATEGORIES_ID = "kpi_categories.id"
+METRICS_ID = "metrics.id"
+DIMENSIONS_ID = "dimensions.id"
+
 class KpiCategoryRequest(SQLModel):
     kpi_category_ids: List[int] = Field(..., description="List of KPI category IDs")
     kpi_goal_id: Optional[List[int]] = Field(default=None, description="Optional list of KPI goal IDs")
@@ -215,8 +222,8 @@ class MapGoalKpiDB(SQLModel, table=True):
     __tablename__ = "map_goal_kpi"
     
     id: Optional[int] = Field(default=None, primary_key=True)
-    goal_id_bigint: int = Field(foreign_key="goals.id", index=True)
-    kpi_id_bigint: int = Field(foreign_key="kpis.id", index=True)
+    goal_id_bigint: int = Field(foreign_key=GOALS_ID, index=True)
+    kpi_id_bigint: int = Field(foreign_key=KPIS_ID, index=True)
     is_active: bool = Field(default=True)
     created_date: datetime = Field(default_factory=utc_now)
     
@@ -230,8 +237,8 @@ class MapGoalKpiCategoryDB(SQLModel, table=True):
     __tablename__ = "map_goal_kpi_category"
     
     id: Optional[int] = Field(default=None, primary_key=True)
-    goal_id_bigint: int = Field(foreign_key="goals.id", index=True)
-    kpi_category_id_bigint: int = Field(foreign_key="kpi_categories.id", index=True)
+    goal_id_bigint: int = Field(foreign_key=GOALS_ID, index=True)
+    kpi_category_id_bigint: int = Field(foreign_key=KPI_CATEGORIES_ID, index=True)
     is_active: bool = Field(default=True)
     created_date: datetime = Field(default_factory=utc_now)
     
@@ -245,9 +252,9 @@ class MapKpiCategoryKpiDB(SQLModel, table=True):
     __tablename__ = "map_kpi_category_kpi"
     
     id: Optional[int] = Field(default=None, primary_key=True)
-    kpi_category_id_bigint: int = Field(foreign_key="kpi_categories.id", index=True)
-    kpi_id_bigint: int = Field(foreign_key="kpis.id", index=True)
-    kpi_goal_id: int = Field(foreign_key="goals.id")
+    kpi_category_id_bigint: int = Field(foreign_key=KPI_CATEGORIES_ID, index=True)
+    kpi_id_bigint: int = Field(foreign_key=KPIS_ID, index=True)
+    kpi_goal_id: int = Field(foreign_key=GOALS_ID)
     is_active: bool = Field(default=True)
     created_date: datetime = Field(default_factory=utc_now)
     
@@ -262,8 +269,8 @@ class MapKpiMetricDB(SQLModel, table=True):
     __tablename__ = "map_kpi_metric"
     
     id: Optional[int] = Field(default=None, primary_key=True)
-    kpi_id_bigint: int = Field(foreign_key="kpis.id", index=True)
-    metric_id_bigint: int = Field(foreign_key="metrics.id", index=True)
+    kpi_id_bigint: int = Field(foreign_key=KPIS_ID, index=True)
+    metric_id_bigint: int = Field(foreign_key=METRICS_ID, index=True)
     is_active: bool = Field(default=True)
     created_date: datetime = Field(default_factory=utc_now)
     
@@ -277,8 +284,8 @@ class MapKpiDimensionDB(SQLModel, table=True):
     __tablename__ = "map_kpi_dimension"
     
     id: Optional[int] = Field(default=None, primary_key=True)
-    kpi_id_bigint: int = Field(foreign_key="kpis.id", index=True)
-    dimension_id_bigint: int = Field(foreign_key="dimensions.id", index=True)
+    kpi_id_bigint: int = Field(foreign_key=KPIS_ID, index=True)
+    dimension_id_bigint: int = Field(foreign_key=DIMENSIONS_ID, index=True)
     is_active: bool = Field(default=True)
     created_date: datetime = Field(default_factory=utc_now)
     
@@ -292,7 +299,7 @@ class MapMetricEventDB(SQLModel, table=True):
     __tablename__ = "map_metric_event"
     
     id: Optional[int] = Field(default=None, primary_key=True)
-    metric_id_bigint: int = Field(foreign_key="metrics.id", index=True)
+    metric_id_bigint: int = Field(foreign_key=METRICS_ID, index=True)
     event_id_bigint: int = Field(foreign_key="events.id", index=True)
     is_active: bool = Field(default=True)
     created_date: datetime = Field(default_factory=utc_now)
@@ -307,7 +314,7 @@ class MapDimensionEvarDB(SQLModel, table=True):
     __tablename__ = "map_dimension_evar"
     
     id: Optional[int] = Field(default=None, primary_key=True)
-    dimension_id_bigint: int = Field(foreign_key="dimensions.id", index=True)
+    dimension_id_bigint: int = Field(foreign_key=DIMENSIONS_ID, index=True)
     evar_id_bigint: int = Field(foreign_key="evars.id", index=True)
     is_active: bool = Field(default=True)
     created_date: datetime = Field(default_factory=utc_now)
@@ -322,7 +329,7 @@ class MapDimensionPropertyDB(SQLModel, table=True):
     __tablename__ = "map_dimension_property"
     
     id: Optional[int] = Field(default=None, primary_key=True)
-    dimension_id_bigint: int = Field(foreign_key="dimensions.id", index=True)
+    dimension_id_bigint: int = Field(foreign_key=DIMENSIONS_ID, index=True)
     property_id_bigint: int = Field(foreign_key="properties.id", index=True)
     is_active: bool = Field(default=True)
     created_date: datetime = Field(default_factory=utc_now)
@@ -337,9 +344,9 @@ class MapGoalKpiCategoryKpiDB(SQLModel, table=True):
     __tablename__ = "map_goal_kpi_category_kpi"
     
     id: Optional[int] = Field(default=None, primary_key=True)
-    goal_id_bigint: int = Field(foreign_key="goals.id", index=True)
-    kpi_category_id_bigint: int = Field(foreign_key="kpi_categories.id", index=True)
-    kpi_id_bigint: int = Field(foreign_key="kpis.id", index=True)
+    goal_id_bigint: int = Field(foreign_key=GOALS_ID, index=True)
+    kpi_category_id_bigint: int = Field(foreign_key=KPI_CATEGORIES_ID, index=True)
+    kpi_id_bigint: int = Field(foreign_key=KPIS_ID, index=True)
     is_active: bool = Field(default=True)
     created_date: datetime = Field(default_factory=utc_now)
     updated_date: datetime = Field(default_factory=utc_now)
@@ -357,7 +364,7 @@ class KpiStructuredDetailsDB(SQLModel, table=True):
     id: Optional[int] = Field(default=None, primary_key=True)
     
     # KPI details with foreign key
-    kpi_id: int = Field(foreign_key="kpis.id", index=True)
+    kpi_id: int = Field(foreign_key=KPIS_ID, index=True)
     kpi_name: str = Field(max_length=255)
     is_kpi_active: bool = Field(default=True)
     
@@ -372,21 +379,21 @@ class KpiStructuredDetailsDB(SQLModel, table=True):
     project_analytics_tool: Optional[str] = Field(default=None, max_length=100)
     
     # KPI Category mapping with foreign key
-    kpi_category_id: Optional[int] = Field(default=None, foreign_key="kpi_categories.id")
+    kpi_category_id: Optional[int] = Field(default=None, foreign_key=KPI_CATEGORIES_ID)
     kpi_category_name: Optional[str] = Field(default=None, max_length=255)
     
     # Goal mapping with foreign key
-    goal_id: Optional[int] = Field(default=None, foreign_key="goals.id")
+    goal_id: Optional[int] = Field(default=None, foreign_key=GOALS_ID)
     goal_name: Optional[str] = Field(default=None, max_length=255)
     
     # Metric details with foreign key
-    metric_id: int = Field(foreign_key="metrics.id", index=True)
+    metric_id: int = Field(foreign_key=METRICS_ID, index=True)
     metric_name: str = Field(max_length=255)
     is_metric_active: bool = Field(default=True)
     events_count: int = Field(default=0)
     
     # Dimension details with foreign key
-    dimension_id: int = Field(foreign_key="dimensions.id", index=True)
+    dimension_id: int = Field(foreign_key=DIMENSIONS_ID, index=True)
     dimension_name: str = Field(max_length=255)
     is_dimension_active: bool = Field(default=True)
     evars_count: int = Field(default=0)

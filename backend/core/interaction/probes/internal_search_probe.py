@@ -14,6 +14,9 @@ from core.interaction.probes.prescriptive_probe import evaluate_probe_interactio
 from core.interaction.probes.probe_common import build_probe_scenario
 from core.interaction.probes.tracking_wait import AttemptDeadlineExceeded, attempt_deadline
 
+
+LABEL_SITE_SEARCH = "Site search"
+
 logger = logging.getLogger(__name__)
 
 SEARCH_SELECTORS = [
@@ -236,9 +239,9 @@ async def _read_search_control_label(element_handle: Any) -> str:
                 || 'Site search';
             }"""
         )
-        return str(label or "Site search")[:120]
+        return str(label or LABEL_SITE_SEARCH)[:120]
     except Exception:
-        return "Site search"
+        return LABEL_SITE_SEARCH
 
 
 async def _closest_form_handle(element_handle: Any):
@@ -722,7 +725,7 @@ async def run_internal_search_probe(
             audit_logger.info("Internal search probe: no search control found on page")
         return []
 
-    control_label = str(search_metadata.get("control_label") or "Site search")
+    control_label = str(search_metadata.get("control_label") or LABEL_SITE_SEARCH)
     search_element: Dict[str, Any] = {
         "text": "test",
         "control_label": control_label,
@@ -775,7 +778,7 @@ async def run_internal_search_probe(
             control_label=control_label,
             evidence_lines=evidence,
             audit_logger=audit_logger,
-            log_label="Site search",
+            log_label=LABEL_SITE_SEARCH,
         )
         if search_metadata:
             scenario.setdefault("element_metadata", {})

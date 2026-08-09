@@ -1,7 +1,8 @@
+import { asString } from "@/lib/as-string"
 export type AppRole = "admin" | "editor" | "viewer"
 
 export function normalizeRole(role: unknown): AppRole | "" {
-  const value = String(role || "").trim().toLowerCase()
+  const value = asString(role).toLowerCase()
   if (value === "admin" || value === "editor" || value === "viewer") {
     return value
   }
@@ -38,10 +39,10 @@ export function canDownloadAuditReport(role: string): boolean {
 export function getStoredUserRole(): string {
   if (typeof window === "undefined") return ""
   try {
-    const raw = sessionStorage.getItem("user") || localStorage.getItem("user")
+    const raw = sessionStorage.getItem("user") ?? localStorage.getItem("user")
     if (!raw) return ""
     const parsed = JSON.parse(raw) as { role?: string }
-    return normalizeRole(parsed?.role) || String(parsed?.role || "").trim().toLowerCase()
+    return normalizeRole(parsed?.role) || asString(parsed?.role).toLowerCase()
   } catch {
     return ""
   }

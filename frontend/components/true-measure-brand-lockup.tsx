@@ -10,10 +10,10 @@ export type TrueMeasureBrandVariant =
   | "hero"
   | "compact"
 
-export interface TrueMeasureBrandLockupProps {
+export type TrueMeasureBrandLockupProps = Readonly<{
   variant: TrueMeasureBrandVariant
   className?: string
-}
+}>
 
 /**
  * Full TrueMeasure lockup matches the login panel asset; collapsed nav uses the mark only.

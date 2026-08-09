@@ -185,10 +185,24 @@ ANALYTICS_API_ACCESS_DETAIL = (
     "access for your IMS organization, save Auto-Tag configuration, and retry."
 )
 
+AA_ACTION_SEND_BEACON = "adobe-analytics::actions::send-beacon"
+AA_ACTION_CLEAR_VARIABLES = "adobe-analytics::actions::clear-variables"
+LABEL_PAGE_VIEW_RULE_USING_API = "Page View Rule Using API"
+PARAM_PAGE_SIZE = "page[size]"
+MSG_AUTHENTICATE_WITH_ADOBE_IMS_TO_GET_ACCESS_TOKEN = "Authenticate with Adobe IMS to get access token."
+LABEL_ADOBE_ANALYTICS = "Adobe Analytics"
+HOST_IMS_NA1 = "ims-na1.adobelogin.com"
+MIME_APPLICATION_JSON = "application/json"
+PARAM_PAGE_NUMBER = "page[number]"
+MSG_LAUNCH_ENVIRONMENT_ID_IS_REQUIRED = "Launch environment id is required."
+KEY_META_XDM_TYPE = "meta:xdmType"
+LABEL_TITLE_NOT_UNIQUE = "Title not unique"
+LABEL_MUST_BE_UNIQUE = "must be unique"
+XDM_EXPERIENCE_EVENT_NS = "https://ns.adobe.com/xdm/context/experienceevent"
 
 EXTENSION_NAME_TO_CANONICAL: Dict[str, str] = {
     "adobe-analytics": "adobe-analytics",
-    "Adobe Analytics": "adobe-analytics",
+    LABEL_ADOBE_ANALYTICS: "adobe-analytics",
     "client-data-layer": "client-data-layer",
     "Adobe Client Data Layer": "client-data-layer",
     "Adobe Client Data Layer Extension": "client-data-layer",
@@ -399,7 +413,7 @@ class AdobeCredentials(BaseModel):
     api_key: str
     ims_org: str
     technical_account_id: str
-    ims: str = "ims-na1.adobelogin.com"
+    ims: str = HOST_IMS_NA1
     scopes: str = "AdobeID,openid,read_organizations,additional_info.job_function,additional_info.projectedProductContext,additional_info.roles"
     company_id: str = ""
 
@@ -426,7 +440,7 @@ def _first_non_empty_storage_value(data: Dict[str, Any], *keys: str) -> str:
 
 def normalize_ims_origin(ims: Optional[str]) -> str:
     """Normalize IMS host to https origin (matches configure Step 1 token endpoint)."""
-    value = str(ims or "").strip() or "ims-na1.adobelogin.com"
+    value = str(ims or "").strip() or HOST_IMS_NA1
     if value.startswith("https://"):
         return value.rstrip("/")
     if value.startswith("http://"):
@@ -438,7 +452,7 @@ def resolve_adobe_credentials_from_storage(raw_data: Dict[str, Any]) -> AdobeCre
     """Map saved auto_tag_schema_details / credential payloads to AdobeCredentials."""
     data = raw_data if isinstance(raw_data, dict) else {}
     scopes = _first_non_empty_storage_value(data, "scopes", "scope")
-    ims_raw = _first_non_empty_storage_value(data, "ims") or "ims-na1.adobelogin.com"
+    ims_raw = _first_non_empty_storage_value(data, "ims") or HOST_IMS_NA1
     return AdobeCredentials(
         client_secret=_first_non_empty_storage_value(data, "client_secret", "secret"),
         api_key=_first_non_empty_storage_value(data, "client_id", "api_key"),
@@ -1071,7 +1085,7 @@ class AutotagService:
     def generate_rule_name(self, event_scope: str, trigger_type: str, event_name: str, counter: int) -> str:
         """Generate rule name: auto-increment|event_scope|event_trigger_type|static_value|event_name"""
         auto_increment = str(counter).zfill(2)
-        static_value = "Adobe Analytics"
+        static_value = LABEL_ADOBE_ANALYTICS
         return f"{auto_increment}|{event_scope}|{trigger_type}|{static_value}|{event_name}"
     
     def extract_data_elements(self, xdr_config: Dict[str, Any]) -> List[Dict[str, Any]]:
@@ -1548,8 +1562,8 @@ class AutotagService:
         access_token: str,
         credentials: AdobeCredentials,
         sandbox_name: str,
-        accept: str = "application/json",
-        content_type: str = "application/json",
+        accept: str = MIME_APPLICATION_JSON,
+        content_type: str = MIME_APPLICATION_JSON,
     ) -> Dict[str, str]:
         return {
             "Authorization": f"Bearer {access_token}",
@@ -1609,7 +1623,7 @@ class AutotagService:
             "type": "object",
             "description": "",
             "properties": properties,
-            "meta:xdmType": "object",
+            KEY_META_XDM_TYPE: "object",
         }
         async with httpx.AsyncClient(timeout=60.0) as client:
             response = await client.post(url, headers=headers, json=payload)
@@ -1618,7 +1632,7 @@ class AutotagService:
 
         # Idempotency: Schema Registry enforces unique titles. If it already exists, reuse it.
         body_text = response.text or ""
-        if response.status_code == 400 and ("Title not unique" in body_text or "must be unique" in body_text):
+        if response.status_code == 400 and (LABEL_TITLE_NOT_UNIQUE in body_text or LABEL_MUST_BE_UNIQUE in body_text):
             # Error usually includes an existing datatype URL like:
             # https://ns.adobe.com/<tenant>/datatypes/<id>
             m = re.search(r"https://ns\.adobe\.com/[^\s\"']+/datatypes/[a-zA-Z0-9]+", body_text)
@@ -1669,7 +1683,7 @@ class AutotagService:
             "title": title,
             "description": title,
             "type": "object",
-            "meta:intendedToExtend": ["https://ns.adobe.com/xdm/context/experienceevent"],
+            "meta:intendedToExtend": [XDM_EXPERIENCE_EVENT_NS],
             "definitions": {
                 "property": {
                     "properties": {
@@ -1689,7 +1703,7 @@ class AutotagService:
             return response.json()
 
         body_text = response.text or ""
-        if response.status_code == 400 and ("Title not unique" in body_text or "must be unique" in body_text):
+        if response.status_code == 400 and (LABEL_TITLE_NOT_UNIQUE in body_text or LABEL_MUST_BE_UNIQUE in body_text):
             # Field groups are also called "mixins" in Schema Registry and show up as:
             # https://ns.adobe.com/<tenant>/mixins/<id>
             m = re.search(r"https://ns\.adobe\.com/[^\s\"']+/mixins/[a-zA-Z0-9]+", body_text)
@@ -1720,41 +1734,41 @@ class AutotagService:
             "description": "",
             "allOf": [
                 {
-                    "$ref": "https://ns.adobe.com/xdm/context/experienceevent",
+                    "$ref": XDM_EXPERIENCE_EVENT_NS,
                     "type": "object",
-                    "meta:xdmType": "object",
+                    KEY_META_XDM_TYPE: "object",
                 },
                 {
                     "$ref": "https://ns.adobe.com/experience/aep-web-sdk-experienceevent",
                     "type": "object",
-                    "meta:xdmType": "object",
+                    KEY_META_XDM_TYPE: "object",
                 },
                 {
                     "$ref": "https://ns.adobe.com/xdm/mixins/events/formfilledout",
                     "type": "object",
-                    "meta:xdmType": "object",
+                    KEY_META_XDM_TYPE: "object",
                 },
                 {
                     "$ref": "https://ns.adobe.com/xdm/context/experienceevent-search",
                     "type": "object",
-                    "meta:xdmType": "object",
+                    KEY_META_XDM_TYPE: "object",
                 },
                 {
                     "$ref": fieldgroup_ref,
                     "type": "object",
-                    "meta:xdmType": "object",
+                    KEY_META_XDM_TYPE: "object",
                 },
             ],
             "meta:extensible": False,
             "meta:abstract": False,
             "meta:extends": [
                 "https://ns.adobe.com/xdm/data/time-series",
-                "https://ns.adobe.com/xdm/context/experienceevent",
+                XDM_EXPERIENCE_EVENT_NS,
                 "https://ns.adobe.com/experience/aep-web-sdk-experienceevent",
                 "https://ns.adobe.com/xdm/context/experienceevent-consumer",
             ],
-            "meta:xdmType": "object",
-            "meta:class": "https://ns.adobe.com/xdm/context/experienceevent",
+            KEY_META_XDM_TYPE: "object",
+            "meta:class": XDM_EXPERIENCE_EVENT_NS,
         }
 
         async with httpx.AsyncClient(timeout=60.0) as client:
@@ -1763,7 +1777,7 @@ class AutotagService:
             return response.json()
 
         body_text = response.text or ""
-        if response.status_code == 400 and ("Title not unique" in body_text or "must be unique" in body_text):
+        if response.status_code == 400 and (LABEL_TITLE_NOT_UNIQUE in body_text or LABEL_MUST_BE_UNIQUE in body_text):
             m = re.search(r"https://ns\.adobe\.com/[^\s\"']+/schemas/[a-zA-Z0-9]+", body_text)
             if m:
                 existing_id = m.group(0)
@@ -2259,7 +2273,7 @@ class AutotagService:
         headers = self._reactor_request_headers(access_token, credentials)
         url = f"{self.base_url}/properties/{property_id}/data_elements"
         async with httpx.AsyncClient(timeout=60.0) as client:
-            response = await client.get(url, headers=headers, params={"page[size]": 100})
+            response = await client.get(url, headers=headers, params={PARAM_PAGE_SIZE: 100})
         if response.status_code != 200:
             logger.warning(
                 "Could not list data elements on property %s for schema reuse: %s",
@@ -4272,7 +4286,7 @@ class AutotagService:
         access_token: str,
         credentials: AdobeCredentials,
         *,
-        accept: str = "application/json",
+        accept: str = MIME_APPLICATION_JSON,
     ) -> Dict[str, str]:
         return {
             "Accept": accept,
@@ -4431,7 +4445,7 @@ class AutotagService:
                     response = await client.get(
                         list_url,
                         headers=headers,
-                        params={"page[number]": 1, "page[size]": 100},
+                        params={PARAM_PAGE_NUMBER: 1, PARAM_PAGE_SIZE: 100},
                     )
 
                 if response.status_code != 200:
@@ -4610,7 +4624,7 @@ class AutotagService:
                     "GET",
                     f"{self.base_url}/properties/{property_id}/rules",
                     headers=headers,
-                    params={"page[number]": page_number, "page[size]": 100},
+                    params={PARAM_PAGE_NUMBER: page_number, PARAM_PAGE_SIZE: 100},
                 )
                 if response.status_code != 200:
                     return False
@@ -4992,8 +5006,8 @@ class AutotagService:
                         headers=headers,
                         params={
                             "filter[dirty]": "true",
-                            "page[number]": page_number,
-                            "page[size]": 100,
+                            PARAM_PAGE_NUMBER: page_number,
+                            PARAM_PAGE_SIZE: 100,
                         },
                     )
                     if response.status_code != 200:
@@ -5070,7 +5084,7 @@ class AutotagService:
                     "GET",
                     url,
                     headers=headers,
-                    params={"page[number]": page_number, "page[size]": 100},
+                    params={PARAM_PAGE_NUMBER: page_number, PARAM_PAGE_SIZE: 100},
                 )
                 if response.status_code != 200:
                     raise HTTPException(
@@ -6176,7 +6190,7 @@ class AutotagService:
                     "GET",
                     url,
                     headers=headers,
-                    params={"page[number]": page_number, "page[size]": 100},
+                    params={PARAM_PAGE_NUMBER: page_number, PARAM_PAGE_SIZE: 100},
                 )
                 if response.status_code == 404:
                     return library_ids
@@ -6229,7 +6243,7 @@ class AutotagService:
                     "GET",
                     url,
                     headers=headers,
-                    params={"page[number]": page_number, "page[size]": 100},
+                    params={PARAM_PAGE_NUMBER: page_number, PARAM_PAGE_SIZE: 100},
                 )
                 if response.status_code == 404:
                     return False
@@ -7218,7 +7232,7 @@ class AutotagService:
                     "GET",
                     url,
                     headers=headers,
-                    params={"page[number]": page_number, "page[size]": 100},
+                    params={PARAM_PAGE_NUMBER: page_number, PARAM_PAGE_SIZE: 100},
                 )
                 if response.status_code == 404:
                     return set()
@@ -7331,7 +7345,7 @@ class AutotagService:
         """Return the library currently assigned to a Launch environment, if any."""
         environment_id = str(environment_id or "").strip()
         if not environment_id:
-            raise HTTPException(status_code=400, detail="Launch environment id is required.")
+            raise HTTPException(status_code=400, detail=MSG_LAUNCH_ENVIRONMENT_ID_IS_REQUIRED)
         url = f"{self.base_url}/environments/{environment_id}/library"
         headers = self._reactor_request_headers(access_token, credentials)
         async with httpx.AsyncClient(timeout=60.0) as client:
@@ -7364,7 +7378,7 @@ class AutotagService:
         if not library_id:
             raise HTTPException(status_code=400, detail="Launch library id is required.")
         if not environment_id:
-            raise HTTPException(status_code=400, detail="Launch environment id is required.")
+            raise HTTPException(status_code=400, detail=MSG_LAUNCH_ENVIRONMENT_ID_IS_REQUIRED)
         url = f"{self.base_url}/libraries/{library_id}/relationships/environment"
         headers = self._reactor_request_headers(access_token, credentials, include_content_type=True)
         payload = {"data": {"id": environment_id, "type": "environments"}}
@@ -7434,7 +7448,7 @@ class AutotagService:
         """
         environment_id = str(environment_id or "").strip()
         if not environment_id:
-            raise HTTPException(status_code=400, detail="Launch environment id is required.")
+            raise HTTPException(status_code=400, detail=MSG_LAUNCH_ENVIRONMENT_ID_IS_REQUIRED)
 
         occupying_payload = await self.get_launch_environment_library(
             access_token, credentials, environment_id
@@ -7494,7 +7508,7 @@ class AutotagService:
         """Assign a library to a Launch environment."""
         environment_id = str(environment_id or "").strip()
         if not environment_id:
-            raise HTTPException(status_code=400, detail="Launch environment id is required.")
+            raise HTTPException(status_code=400, detail=MSG_LAUNCH_ENVIRONMENT_ID_IS_REQUIRED)
         await self.release_launch_environment(
             access_token,
             credentials,
@@ -7881,7 +7895,7 @@ class AutotagService:
                     "GET",
                     f"{self.base_url}/properties/{property_id}/rules",
                     headers=headers,
-                    params={"page[number]": page_number, "page[size]": 100},
+                    params={PARAM_PAGE_NUMBER: page_number, PARAM_PAGE_SIZE: 100},
                 )
                 if response.status_code != 200:
                     return False
@@ -7891,7 +7905,7 @@ class AutotagService:
                         continue
                     attrs = item.get("attributes") if isinstance(item.get("attributes"), dict) else {}
                     rule_name = str(attrs.get("name") or "").strip()
-                    if rule_name == "Page View Rule Using API" or rule_name_indicates_global_pageload(
+                    if rule_name == LABEL_PAGE_VIEW_RULE_USING_API or rule_name_indicates_global_pageload(
                         rule_name
                     ):
                         global_rule = item
@@ -7993,7 +8007,7 @@ class AutotagService:
                     "GET",
                     f"{self.base_url}/properties/{property_id}/rules",
                     headers=headers,
-                    params={"page[number]": page_number, "page[size]": 100},
+                    params={PARAM_PAGE_NUMBER: page_number, PARAM_PAGE_SIZE: 100},
                 )
                 if response.status_code != 200:
                     return None
@@ -8245,9 +8259,9 @@ class AutotagService:
             if not component_id:
                 continue
             new_order: Optional[int] = None
-            if delegate == "adobe-analytics::actions::send-beacon":
+            if delegate == AA_ACTION_SEND_BEACON:
                 new_order = 1
-            elif delegate == "adobe-analytics::actions::clear-variables":
+            elif delegate == AA_ACTION_CLEAR_VARIABLES:
                 new_order = 2
             if new_order is None:
                 continue
@@ -8332,7 +8346,7 @@ class AutotagService:
                 "GET",
                 f"{self.base_url}/properties/{property_id}/rules",
                 headers=headers,
-                params={"page[number]": page_number, "page[size]": 100},
+                params={PARAM_PAGE_NUMBER: page_number, PARAM_PAGE_SIZE: 100},
             )
             if response.status_code != 200:
                 return None
@@ -8342,7 +8356,7 @@ class AutotagService:
                     continue
                 attrs = item.get("attributes") if isinstance(item.get("attributes"), dict) else {}
                 rule_name = str(attrs.get("name") or "").strip()
-                if rule_name == "Page View Rule Using API" or rule_name_indicates_global_pageload(
+                if rule_name == LABEL_PAGE_VIEW_RULE_USING_API or rule_name_indicates_global_pageload(
                     rule_name
                 ):
                     global_rule = item
@@ -8474,7 +8488,7 @@ class AutotagService:
         send_beacon_payload = {
             "data": {
                 "attributes": {
-                    "delegate_descriptor_id": "adobe-analytics::actions::send-beacon",
+                    "delegate_descriptor_id": AA_ACTION_SEND_BEACON,
                     "name": "send-beacon",
                     "order": 1,
                     "settings": json.dumps(build_global_page_send_beacon_settings()),
@@ -8501,7 +8515,7 @@ class AutotagService:
         clear_vars_payload = {
             "data": {
                 "attributes": {
-                    "delegate_descriptor_id": "adobe-analytics::actions::clear-variables",
+                    "delegate_descriptor_id": AA_ACTION_CLEAR_VARIABLES,
                     "name": "clear-variables",
                     "order": 2,
                     "settings": json.dumps({}),
@@ -8563,7 +8577,7 @@ class AutotagService:
         global_rule_payload = {
             "data": {
                 "attributes": {
-                    "name": "Page View Rule Using API",
+                    "name": LABEL_PAGE_VIEW_RULE_USING_API,
                     "enabled": True
                 },
                 "relationships": {
@@ -8680,7 +8694,7 @@ class AutotagService:
         send_beacon_payload = {
             "data": {
                 "attributes": {
-                    "delegate_descriptor_id": "adobe-analytics::actions::send-beacon",
+                    "delegate_descriptor_id": AA_ACTION_SEND_BEACON,
                     "name": "send-beacon",
                     "order": 1,
                     "settings": json.dumps(build_global_page_send_beacon_settings())
@@ -8717,7 +8731,7 @@ class AutotagService:
         clear_vars_payload = {
             "data": {
                 "attributes": {
-                    "delegate_descriptor_id": "adobe-analytics::actions::clear-variables",
+                    "delegate_descriptor_id": AA_ACTION_CLEAR_VARIABLES,
                     "name": "clear-variables",
                     "order": 2
                 },
@@ -9151,7 +9165,7 @@ async def execute_implementation(
             launch_heal_run_logger = None
 
     launch_steps = [
-        ImplementationStep(id="auth", name="Authentication", description="Authenticate with Adobe IMS to get access token."),
+        ImplementationStep(id="auth", name="Authentication", description=MSG_AUTHENTICATE_WITH_ADOBE_IMS_TO_GET_ACCESS_TOKEN),
         ImplementationStep(id="property", name="Property Creation", description="Create a new Adobe Launch property for the project."),
         ImplementationStep(id="extensions", name="Extension Installation", description="Install required Adobe Launch extensions (Analytics, Plugins, Data Layer)."),
         ImplementationStep(id="data_elements", name="Data Element Creation", description="Create data elements based on the XDR configuration."),
@@ -9180,7 +9194,7 @@ async def execute_implementation(
     # the from-scratch cloud list froze the progress dialog at 8% — the heal never reports
     # tenant_id/datatypes/…, so the bar could not advance. Step ids match run_aep_heal_fix.
     aep_heal_steps = [
-        ImplementationStep(id="auth", name="Authentication", description="Authenticate with Adobe IMS to get access token."),
+        ImplementationStep(id="auth", name="Authentication", description=MSG_AUTHENTICATE_WITH_ADOBE_IMS_TO_GET_ACCESS_TOKEN),
         ImplementationStep(id="datastream_bind", name="Bind Property Datastream", description="Bind the property's Edge datastream to the saved Web Event dataset and schema."),
         ImplementationStep(id="extension", name="Find Web SDK Extension", description="Attach to the existing AEP Web SDK (alloy) extension on the connected property."),
         ImplementationStep(id="data_element", name="Create XDM Data Element", description="Create the XDM data element carrying the healed interaction (with the heal correlation id)."),
@@ -9200,7 +9214,7 @@ async def execute_implementation(
             aep_heal_steps
             if is_heal_deploy
             else [
-                ImplementationStep(id="auth", name="Authentication", description="Authenticate with Adobe IMS to get access token."),
+                ImplementationStep(id="auth", name="Authentication", description=MSG_AUTHENTICATE_WITH_ADOBE_IMS_TO_GET_ACCESS_TOKEN),
                 ImplementationStep(id="tenant_id", name="Retrieve Tenant ID", description="Retrieve AEP tenant ID from schema registry stats."),
                 ImplementationStep(id="datatypes", name="Create Datatypes", description="Create AEP datatypes based on selected Define Goals modules."),
                 ImplementationStep(id="fieldgroup", name="Create Field Group", description="Create a tenant field group using selected datatype references."),
@@ -10462,7 +10476,7 @@ async def preview_implementation(xdr_config: Dict[str, Any]):
                 "rules": rules
             },
             "extensions": [
-                {"name": "Adobe Analytics", "type": "analytics"},
+                {"name": LABEL_ADOBE_ANALYTICS, "type": "analytics"},
                 {"name": "Common Analytics Plugins", "type": "plugins"},
                 {"name": "Client Data Layer", "type": "data_layer"}
             ],

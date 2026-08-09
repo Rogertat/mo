@@ -143,7 +143,7 @@ async function installOnboardingMocks(page: Page, overrides: Partial<SignupMockS
 
     if (path.includes("/configuration/integrations/") && path.includes("/connect") && method === "POST") {
       const idMatch = path.match(/integrations\/([^/]+)\/connect/)
-      const id = idMatch?.[1] || "adobe_launch"
+      const id = idMatch?.[1] ?? "adobe_launch"
       state.connections = [
         ...state.connections.filter((c) => c.integration !== id),
         { integration: id, status: "connected" },
@@ -153,7 +153,7 @@ async function installOnboardingMocks(page: Page, overrides: Partial<SignupMockS
 
     if (path.includes("/configuration/integrations/") && path.includes("/disconnect") && method === "POST") {
       const idMatch = path.match(/integrations\/([^/]+)\/disconnect/)
-      const id = idMatch?.[1] || ""
+      const id = idMatch?.[1] ?? ""
       state.connections = state.connections.filter((c) => c.integration !== id)
       return fulfill(route, { ok: true, message: "Disconnected" })
     }
@@ -346,7 +346,7 @@ test.describe("Onboarding", () => {
       sessionStorage.getItem("truemeasure_onboarding_draft")
     )
     expect(draftRaw).toBeTruthy()
-    expect(draftRaw!).not.toMatch(/password/i)
+    expect(draftRaw).not.toMatch(/password/i)
   })
 
   test("deep-link step 3/4 without auth blocks and Continue is disabled", async ({ page }) => {

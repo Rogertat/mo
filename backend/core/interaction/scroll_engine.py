@@ -10,6 +10,9 @@ logger = logging.getLogger(__name__)
 from playwright.async_api import async_playwright
 from .cta_engine import handle_cookie_consent
 
+
+PATH_AA_BEACON = "/b/ss/"
+
 # Constants
 ADOBE_ANALYTICS_TYPE = "Adobe Analytics"
 WEBSDK_TYPE = "WebSDK"
@@ -868,7 +871,7 @@ class ScrollDepthAnalyzer:
         url = request.url
         
         # Adobe Analytics detection
-        if any(x in url for x in ['/b/ss/', 'omtrdc.net', 'sc.omtrdc.net']):
+        if any(x in url for x in [PATH_AA_BEACON, 'omtrdc.net', 'sc.omtrdc.net']):
             event_data = {
                 'type': ADOBE_ANALYTICS_TYPE,
                 'url': url,
@@ -948,16 +951,8 @@ class ScrollDepthAnalyzer:
         """Analyze captured events and determine PASS/FAIL"""
         print("\n" + "="*50)
         
-        page_load_captured = len(self.page_load_events) > 0
         scroll_events_captured = len(self.scroll_events) > 0
-        
-        # Determine result
-        if page_load_captured:
-            # Page load was captured, check if scroll events exist
-            result = "PASS" if scroll_events_captured else "FAIL"
-        else:
-            # No page load captured, any events during scroll count
-            result = "PASS" if scroll_events_captured else "FAIL"
+        result = "PASS" if scroll_events_captured else "FAIL"
         
         # Output
         print(f"Scroll tracking: {result}")
@@ -1181,13 +1176,13 @@ def _build_analysis_result(page_load_events: list, scroll_events: list, audit_mo
     adobe_scroll = sum(
         1
         for e in scroll_events
-        if e.get("type") == ADOBE_ANALYTICS_TYPE and "/b/ss/" in (e.get("url") or "")
+        if e.get("type") == ADOBE_ANALYTICS_TYPE and PATH_AA_BEACON in (e.get("url") or "")
     )
     adobe_scroll_pev2 = sum(
         1
         for e in scroll_events
         if e.get("type") == ADOBE_ANALYTICS_TYPE
-        and "/b/ss/" in (e.get("url") or "")
+        and PATH_AA_BEACON in (e.get("url") or "")
         and e.get("is_aa_scroll_beacon")
     )
     websdk_edge_calls = sum(1 for e in scroll_events if e.get("type") == WEBSDK_TYPE)
@@ -1351,7 +1346,7 @@ async def run_scroll_depth_analysis(
     def _is_adobe_analytics(u: str) -> bool:
         # Strict Adobe Analytics beacon detection:
         # only treat classic collection calls as Adobe Analytics for scroll PASS.
-        return "/b/ss/" in (u or "")
+        return PATH_AA_BEACON in (u or "")
 
     def _is_websdk(u: str) -> bool:
         return _is_websdk_scroll_url(u)

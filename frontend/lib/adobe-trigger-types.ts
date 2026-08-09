@@ -1,3 +1,4 @@
+import { asString } from "@/lib/as-string"
 /**
  * Canonical Define Goals event_trigger_type vocabulary (mirrors backend adobe_trigger_types.py).
  * Explicit alias lookup only — no regex, no default fallbacks.
@@ -32,12 +33,12 @@ export const TRIGGER_TYPE_ALIASES: Readonly<Record<string, string>> = {
 }
 
 export function listSupportedTriggerLabels(): string[] {
-  return Object.keys(TRIGGER_TYPE_ALIASES).sort()
+  return Object.keys(TRIGGER_TYPE_ALIASES).sort((a, b) => a.localeCompare(b))
 }
 
 export function canonicalizeTriggerType(value: unknown): string | null {
   if (value === null || value === undefined) return null
-  const text = String(value).trim()
+  const text = asString(value)
   if (!text) return null
   return TRIGGER_TYPE_ALIASES[text.toLowerCase()] ?? null
 }
