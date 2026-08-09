@@ -84,13 +84,14 @@ def durable_orchestration_enabled() -> bool:
 def schedule_use_inprocess_executor() -> bool:
     """Run scheduled scans through the same in-process path as manual audits.
 
-    FastAPI-only recipe sets this to ``1`` (see ``OPERATOR_FASTAPI_ONLY_AUDITS.md``).
-    Celery Beat may still be the timer/claimer; the scan itself uses
-    ``ScanRouter.schedule_in_executor`` / ``run_audit_in_thread`` instead of
-    durable Celery page/deep tasks.
+    Default OFF — scheduled scans enqueue via Celery durable tasks when durable
+    orchestration is on. Set ``AUDIT_SCHEDULE_USE_INPROCESS_EXECUTOR=1`` only for
+    the FastAPI-only recipe (see ``OPERATOR_FASTAPI_ONLY_AUDITS.md``): Beat (or
+    the API loop) may still claim due schedules, but the scan itself uses
+    ``ScanRouter.schedule_in_executor`` / ``run_audit_in_thread``.
     """
 
-    return _truthy("AUDIT_SCHEDULE_USE_INPROCESS_EXECUTOR", "0")
+    return _truthy("AUDIT_SCHEDULE_USE_INPROCESS_EXECUTOR", "false")
 
 
 def schedule_beat_enabled() -> bool:

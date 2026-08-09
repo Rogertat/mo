@@ -307,6 +307,9 @@ def test_claim_rejects_inactive_or_undated_schedule():
 def test_schedule_use_inprocess_executor_helper(monkeypatch):
     from core.jobs.audit_task_config import schedule_use_inprocess_executor
 
+    monkeypatch.delenv("AUDIT_SCHEDULE_USE_INPROCESS_EXECUTOR", raising=False)
+    assert schedule_use_inprocess_executor() is False
+
     monkeypatch.setenv("AUDIT_SCHEDULE_USE_INPROCESS_EXECUTOR", "1")
     assert schedule_use_inprocess_executor() is True
 
