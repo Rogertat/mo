@@ -4604,17 +4604,35 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
 
     try {
       for (const [implementationId, group] of implGroups) {
+        const activeKeysForImpl = Object.entries(healRecords)
+          .filter(([, r]) => r.implementationId === implementationId && !r.rolledBack)
+          .map(([k]) => k)
+        const selectedSet = new Set(group.storageKeys)
+        const coversAll = activeKeysForImpl.every((k) => selectedSet.has(k))
+        const scenarioIds = group.storageKeys
+          .map((k) => getRecordScenarioId(healRecords[k]))
+          .filter((s): s is string => Boolean(s))
+        const requestPartial =
+          !coversAll && scenarioIds.length === group.storageKeys.length
         try {
           const result = await rollbackGtmAutoHealDeploy(
             pid,
             group.configId,
             implementationId,
-            { includeBase: group.includeBase }
+            {
+              includeBase: group.includeBase,
+              scenarioIds: requestPartial ? scenarioIds : undefined,
+              rowKeys: requestPartial ? group.storageKeys : undefined,
+            }
           )
           const gtmOk =
             result.gtm_rollback_status === "completed" || result.status === "completed"
           if (gtmOk) {
-            finalizeRollbackBatchUi(pid, implementationId)
+            if (result.partial) {
+              finalizePartialRollbackUi(pid, group.storageKeys)
+            } else {
+              finalizeRollbackBatchUi(pid, implementationId)
+            }
             if (result.db_save_status === "failed") {
               warnings.push(
                 result.warning ??

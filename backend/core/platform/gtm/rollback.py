@@ -470,18 +470,34 @@ def execute_gtm_rollback(
     if active_workspace:
         manifest["post_publish_workspace_id"] = str(active_workspace)
 
-    manifest["rolled_back"] = True
-    manifest["rolled_back_at"] = datetime.now(timezone.utc).isoformat()
+    is_partial = bool(resolved_events) and not include_base
+    if is_partial:
+        partial_rollbacks = list(manifest.get("partial_rollbacks") or [])
+        if not isinstance(partial_rollbacks, list):
+            partial_rollbacks = []
+        partial_rollbacks.append(
+            {
+                "event_names": list(resolved_events or []),
+                "rolled_back_at": datetime.now(timezone.utc).isoformat(),
+                "rolled_back_by_email": rolled_back_by_email,
+            }
+        )
+        manifest["partial_rollbacks"] = partial_rollbacks
+    else:
+        manifest["rolled_back"] = True
+        manifest["rolled_back_at"] = datetime.now(timezone.utc).isoformat()
+        if rolled_back_by_email:
+            manifest["rolled_back_by_email"] = rolled_back_by_email
+        if rolled_back_by_user_id is not None:
+            manifest["rolled_back_by_user_id"] = rolled_back_by_user_id
     manifest["rollback_workspace_id"] = workspace_id
-    if rolled_back_by_email:
-        manifest["rolled_back_by_email"] = rolled_back_by_email
-    if rolled_back_by_user_id is not None:
-        manifest["rolled_back_by_user_id"] = rolled_back_by_user_id
 
     gtm_result = {
         "implementation_id": implementation_id,
         "status": "completed",
         "gtm_rollback_status": "completed",
+        "partial": is_partial,
+        "event_names": list(resolved_events or []),
         "deleted": deleted,
         "restored": restored,
         "errors": errors,

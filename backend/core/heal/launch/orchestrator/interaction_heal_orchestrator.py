@@ -38,6 +38,7 @@ from core.heal.launch.core.gap_resolver import (
     HealResolutionBlocked,
     Platform,
     ResolveContext,
+    has_registered_rollback_handlers,
     is_heal_blocked,
     new_correlation_id,
     resolve_heal_actions,
@@ -315,8 +316,10 @@ class InteractionHealOrchestrator:
         except Exception as exc:  # noqa: BLE001
             outcome.status = "DEPLOY_FAILED"
             outcome.note = f"Deploy failed: {exc}"
-            # Best-effort rollback of partial deploys.
-            self._attempt_rollback(actions)
+            # Mid-deploy undo is test-only (register_rollback_handler). Production
+            # closed-loop revert is deferred proof → core.rollback.auto.
+            if has_registered_rollback_handlers():
+                self._attempt_rollback(actions)
             return outcome
 
         outcome.deploy_id = str(deploy_resp.get("implementation_id") or deploy_resp.get("deploy_id") or "")

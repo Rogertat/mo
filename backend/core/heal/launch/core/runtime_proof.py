@@ -100,6 +100,39 @@ def enrich_heal_rows_source_urls(
         if resolved:
             row["source_url"] = resolved
         enriched.append(row)
+    return enrich_heal_rows_element_context(enriched)
+
+
+def enrich_heal_rows_element_context(
+    heal_rows: List[Dict[str, Any]],
+) -> List[Dict[str, Any]]:
+    """Normalize ``element_context`` onto each heal row at trigger time.
+
+    Copies nested audit evidence (``element_metadata`` / ``element``) onto a
+    top-level ``element_context`` and aliases ``css_selector`` → ``selector``
+    so proof drivers and Launch scope see a stable shape.
+    """
+    from core.heal.launch.core.contract_bridge import element_context_from_heal_row
+
+    enriched: List[Dict[str, Any]] = []
+    for item in heal_rows:
+        if not isinstance(item, dict):
+            continue
+        row = dict(item)
+        resolved = element_context_from_heal_row(row)
+        if not resolved:
+            enriched.append(row)
+            continue
+        existing = row.get("element_context")
+        if isinstance(existing, dict) and existing:
+            merged = {**resolved, **existing}
+        else:
+            merged = dict(resolved)
+        css = str(merged.get("css_selector") or "").strip()
+        if css and not str(merged.get("selector") or "").strip():
+            merged["selector"] = css
+        row["element_context"] = merged
+        enriched.append(row)
     return enriched
 
 

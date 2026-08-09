@@ -101,6 +101,7 @@ async def click_interaction(page, context: Dict[str, Any]) -> None:
         "selector": str(
             context.get("element_selector")
             or element.get("selector")
+            or element.get("css_selector")
             or element.get("element_selector")
             or ""
         ).strip(),
