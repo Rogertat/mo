@@ -763,3 +763,49 @@ def test_gtm_media_family_inject_uses_family_selectors():
     assert any("video" in s for s in by_event["video_play_pause"]["selectors"])
     assert any("[data-gallery]" in s for s in by_event["gallery_interaction"]["selectors"])
 
+
+def test_gtm_feedback_family_inject_uses_family_selectors():
+    from core.heal.launch.core.launch_rule_scope import resolve_element_selector_for_heal
+    from core.platform.gtm.heal_executor import (
+        _collect_gtm_click_inject_specs,
+        _ensure_gtm_click_link_parameters,
+        _is_gtm_click_event_definition,
+    )
+
+    assert "toast" in resolve_element_selector_for_heal("toast_notifications", {}).lower()
+    assert "dialog" in resolve_element_selector_for_heal("confirmation_dialogs", {}).lower()
+    assert "spinner" in resolve_element_selector_for_heal("loading_indicators", {}).lower()
+    assert "progress" in resolve_element_selector_for_heal("progress_bars", {}).lower()
+    assert "alert" in resolve_element_selector_for_heal("error_messages", {}).lower()
+    assert "success" in resolve_element_selector_for_heal("success_messages", {}).lower()
+    assert _is_gtm_click_event_definition({"event_name": "toast_notifications", "parameters": {}})
+
+    keys = (
+        "toast_notifications",
+        "confirmation_dialogs",
+        "loading_indicators",
+        "progress_bars",
+        "success_messages",
+        "error_messages",
+    )
+    heal_rows = [
+        {
+            "expected_contract": {
+                "platform": "gtm",
+                "datalayer_event_name": key,
+                "interaction_filter_key": key,
+            },
+            "element_metadata": {},
+        }
+        for key in keys
+    ]
+    ensured = _ensure_gtm_click_link_parameters(
+        [{"event_name": r["expected_contract"]["datalayer_event_name"], "parameters": {}} for r in heal_rows]
+    )
+    specs = _collect_gtm_click_inject_specs(heal_rows, ensured)
+    by_event = {spec["event_name"]: spec for spec in specs}
+    for key in keys:
+        assert key in by_event
+    assert any("toast" in s.lower() for s in by_event["toast_notifications"]["selectors"])
+    assert any("dialog" in s.lower() for s in by_event["confirmation_dialogs"]["selectors"])
+

@@ -73,9 +73,20 @@ _MEDIA_FAMILY_FILTER_KEYS = frozenset(
         "gallery_interaction",
     }
 )
+# Feedback: toast/confirm click; loading/progress/success/error scoped to status CSS.
+_FEEDBACK_FAMILY_FILTER_KEYS = frozenset(
+    {
+        "loading_indicators",
+        "progress_bars",
+        "success_messages",
+        "error_messages",
+        "toast_notifications",
+        "confirmation_dialogs",
+    }
+)
 _FAMILY_FILTER_KEYS = frozenset(
     {"click_phone", "click_whatsapp", "click_to_top"}
-) | _AUTH_FAMILY_FILTER_KEYS | _INPUT_FAMILY_FILTER_KEYS | _SELECTION_FAMILY_FILTER_KEYS | _NAVIGATION_FAMILY_FILTER_KEYS | _POPUP_FAMILY_FILTER_KEYS | _MEDIA_FAMILY_FILTER_KEYS
+) | _AUTH_FAMILY_FILTER_KEYS | _INPUT_FAMILY_FILTER_KEYS | _SELECTION_FAMILY_FILTER_KEYS | _NAVIGATION_FAMILY_FILTER_KEYS | _POPUP_FAMILY_FILTER_KEYS | _MEDIA_FAMILY_FILTER_KEYS | _FEEDBACK_FAMILY_FILTER_KEYS
 
 # Launch/AEP-aligned auth selectors (valid CSS only — no Playwright :has-text()).
 _AUTH_FAMILY_SELECTORS: Dict[str, str] = {
@@ -221,6 +232,34 @@ _MEDIA_FAMILY_SELECTORS: Dict[str, str] = {
     "gallery_interaction": (
         "[data-gallery] a, [data-gallery] img, [data-gallery] button, "
         '.gallery a, .gallery img, [class*="masonry" i] a'
+    ),
+}
+
+# Feedback — toast/confirm click; status surfaces use AEP impression CSS via Core Click.
+_FEEDBACK_FAMILY_SELECTORS: Dict[str, str] = {
+    "toast_notifications": (
+        '.toast, [class*="toast" i], [class*="snackbar" i], '
+        '[role="status"][aria-live]'
+    ),
+    "confirmation_dialogs": (
+        'dialog button, [role="dialog"] button, '
+        '[role="alertdialog"] button, [aria-modal="true"] button, '
+        '.modal button, [class*="modal" i] button'
+    ),
+    "loading_indicators": (
+        '.spinner, .loading, [class*="spinner" i], [aria-busy="true"]'
+    ),
+    "progress_bars": (
+        'progress, [role="progressbar"], .progress-bar, '
+        '[class*="progress-bar" i]'
+    ),
+    "error_messages": (
+        '[role="alert"], .error-message, .alert-danger, .alert-error, '
+        ".message-error, .form-error"
+    ),
+    "success_messages": (
+        '[role="status"], .success, .alert-success, .success-message, '
+        ".message-success"
     ),
 }
 
@@ -461,6 +500,10 @@ def resolve_element_selector_for_heal(
     media_selector = _MEDIA_FAMILY_SELECTORS.get(key)
     if media_selector:
         return media_selector
+
+    feedback_selector = _FEEDBACK_FAMILY_SELECTORS.get(key)
+    if feedback_selector:
+        return feedback_selector
 
     # Stable HTML id wins over weak aria-label/title production fallbacks and over
     # selector_unique=False stamps that would otherwise block inject entirely.
@@ -867,6 +910,7 @@ def stamp_heal_rule_scope_on_metric(
         | _NAVIGATION_FAMILY_FILTER_KEYS
         | _POPUP_FAMILY_FILTER_KEYS
         | _MEDIA_FAMILY_FILTER_KEYS
+        | _FEEDBACK_FAMILY_FILTER_KEYS
     ):
         push_source = build_heal_form_push_source(contract)
     else:

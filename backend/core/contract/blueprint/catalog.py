@@ -122,6 +122,16 @@ _MEDIA_CLICK_FILTER_KEYS = frozenset(
         "gallery_interaction",
     }
 )
+_FEEDBACK_CLICK_FILTER_KEYS = frozenset(
+    {
+        "loading_indicators",
+        "progress_bars",
+        "success_messages",
+        "error_messages",
+        "toast_notifications",
+        "confirmation_dialogs",
+    }
+)
 
 _FORM_SUBTYPES: Tuple[Tuple[str, str, List[str]], ...] = (
     ("text_input", "text_input_tracking", ["Input"]),
@@ -380,6 +390,35 @@ def _launch_media_click_row(
         "platform": PLATFORM_ADOBE_LAUNCH,
         "label": label,
         "coarse_interaction": coarse,
+        "datalayer_event_name": CLICK_INTERACTION_EVENT,
+        "datalayer_root": CLICK_INTERACTION_ROOT,
+        "event_trigger_type": "click",
+        "beacon_type": "link",
+        "required_fields": ["label", "category"],
+        "optional_fields": ["placement"],
+        "field_bindings": _click_interaction_bindings(category),
+        "dimension_mappings": list(CLICK_INTERACTION_DIMENSIONS),
+        "scenario_id": scenario_id,
+        "issue_types": list(issue_types),
+        "is_active": True,
+        "sort_order": sort_order,
+    }
+
+
+def _launch_feedback_click_row(
+    key: str,
+    label: str,
+    scenario_id: str,
+    issue_types: List[str],
+    sort_order: int,
+) -> Dict[str, Any]:
+    """Launch feedback click heals: Core Click inject on toast / dialog / status CSS."""
+    category = site_click_category_literal(key, "Feedback")
+    return {
+        "interaction_filter_key": key,
+        "platform": PLATFORM_ADOBE_LAUNCH,
+        "label": label,
+        "coarse_interaction": "Click",
         "datalayer_event_name": CLICK_INTERACTION_EVENT,
         "datalayer_root": CLICK_INTERACTION_ROOT,
         "event_trigger_type": "click",
@@ -865,6 +904,37 @@ def _rows_for_subtype(
                 issue_types=issue_types,
             ),
         ]
+        return rows
+
+    if key in _FEEDBACK_CLICK_FILTER_KEYS:
+        # Launch/GTM: click inject on AEP feedback CSS. AEP observe-only keys stay
+        # without a click contract (legacy observed-tracking verdict).
+        rows = [
+            _launch_feedback_click_row(key, label, scenario_id, issue_types, sort_order),
+            _gtm_flat_click_row(
+                interaction_filter_key=key,
+                label=label,
+                scenario_id=scenario_id,
+                sort_order=sort_order,
+                event_name=key,
+                issue_types=issue_types,
+            ),
+        ]
+        if key not in _AEP_NO_CONTRACT_KEYS:
+            rows.append(
+                _aep_interaction_row(
+                    interaction_filter_key=key,
+                    label=label,
+                    scenario_id=scenario_id,
+                    sort_order=sort_order,
+                    event_type="web.webinteraction.linkClicks",
+                    root=KEY_WEB_WEB_INTERACTION,
+                    required_fields=["name"],
+                    field_bindings=_aep_click_bindings(),
+                    dimension_mappings=_aep_click_dimensions(),
+                    issue_types=issue_types,
+                )
+            )
         return rows
 
     rows = [

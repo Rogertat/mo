@@ -86,6 +86,12 @@ SITE_CLICK_CATEGORY_BY_FILTER_KEY = {
     "image_zoom": "Media",
     "lightbox_interaction": "Media",
     "gallery_interaction": "Media",
+    "loading_indicators": "Feedback",
+    "progress_bars": "Feedback",
+    "success_messages": "Feedback",
+    "error_messages": "Feedback",
+    "toast_notifications": "Feedback",
+    "confirmation_dialogs": "Feedback",
 }
 
 # Back-compat aliases used by older imports / docs.

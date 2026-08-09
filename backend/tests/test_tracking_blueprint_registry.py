@@ -228,6 +228,37 @@ def test_media_blueprints_use_click_inject_contracts():
         assert rows[(key, PLATFORM_GTM)]["datalayer_event_name"] == key
 
 
+def test_feedback_blueprints_use_click_inject_contracts():
+    rows = {
+        (row["interaction_filter_key"], row["platform"]): row
+        for row in default_tracking_blueprint_rows()
+    }
+    toast = rows[("toast_notifications", PLATFORM_ADOBE_LAUNCH)]
+    assert toast["datalayer_event_name"] == "clickInteraction"
+    assert toast["event_trigger_type"] == "click"
+    assert toast["field_bindings"]["category"] == "literal:Feedback"
+    assert rows[("toast_notifications", PLATFORM_GTM)]["datalayer_event_name"] == "toast_notifications"
+    assert ("toast_notifications", PLATFORM_AEP_WEBSDK) in rows
+
+    confirm = rows[("confirmation_dialogs", PLATFORM_ADOBE_LAUNCH)]
+    assert confirm["datalayer_event_name"] == "clickInteraction"
+    assert rows[("confirmation_dialogs", PLATFORM_GTM)]["datalayer_event_name"] == "confirmation_dialogs"
+    assert ("confirmation_dialogs", PLATFORM_AEP_WEBSDK) in rows
+
+    for key in (
+        "loading_indicators",
+        "progress_bars",
+        "success_messages",
+        "error_messages",
+    ):
+        launch = rows[(key, PLATFORM_ADOBE_LAUNCH)]
+        assert launch["datalayer_event_name"] == "clickInteraction"
+        assert launch["event_trigger_type"] == "click"
+        assert launch["field_bindings"]["category"] == "literal:Feedback"
+        assert rows[(key, PLATFORM_GTM)]["datalayer_event_name"] == key
+        assert (key, PLATFORM_AEP_WEBSDK) not in rows
+
+
 def test_aep_auth_blueprint_has_click_shaped_link_clicks():
     rows = {
         (row["interaction_filter_key"], row["platform"]): row

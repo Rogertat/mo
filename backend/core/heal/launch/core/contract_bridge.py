@@ -410,6 +410,12 @@ _CLICK_LIKE_FILTER_KEYS = frozenset(
         "image_zoom",
         "lightbox_interaction",
         "gallery_interaction",
+        "loading_indicators",
+        "progress_bars",
+        "success_messages",
+        "error_messages",
+        "toast_notifications",
+        "confirmation_dialogs",
     }
 )
 

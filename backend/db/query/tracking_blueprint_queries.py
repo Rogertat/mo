@@ -69,6 +69,16 @@ _MEDIA_CLICK_FILTER_KEYS = frozenset(
         "gallery_interaction",
     }
 )
+_FEEDBACK_CLICK_FILTER_KEYS = frozenset(
+    {
+        "loading_indicators",
+        "progress_bars",
+        "success_messages",
+        "error_messages",
+        "toast_notifications",
+        "confirmation_dialogs",
+    }
+)
 
 
 def seed_default_tracking_blueprints(session: Session) -> int:
@@ -79,7 +89,7 @@ def seed_default_tracking_blueprints(session: Session) -> int:
     - input-family rows still on empty/focus form → change inject
     - selection click rows still missing clickInteraction / event name
     - selection change rows still on click → change inject
-    - navigation / popup / media click rows still missing clickInteraction / event name
+    - navigation / popup / media / feedback click rows still missing clickInteraction / event name
     """
     inserted = 0
     updated = 0
@@ -185,6 +195,13 @@ def seed_default_tracking_blueprints(session: Session) -> int:
             )
             or (platform == "gtm" and (trigger != "click" or not event_name))
         )
+        needs_feedback_click_upgrade = filter_key in _FEEDBACK_CLICK_FILTER_KEYS and (
+            (
+                platform == "adobe_launch"
+                and (trigger != "click" or event_name.lower() != "clickinteraction")
+            )
+            or (platform == "gtm" and (trigger != "click" or not event_name))
+        )
         if (
             needs_auth_click_upgrade
             or needs_input_change_upgrade
@@ -193,6 +210,7 @@ def seed_default_tracking_blueprints(session: Session) -> int:
             or needs_navigation_click_upgrade
             or needs_popup_click_upgrade
             or needs_media_click_upgrade
+            or needs_feedback_click_upgrade
         ):
             db_row.datalayer_event_name = row["datalayer_event_name"]
             db_row.datalayer_root = row["datalayer_root"]

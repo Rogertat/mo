@@ -99,6 +99,18 @@ GTM_MEDIA_INTERACTION_FILTER_KEYS = frozenset(
     }
 )
 
+# Feedback: click-shaped inject (toast / confirm / status surfaces).
+GTM_FEEDBACK_INTERACTION_FILTER_KEYS = frozenset(
+    {
+        "loading_indicators",
+        "progress_bars",
+        "success_messages",
+        "error_messages",
+        "toast_notifications",
+        "confirmation_dialogs",
+    }
+)
+
 GTM_INJECT_INTERACTION_FILTER_KEYS = (
     GTM_CLICK_INTERACTION_FILTER_KEYS
     | GTM_AUTH_INTERACTION_FILTER_KEYS
@@ -108,6 +120,7 @@ GTM_INJECT_INTERACTION_FILTER_KEYS = (
     | GTM_NAVIGATION_INTERACTION_FILTER_KEYS
     | GTM_POPUP_INTERACTION_FILTER_KEYS
     | GTM_MEDIA_INTERACTION_FILTER_KEYS
+    | GTM_FEEDBACK_INTERACTION_FILTER_KEYS
 )
 
 GA4_CTA_LINK_PROOF_EVENT_NAMES = frozenset(
@@ -304,6 +317,10 @@ def is_gtm_popup_interaction_filter_key(filter_key: str) -> bool:
 
 def is_gtm_media_interaction_filter_key(filter_key: str) -> bool:
     return str(filter_key or "").strip().lower() in GTM_MEDIA_INTERACTION_FILTER_KEYS
+
+
+def is_gtm_feedback_interaction_filter_key(filter_key: str) -> bool:
+    return str(filter_key or "").strip().lower() in GTM_FEEDBACK_INTERACTION_FILTER_KEYS
 
 
 def is_gtm_inject_interaction_filter_key(filter_key: str) -> bool:
