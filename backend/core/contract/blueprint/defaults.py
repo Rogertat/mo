@@ -72,6 +72,12 @@ SITE_CLICK_CATEGORY_BY_FILTER_KEY = {
     "category_selection": "Selection",
     "sort_selection": "Selection",
     "multi_select_dropdown": "Selection",
+    "menu_navigation": "Navigation",
+    "hamburger_menu": "Navigation",
+    "breadcrumb_navigation": "Navigation",
+    "pagination": "Navigation",
+    "sidebar_navigation": "Navigation",
+    "anchor_link_navigation": "Navigation",
 }
 
 # Back-compat aliases used by older imports / docs.

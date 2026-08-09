@@ -320,6 +320,14 @@ def _allowed_triggers_for_heal_selection(
     }
     selection_click_keys = {"tabs", "filters", "category_selection"}
     selection_change_keys = {"sort_selection", "multi_select_dropdown"}
+    navigation_click_keys = {
+        "menu_navigation",
+        "hamburger_menu",
+        "breadcrumb_navigation",
+        "pagination",
+        "sidebar_navigation",
+        "anchor_link_navigation",
+    }
     allowed_triggers: Set[str] = set()
     for row in heal_rows_from_context(heal_context):
         filter_key = str(row.get("interaction_filter_key") or "").strip().lower()
@@ -338,7 +346,7 @@ def _allowed_triggers_for_heal_selection(
             "click_to_top",
             "dropdown",
             "location",
-        } | auth_click_keys | selection_click_keys:
+        } | auth_click_keys | selection_click_keys | navigation_click_keys:
             allowed_triggers.add("click")
         elif filter_key in input_change_keys | selection_change_keys:
             allowed_triggers.add("change")
@@ -372,7 +380,7 @@ def _allowed_triggers_for_heal_selection(
             allowed_triggers.update({"mouseover", "hover"})
         elif interaction == "Form":
             # Auth family is click-inject (submit/toggle), not focus/submit form listening.
-            if filter_key in auth_click_keys | selection_click_keys:
+            if filter_key in auth_click_keys | selection_click_keys | navigation_click_keys:
                 allowed_triggers.add("click")
             elif filter_key in input_change_keys | selection_change_keys:
                 allowed_triggers.add("change")

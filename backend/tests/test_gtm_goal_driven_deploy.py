@@ -640,3 +640,47 @@ def test_gtm_selection_family_inject_uses_family_selectors():
     assert "multi_select_dropdown" in by_change
     assert any("select[multiple]" in s for s in by_change["multi_select_dropdown"]["selectors"])
 
+
+def test_gtm_navigation_family_inject_uses_family_selectors():
+    from core.heal.launch.core.launch_rule_scope import resolve_element_selector_for_heal
+    from core.platform.gtm.heal_executor import (
+        _collect_gtm_click_inject_specs,
+        _ensure_gtm_click_link_parameters,
+        _is_gtm_click_event_definition,
+    )
+
+    assert "nav:not([role='banner'])" in resolve_element_selector_for_heal("menu_navigation", {})
+    assert "hamburger" in resolve_element_selector_for_heal("hamburger_menu", {}).lower()
+    assert "breadcrumb" in resolve_element_selector_for_heal("breadcrumb_navigation", {}).lower()
+    assert ".pagination" in resolve_element_selector_for_heal("pagination", {})
+    assert "aside a[href]" in resolve_element_selector_for_heal("sidebar_navigation", {})
+    assert "a[href^='#']" in resolve_element_selector_for_heal("anchor_link_navigation", {})
+
+    assert _is_gtm_click_event_definition({"event_name": "menu_navigation", "parameters": {}})
+
+    heal_rows = [
+        {
+            "expected_contract": {
+                "platform": "gtm",
+                "datalayer_event_name": key,
+                "interaction_filter_key": key,
+            },
+            "element_metadata": {},
+        }
+        for key in (
+            "menu_navigation",
+            "hamburger_menu",
+            "pagination",
+            "anchor_link_navigation",
+        )
+    ]
+    ensured = _ensure_gtm_click_link_parameters(
+        [{"event_name": r["expected_contract"]["datalayer_event_name"], "parameters": {}} for r in heal_rows]
+    )
+    specs = _collect_gtm_click_inject_specs(heal_rows, ensured)
+    by_event = {spec["event_name"]: spec for spec in specs}
+    assert "menu_navigation" in by_event
+    assert "hamburger_menu" in by_event
+    assert any("nav:not([role='banner'])" in s for s in by_event["menu_navigation"]["selectors"])
+    assert any("a[href^='#']" in s for s in by_event["anchor_link_navigation"]["selectors"])
+

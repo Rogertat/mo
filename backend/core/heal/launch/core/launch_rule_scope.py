@@ -48,9 +48,20 @@ _SELECTION_CHANGE_FAMILY_FILTER_KEYS = frozenset(
 _SELECTION_FAMILY_FILTER_KEYS = (
     _SELECTION_CLICK_FAMILY_FILTER_KEYS | _SELECTION_CHANGE_FAMILY_FILTER_KEYS
 )
+# Navigation: all Core Click inject (AEP menuclick / breadcrumbclick / …).
+_NAVIGATION_FAMILY_FILTER_KEYS = frozenset(
+    {
+        "menu_navigation",
+        "hamburger_menu",
+        "breadcrumb_navigation",
+        "pagination",
+        "sidebar_navigation",
+        "anchor_link_navigation",
+    }
+)
 _FAMILY_FILTER_KEYS = frozenset(
     {"click_phone", "click_whatsapp", "click_to_top"}
-) | _AUTH_FAMILY_FILTER_KEYS | _INPUT_FAMILY_FILTER_KEYS | _SELECTION_FAMILY_FILTER_KEYS
+) | _AUTH_FAMILY_FILTER_KEYS | _INPUT_FAMILY_FILTER_KEYS | _SELECTION_FAMILY_FILTER_KEYS | _NAVIGATION_FAMILY_FILTER_KEYS
 
 # Launch/AEP-aligned auth selectors (valid CSS only — no Playwright :has-text()).
 _AUTH_FAMILY_SELECTORS: Dict[str, str] = {
@@ -124,6 +135,34 @@ _SELECTION_FAMILY_SELECTORS: Dict[str, str] = {
         'select[class*="sort" i], [data-sort]'
     ),
     "multi_select_dropdown": "select[multiple]",
+}
+
+# Navigation — aligned with AEP Core Click selectors (menuclick, breadcrumbclick, …).
+_NAVIGATION_FAMILY_SELECTORS: Dict[str, str] = {
+    "hamburger_menu": (
+        'button[class*="hamburger" i], [data-menu-toggle], '
+        'button[class*="menu-toggle" i], '
+        'button[aria-label*="menu" i][aria-expanded]'
+    ),
+    "menu_navigation": (
+        "nav:not([role='banner']) a[href], "
+        "[role='navigation']:not([aria-label*='breadcrumb' i]) a[href]"
+    ),
+    "breadcrumb_navigation": (
+        "[aria-label='breadcrumb'] a[href], .breadcrumb a[href], "
+        "ol.breadcrumb a[href], nav[aria-label*='breadcrumb' i] a[href]"
+    ),
+    "pagination": (
+        "a[aria-label*='next' i], a[aria-label*='previous' i], "
+        "[role='navigation'][aria-label*='pagin' i] a[href], "
+        ".pagination a[href], .page-link, button[aria-label='Next'], "
+        "button[aria-label='Previous']"
+    ),
+    "sidebar_navigation": (
+        "aside a[href], [role='complementary'] a[href], "
+        ".sidebar-nav a[href], .sidebar a[href]"
+    ),
+    "anchor_link_navigation": "a[href^='#']",
 }
 
 
@@ -351,6 +390,10 @@ def resolve_element_selector_for_heal(
     selection_selector = _SELECTION_FAMILY_SELECTORS.get(key)
     if selection_selector:
         return selection_selector
+
+    navigation_selector = _NAVIGATION_FAMILY_SELECTORS.get(key)
+    if navigation_selector:
+        return navigation_selector
 
     # Stable HTML id wins over weak aria-label/title production fallbacks and over
     # selector_unique=False stamps that would otherwise block inject entirely.
@@ -751,7 +794,11 @@ def stamp_heal_rule_scope_on_metric(
         meta.pop("heal_condition_source", None)
     if scroll_interaction:
         push_source = build_heal_scroll_push_source(contract)
-    elif form_like and filter_key not in _AUTH_FAMILY_FILTER_KEYS | _SELECTION_CLICK_FAMILY_FILTER_KEYS:
+    elif form_like and filter_key not in (
+        _AUTH_FAMILY_FILTER_KEYS
+        | _SELECTION_CLICK_FAMILY_FILTER_KEYS
+        | _NAVIGATION_FAMILY_FILTER_KEYS
+    ):
         push_source = build_heal_form_push_source(contract)
     else:
         push_source = build_heal_click_push_source(contract, element)

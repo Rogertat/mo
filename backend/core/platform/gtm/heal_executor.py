@@ -36,6 +36,7 @@ from core.platform.gtm.ga4_collect_utils import (
     GTM_AUTH_INTERACTION_FILTER_KEYS,
     GTM_INPUT_INTERACTION_FILTER_KEYS,
     GTM_INJECT_INTERACTION_FILTER_KEYS,
+    GTM_NAVIGATION_INTERACTION_FILTER_KEYS,
     GTM_SELECTION_CHANGE_INTERACTION_FILTER_KEYS,
     GTM_SELECTION_CLICK_INTERACTION_FILTER_KEYS,
 )
@@ -552,6 +553,8 @@ def _gtm_event_name_from_heal_row(row: Dict[str, Any]) -> str:
         return filter_key
     if filter_key in GTM_SELECTION_CHANGE_INTERACTION_FILTER_KEYS:
         return filter_key
+    if filter_key in GTM_NAVIGATION_INTERACTION_FILTER_KEYS:
+        return filter_key
     return ""
 
 
@@ -573,6 +576,8 @@ def _is_gtm_auth_event_definition(event_def: Dict[str, Any]) -> bool:
     if event_name in GTM_SELECTION_CLICK_INTERACTION_FILTER_KEYS:
         # Selection clicks use link_text params, not auth form_id heuristics.
         return False
+    if event_name in GTM_NAVIGATION_INTERACTION_FILTER_KEYS:
+        return False
     params = event_def.get("parameters") if isinstance(event_def.get("parameters"), dict) else {}
     param_paths = {str(v).strip().lower() for v in params.values() if str(v).strip()}
     param_names = {str(k).strip().lower() for k in params.keys() if str(k).strip()}
@@ -593,6 +598,8 @@ def _is_gtm_click_event_definition(event_def: Dict[str, Any]) -> bool:
         return False
     event_name = str(event_def.get("event_name") or "").strip().lower()
     if event_name in GTM_SELECTION_CLICK_INTERACTION_FILTER_KEYS:
+        return True
+    if event_name in GTM_NAVIGATION_INTERACTION_FILTER_KEYS:
         return True
     if _is_gtm_auth_event_definition(event_def):
         return True

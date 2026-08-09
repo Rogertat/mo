@@ -156,6 +156,34 @@ def test_selection_blueprints_use_click_and_change_inject_contracts():
     assert multi_gtm["event_trigger_type"] == "change"
 
 
+def test_navigation_blueprints_use_click_inject_contracts():
+    rows = {
+        (row["interaction_filter_key"], row["platform"]): row
+        for row in default_tracking_blueprint_rows()
+    }
+    menu_launch = rows[("menu_navigation", PLATFORM_ADOBE_LAUNCH)]
+    assert menu_launch["datalayer_event_name"] == "clickInteraction"
+    assert menu_launch["event_trigger_type"] == "click"
+    assert menu_launch["field_bindings"]["category"] == "literal:Navigation"
+
+    hamburger_gtm = rows[("hamburger_menu", PLATFORM_GTM)]
+    assert hamburger_gtm["datalayer_event_name"] == "hamburger_menu"
+    assert hamburger_gtm["event_trigger_type"] == "click"
+
+    for key in (
+        "breadcrumb_navigation",
+        "pagination",
+        "sidebar_navigation",
+        "anchor_link_navigation",
+    ):
+        launch = rows[(key, PLATFORM_ADOBE_LAUNCH)]
+        assert launch["datalayer_event_name"] == "clickInteraction"
+        assert launch["event_trigger_type"] == "click"
+        gtm = rows[(key, PLATFORM_GTM)]
+        assert gtm["datalayer_event_name"] == key
+        assert gtm["event_trigger_type"] == "click"
+
+
 def test_aep_auth_blueprint_has_click_shaped_link_clicks():
     rows = {
         (row["interaction_filter_key"], row["platform"]): row

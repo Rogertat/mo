@@ -396,6 +396,12 @@ _CLICK_LIKE_FILTER_KEYS = frozenset(
         "tabs",
         "filters",
         "category_selection",
+        "menu_navigation",
+        "hamburger_menu",
+        "breadcrumb_navigation",
+        "pagination",
+        "sidebar_navigation",
+        "anchor_link_navigation",
     }
 )
 
