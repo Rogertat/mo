@@ -83,6 +83,23 @@ class TagScanService:
             target_url,
         )
 
+        # Same crawl-folder writers as Page / Deep Diagnose:
+        # AuditLogger -> logs/main/<adobe|gtm|aep>_crawl/audit_*.txt
+        from core.audit.logger import AuditLogger
+        from core.platform.ids import normalize_platform_id
+
+        audit_type_normalized = normalize_platform_id(
+            getattr(request, "audit_type", None) or "launch"
+        )
+        audit_logger = AuditLogger(
+            audit_session_id,
+            getattr(request, "project_id", None),
+            audit_type=audit_type_normalized,
+        )
+        audit_logger.info(
+            f"Tag Scan starting url={target_url} audit_type={audit_type_normalized}"
+        )
+
         from core.audit.workflow_timing import STAGE_AUDIT, AuditWorkflowTiming
 
         timing = AuditWorkflowTiming(

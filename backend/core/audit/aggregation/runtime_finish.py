@@ -835,7 +835,10 @@ async def finish_runtime_verification(
         checked=int(coverage.get("urls_checked") or coverage.get("urls_completed") or 0),
         failed=int(coverage.get("urls_failed") or 0),
     )
+    # Clear both mirrors — sticky technical live_partial remaps FAIL→RUNNING in
+    # build_weighted_audit_snapshot / dashboard polling after the scan finished.
     evidence_out.pop("live_partial", None)
+    technical_out.pop("live_partial", None)
 
     scenario_rows = list(data.get("scenario_results") or [])
 

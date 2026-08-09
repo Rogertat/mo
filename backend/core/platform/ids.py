@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from enum import Enum
-from typing import FrozenSet, Optional
+from typing import FrozenSet, List, Optional, Sequence
 
 
 class PlatformId(str, Enum):
@@ -63,3 +63,51 @@ def require_platform_id(raw: Optional[str]) -> str:
             f"{', '.join(sorted(CANONICAL_PLATFORM_IDS))}"
         )
     return normalized
+
+
+def coerce_canonical_platforms(
+    platforms: Optional[Sequence[str]] = None,
+    *,
+    audit_type: Optional[str] = None,
+) -> List[str]:
+    """Build a deduped list of canonical platform ids (launch / gtm / aep_websdk).
+
+    Prefers ``platforms`` entries; falls back to a single ``audit_type``.
+    Aliases such as ``adobe_launch`` / ``aep`` / ``ga4`` are normalized.
+    Unknown non-canonical values are skipped.
+    """
+    out: List[str] = []
+    seen: set[str] = set()
+
+    def _add(raw: Optional[str]) -> None:
+        if raw is None or str(raw).strip() == "":
+            return
+        normalized = normalize_platform_id(str(raw), default="")
+        if normalized not in CANONICAL_PLATFORM_IDS or normalized in seen:
+            return
+        seen.add(normalized)
+        out.append(normalized)
+
+    if platforms:
+        for item in platforms:
+            _add(str(item) if item is not None else None)
+    if not out:
+        _add(audit_type)
+    return out
+
+
+def resolve_collection_platform_id(
+    platforms: Optional[Sequence[str]] = None,
+    *,
+    audit_type: Optional[str] = None,
+    default: str = PLATFORM_LAUNCH,
+) -> str:
+    """Resolve the platform id used for CDP / discovery collection.
+
+    Uses the first canonical platform from ``platforms`` / ``audit_type``.
+    Only falls back to ``default`` when no platform was provided.
+    """
+    coerced = coerce_canonical_platforms(platforms, audit_type=audit_type)
+    if coerced:
+        return coerced[0]
+    return normalize_platform_id(default, default=PLATFORM_LAUNCH)

@@ -1,6 +1,9 @@
-"""Celery tasks for durable Deep Scan (Phase 4 / E4-S1–S5).
+"""Celery tasks for durable Tag / Page / Deep Scan.
 
-Task graph: orchestrate → discover (optional) → scan_page* → aggregate.
+Task graph:
+- Tag: orchestrate_tag_scan → TagScanService (worker)
+- Page/Deep: orchestrate → discover (optional) → scan_page* → aggregate
+
 ``scan_page`` performs real CDP page collection when nodriver is enabled;
 falls back to a lightweight no-browser completion for eager/unit tests.
 """
@@ -342,10 +345,18 @@ def sweep_due_schedules_task(self) -> Dict[str, Any]:
     Runs entirely in a worker — FastAPI does not need to be up. Durable Page/Deep
     scans enqueue further Celery tasks; Tag / non-durable paths start daemon threads.
     """
+    from celery.exceptions import Ignore
+
     from core.jobs.audit_task_config import schedule_beat_enabled
 
     if not schedule_beat_enabled():
-        return {"ok": False, "reason": "schedule_beat_disabled"}
+        # Local stale celerybeat-schedule.* OR a foreign Beat on shared Redis
+        # can still enqueue this. Raise Ignore so Celery does not emit INFO
+        # "succeeded … schedule_beat_disabled" every ~30s.
+        logger.debug(
+            "audit.sweep_due_schedules skipped (AUDIT_SCHEDULE_BEAT_ENABLED=0)"
+        )
+        raise Ignore()
 
     from core.audit.scheduler import process_due_schedules_once_sync
 
@@ -369,6 +380,161 @@ def sweep_due_schedules_task(self) -> Dict[str, Any]:
         **result,
         "stuck_recovery": stuck,
         "durable_stuck_recovery": durable_stuck,
+    }
+
+
+@audit_celery_app.task(name="audit.orchestrate_tag_scan", bind=True)
+def orchestrate_tag_scan_task(
+    self,
+    audit_session_id: str,
+    audit_id: int,
+    entry_url: str,
+    platforms: Optional[List[str]] = None,
+    interaction_scope: Optional[List[str]] = None,
+    project_id: Optional[int] = None,
+    show_infrastructure_issues: bool = False,
+) -> Dict[str, Any]:
+    """Run Tag Scan on a worker (same crawl log folder as Manual Diagnose)."""
+    from core.audit.deep_scan.durable_crawl_log import (
+        log_durable_event,
+        make_durable_audit_logger,
+    )
+    from core.audit.page_scan.cdp_runner import run_async_with_browser_loop
+    from core.audit.scan_types import SCAN_TYPE_TAG
+    from models.analytics_presence_schemas import AnalyticsPresenceAuditRequest
+
+    if not durable_orchestration_enabled():
+        return {
+            "ok": False,
+            "reason": "durable_orchestration_disabled",
+            "audit_session_id": audit_session_id,
+        }
+    if is_cancel_requested(audit_session_id):
+        return {"ok": False, "reason": "cancelled", "audit_session_id": audit_session_id}
+
+    platform = (platforms or ["launch"])[0]
+    crawl_log = make_durable_audit_logger(
+        audit_session_id,
+        platforms=platforms,
+        project_id=project_id,
+        audit_id=int(audit_id or 0),
+        task_id=str(getattr(self.request, "id", "") or ""),
+    )
+    log_durable_event(
+        crawl_log,
+        f"Tag Scan orchestrator started platform={platform} entry={entry_url}",
+        data={
+            "phase": "orchestrate_tag_scan",
+            "audit_id": audit_id,
+            "entry_url": entry_url,
+            "platforms": list(platforms or []),
+            "trigger": "manual_or_scheduled",
+            "scan_type": SCAN_TYPE_TAG,
+        },
+        url=entry_url,
+    )
+    try:
+        from core.audit.deep_scan.orchestrator import durable_progress_event
+
+        publish_progress_event(
+            audit_session_id,
+            durable_progress_event(
+                audit_session_id,
+                event="tag_orchestrator_started",
+                payload={
+                    "audit_id": audit_id,
+                    "entry_url": entry_url,
+                    "scan_type": SCAN_TYPE_TAG,
+                    "platforms": list(platforms or []),
+                },
+            ),
+        )
+    except Exception as prog_exc:
+        logger.debug("tag orchestrator progress skipped: %s", prog_exc)
+
+    request = AnalyticsPresenceAuditRequest(
+        project_id=int(project_id or 0),
+        url=entry_url,
+        audit_type=platform,
+        scan_type=SCAN_TYPE_TAG,
+        interaction_scope=list(interaction_scope or []) or None,
+        show_infrastructure_issues=bool(show_infrastructure_issues),
+    )
+
+    try:
+        from core.audit.tag_scan.service import TagScanService
+
+        run_async_with_browser_loop(
+            TagScanService().run_tag_scan(
+                request,
+                audit_session_id,
+                int(audit_id),
+                interaction_scope=list(interaction_scope or []) or None,
+                show_infrastructure_issues=bool(show_infrastructure_issues),
+            )
+        )
+    except Exception as tag_exc:
+        log_durable_event(
+            crawl_log,
+            f"Tag Scan orchestrator failed: {tag_exc}",
+            level="error",
+            data={
+                "phase": "orchestrate_tag_scan_failed",
+                "audit_id": audit_id,
+                "error": str(tag_exc),
+            },
+            url=entry_url,
+        )
+        logger.exception(
+            "audit.orchestrate_tag_scan failed session=%s: %s",
+            audit_session_id,
+            tag_exc,
+        )
+        return {
+            "ok": False,
+            "reason": "tag_scan_failed",
+            "task_id": self.request.id,
+            "audit_session_id": audit_session_id,
+            "error": str(tag_exc),
+        }
+
+    log_durable_event(
+        crawl_log,
+        "Tag Scan orchestrator completed",
+        data={
+            "phase": "orchestrate_tag_scan_completed",
+            "audit_id": audit_id,
+            "scan_type": SCAN_TYPE_TAG,
+        },
+        url=entry_url,
+    )
+    try:
+        from core.audit.deep_scan.orchestrator import durable_progress_event
+
+        publish_progress_event(
+            audit_session_id,
+            durable_progress_event(
+                audit_session_id,
+                event="tag_orchestrator_completed",
+                payload={
+                    "audit_id": audit_id,
+                    "scan_type": SCAN_TYPE_TAG,
+                },
+            ),
+        )
+    except Exception as prog_exc:
+        logger.debug("tag orchestrator completion progress skipped: %s", prog_exc)
+    logger.info(
+        "audit.orchestrate_tag_scan session=%s platform=%s ok=True",
+        audit_session_id,
+        platform,
+    )
+    return {
+        "ok": True,
+        "task_id": self.request.id,
+        "scan_type": SCAN_TYPE_TAG,
+        "audit_session_id": audit_session_id,
+        "audit_id": audit_id,
     }
 
 
@@ -399,10 +565,51 @@ def orchestrate_page_scan_task(
     if len(page_urls) > 5:
         page_urls = page_urls[:5]
 
+    if platforms:
+        # Persist platform for watchdog redispatches (launch | gtm | aep_websdk).
+        try:
+            from core.audit.deep_scan.request_meta import stamp_audit_platforms
+
+            stamp_audit_platforms(
+                audit_id=int(audit_id),
+                audit_session_id=audit_session_id,
+                platforms=platforms,
+                audit_type=platforms[0],
+            )
+        except Exception as stamp_exc:
+            logger.debug("page orchestrator platform stamp skipped: %s", stamp_exc)
+
     meta = prepare_durable_deep_scan(
         audit_session_id=audit_session_id,
         urls=page_urls,
     )
+    try:
+        from core.audit.deep_scan.durable_crawl_log import (
+            log_durable_event,
+            make_durable_audit_logger,
+        )
+
+        crawl_log = make_durable_audit_logger(
+            audit_session_id,
+            platforms=platforms,
+            audit_id=int(audit_id or 0),
+            task_id=str(getattr(self.request, "id", "") or ""),
+        )
+        log_durable_event(
+            crawl_log,
+            f"Page Scan orchestrator started pages={len(page_urls)} "
+            f"platforms={list(platforms or [])}",
+            data={
+                "phase": "orchestrate_page_scan",
+                "audit_id": audit_id,
+                "page_count": len(page_urls),
+                "platforms": list(platforms or []),
+                "trigger": "manual_or_scheduled",
+            },
+            url=page_urls[0] if page_urls else None,
+        )
+    except Exception as crawl_exc:
+        logger.debug("page orchestrator crawl log skipped: %s", crawl_exc)
     _top_up_page_dispatches(
         audit_session_id,
         audit_id,
@@ -467,12 +674,43 @@ def orchestrate_deep_scan_task(
         entry_url=entry_url,
         journeys=journeys,
         inventory_seeds=inventory_seeds,
+        platforms=platforms,
+        audit_type=(platforms[0] if platforms else None),
+        requested_page_target=requested_page_target,
     )
     # Only seed known URLs; when None, discover_urls owns CDP BFS (no double seed).
     meta = prepare_durable_deep_scan(
         audit_session_id=audit_session_id,
         urls=seed_urls,
     )
+    try:
+        from core.audit.deep_scan.durable_crawl_log import (
+            log_durable_event,
+            make_durable_audit_logger,
+        )
+
+        crawl_log = make_durable_audit_logger(
+            audit_session_id,
+            platforms=platforms,
+            audit_id=int(audit_id or 0),
+            task_id=str(getattr(self.request, "id", "") or ""),
+        )
+        log_durable_event(
+            crawl_log,
+            f"Deep Scan orchestrator started platform={list(platforms or [])} "
+            f"entry={entry_url} deferred_discovery={seed_urls is None}",
+            data={
+                "phase": "orchestrate_deep_scan",
+                "audit_id": audit_id,
+                "entry_url": entry_url,
+                "platforms": list(platforms or []),
+                "discovery_deferred": seed_urls is None,
+                "trigger": "manual_or_scheduled",
+            },
+            url=entry_url,
+        )
+    except Exception as crawl_exc:
+        logger.debug("deep orchestrator crawl log skipped: %s", crawl_exc)
     if seed_urls:
         _top_up_page_dispatches(
             audit_session_id,
@@ -524,16 +762,21 @@ def discover_urls_task(
     platforms: Optional[List[str]] = None,
     interaction_scope: Optional[List[str]] = None,
     requested_page_target: Optional[int] = None,
+    force_sitemap_fallback: bool = False,
 ) -> Dict[str, Any]:
-    """Durable discovery task that seeds the page ledger and emits progress."""
-    from core.audit.deep_scan.cdp_bfs_crawler import (
-        cdp_deep_discovery_enabled,
-        run_cdp_bfs_discovery,
+    """Durable discovery task that seeds the page ledger and emits progress.
+
+    Tries CDP Chrome discovery (Windows Proactor-safe); on failure falls back to
+    sitemap/inventory seeds so Launch / GTM / AEP Deep Scans still multi-page.
+    """
+    from celery.exceptions import SoftTimeLimitExceeded
+
+    from core.audit.deep_scan.discovery_runtime import discover_urls_with_chrome_or_fallback
+    from core.audit.deep_scan.durable_crawl_log import (
+        log_durable_event,
+        make_durable_audit_logger,
     )
-    from core.audit.deep_scan.inventory_reconciler import (
-        collect_seed_inventory,
-        reconcile_inventory,
-    )
+    from core.audit.deep_scan.inventory_reconciler import reconcile_inventory
     from core.audit.deep_scan.orchestrator import durable_progress_event
     from core.audit.deep_scan.page_ledger import get_page_ledger
     from core.audit.deep_scan.service import DeepScanService
@@ -544,49 +787,82 @@ def discover_urls_task(
         get_state_machine,
         persist_snapshot_to_redis,
     )
-    from core.browser.nodriver_pool import nodriver_enabled
+    from core.audit.depth_limits import effective_discovery_max_pages
 
     if not durable_orchestration_enabled():
         return {"ok": False, "reason": "durable_orchestration_disabled"}
     if is_cancel_requested(audit_session_id):
         return {"ok": False, "reason": "cancelled"}
 
+    crawl_log = make_durable_audit_logger(
+        audit_session_id,
+        platforms=platforms,
+        audit_id=int(audit_id or 0),
+        task_id=str(getattr(self.request, "id", "") or ""),
+    )
+    log_durable_event(
+        crawl_log,
+        f"audit.discover_urls started entry={entry_url} platforms={list(platforms or [])} "
+        f"force_sitemap_fallback={bool(force_sitemap_fallback)}",
+        data={
+            "phase": "discover_urls",
+            "entry_url": entry_url,
+            "platforms": list(platforms or []),
+            "audit_id": audit_id,
+            "force_sitemap_fallback": bool(force_sitemap_fallback),
+        },
+        url=entry_url,
+    )
+
     machine = get_state_machine(audit_session_id)
     if machine.state == "CREATED":
         persist_snapshot_to_redis(machine.transition(DISCOVERING, reason="discover_task"))
     elif machine.state not in {DISCOVERING, QUEUING_PAGES, SCANNING_PAGES}:
+        log_durable_event(
+            crawl_log,
+            f"discover_urls aborted invalid_state={machine.state}",
+            level="warning",
+            data={"state": machine.state},
+            url=entry_url,
+        )
         return {
             "ok": False,
             "reason": f"invalid_state:{machine.state}",
             "audit_session_id": audit_session_id,
         }
 
-    import asyncio
-
-    seed_sources = asyncio.run(
-        collect_seed_inventory(
+    try:
+        discovered = discover_urls_with_chrome_or_fallback(
+            audit_session_id=audit_session_id,
             entry_url=entry_url,
             inventory_seeds=inventory_seeds,
+            platforms=platforms,
+            requested_page_target=requested_page_target,
+            audit_logger=crawl_log,
+            force_sitemap_fallback=bool(force_sitemap_fallback),
         )
-    )
-    rendered_urls: List[str] = list(seed_sources.get("entry") or [])
-    frontier_empty = True
-    discovery_meta: Dict[str, Any] = {}
-    if cdp_deep_discovery_enabled() and nodriver_enabled():
-        frontier_seeds: List[str] = []
-        for group in ("inventory_seeds", "sitemap", "historical"):
-            frontier_seeds.extend(seed_sources.get(group) or [])
-        discovery = asyncio.run(
-            run_cdp_bfs_discovery(
-                entry_url,
-                audit_session_id=audit_session_id,
-                seed_urls=frontier_seeds or None,
-                requested_page_target=requested_page_target,
-            )
+    except SoftTimeLimitExceeded:
+        log_durable_event(
+            crawl_log,
+            "discover_urls soft time limit exceeded; falling back to sitemap seeds",
+            level="warning",
+            data={"phase": "discover_urls_soft_timeout"},
+            url=entry_url,
         )
-        rendered_urls = list(discovery.urls or rendered_urls)
-        frontier_empty = bool(discovery.frontier_empty)
-        discovery_meta = discovery.as_metadata()
+        discovered = discover_urls_with_chrome_or_fallback(
+            audit_session_id=audit_session_id,
+            entry_url=entry_url,
+            inventory_seeds=inventory_seeds,
+            platforms=platforms,
+            requested_page_target=requested_page_target,
+            audit_logger=crawl_log,
+            force_sitemap_fallback=True,
+        )
+    seed_sources = discovered["seed_sources"]
+    rendered_urls = list(discovered["rendered_urls"] or [])
+    frontier_empty = bool(discovered["frontier_empty"])
+    discovery_meta = dict(discovered.get("discovery_meta") or {})
+    discovery_mode = str(discovered.get("discovery_mode") or "")
 
     reconciled = reconcile_inventory(
         entry_url=entry_url,
@@ -595,16 +871,27 @@ def discover_urls_task(
         sitemap_urls=seed_sources.get("sitemap") or None,
         historical_urls=seed_sources.get("historical") or None,
         bfs_frontier_empty=frontier_empty,
+        limit=int(
+            effective_discovery_max_pages(
+                requested_page_target=requested_page_target
+            )
+        ),
     )
     reconciliation_meta = reconciled.as_metadata()
     reconciliation_meta.update(discovery_meta)
-    if requested_page_target is not None:
-        reconciliation_meta["requested_page_target"] = int(requested_page_target)
+    page_cap = int(
+        effective_discovery_max_pages(requested_page_target=requested_page_target)
+    )
+    reconciliation_meta["requested_page_target"] = page_cap
+    reconciliation_meta["discovery_max_pages"] = page_cap
     if audit_id:
         DeepScanService()._stamp_discovery_source(
             audit_id=int(audit_id),
             audit_session_id=audit_session_id,
-            discovery_source="cdp_bfs" if discovery_meta else "seed_inventory",
+            discovery_source=discovery_mode or (
+                "cdp_bfs" if discovery_meta.get("discovery_engine") == "cdp_chrome"
+                else "seed_inventory"
+            ),
             discovered_count=len(reconciled.urls),
             reconciliation_meta=reconciliation_meta,
         )
@@ -648,8 +935,34 @@ def discover_urls_task(
                     reconciliation_meta.get("inventory_truncated")
                 ),
                 "discovery_max_pages": reconciliation_meta.get("discovery_max_pages"),
+                "discovery_engine": discovery_mode,
+                "discovery_platform": discovered.get("platform"),
             },
         ),
+    )
+    logger.info(
+        "discover_urls completed session=%s mode=%s platform=%s "
+        "reconciled=%s enqueued=%s",
+        audit_session_id,
+        discovery_mode,
+        discovered.get("platform"),
+        len(reconciled.urls),
+        added,
+    )
+    log_durable_event(
+        crawl_log,
+        f"discover_urls completed mode={discovery_mode} "
+        f"platform={discovered.get('platform')} reconciled={len(reconciled.urls)} "
+        f"enqueued={added}",
+        data={
+            "phase": "discovery_completed",
+            "discovery_mode": discovery_mode,
+            "platform": discovered.get("platform"),
+            "reconciled": len(reconciled.urls),
+            "enqueued": added,
+            "source_counts": dict(reconciled.source_counts),
+        },
+        url=entry_url,
     )
     return {
         "ok": True,
@@ -662,6 +975,7 @@ def discover_urls_task(
         "frontier_empty": bool(reconciled.bfs_frontier_empty),
         "inventory_truncated": bool(reconciliation_meta.get("inventory_truncated")),
         "discovery_max_pages": reconciliation_meta.get("discovery_max_pages"),
+        "discovery_engine": discovery_mode,
         "enqueued": added,
     }
 
@@ -680,6 +994,10 @@ def scan_page_task(
     lease_token: str = "",
 ) -> Dict[str, Any]:
     """Lease a page, run CDP collection, persist, and release durably."""
+    from core.audit.deep_scan.durable_crawl_log import (
+        log_durable_event,
+        make_durable_audit_logger,
+    )
     from core.audit.deep_scan.orchestrator import durable_progress_event
     from core.audit.deep_scan.page_ledger import get_page_ledger
 
@@ -687,6 +1005,13 @@ def scan_page_task(
         return {"ok": False, "reason": "durable_orchestration_disabled"}
     if is_cancel_requested(audit_session_id):
         return {"ok": False, "reason": "cancelled", "audit_session_id": audit_session_id}
+
+    crawl_log = make_durable_audit_logger(
+        audit_session_id,
+        platforms=platforms,
+        audit_id=int(audit_id or 0),
+        task_id=str(getattr(self.request, "id", "") or ""),
+    )
 
     ledger = get_page_ledger(audit_session_id)
     snapshot = ledger.snapshot()
@@ -776,6 +1101,20 @@ def scan_page_task(
             },
         )
 
+    log_durable_event(
+        crawl_log,
+        f"scan_page started page_id={page_id} attempt={attempt} "
+        f"platforms={list(platforms or [])}",
+        data={
+            "phase": "scan_page",
+            "page_id": page_id,
+            "attempt": attempt,
+            "platforms": list(platforms or []),
+            "audit_id": audit_id,
+        },
+        url=url,
+    )
+
     collection: Dict[str, Any] = {}
     try:
         try:
@@ -785,6 +1124,19 @@ def scan_page_task(
                 interaction_scope=interaction_scope,
             )
         except Exception as exc:
+            log_durable_event(
+                crawl_log,
+                f"scan_page collection failed attempt={attempt}: "
+                f"{format_page_collection_error(exc)}",
+                level="warning",
+                data={
+                    "phase": "scan_page_failed",
+                    "page_id": page_id,
+                    "attempt": attempt,
+                    "error": format_page_collection_error(exc),
+                },
+                url=url,
+            )
             return _handle_collection_failure(
                 self=self,
                 ledger=ledger,
@@ -907,6 +1259,24 @@ def scan_page_task(
                     "scenario_count": collection.get("scenario_count"),
                 },
             ),
+        )
+        log_durable_event(
+            crawl_log,
+            f"scan_page completed mode={collection.get('mode')} "
+            f"scenarios={collection.get('scenario_count')} "
+            f"failed={collection.get('failed_count', 0)} "
+            f"passed={collection.get('passed_count', 0)}",
+            data={
+                "phase": "scan_page_completed",
+                "page_id": page_id,
+                "attempt": attempt,
+                "mode": collection.get("mode"),
+                "scenario_count": collection.get("scenario_count"),
+                "failed_count": collection.get("failed_count", 0),
+                "passed_count": collection.get("passed_count", 0),
+                "ok": collection_ok,
+            },
+            url=url,
         )
         _dispatch_aggregate_if_drained(audit_session_id, audit_id)
         return {
@@ -1041,7 +1411,7 @@ def aggregate_scan_task(
         from sqlmodel import select
 
         from core.audit.aggregation.runtime_finish import run_finish_runtime_verification
-        from core.audit.scan_types import SCAN_TYPE_DEEP
+        from core.audit.scan_types import SCAN_TYPE_DEEP, SCAN_TYPE_PAGE
         from database import get_db_session
         from models import AnalyticsPresenceAuditDB
 
@@ -1049,6 +1419,7 @@ def aggregate_scan_task(
         frontier_empty = True
         inventory_truncated = False
         discovery_max_pages = None
+        finish_scan_type = SCAN_TYPE_DEEP
         with get_db_session() as session:
             audit = session.get(AnalyticsPresenceAuditDB, audit_id)
             if audit is None:
@@ -1075,11 +1446,16 @@ def aggregate_scan_task(
                     or technical.get("discovery_max_pages")
                     or recon.get("discovery_max_pages")
                 )
+                persisted_scan = str(
+                    technical.get("scan_type") or evidence.get("scan_type") or ""
+                ).strip().lower()
+                if persisted_scan == SCAN_TYPE_PAGE:
+                    finish_scan_type = SCAN_TYPE_PAGE
 
         verification = run_finish_runtime_verification(
             audit_id=audit_id,
             audit_session_id=audit_session_id,
-            scan_type=SCAN_TYPE_DEEP,
+            scan_type=finish_scan_type,
             project_id=project_id,
             run_ev=True,
             emit_websocket=True,
@@ -1122,6 +1498,66 @@ def aggregate_scan_task(
             },
         ),
     )
+    try:
+        from core.audit.deep_scan.durable_crawl_log import (
+            log_durable_event,
+            make_durable_audit_logger,
+        )
+
+        platforms: List[str] = []
+        try:
+            from sqlmodel import select
+
+            from database import get_db_session
+            from models import AnalyticsPresenceAuditDB
+
+            with get_db_session() as session:
+                audit = session.get(AnalyticsPresenceAuditDB, audit_id)
+                if audit is None:
+                    audit = session.exec(
+                        select(AnalyticsPresenceAuditDB).where(
+                            AnalyticsPresenceAuditDB.audit_session_id
+                            == audit_session_id
+                        )
+                    ).first()
+                if audit is not None:
+                    technical = dict(getattr(audit, "technical_details", None) or {})
+                    raw = technical.get("platforms") or []
+                    if isinstance(raw, list):
+                        platforms = [str(p) for p in raw if str(p).strip()]
+                    audit_type = str(
+                        technical.get("audit_type")
+                        or getattr(audit, "audit_type", "")
+                        or ""
+                    ).strip()
+                    if not platforms and audit_type:
+                        platforms = [audit_type]
+        except Exception:
+            platforms = []
+        crawl_log = make_durable_audit_logger(
+            audit_session_id,
+            platforms=platforms or None,
+            audit_id=int(audit_id or 0),
+            task_id=str(getattr(self.request, "id", "") or ""),
+        )
+        log_durable_event(
+            crawl_log,
+            f"aggregate_scan completed success={success} "
+            f"pages={snap.page_count} completed={snap.completed_count} "
+            f"failed={snap.failed_count}",
+            data={
+                "phase": "aggregate_completed",
+                "success": success,
+                "page_count": snap.page_count,
+                "completed_count": snap.completed_count,
+                "failed_count": snap.failed_count,
+                "completeness_status": verification.get("completeness_status")
+                if isinstance(verification, dict)
+                else None,
+            },
+        )
+    except Exception as crawl_exc:
+        logger.debug("aggregate crawl log skipped: %s", crawl_exc)
     return {
         "ok": True,
         "task_id": self.request.id,

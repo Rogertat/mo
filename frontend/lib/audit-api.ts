@@ -4,6 +4,8 @@ import { ApiClient, API_CONFIG } from './api-config'
 const AUDIT_READ_TIMEOUT_MS = 120_000
 /** Dashboard aggregates all projects; allow more time than the default 10s API timeout. */
 const AUDIT_DASHBOARD_TIMEOUT_MS = 60_000
+/** Schedule list hits remote DB + optional reconcile; use dashboard-class timeout. */
+const AUDIT_SCHEDULES_TIMEOUT_MS = 60_000
 
 // Types for audit data
 export type AuditType = 'adobe_launch' | 'aep_websdk' | 'gtm'
@@ -691,7 +693,7 @@ export class AuditApiService {
       page,
       page_size: pageSize,
       status,
-    })
+    }, { timeoutMs: AUDIT_SCHEDULES_TIMEOUT_MS })
   }
 
   static async getAllAuditSchedules(
@@ -711,7 +713,7 @@ export class AuditApiService {
       page,
       page_size: pageSize,
       status,
-    })
+    }, { timeoutMs: AUDIT_SCHEDULES_TIMEOUT_MS })
   }
 
   static async updateAuditSchedule(scheduleId: number, payload: UpdateAuditScheduleRequest): Promise<AuditSchedule> {

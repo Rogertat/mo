@@ -130,7 +130,7 @@ class TestComprehensiveAuditService:
         assert service._convert_audit_depth_to_limit("25") == 25
         assert service._convert_audit_depth_to_limit("50") == 50
         assert service._convert_audit_depth_to_limit("100") == 100
-        assert service._convert_audit_depth_to_limit("all") == 100000
+        assert service._convert_audit_depth_to_limit("all") == 20000
         assert service._convert_audit_depth_to_limit("1500") == 1500
         # Unknown values fall back to safety cap (not single-page).
         from core.audit.depth_limits import env_audit_max_pages_per_run

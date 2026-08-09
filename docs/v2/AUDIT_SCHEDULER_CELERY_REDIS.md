@@ -15,9 +15,9 @@
 
 | Concern | Owns it | Mechanism |
 |---------|---------|-----------|
-| **When** a scheduled audit fires | **Celery Beat** (preferred) | `audit.sweep_due_schedules` every N seconds |
-| **When** (optional backup) | FastAPI API loop | `scheduler_loop` if `AUDIT_SCHEDULE_API_LOOP_ENABLED=1` |
-| **How** Deep/Page work runs when durable | Celery workers | Redis queues + page ledger / progress |
+| **When** a scheduled audit fires | **Celery Beat** (sole production timer) | `audit.sweep_due_schedules` every N seconds |
+| **When** (FastAPI-only backup) | FastAPI API loop | `scheduler_loop` if `AUDIT_SCHEDULE_API_LOOP_ENABLED=1` |
+| **How** Tag/Page/Deep work runs when durable | Celery workers | `enqueue_scan_work` → Redis queues |
 | **Progress to UI** | API + Redis | Workers publish → `AuditProgressBridge` → WebSocket |
 
 **Definitions stay in** `AuditScheduleDB` (UI/API CRUD).  
@@ -73,12 +73,11 @@ AUDIT_DEEP_FRONTIER_REDIS=true
 AUDIT_DEEP_PAGE_LEDGER_REDIS=true
 AUDIT_BROWSER_ENGINE=nodriver
 
-# Schedule timer (Beat)
+# Schedule timer — Beat only (API loop off)
 AUDIT_SCHEDULE_BEAT_ENABLED=1
 AUDIT_SCHEDULE_BEAT_SECONDS=30
-
-# Optional: turn off API poller when Beat is the sole timer (recommended)
 AUDIT_SCHEDULE_API_LOOP_ENABLED=0
+AUDIT_SCHEDULE_USE_INPROCESS_EXECUTOR=0
 ```
 
 Celery worker/beat **auto-load** `backend/.env` via `load_backend_dotenv()` (no need to
@@ -89,8 +88,8 @@ it matches your Redis instance (code default is `redis://localhost:6379/0`).
 |------|---------|--------|
 | `AUDIT_SCHEDULE_BEAT_ENABLED` | `1` | Beat registers / runs `audit.sweep_due_schedules` |
 | `AUDIT_SCHEDULE_BEAT_SECONDS` | `30` | Sweep interval |
-| `AUDIT_SCHEDULE_API_LOOP_ENABLED` | `1` | FastAPI `scheduler_loop` (set `0` if Beat-only) |
-| `AUDIT_DEEP_DURABLE_ORCHESTRATION` | off | Page/Deep enqueue to Celery from sweep |
+| `AUDIT_SCHEDULE_API_LOOP_ENABLED` | `0` | FastAPI `scheduler_loop` (set `1` only for FastAPI-only) |
+| `AUDIT_DEEP_DURABLE_ORCHESTRATION` | off | Tag/Page/Deep enqueue to Celery when on |
 
 ---
 

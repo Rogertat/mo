@@ -223,11 +223,36 @@ def calculate_layered_validation_scores(
     }
 
 
+_TERMINAL_OVERALL_STATUSES = frozenset(
+    {
+        "COMPLETED",
+        "PASS",
+        "WARN",
+        "FAIL",
+        "POOR",
+        "EXCELLENT",
+        "GOOD",
+        "FAIR",
+        "CRITICAL",
+        "FAILED",
+        "CANCELLED",
+        "CANCELED",
+        "UNKNOWN",
+        "ERROR",
+        "TECHNICAL_FAILURE",
+    }
+)
+
+
 def is_audit_run_in_progress(audit: Any) -> bool:
     """True while a multi-URL audit is still running and only partial rows are persisted."""
     overall = str(getattr(audit, "overall_status", "") or "").upper().replace("-", "_")
     if overall in {"RUNNING", "IN_PROGRESS"}:
         return True
+    # Terminal overall_status wins over a sticky live_partial flag left by a
+    # finish-path bug (evidence cleared, technical_details still true).
+    if overall in _TERMINAL_OVERALL_STATUSES:
+        return False
 
     evidence_summary = getattr(audit, "evidence_summary", None) or {}
     technical_details = getattr(audit, "technical_details", None) or {}

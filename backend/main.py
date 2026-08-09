@@ -714,9 +714,15 @@ register_exception_handlers(app)
 @app.on_event("startup")
 async def startup_scheduler_event():
     """Start server-side audit scheduler loop."""
+    from core.jobs.audit_runtime_mode import PROCESS_FASTAPI, log_audit_runtime_mode
     from core.jobs.audit_task_config import durable_orchestration_enabled
     from core.realtime.audit_progress_bridge import AuditProgressBridge
     from core.realtime.websocket_manager import websocket_manager
+
+    try:
+        log_audit_runtime_mode(process=PROCESS_FASTAPI)
+    except Exception as runtime_exc:
+        logger.warning("AUDIT_RUNTIME_MODE log failed: %s", runtime_exc)
 
     websocket_manager.register_main_loop(asyncio.get_running_loop())
 

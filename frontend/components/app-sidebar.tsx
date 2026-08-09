@@ -1,6 +1,6 @@
 "use client"
 
-import { Settings, Home, Menu, FileSearch, ClipboardCheck, Blocks, CalendarDays, MousePointerClick } from "lucide-react"
+import { Settings, Home, Menu, FileSearch, ClipboardCheck, Blocks, CalendarDays } from "lucide-react"
 import { Link, useLocation } from "react-router-dom"
 import { useState, useEffect, useCallback } from "react"
 
@@ -141,16 +141,6 @@ export function AppSidebar() {
       icon: Blocks,
       matchPaths: ["/configuration"],
     },
-    ...(isAdmin
-      ? [
-          {
-            title: "Interaction Management",
-            url: "/settings/interactions",
-            icon: MousePointerClick,
-            matchPaths: ["/settings/interactions"],
-          },
-        ]
-      : []),
     {
       title: "Settings",
       url: "/settings",

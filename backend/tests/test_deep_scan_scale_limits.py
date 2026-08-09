@@ -15,20 +15,24 @@ from env_defaults import (
 
 def test_discovery_max_pages_default(monkeypatch):
     monkeypatch.delenv("AUDIT_DEEP_CDP_DISCOVERY_MAX_PAGES", raising=False)
-    assert env_audit_deep_cdp_discovery_max_pages() == 200
-    assert _max_pages() == 200
+    monkeypatch.delenv("AUDIT_MAX_PAGES_PER_RUN", raising=False)
+    assert env_audit_deep_cdp_discovery_max_pages() == 20000
+    assert _max_pages() == 20000
 
 
 def test_discovery_max_pages_env(monkeypatch):
     monkeypatch.setenv("AUDIT_DEEP_CDP_DISCOVERY_MAX_PAGES", "12000")
+    monkeypatch.setenv("AUDIT_MAX_PAGES_PER_RUN", "20000")
     assert env_audit_deep_cdp_discovery_max_pages() == 12000
     assert _max_pages() == 12000
 
 
 def test_sitemap_seed_limit_default_and_env(monkeypatch):
     monkeypatch.delenv("AUDIT_DEEP_SITEMAP_SEED_LIMIT", raising=False)
-    assert env_audit_deep_sitemap_seed_limit() == 200
-    assert _resolve_sitemap_seed_limit(None) == 200
+    monkeypatch.delenv("AUDIT_DEEP_CDP_DISCOVERY_MAX_PAGES", raising=False)
+    monkeypatch.delenv("AUDIT_MAX_PAGES_PER_RUN", raising=False)
+    assert env_audit_deep_sitemap_seed_limit() == 20000
+    assert _resolve_sitemap_seed_limit(None) == 20000
     monkeypatch.setenv("AUDIT_DEEP_SITEMAP_SEED_LIMIT", "12000")
     assert _resolve_sitemap_seed_limit(None) == 12000
     assert _resolve_sitemap_seed_limit(50) == 50

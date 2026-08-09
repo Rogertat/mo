@@ -98,11 +98,14 @@ def _stamp_schedule_trigger_meta(
     schedule_id: Optional[int],
     celery_task_id: Optional[str] = None,
     mode: str = "scheduled",
+    audit_type: Optional[str] = None,
+    platforms: Optional[List[str]] = None,
 ) -> None:
     try:
         from sqlalchemy.orm.attributes import flag_modified
         from sqlmodel import select
 
+        from core.platform.ids import coerce_canonical_platforms
         from database import get_db_session
 
         with get_db_session() as session:
@@ -121,6 +124,14 @@ def _stamp_schedule_trigger_meta(
             if schedule_id is not None:
                 technical["schedule_id"] = int(schedule_id)
             technical["schedule_trigger_mode"] = mode
+            canonical = coerce_canonical_platforms(
+                platforms, audit_type=audit_type
+            )
+            if canonical:
+                # Persist for watchdog redispatches + dashboard/export filters
+                # (launch | gtm | aep_websdk — never leave empty for scheduled runs).
+                technical["audit_type"] = canonical[0]
+                technical["platforms"] = canonical
             durable = bool(celery_task_id) or mode.startswith(
                 "celery_beat_or_worker"
             ) or mode == "celery_cutover"
@@ -148,114 +159,42 @@ def try_enqueue_durable_scheduled_scan(
     *,
     schedule_id: Optional[int] = None,
 ) -> Optional[str]:
-    """Enqueue Page/Deep work on Celery without FastAPI.
+    """Enqueue Tag/Page/Deep on Celery when durable orchestration is on.
 
-    Returns task id or None.
+    Returns task id or None (caller falls back to in-process).
 
     Scheduled **deep_scan** always defers URL discovery to Celery (``urls=None``),
     matching Manual Diagnose. Explicit URL lists stay on **page_scan** only.
-    When durable orchestration is on, deep schedules use Celery even if the
-    in-process schedule executor flag is set.
     """
-    from core.audit.scan_types import (
-        SCAN_TYPE_DEEP,
-        SCAN_TYPE_PAGE,
-        resolve_page_scan_urls,
-        resolve_scan_type,
-        resolve_target_url,
+    from core.jobs.audit_task_config import (
+        durable_orchestration_enabled,
+        schedule_use_inprocess_executor,
     )
-    from core.jobs.audit_task_config import durable_orchestration_enabled
-    from core.jobs.audit_task_config import schedule_use_inprocess_executor
+    from core.jobs.enqueue_scan import TRIGGER_SCHEDULED, enqueue_scan_work
+    from core.audit.scan_types import SCAN_TYPE_DEEP, resolve_scan_type
 
     if not durable_orchestration_enabled():
         return None
 
     scan_type = resolve_scan_type(request)
-    if scan_type not in {SCAN_TYPE_DEEP, SCAN_TYPE_PAGE}:
+    # FastAPI-only escape hatch: keep Tag/Page in-process when explicitly requested.
+    # Deep Scan still uses Celery so discovery is not skipped.
+    if (
+        schedule_use_inprocess_executor()
+        and scan_type != SCAN_TYPE_DEEP
+    ):
         return None
 
-    # Page Scan may stay in-process when the operator opts in; Deep Scan must
-    # use the durable Celery graph so discovery is not skipped.
-    if schedule_use_inprocess_executor() and scan_type != SCAN_TYPE_DEEP:
-        return None
-
-    platforms = [str(getattr(request, "audit_type", None) or "launch")]
-    scope = list(getattr(request, "interaction_scope", None) or []) or None
-    entry_url = resolve_target_url(request)
-
-    if scan_type == SCAN_TYPE_PAGE:
-        from core.jobs.audit_tasks import orchestrate_page_scan_task
-
-        urls = resolve_page_scan_urls(request) or [entry_url]
-        async_result = orchestrate_page_scan_task.delay(
-            audit_session_id,
-            audit_id,
-            urls,
-            platforms=platforms,
-            interaction_scope=scope,
-        )
-        task_id = getattr(async_result, "id", None)
-        _stamp_schedule_trigger_meta(
-            audit_id=audit_id,
-            audit_session_id=audit_session_id,
-            schedule_id=schedule_id,
-            celery_task_id=str(task_id) if task_id else None,
-            mode="celery_beat_or_worker_page",
-        )
-        try:
-            from core.audit.page_scan.service import PageScanService
-
-            PageScanService._stamp_page_scan_meta(
-                audit_id=audit_id,
-                audit_session_id=audit_session_id,
-                requested_urls=urls,
-                target_url=entry_url,
-            )
-        except Exception as stamp_exc:
-            logger.debug("Page scan stamp skipped: %s", stamp_exc)
-        logger.info(
-            "Scheduled page_scan durable enqueue session=%s "
-            "task_id=%s pages=%s",
-            audit_session_id,
-            task_id,
-            len(urls),
-        )
-        return str(task_id) if task_id else ""
-
-    from core.jobs.audit_tasks import orchestrate_deep_scan_task
-    from core.audit.depth_limits import normalize_audit_depth, parse_audit_depth_to_limit
-
-    # Never pass schedule target_urls as exclusive ``urls`` — that skips
-    # discover_urls and collapses Deep Scan into a one-page Page Scan.
-    inventory_seeds = _scheduled_deep_inventory_seeds(request)
-    req_depth = normalize_audit_depth(getattr(request, "audit_depth", None) or "all")
-    audit_depth = "all" if req_depth == "single" else req_depth
-    async_result = orchestrate_deep_scan_task.delay(
+    result = enqueue_scan_work(
+        request,
         audit_session_id,
         audit_id,
-        entry_url,
-        urls=None,
-        inventory_seeds=inventory_seeds,
-        platforms=platforms,
-        interaction_scope=scope,
-        journeys=list(getattr(request, "journeys", None) or []) or None,
-        requested_page_target=parse_audit_depth_to_limit(audit_depth),
-    )
-    task_id = getattr(async_result, "id", None)
-    _stamp_schedule_trigger_meta(
-        audit_id=audit_id,
-        audit_session_id=audit_session_id,
         schedule_id=schedule_id,
-        celery_task_id=str(task_id) if task_id else None,
-        mode="celery_beat_or_worker_deep",
+        trigger=TRIGGER_SCHEDULED,
     )
-    logger.info(
-        "Scheduled deep_scan durable enqueue session=%s task_id=%s "
-        "deferred_discovery=True inventory_seeds=%s",
-        audit_session_id,
-        task_id,
-        len(inventory_seeds or []),
-    )
+    if not result or not result.get("ok"):
+        return None
+    task_id = result.get("celery_task_id")
     return str(task_id) if task_id else ""
 
 
@@ -390,6 +329,8 @@ def _start_scheduled_audit(session: Session, schedule: AuditScheduleDB) -> str:
         audit_session_id=audit_session_id,
         schedule_id=getattr(schedule, "id", None),
         mode="in_process_thread",
+        audit_type=getattr(req, "audit_type", None) or schedule.audit_type,
+        platforms=[str(getattr(req, "audit_type", None) or schedule.audit_type or "launch")],
     )
     _dispatch_in_background(
         req,

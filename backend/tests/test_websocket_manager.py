@@ -2,6 +2,7 @@ import asyncio
 import platform
 import sys
 import threading
+import warnings
 from unittest.mock import AsyncMock
 
 from core.realtime.websocket_manager import AuditWebSocketManager
@@ -162,5 +163,25 @@ def test_broadcast_noop_when_session_has_no_connections():
         manager.register_main_loop(asyncio.get_running_loop())
 
         await manager.broadcast("missing_session", {"type": "audit_status_update", "payload": {}})
+
+    asyncio.run(run())
+
+
+def test_broadcast_noop_without_main_loop_does_not_warn():
+    """Celery/workers have no API WebSocket loop; skip without leaking a coroutine."""
+    async def run():
+        manager = AuditWebSocketManager()
+        socket = AsyncMock()
+        manager.active_connections["audit_celery"] = [socket]
+
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            await manager.broadcast(
+                "audit_celery",
+                {"type": "audit_status_update", "payload": {"message": "skip"}},
+            )
+
+        assert not any(issubclass(w.category, RuntimeWarning) for w in caught)
+        socket.send_json.assert_not_awaited()
 
     asyncio.run(run())

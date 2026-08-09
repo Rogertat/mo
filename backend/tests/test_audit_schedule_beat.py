@@ -6,14 +6,17 @@ from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 
 def test_sweep_due_schedules_task_disabled(monkeypatch):
     monkeypatch.setenv("AUDIT_SCHEDULE_BEAT_ENABLED", "0")
+    from celery.exceptions import Ignore
+
     from core.jobs.audit_tasks import sweep_due_schedules_task
 
-    result = sweep_due_schedules_task.run()
-    assert result["ok"] is False
-    assert result["reason"] == "schedule_beat_disabled"
+    with pytest.raises(Ignore):
+        sweep_due_schedules_task.run()
 
 
 def test_sweep_due_schedules_task_calls_sync_processor(monkeypatch):
@@ -40,6 +43,33 @@ def test_sweep_due_schedules_task_calls_sync_processor(monkeypatch):
     assert result["ok"] is True
     assert result["triggered"] == 2
     mock_sync.assert_called_once()
+
+
+def test_try_enqueue_durable_tag_scan(monkeypatch):
+    monkeypatch.setenv("AUDIT_DEEP_DURABLE_ORCHESTRATION", "1")
+    monkeypatch.setenv("AUDIT_SCHEDULE_USE_INPROCESS_EXECUTOR", "0")
+    from core.audit import scheduler
+    from models.analytics_presence_schemas import AnalyticsPresenceAuditRequest
+
+    req = AnalyticsPresenceAuditRequest(
+        project_id=1,
+        url="https://example.com/",
+        audit_type="gtm",
+        scan_type="tag_scan",
+    )
+    fake_result = SimpleNamespace(id="tag-orch-1")
+
+    with patch(
+        "core.jobs.audit_tasks.orchestrate_tag_scan_task"
+    ) as mock_task:
+        mock_task.delay.return_value = fake_result
+        with patch.object(scheduler, "_stamp_schedule_trigger_meta"):
+            task_id = scheduler.try_enqueue_durable_scheduled_scan(
+                req, "audit_tag", 20, schedule_id=7
+            )
+
+    assert task_id == "tag-orch-1"
+    mock_task.delay.assert_called_once()
 
 
 def test_try_enqueue_durable_page_scan(monkeypatch):
@@ -316,19 +346,25 @@ def test_orchestrate_page_scan_fans_out(monkeypatch):
             },
         ):
             with patch.object(
-                audit_tasks.scan_page_task, "delay"
-            ) as mock_page:
-                with patch.object(audit_tasks, "publish_progress_event"):
-                    result = audit_tasks.orchestrate_page_scan_task.run(
-                        "audit_p",
-                        5,
-                        ["https://example.com/", "https://example.com/a"],
-                        platforms=["launch"],
-                    )
+                audit_tasks, "_top_up_page_dispatches", return_value={"dispatched": 2}
+            ) as mock_top_up:
+                with patch(
+                    "core.audit.deep_scan.request_meta.stamp_audit_platforms",
+                    return_value=True,
+                ):
+                    with patch.object(audit_tasks, "publish_progress_event"):
+                        result = audit_tasks.orchestrate_page_scan_task.run(
+                            "audit_p",
+                            5,
+                            ["https://example.com/", "https://example.com/a"],
+                            platforms=["launch"],
+                        )
 
     assert result["ok"] is True
     assert result["scan_type"] == "page_scan"
-    assert mock_page.call_count == 2
+    mock_top_up.assert_called_once()
+    assert mock_top_up.call_args.kwargs.get("platforms") == ["launch"]
+    assert mock_top_up.call_args.kwargs.get("max_new_tasks") == 2
 
 
 def test_to_aware_utc_for_compare_normalizes_naive_datetimes():
@@ -371,6 +407,8 @@ def test_stamp_schedule_durable_markers_with_task_id():
                 schedule_id=9,
                 celery_task_id="task-page-1",
                 mode="celery_beat_or_worker_page",
+                platforms=["gtm"],
+                audit_type="gtm",
             )
 
     tech = audit.technical_details
@@ -378,7 +416,47 @@ def test_stamp_schedule_durable_markers_with_task_id():
     assert tech["celery_task_id"] == "task-page-1"
     assert tech["mode"] == "celery_beat_or_worker_page"
     assert tech["schedule_trigger_mode"] == "celery_beat_or_worker_page"
+    assert tech["audit_type"] == "gtm"
+    assert tech["platforms"] == ["gtm"]
     assert audit.evidence_summary["durable_orchestration"] is True
+
+
+@pytest.mark.parametrize(
+    "raw_type,canonical",
+    [
+        ("launch", "launch"),
+        ("adobe_launch", "launch"),
+        ("gtm", "gtm"),
+        ("aep_websdk", "aep_websdk"),
+        ("aep", "aep_websdk"),
+    ],
+)
+def test_stamp_schedule_persists_platform_for_all_types(raw_type, canonical):
+    from core.audit.scheduler import _stamp_schedule_trigger_meta
+
+    audit = MagicMock()
+    audit.technical_details = {}
+    audit.evidence_summary = {}
+    session = MagicMock()
+    session.get.return_value = audit
+    session_cm = MagicMock()
+    session_cm.__enter__.return_value = session
+    session_cm.__exit__.return_value = False
+
+    with patch("database.get_db_session", return_value=session_cm):
+        with patch("sqlalchemy.orm.attributes.flag_modified"):
+            _stamp_schedule_trigger_meta(
+                audit_id=10,
+                audit_session_id=f"sched-{raw_type}",
+                schedule_id=1,
+                celery_task_id="task-1",
+                mode="celery_beat_or_worker_deep",
+                audit_type=raw_type,
+            )
+
+    tech = audit.technical_details
+    assert tech["audit_type"] == canonical
+    assert tech["platforms"] == [canonical]
 
 
 def test_stamp_schedule_durable_markers_without_task_id():
@@ -401,12 +479,15 @@ def test_stamp_schedule_durable_markers_without_task_id():
                 schedule_id=3,
                 celery_task_id=None,
                 mode="celery_beat_or_worker_deep",
+                platforms=["aep_websdk"],
             )
 
     tech = audit.technical_details
     assert tech["durable_orchestration"] is True
     assert tech["mode"] == "celery_beat_or_worker_deep"
     assert "celery_task_id" not in tech
+    assert tech["audit_type"] == "aep_websdk"
+    assert tech["platforms"] == ["aep_websdk"]
     assert audit.evidence_summary["durable_orchestration"] is True
 
 
@@ -429,10 +510,13 @@ def test_stamp_schedule_in_process_has_no_durable_markers():
                 audit_session_id="sched-3",
                 schedule_id=1,
                 mode="in_process_thread",
+                audit_type="launch",
             )
 
     tech = audit.technical_details
     assert tech["schedule_trigger_mode"] == "in_process_thread"
+    assert tech["audit_type"] == "launch"
+    assert tech["platforms"] == ["launch"]
     assert "durable_orchestration" not in tech
     assert "celery_task_id" not in tech
     assert "mode" not in tech

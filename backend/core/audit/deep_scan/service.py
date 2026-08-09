@@ -13,15 +13,15 @@ logger = logging.getLogger(__name__)
 
 
 def resolve_deep_scan_depth(request: AnalyticsPresenceAuditRequest) -> Tuple[str, int]:
-    """Normalize Deep Scan depth; ``single`` becomes full-site ``all``."""
+    """Normalize Deep Scan depth; ``single`` becomes full-site ``all`` (20k cap)."""
     from core.audit.depth_limits import (
         normalize_audit_depth,
-        parse_audit_depth_to_limit,
+        resolve_deep_scan_page_cap,
     )
 
     req_depth = normalize_audit_depth(getattr(request, "audit_depth", None) or "all")
     audit_depth = "all" if req_depth == "single" else req_depth
-    return audit_depth, int(parse_audit_depth_to_limit(audit_depth))
+    return audit_depth, int(resolve_deep_scan_page_cap(audit_depth=audit_depth))
 
 
 def explicit_request_urls(request: AnalyticsPresenceAuditRequest) -> Optional[List[str]]:
@@ -362,8 +362,11 @@ class DeepScanService:
         if not durable_orchestration_enabled():
             return None
 
+        # Platforms/scope/page-cap are taken from ``request`` inside enqueue_scan_work.
+        _ = (audit_type_val, requested_page_target, interaction_scope)
+
         try:
-            from core.jobs.audit_tasks import orchestrate_deep_scan_task
+            from core.jobs.enqueue_scan import TRIGGER_MANUAL, enqueue_scan_work
 
             urls = explicit_request_urls(request)
             discovery_source = durable_discovery_source(urls)
@@ -377,21 +380,22 @@ class DeepScanService:
                 declared_urls,
                 discovery_source=discovery_source,
             )
-            async_result = orchestrate_deep_scan_task.delay(
+            enqueued = enqueue_scan_work(
+                request,
                 audit_session_id,
                 audit_id,
-                target_url,
-                urls=urls,
-                inventory_seeds=inventory_seeds or None,
-                platforms=[str(audit_type_val)],
-                interaction_scope=interaction_scope,
-                journeys=journeys or None,
-                requested_page_target=requested_page_target,
+                trigger=TRIGGER_MANUAL,
             )
+            if not enqueued or not enqueued.get("ok"):
+                return {
+                    "durable_orchestration": False,
+                    "enqueued": False,
+                    "fallback": "in_process_orchestrator",
+                }
             durable_meta: Dict[str, Any] = {
                 "durable_orchestration": True,
                 "enqueued": True,
-                "celery_task_id": getattr(async_result, "id", None),
+                "celery_task_id": enqueued.get("celery_task_id"),
                 "mode": "celery_cutover",
                 "page_count": len(declared_urls),
                 "discovery_source": discovery_source,

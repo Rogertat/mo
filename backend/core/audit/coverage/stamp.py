@@ -295,8 +295,11 @@ def _stamp_runtime_scan_metadata_legacy(
                 failed=failed_count,
             )
             evidence_summary.pop("live_partial", None)
+            technical_details.pop("live_partial", None)
             audit.evidence_summary = evidence_summary
             flag_modified(audit, "evidence_summary")
+            audit.technical_details = technical_details
+            flag_modified(audit, "technical_details")
 
             session.add(audit)
             session.commit()

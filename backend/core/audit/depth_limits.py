@@ -86,7 +86,9 @@ def parse_audit_depth_to_limit(
     if depth in {"10", "25", "50", "100"}:
         return min(int(depth), cap)
     if depth == "all":
-        return min(_DEFAULT_ALL_CAP, max(cap, _DEFAULT_ALL_CAP))
+        # Full-site Deep Scan uses the safety cap (default 20k), not an
+        # unbounded 100k crawl that stalls durable discovery.
+        return min(_DEFAULT_ALL_CAP, cap)
     if depth.isdigit():
         return max(1, min(int(depth), cap))
 
@@ -137,16 +139,62 @@ def effective_discovery_max_pages(
     requested_page_target: Optional[int] = None,
     env_cap: Optional[int] = None,
 ) -> int:
-    """BFS discovery limit = max(env discovery cap, requested page target)."""
+    """Unified Deep Scan discovery / inventory page cap.
+
+    - Explicit ``requested_page_target`` (UI/schedule depth 10/25/50/100) wins.
+    - Otherwise use ``AUDIT_DEEP_CDP_DISCOVERY_MAX_PAGES`` (default 20,000).
+    - Always clamped by ``AUDIT_MAX_PAGES_PER_RUN`` (default 20,000).
+    """
+    safety = max(1, int(env_audit_max_pages_per_run()))
     try:
         from env_defaults import env_audit_deep_cdp_discovery_max_pages
 
         base = int(env_cap if env_cap is not None else env_audit_deep_cdp_discovery_max_pages())
     except Exception:
-        base = int(env_cap) if env_cap is not None else 200
-    base = max(1, base)
+        base = int(env_cap) if env_cap is not None else _DEFAULT_SAFETY_CAP
+    base = max(1, min(int(base), safety))
     target = max(0, int(requested_page_target or 0))
-    return max(base, target) if target else base
+    if target > 0:
+        return max(1, min(target, safety))
+    return base
+
+
+def effective_sitemap_seed_limit(
+    *,
+    requested_page_target: Optional[int] = None,
+    sitemap_limit: Optional[int] = None,
+) -> int:
+    """Sitemap/seed list cap — same ceiling as discovery unless overridden."""
+    if sitemap_limit is not None:
+        return max(1, int(sitemap_limit))
+    discovery_cap = effective_discovery_max_pages(
+        requested_page_target=requested_page_target
+    )
+    try:
+        from env_defaults import env_audit_deep_sitemap_seed_limit
+
+        env_seed = max(1, int(env_audit_deep_sitemap_seed_limit()))
+    except Exception:
+        env_seed = discovery_cap
+    # Never feed more seeds into BFS/reconcile than discovery will visit.
+    return max(1, min(env_seed, discovery_cap))
+
+
+def resolve_deep_scan_page_cap(
+    *,
+    audit_depth: Any = None,
+    requested_page_target: Optional[int] = None,
+) -> int:
+    """Single entry for manual / diagnose / schedule Deep Scan page caps."""
+    if requested_page_target is not None and int(requested_page_target) > 0:
+        return effective_discovery_max_pages(
+            requested_page_target=int(requested_page_target)
+        )
+    if audit_depth is not None:
+        return effective_discovery_max_pages(
+            requested_page_target=parse_audit_depth_to_limit(audit_depth)
+        )
+    return effective_discovery_max_pages()
 
 
 def normalize_target_url_list(

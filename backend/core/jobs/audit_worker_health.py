@@ -1,9 +1,10 @@
-"""Audit Celery worker health helpers (Phase 4 / E4-S1)."""
+"""Audit Celery worker health helpers (Phase 4 / E4-S1 + P1 topology)."""
 
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict
+import re
+from typing import Any, Dict, List
 
 from core.jobs.audit_task_config import (
     AUDIT_QUEUES,
@@ -12,13 +13,97 @@ from core.jobs.audit_task_config import (
     load_audit_task_limits,
     load_backend_dotenv,
     resolve_optional_redis_url,
+    schedule_api_loop_enabled,
     schedule_beat_enabled,
 )
 
 logger = logging.getLogger(__name__)
 
+# Expected local durable worker name prefixes from run-audit-worker.bat.
+_KNOWN_WORKER_PREFIXES = (
+    "audit-control@",
+    "audit-discovery@",
+    "audit-page-",
+)
 
-def audit_worker_health() -> Dict[str, Any]:
+# Hostname-style ids (e.g. celery@1c2d308a5d2c) often mean a foreign container.
+_FOREIGN_HEX_HOST = re.compile(r"^celery@[0-9a-f]{8,}$", re.IGNORECASE)
+
+
+def classify_audit_workers(worker_names: List[str]) -> Dict[str, List[str]]:
+    """Split inspect worker names into known audit topology vs foreign."""
+    known: List[str] = []
+    foreign: List[str] = []
+    for raw in worker_names:
+        name = str(raw or "").strip()
+        if not name:
+            continue
+        if any(name.startswith(prefix) for prefix in _KNOWN_WORKER_PREFIXES):
+            known.append(name)
+        else:
+            foreign.append(name)
+    return {"known": known, "foreign": foreign}
+
+
+def _probe_celery_workers(*, timeout: float = 2.0) -> Dict[str, Any]:
+    """Best-effort Celery inspect ping / active queues (no raise)."""
+    try:
+        from core.jobs.audit_celery_app import audit_celery_app
+
+        insp = audit_celery_app.control.inspect(timeout=timeout)
+        pinged = insp.ping() or {}
+        active_queues = insp.active_queues() or {}
+        names = sorted({*pinged.keys(), *active_queues.keys()})
+        classified = classify_audit_workers(names)
+        queue_map: Dict[str, List[str]] = {}
+        for worker, entries in active_queues.items():
+            queue_map[worker] = [
+                str(e.get("name") or "")
+                for e in (entries or [])
+                if isinstance(e, dict)
+            ]
+        return {
+            "ok": True,
+            "workers": names,
+            "known_workers": classified["known"],
+            "foreign_workers": classified["foreign"],
+            "active_queues": queue_map,
+            "error": "",
+        }
+    except Exception as exc:
+        logger.warning("Celery worker inspect failed: %s", exc)
+        return {
+            "ok": False,
+            "workers": [],
+            "known_workers": [],
+            "foreign_workers": [],
+            "active_queues": {},
+            "error": str(exc),
+        }
+
+
+def _foreign_worker_warnings(foreign: List[str]) -> List[str]:
+    warnings: List[str] = []
+    if not foreign:
+        return warnings
+    warnings.append(
+        "Foreign Celery worker(s) share this broker: "
+        + ", ".join(foreign)
+        + ". They can steal audit tasks / hold unacked messages and cause "
+        "clock-drift gossip. Stop them or use a dedicated Redis DB "
+        "(AUDIT_CELERY_BROKER_URL / REDIS_URL)."
+    )
+    for name in foreign:
+        if _FOREIGN_HEX_HOST.match(name):
+            warnings.append(
+                f"{name} looks like a container hostname — likely not this "
+                "repo's run-audit-worker.bat topology."
+            )
+            break
+    return warnings
+
+
+def audit_worker_health(*, inspect_workers: bool = True) -> Dict[str, Any]:
     """Return a health snapshot operators can print from the worker process."""
     load_backend_dotenv()
     limits = load_audit_task_limits()
@@ -37,16 +122,68 @@ def audit_worker_health() -> Dict[str, Any]:
         except Exception as exc:
             broker_error = str(exc)
             logger.warning("Redis/Celery broker ping failed: %s", exc)
+
+    probe: Dict[str, Any] = {
+        "ok": False,
+        "workers": [],
+        "known_workers": [],
+        "foreign_workers": [],
+        "active_queues": {},
+        "error": "inspect_skipped",
+    }
+    if inspect_workers and broker_ok:
+        probe = _probe_celery_workers()
+
+    foreign = list(probe.get("foreign_workers") or [])
+    warnings = _foreign_worker_warnings(foreign)
+    if schedule_beat_enabled() is False and schedule_api_loop_enabled():
+        # Informational — not a failure; ops often run FastAPI schedule loop.
+        pass
+    if not schedule_beat_enabled() and not schedule_api_loop_enabled():
+        warnings.append(
+            "no_schedule_timer: both AUDIT_SCHEDULE_BEAT_ENABLED and "
+            "AUDIT_SCHEDULE_API_LOOP_ENABLED are off."
+        )
+
+    degraded = bool(
+        (durable_orchestration_enabled() and not broker_ok) or foreign
+    )
+    status = "ok"
+    if degraded:
+        status = "degraded"
+    elif not durable_orchestration_enabled():
+        status = "ok"
+
     return {
         "app": "audit_deep_scan",
         "durable_orchestration_enabled": durable_orchestration_enabled(),
         "schedule_beat_enabled": schedule_beat_enabled(),
+        "schedule_api_loop_enabled": schedule_api_loop_enabled(),
         "broker_url": broker,
         "broker_url_configured": bool(broker),
         "broker_reachable": broker_ok,
         "broker_error": broker_error,
         "queues": list(AUDIT_QUEUES),
+        "worker_topology": {
+            "control_queues": ["audit-orchestrator", "audit-aggregate"],
+            "discovery_queues": ["audit-discovery"],
+            "page_queues": ["audit-page"],
+            "expected_name_prefixes": list(_KNOWN_WORKER_PREFIXES),
+        },
+        "workers": {
+            "inspect_ok": bool(probe.get("ok")),
+            "inspect_error": probe.get("error") or "",
+            "all": list(probe.get("workers") or []),
+            "known": list(probe.get("known_workers") or []),
+            "foreign": foreign,
+            "active_queues": probe.get("active_queues") or {},
+        },
+        "warnings": warnings,
         "limits": {
+            "discovery_soft": limits.discovery_soft,
+            "discovery_hard": limits.discovery_hard,
+            "orchestrator_soft": limits.orchestrator_soft,
+            "orchestrator_hard": limits.orchestrator_hard,
             "page_soft": limits.page_soft,
             "page_hard": limits.page_hard,
             "page_max_retries": limits.page_max_retries,
@@ -54,7 +191,7 @@ def audit_worker_health() -> Dict[str, Any]:
             "worker_prefetch": limits.worker_prefetch,
             "visibility_timeout": limits.visibility_timeout,
         },
-        "status": "ok" if (not durable_orchestration_enabled() or broker_ok) else "degraded",
+        "status": status,
     }
 
 
