@@ -164,6 +164,10 @@ _INPUT_FAMILY_SELECTORS: Dict[str, str] = {
 
 # Selection — aligned with AEP Core Click/Change selectors (tabclick, filterselect, …).
 _SELECTION_FAMILY_SELECTORS: Dict[str, str] = {
+    "dropdown": (
+        'select, [role="combobox"], [aria-haspopup], [aria-expanded], '
+        ".nav-dropdown-toggle, [class*='dropdown-toggle' i]"
+    ),
     "tabs": '[role="tab"]',
     "filters": (
         '[data-filter], [class*="filter" i] button[aria-pressed], '
