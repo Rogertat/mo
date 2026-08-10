@@ -44,16 +44,23 @@ CLICK_RECIPES = {
     "aep_image_zoom_tracking": "imagezoomclick",
     "aep_lightbox_tracking": "lightboxclick",
     "aep_gallery_tracking": "galleryclick",
-    "aep_toast_tracking": "toastclick",
     "aep_password_toggle_tracking": "passwordtoggleclick",
     "aep_otp_verification_tracking": "otpverifyclick",
+}
+# Toast keeps linkClicks XDM (click-contract compatible) but fires on enters-viewport.
+TOAST_IMPRESSION_RECIPES = {
+    "aep_toast_tracking": "toastimpression",
 }
 IMPRESSION_RECIPES = {
     "aep_loading_indicator_tracking": ("loadingimpression", "web.statusMessage.loading"),
     "aep_progress_bar_tracking": ("progressimpression", "web.statusMessage.progress"),
 }
-ALL_BACKLOG_RECIPES = {**INPUT_RECIPES, **CLICK_RECIPES,
-                       **{k: v[0] for k, v in IMPRESSION_RECIPES.items()}}
+ALL_BACKLOG_RECIPES = {
+    **INPUT_RECIPES,
+    **CLICK_RECIPES,
+    **TOAST_IMPRESSION_RECIPES,
+    **{k: v[0] for k, v in IMPRESSION_RECIPES.items()},
+}
 
 # The EXACT scenario ids the audit emits for these rows (bench artifacts, 2026-07-13).
 SCENARIO_TO_RECIPE = {
@@ -134,6 +141,21 @@ def test_click_family_shape(recipe_id, trigger):
     settings = default_event_settings(trigger)
     assert settings["elementSelector"]
     assert settings.get("bubbleFireIfParent") is True
+
+
+@pytest.mark.parametrize("recipe_id,trigger", sorted(TOAST_IMPRESSION_RECIPES.items()))
+def test_toast_impression_keeps_linkclicks_shape(recipe_id, trigger):
+    """Toast appears after an action — enters-viewport, still linkClicks XDM."""
+    recipe = AEP_HEAL_RECIPES[recipe_id]
+    assert recipe["trigger"] == trigger
+    assert recipe["event_type"] == "web.webinteraction.linkClicks"
+    assert recipe["xdm_path"] == "web.webInteraction.linkClicks.value"
+    assert recipe["web_interaction_name"] == CLICK_NAME_TOKEN
+    assert event_delegate_for_trigger(trigger) == CORE_ENTERS_VIEWPORT_EVENT_DELEGATE
+    settings = default_event_settings(trigger)
+    assert settings["elementSelector"]
+    assert settings.get("frequency") == "firstEntry"
+    assert "notification" in settings["elementSelector"]
 
 
 @pytest.mark.parametrize("recipe_id,spec", sorted(IMPRESSION_RECIPES.items()))

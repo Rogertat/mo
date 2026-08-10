@@ -504,6 +504,7 @@ TRIGGER_EVENT_DELEGATES = {
     "lightboxclick": CORE_CLICK_EVENT_DELEGATE,
     "galleryclick": CORE_CLICK_EVENT_DELEGATE,
     "toastclick": CORE_CLICK_EVENT_DELEGATE,
+    "toastimpression": CORE_ENTERS_VIEWPORT_EVENT_DELEGATE,
     "passwordtoggleclick": CORE_CLICK_EVENT_DELEGATE,
     "otpverifyclick": CORE_CLICK_EVENT_DELEGATE,
     "loadingimpression": CORE_ENTERS_VIEWPORT_EVENT_DELEGATE,
@@ -1249,13 +1250,23 @@ def default_event_settings(trigger: str) -> Dict[str, Any]:
             "bubbleFireIfChildFired": True,
         }
     if t == "toastclick":
-        # Clicks ON a toast/snackbar (dismiss or action). Mirrors feedback_probe's toast
-        # selector; [role="status"][aria-live] is the accessibility contract for toasts.
+        # Legacy click-on-toast (dismiss / action). Prefer toastimpression for heals.
         return {
-            "elementSelector": '.toast, [class*="toast" i], [class*="snackbar" i], '
+            "elementSelector": '.toast, .notification, [class*="toast" i], '
+                               '[class*="snackbar" i], [class*="notification" i], '
                                '[role="status"][aria-live]',
             "bubbleFireIfParent": True,
             "bubbleFireIfChildFired": True,
+        }
+    if t == "toastimpression":
+        # Toast APPEARANCE — Core enters-viewport + firstEntry (same pattern as
+        # successmessage / errormessage). Fires when the toast is inserted or
+        # scrolled into view; visitor does not need to click it.
+        return {
+            "elementSelector": '.toast, .notification, [class*="toast" i], '
+                               '[class*="snackbar" i], [class*="notification" i], '
+                               '[role="status"][aria-live]',
+            "frequency": "firstEntry",
         }
     if t == "passwordtoggleclick":
         # The show/hide-password eye control. The rule captures the BUTTON's UI copy via

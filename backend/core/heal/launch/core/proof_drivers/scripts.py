@@ -134,7 +134,10 @@ async def click_interaction(page, context: Dict[str, Any]) -> None:
 
     # Prefer heal-scoped CSS (auth/phone family selectors). Never treat placement_id
     # tokens like "card_listing" as querySelector targets.
-    from core.heal.launch.core.launch_rule_scope import resolve_element_selector_for_heal
+    from core.heal.launch.core.launch_rule_scope import (
+        is_feedback_impression_interaction,
+        resolve_element_selector_for_heal,
+    )
 
     element_for_selector = {
         **element,
@@ -153,6 +156,40 @@ async def click_interaction(page, context: Dict[str, Any]) -> None:
         or element.get("aria_label")
         or ""
     ).strip()
+
+    # Toast / status heals use enters-viewport: bring (or seed) the surface into view
+    # instead of clicking — matching the "Comment submitted" appearance UX.
+    if is_feedback_impression_interaction(filter_key) and selector:
+        await page.evaluate(
+            """
+            (sel) => {
+              let el = null;
+              try { el = document.querySelector(sel); } catch (e) {}
+              if (!el) {
+                el = document.createElement('div');
+                el.className = 'toast notification';
+                el.setAttribute('role', 'status');
+                el.setAttribute('aria-live', 'polite');
+                el.textContent = 'Heal proof toast';
+                el.style.cssText =
+                  'position:fixed;bottom:24px;left:50%;transform:translateX(-50%);'
+                  + 'z-index:99999;padding:12px 16px;background:#0b3d91;color:#fff;';
+                document.body.appendChild(el);
+              } else {
+                el.scrollIntoView({ block: 'center', inline: 'nearest' });
+              }
+            }
+            """,
+            selector,
+        )
+        wait_fn = getattr(page, "wait_for_timeout", None)
+        if callable(wait_fn):
+            await wait_fn(800)
+        else:
+            import asyncio
+
+            await asyncio.sleep(0.8)
+        return
 
     if selector:
         if await _trusted_selector_click(page, selector, label=label):

@@ -702,10 +702,13 @@ AEP_HEAL_RECIPES: Dict[str, Dict[str, Any]] = {
         "xdm_path": WEB_WEBINTERACTION_LINKCLICKS_VALUE,
         "xdm_value": 1,
         "event_type": WEB_WEBINTERACTION_LINKCLICKS,
-        # The clicked toast's visible copy (resolver text branch). Toast text is UI copy;
-        # sites that interpolate account data into toasts are a documented caveat.
+        # Toast text is UI copy (resolver text branch). Sites that interpolate
+        # account data into toasts are a documented caveat.
         "web_interaction_name": CLICK_NAME_TOKEN,
-        "trigger": "toastclick",
+        # IMPRESSION: toasts appear after an action (comment submit, save, …).
+        # Core Click never fires unless the visitor clicks the toast; enters-
+        # viewport + firstEntry matches success/error message behaviour.
+        "trigger": "toastimpression",
         "data_element_name": "AEP Heal - Toast XDM",
         "rule_name": "AEP Heal - Toast sendEvent",
     },
