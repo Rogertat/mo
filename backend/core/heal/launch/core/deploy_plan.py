@@ -318,6 +318,39 @@ def _allowed_triggers_for_heal_selection(
         "file_upload",
         "otp_input",
     }
+    selection_click_keys = {"tabs", "filters", "category_selection"}
+    selection_change_keys = {"sort_selection", "multi_select_dropdown"}
+    navigation_click_keys = {
+        "menu_navigation",
+        "hamburger_menu",
+        "breadcrumb_navigation",
+        "pagination",
+        "sidebar_navigation",
+        "anchor_link_navigation",
+    }
+    popup_click_keys = {"tooltip", "side_drawer", "fullscreen_overlay"}
+    media_click_keys = {
+        "carousel_slider",
+        "video_play_pause",
+        "image_zoom",
+        "lightbox_interaction",
+        "gallery_interaction",
+    }
+    feedback_click_keys = {
+        "loading_indicators",
+        "progress_bars",
+        "success_messages",
+        "error_messages",
+        "toast_notifications",
+        "confirmation_dialogs",
+    }
+    gesture_click_keys = {
+        "swipe",
+        "drag_and_drop",
+        "pinch_zoom",
+        "pull_to_refresh",
+        "long_press",
+    }
     allowed_triggers: Set[str] = set()
     for row in heal_rows_from_context(heal_context):
         filter_key = str(row.get("interaction_filter_key") or "").strip().lower()
@@ -336,9 +369,9 @@ def _allowed_triggers_for_heal_selection(
             "click_to_top",
             "dropdown",
             "location",
-        } | auth_click_keys:
+        } | auth_click_keys | selection_click_keys | navigation_click_keys | popup_click_keys | media_click_keys | feedback_click_keys | gesture_click_keys:
             allowed_triggers.add("click")
-        elif filter_key in input_change_keys:
+        elif filter_key in input_change_keys | selection_change_keys:
             allowed_triggers.add("change")
         elif filter_key in {
             "hover",
@@ -364,15 +397,15 @@ def _allowed_triggers_for_heal_selection(
         interaction = derive_interaction_type(row)
         if interaction == "Page Load":
             allowed_triggers.add("pageload")
-        elif interaction == "Click":
+        elif interaction in {"Click", "Video"}:
             allowed_triggers.add("click")
         elif interaction == "Hover":
             allowed_triggers.update({"mouseover", "hover"})
         elif interaction == "Form":
             # Auth family is click-inject (submit/toggle), not focus/submit form listening.
-            if filter_key in auth_click_keys:
+            if filter_key in auth_click_keys | selection_click_keys | navigation_click_keys | popup_click_keys | media_click_keys | feedback_click_keys | gesture_click_keys:
                 allowed_triggers.add("click")
-            elif filter_key in input_change_keys:
+            elif filter_key in input_change_keys | selection_change_keys:
                 allowed_triggers.add("change")
             else:
                 allowed_triggers.update({"focus", "submit", "blur", "change", "form_field"})

@@ -38,6 +38,7 @@ from core.heal.launch.core.gap_resolver import (
     HealResolutionBlocked,
     Platform,
     ResolveContext,
+    has_registered_rollback_handlers,
     is_heal_blocked,
     new_correlation_id,
     resolve_heal_actions,
@@ -315,8 +316,10 @@ class InteractionHealOrchestrator:
         except Exception as exc:  # noqa: BLE001
             outcome.status = "DEPLOY_FAILED"
             outcome.note = f"Deploy failed: {exc}"
-            # Best-effort rollback of partial deploys.
-            self._attempt_rollback(actions)
+            # Mid-deploy undo is test-only (register_rollback_handler). Production
+            # closed-loop revert is deferred proof → core.rollback.auto.
+            if has_registered_rollback_handlers():
+                self._attempt_rollback(actions)
             return outcome
 
         outcome.deploy_id = str(deploy_resp.get("implementation_id") or deploy_resp.get("deploy_id") or "")
@@ -346,7 +349,13 @@ class InteractionHealOrchestrator:
     # ------------------------------------------------------------- rollback
 
     def _attempt_rollback(self, actions: List[HealFixAction]) -> None:
-        """Best-effort rollback of partially applied actions."""
+        """Best-effort mid-deploy rollback of partially applied Reactor actions.
+
+        This is **not** the production heal→prove→rollback closed loop. Production
+        auto-rollback after proof FAIL is owned by deferred proof jobs
+        (``core.proof.orchestrator`` + ``core.rollback.auto``). Handlers here are
+        only invoked when registered via ``register_rollback_handler`` (tests).
+        """
         for action in actions:
             try:
                 rollback_action(action)

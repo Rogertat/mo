@@ -4,6 +4,8 @@ REM Not required for FastAPI-only audits — see OPERATOR_FASTAPI_ONLY_AUDITS.md
 REM and run-backend-fastapi-only.bat (durable off, API loop on, Beat off).
 REM Windows: solo pool cannot parallelize inside one process — start N page
 REM workers so one hung page does not freeze the whole audit.
+REM Discovery runs on a dedicated process so long CDP BFS cannot starve
+REM orchestrator / watchdog / aggregate on audit-control.
 REM Loads backend/.env (REDIS_URL, AUDIT_DEEP_DURABLE_ORCHESTRATION, AUDIT_PAGE_WORKERS).
 REM Optional file logs: ENABLE_CELERY_LOGS=true -> backend/logs/celery/ (default off).
 cd /d "%~dp0backend"
@@ -18,8 +20,11 @@ echo Checking audit worker health (broker should match backend\.env REDIS_URL)..
 "%PY_EXE%" -m core.jobs.audit_worker_health
 echo.
 
-echo Starting control-plane worker (orchestrator + discovery + aggregate)...
-start "audit-control" "%PY_EXE%" -m celery -A core.jobs.audit_celery_app.audit_celery_app worker -Q audit-orchestrator,audit-discovery,audit-aggregate -l info -c 1 --pool=solo --prefetch-multiplier=1 -n audit-control@%%h
+echo Starting control-plane worker (orchestrator + aggregate; NO discovery)...
+start "audit-control" "%PY_EXE%" -m celery -A core.jobs.audit_celery_app.audit_celery_app worker -Q audit-orchestrator,audit-aggregate -l info -c 1 --pool=solo --prefetch-multiplier=1 -n audit-control@%%h
+
+echo Starting discovery worker (audit.discover_urls / CDP BFS)...
+start "audit-discovery" "%PY_EXE%" -m celery -A core.jobs.audit_celery_app.audit_celery_app worker -Q audit-discovery -l info -c 1 --pool=solo --prefetch-multiplier=1 -n audit-discovery@%%h
 
 echo Starting %AUDIT_PAGE_WORKERS% page worker(s) on queue audit-page...
 for /L %%i in (1,1,%AUDIT_PAGE_WORKERS%) do (
@@ -27,7 +32,18 @@ for /L %%i in (1,1,%AUDIT_PAGE_WORKERS%) do (
 )
 
 echo.
-echo Workers started. Also run run-audit-beat.bat for schedule sweep + durable watchdog.
+echo Workers started:
+echo   audit-control    -Q audit-orchestrator,audit-aggregate
+echo   audit-discovery  -Q audit-discovery
+echo   audit-page-N     -Q audit-page
+echo Also run run-audit-beat.bat for durable watchdog.
+echo If AUDIT_SCHEDULE_BEAT_ENABLED=0, run-audit-beat.bat deletes celerybeat-schedule.*
+echo so stale sweep entries are not reloaded.
+echo.
+echo IMPORTANT: Use AUDIT_CELERY_BROKER_URL with a dedicated Redis DB (e.g. /1)
+echo so Docker/other celery@... workers on REDIS_URL /0 cannot steal audit tasks.
+echo Run: python -m core.jobs.audit_worker_health  and require workers.foreign == [].
 echo Linux prod example:
+echo   celery -A core.jobs.audit_celery_app.audit_celery_app worker -Q audit-discovery -l info --pool=solo -c 1 -n audit-discovery@%%%%h
 echo   celery -A core.jobs.audit_celery_app.audit_celery_app worker -Q audit-page -l info --pool=prefork -c %%AUDIT_PAGE_WORKERS%%
 pause

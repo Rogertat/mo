@@ -570,3 +570,286 @@ def test_gtm_input_change_source_inject_uses_family_selectors():
     assert "el.value" not in html
     assert "payload[fieldNameKey]" in html
 
+
+def test_gtm_selection_family_inject_uses_family_selectors():
+    from core.heal.launch.core.launch_rule_scope import resolve_element_selector_for_heal
+    from core.platform.gtm.heal_executor import (
+        _collect_gtm_change_inject_specs,
+        _collect_gtm_click_inject_specs,
+        _ensure_gtm_click_link_parameters,
+        _is_gtm_click_event_definition,
+        _is_gtm_input_event_definition,
+    )
+
+    assert '[role="tab"]' in resolve_element_selector_for_heal("tabs", {})
+    assert "[data-filter]" in resolve_element_selector_for_heal("filters", {})
+    assert "select[multiple]" in resolve_element_selector_for_heal("multi_select_dropdown", {})
+    assert 'sort' in resolve_element_selector_for_heal("sort_selection", {}).lower()
+
+    assert _is_gtm_click_event_definition({"event_name": "tabs", "parameters": {}})
+    assert _is_gtm_input_event_definition({"event_name": "sort_selection", "parameters": {}})
+
+    click_rows = [
+        {
+            "expected_contract": {
+                "platform": "gtm",
+                "datalayer_event_name": "tabs",
+                "interaction_filter_key": "tabs",
+            },
+            "element_metadata": {},
+        },
+        {
+            "expected_contract": {
+                "platform": "gtm",
+                "datalayer_event_name": "filters",
+                "interaction_filter_key": "filters",
+            },
+            "element_metadata": {},
+        },
+    ]
+    click_ensured = _ensure_gtm_click_link_parameters(
+        [{"event_name": "tabs", "parameters": {}}, {"event_name": "filters", "parameters": {}}]
+    )
+    click_specs = _collect_gtm_click_inject_specs(click_rows, click_ensured)
+    by_click = {spec["event_name"]: spec for spec in click_specs}
+    assert "tabs" in by_click
+    assert any('[role="tab"]' in s for s in by_click["tabs"]["selectors"])
+
+    change_rows = [
+        {
+            "expected_contract": {
+                "platform": "gtm",
+                "datalayer_event_name": "sort_selection",
+                "interaction_filter_key": "sort_selection",
+            },
+            "element_metadata": {},
+        },
+        {
+            "expected_contract": {
+                "platform": "gtm",
+                "datalayer_event_name": "multi_select_dropdown",
+                "interaction_filter_key": "multi_select_dropdown",
+            },
+            "element_metadata": {},
+        },
+    ]
+    assert _collect_gtm_click_inject_specs(change_rows, []) == []
+    change_specs = _collect_gtm_change_inject_specs(change_rows, [])
+    by_change = {spec["event_name"]: spec for spec in change_specs}
+    assert "sort_selection" in by_change
+    assert "multi_select_dropdown" in by_change
+    assert any("select[multiple]" in s for s in by_change["multi_select_dropdown"]["selectors"])
+
+
+def test_gtm_navigation_family_inject_uses_family_selectors():
+    from core.heal.launch.core.launch_rule_scope import resolve_element_selector_for_heal
+    from core.platform.gtm.heal_executor import (
+        _collect_gtm_click_inject_specs,
+        _ensure_gtm_click_link_parameters,
+        _is_gtm_click_event_definition,
+    )
+
+    assert "nav:not([role='banner'])" in resolve_element_selector_for_heal("menu_navigation", {})
+    assert "hamburger" in resolve_element_selector_for_heal("hamburger_menu", {}).lower()
+    assert "breadcrumb" in resolve_element_selector_for_heal("breadcrumb_navigation", {}).lower()
+    assert ".pagination" in resolve_element_selector_for_heal("pagination", {})
+    assert "aside a[href]" in resolve_element_selector_for_heal("sidebar_navigation", {})
+    assert "a[href^='#']" in resolve_element_selector_for_heal("anchor_link_navigation", {})
+
+    assert _is_gtm_click_event_definition({"event_name": "menu_navigation", "parameters": {}})
+
+    heal_rows = [
+        {
+            "expected_contract": {
+                "platform": "gtm",
+                "datalayer_event_name": key,
+                "interaction_filter_key": key,
+            },
+            "element_metadata": {},
+        }
+        for key in (
+            "menu_navigation",
+            "hamburger_menu",
+            "pagination",
+            "anchor_link_navigation",
+        )
+    ]
+    ensured = _ensure_gtm_click_link_parameters(
+        [{"event_name": r["expected_contract"]["datalayer_event_name"], "parameters": {}} for r in heal_rows]
+    )
+    specs = _collect_gtm_click_inject_specs(heal_rows, ensured)
+    by_event = {spec["event_name"]: spec for spec in specs}
+    assert "menu_navigation" in by_event
+    assert "hamburger_menu" in by_event
+    assert any("nav:not([role='banner'])" in s for s in by_event["menu_navigation"]["selectors"])
+    assert any("a[href^='#']" in s for s in by_event["anchor_link_navigation"]["selectors"])
+
+
+def test_gtm_popup_family_inject_uses_family_selectors():
+    from core.heal.launch.core.launch_rule_scope import resolve_element_selector_for_heal
+    from core.platform.gtm.heal_executor import (
+        _collect_gtm_click_inject_specs,
+        _ensure_gtm_click_link_parameters,
+        _is_gtm_click_event_definition,
+    )
+
+    assert "[data-tooltip]" in resolve_element_selector_for_heal("tooltip", {})
+    assert "[data-drawer]" in resolve_element_selector_for_heal("side_drawer", {})
+    assert "fullscreen" in resolve_element_selector_for_heal("fullscreen_overlay", {}).lower()
+    assert _is_gtm_click_event_definition({"event_name": "tooltip", "parameters": {}})
+
+    heal_rows = [
+        {
+            "expected_contract": {
+                "platform": "gtm",
+                "datalayer_event_name": key,
+                "interaction_filter_key": key,
+            },
+            "element_metadata": {},
+        }
+        for key in ("tooltip", "side_drawer", "fullscreen_overlay")
+    ]
+    ensured = _ensure_gtm_click_link_parameters(
+        [{"event_name": r["expected_contract"]["datalayer_event_name"], "parameters": {}} for r in heal_rows]
+    )
+    specs = _collect_gtm_click_inject_specs(heal_rows, ensured)
+    by_event = {spec["event_name"]: spec for spec in specs}
+    assert "tooltip" in by_event
+    assert "side_drawer" in by_event
+    assert "fullscreen_overlay" in by_event
+    assert any("[data-tooltip]" in s for s in by_event["tooltip"]["selectors"])
+    assert any("overlay" in s.lower() for s in by_event["fullscreen_overlay"]["selectors"])
+
+
+def test_gtm_media_family_inject_uses_family_selectors():
+    from core.heal.launch.core.launch_rule_scope import resolve_element_selector_for_heal
+    from core.platform.gtm.heal_executor import (
+        _collect_gtm_click_inject_specs,
+        _ensure_gtm_click_link_parameters,
+        _is_gtm_click_event_definition,
+    )
+
+    assert "carousel" in resolve_element_selector_for_heal("carousel_slider", {}).lower()
+    assert "video" in resolve_element_selector_for_heal("video_play_pause", {}).lower()
+    assert "[data-zoom]" in resolve_element_selector_for_heal("image_zoom", {})
+    assert "[data-lightbox]" in resolve_element_selector_for_heal("lightbox_interaction", {})
+    assert "[data-gallery]" in resolve_element_selector_for_heal("gallery_interaction", {})
+    assert _is_gtm_click_event_definition({"event_name": "carousel_slider", "parameters": {}})
+
+    heal_rows = [
+        {
+            "expected_contract": {
+                "platform": "gtm",
+                "datalayer_event_name": key,
+                "interaction_filter_key": key,
+            },
+            "element_metadata": {},
+        }
+        for key in (
+            "carousel_slider",
+            "video_play_pause",
+            "image_zoom",
+            "lightbox_interaction",
+            "gallery_interaction",
+        )
+    ]
+    ensured = _ensure_gtm_click_link_parameters(
+        [{"event_name": r["expected_contract"]["datalayer_event_name"], "parameters": {}} for r in heal_rows]
+    )
+    specs = _collect_gtm_click_inject_specs(heal_rows, ensured)
+    by_event = {spec["event_name"]: spec for spec in specs}
+    assert "carousel_slider" in by_event
+    assert "video_play_pause" in by_event
+    assert any("video" in s for s in by_event["video_play_pause"]["selectors"])
+    assert any("[data-gallery]" in s for s in by_event["gallery_interaction"]["selectors"])
+
+
+def test_gtm_feedback_family_inject_uses_family_selectors():
+    from core.heal.launch.core.launch_rule_scope import resolve_element_selector_for_heal
+    from core.platform.gtm.heal_executor import (
+        _collect_gtm_click_inject_specs,
+        _ensure_gtm_click_link_parameters,
+        _is_gtm_click_event_definition,
+    )
+
+    assert "toast" in resolve_element_selector_for_heal("toast_notifications", {}).lower()
+    assert "dialog" in resolve_element_selector_for_heal("confirmation_dialogs", {}).lower()
+    assert "spinner" in resolve_element_selector_for_heal("loading_indicators", {}).lower()
+    assert "progress" in resolve_element_selector_for_heal("progress_bars", {}).lower()
+    assert "alert" in resolve_element_selector_for_heal("error_messages", {}).lower()
+    assert "success" in resolve_element_selector_for_heal("success_messages", {}).lower()
+    assert _is_gtm_click_event_definition({"event_name": "toast_notifications", "parameters": {}})
+
+    keys = (
+        "toast_notifications",
+        "confirmation_dialogs",
+        "loading_indicators",
+        "progress_bars",
+        "success_messages",
+        "error_messages",
+    )
+    heal_rows = [
+        {
+            "expected_contract": {
+                "platform": "gtm",
+                "datalayer_event_name": key,
+                "interaction_filter_key": key,
+            },
+            "element_metadata": {},
+        }
+        for key in keys
+    ]
+    ensured = _ensure_gtm_click_link_parameters(
+        [{"event_name": r["expected_contract"]["datalayer_event_name"], "parameters": {}} for r in heal_rows]
+    )
+    specs = _collect_gtm_click_inject_specs(heal_rows, ensured)
+    by_event = {spec["event_name"]: spec for spec in specs}
+    for key in keys:
+        assert key in by_event
+    assert any("toast" in s.lower() for s in by_event["toast_notifications"]["selectors"])
+    assert any("dialog" in s.lower() for s in by_event["confirmation_dialogs"]["selectors"])
+
+
+def test_gtm_gesture_family_inject_uses_family_selectors():
+    from core.heal.launch.core.launch_rule_scope import resolve_element_selector_for_heal
+    from core.platform.gtm.heal_executor import (
+        _collect_gtm_click_inject_specs,
+        _ensure_gtm_click_link_parameters,
+        _is_gtm_click_event_definition,
+    )
+
+    assert "swiper" in resolve_element_selector_for_heal("swipe", {}).lower() or "carousel" in resolve_element_selector_for_heal("swipe", {}).lower()
+    assert "draggable" in resolve_element_selector_for_heal("drag_and_drop", {}).lower()
+    assert "pinch" in resolve_element_selector_for_heal("pinch_zoom", {}).lower() or "leaflet" in resolve_element_selector_for_heal("pinch_zoom", {}).lower()
+    assert "pull" in resolve_element_selector_for_heal("pull_to_refresh", {}).lower() or "ptr" in resolve_element_selector_for_heal("pull_to_refresh", {}).lower()
+    assert "long-press" in resolve_element_selector_for_heal("long_press", {}).lower() or "context-menu" in resolve_element_selector_for_heal("long_press", {}).lower()
+    assert _is_gtm_click_event_definition({"event_name": "swipe", "parameters": {}})
+
+    keys = (
+        "swipe",
+        "drag_and_drop",
+        "pinch_zoom",
+        "pull_to_refresh",
+        "long_press",
+    )
+    heal_rows = [
+        {
+            "expected_contract": {
+                "platform": "gtm",
+                "datalayer_event_name": key,
+                "interaction_filter_key": key,
+            },
+            "element_metadata": {},
+        }
+        for key in keys
+    ]
+    ensured = _ensure_gtm_click_link_parameters(
+        [{"event_name": r["expected_contract"]["datalayer_event_name"], "parameters": {}} for r in heal_rows]
+    )
+    specs = _collect_gtm_click_inject_specs(heal_rows, ensured)
+    by_event = {spec["event_name"]: spec for spec in specs}
+    for key in keys:
+        assert key in by_event
+    assert any("swiper" in s.lower() or "carousel" in s.lower() for s in by_event["swipe"]["selectors"])
+    assert any("draggable" in s.lower() for s in by_event["drag_and_drop"]["selectors"])
+

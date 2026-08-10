@@ -24,6 +24,8 @@ from core.validate.common import (  # noqa: F401
 )
 from core.validate.exact_validation_result import ExactValidationResult
 
+logger = logging.getLogger(__name__)
+
 
 LABEL_EVENT_NAME_IS_MISSING_FOR_S = "Event name is missing for %s"
 LABEL_DIMENSION_VALUES_IS_MISSING_FOR_S = "Dimension values is missing for %s"
@@ -119,11 +121,11 @@ class ExactValidationService:
                 if file_path.exists():
                     try:
                         file_path.unlink()
-                        print(f"DEBUG: Cleaned up previous result file: {file_path}")
+                        logger.debug("Cleaned up previous result file: %s", file_path)
                     except Exception as cleanup_error:
-                        print(f"DEBUG: Could not clean up {file_path}: {cleanup_error}")
+                        logger.debug("Could not clean up %s: %s", file_path, cleanup_error)
         except Exception as e:
-            print(f"DEBUG: Error during cleanup: {str(e)}")
+            logger.debug("Error during cleanup: %s", e)
             # Don't fail validation if cleanup fails
 
     def _write_output_artifacts(
@@ -173,9 +175,9 @@ class ExactValidationService:
             if isinstance(db_password, str):
                 db_password = db_password.strip().strip('"').strip("'")
 
-            print(f"DEBUG: DB_HOST = {db_host}")
-            print(f"DEBUG: DB_PASSWORD = {'***' if db_password else 'None'}")
-            print(f"DEBUG: Attempting to connect to database with project_id: {project_id}")
+            logger.debug(f"DEBUG: DB_HOST = {db_host}")
+            logger.debug(f"DEBUG: DB_PASSWORD = {'***' if db_password else 'None'}")
+            logger.debug(f"DEBUG: Attempting to connect to database with project_id: {project_id}")
 
             if not db_host or not db_user or not db_password:
                 raise ValueError("Database credentials not configured (DB_HOST/DB_USER/DB_PASSWORD)")
@@ -193,27 +195,27 @@ class ExactValidationService:
             row = cursor.fetchone()
 
             if row is None:
-                print("ERROR: No project found with ID: %s" % project_id)
+                logger.error("ERROR: No project found with ID: %s" % project_id)
                 connection.close()
                 msg = "No project found for id %s" % project_id
                 return None, self._generate_failure_summary(total_pages, scanned_pages, msg)
 
-            print("SUCCESS: Project found. Row length: %s" % len(row))
+            logger.info("SUCCESS: Project found. Row length: %s" % len(row))
             
             # Check if columns 16 and 17 exist and have data
             res_output = row[16] if len(row) > 16 and row[16] else '{"events": []}'
             res_output1 = row[17] if len(row) > 17 and row[17] else '{"goals": []}'
             
-            print("INFO: Column 16 (res_output): %s" % res_output)
-            print("INFO: Column 17 (res_output1): %s" % res_output1)
+            logger.debug("INFO: Column 16 (res_output): %s" % res_output)
+            logger.debug("INFO: Column 17 (res_output1): %s" % res_output1)
 
             connection.close()
-            print("DEBUG: Successfully got project data, will use _generate_exact_summary")
+            logger.debug("DEBUG: Successfully got project data, will use _generate_exact_summary")
             return (res_output, res_output1), None
 
         except Exception as db_error:
-            print("DATABASE ERROR: %s" % str(db_error))
-            print("DEBUG: Database connection failed, returning failure summary")
+            logger.error("DATABASE ERROR: %s" % str(db_error))
+            logger.error("DEBUG: Database connection failed, returning failure summary")
             msg = "Database error while loading project: %s" % str(db_error)
             return None, self._generate_failure_summary(total_pages, scanned_pages, msg)
 
@@ -254,7 +256,7 @@ class ExactValidationService:
             return data_layer, excel_layer, None
 
         except json.JSONDecodeError as json_error:
-            print("JSON PARSE ERROR: %s" % str(json_error))
+            logger.error("JSON PARSE ERROR: %s" % str(json_error))
             msg = "Invalid project configuration JSON: %s" % str(json_error)
             return None, None, self._generate_failure_summary(total_pages, scanned_pages, msg)
 
@@ -272,9 +274,9 @@ class ExactValidationService:
 
     def _log_web_data_info(self, web_data: str, data_layer, excel_layer):
         """Log web data processing information"""
-        print(f"🔍 _process_web_data: Starting with web_data length: {len(web_data)}")
-        print(f"🔍 _process_web_data: data_layer has {len(data_layer) if data_layer else 0} items")
-        print(f"🔍 _process_web_data: excel_layer has {len(excel_layer) if excel_layer else 0} items")
+        logger.debug(f"🔍 _process_web_data: Starting with web_data length: {len(web_data)}")
+        logger.debug(f"🔍 _process_web_data: data_layer has {len(data_layer) if data_layer else 0} items")
+        logger.debug(f"🔍 _process_web_data: excel_layer has {len(excel_layer) if excel_layer else 0} items")
 
     def _get_data_layer_status(self, data_layer):
         """Get data layer status description"""
@@ -292,19 +294,20 @@ class ExactValidationService:
         """Choose and run appropriate validation method"""
         if data_layer and excel_layer:
             # Full validation with database config
-            print(" INFO: Running full validation with database config")
-            print("🔍 DEBUG [ENV]: Environment check - Running EXACT validation")
-            print(f"🔍 Sample data_layer items: {data_layer[:2] if len(data_layer) > 0 else 'None'}")
-            print(f"🔍 Sample excel_layer items: {excel_layer[:2] if len(excel_layer) > 0 else 'None'}")
+            logger.info(" INFO: Running full validation with database config")
+            logger.info("🔍 DEBUG [ENV]: Environment check - Running EXACT validation")
+            logger.debug(f"🔍 Sample data_layer items: {data_layer[:2] if len(data_layer) > 0 else 'None'}")
+            logger.debug(f"🔍 Sample excel_layer items: {excel_layer[:2] if len(excel_layer) > 0 else 'None'}")
             self._run_exact_validation(web_data_layers, data_layer, excel_layer)
         else:
-            # Basic validation without database config
-            print("⚠️ WARNING: Missing database config, running basic validation")
-            print("🔍 DEBUG [ENV]: Environment check - Running BASIC validation")
             data_layer_status = self._get_data_layer_status(data_layer)
             excel_layer_status = self._get_excel_layer_status(excel_layer)
-            print(f"🔍 data_layer is {data_layer_status}")
-            print(f"🔍 excel_layer is {excel_layer_status}")
+            logger.info(
+                "Project events/goals config empty; running basic validation "
+                "(data_layer=%s, excel_layer=%s)",
+                data_layer_status,
+                excel_layer_status,
+            )
             self._run_basic_validation(web_data_layers)
 
     def _process_web_data(self, web_data: str, data_layer, excel_layer):
@@ -316,22 +319,22 @@ class ExactValidationService:
                 web_data.replace("'", '"') if isinstance(web_data, str) else web_data,
                 default={},
             )
-            print(" SUCCESS: Successfully parsed web_data_layers with %s URLs" % len(web_data_layers))
+            logger.info(" SUCCESS: Successfully parsed web_data_layers with %s URLs" % len(web_data_layers))
             
             if web_data_layers:
-                print(f"🔍 Sample URLs from web_data_layers: {list(web_data_layers.keys())[:3]}")
+                logger.debug(f"🔍 Sample URLs from web_data_layers: {list(web_data_layers.keys())[:3]}")
                 self._choose_validation_method(web_data_layers, data_layer, excel_layer)
             else:
-                print("⚠️ WARNING: No web data found, skipping validation")
-                print(f"🔍 web_data_layers content: {web_data_layers}")
+                logger.warning("⚠️ WARNING: No web data found, skipping validation")
+                logger.debug(f"🔍 web_data_layers content: {web_data_layers}")
                 self.negative_log.append({
                     "url": self.GLOBAL_ISSUE_URL,
                     "issue": "No page data collected for validation.",
                 })
 
         except json.JSONDecodeError as web_data_error:
-            print("❌ WEB DATA PARSE ERROR: %s" % str(web_data_error))
-            print(f"🔍 Failed to parse web_data: {web_data[:200]}...")
+            logger.error("❌ WEB DATA PARSE ERROR: %s" % str(web_data_error))
+            logger.error(f"🔍 Failed to parse web_data: {web_data[:200]}...")
             self.negative_log.append({
                 "url": self.GLOBAL_ISSUE_URL,
                 "issue": "Web capture data is not valid JSON: %s" % str(web_data_error),
@@ -418,13 +421,16 @@ class ExactValidationService:
 
     def _run_basic_validation(self, web_data_layers):
         """Run basic validation when database config is missing - matches exact validation errors"""
-        print("INFO: Running basic validation without database config (matching exact validation errors)")
+        logger.info("Running basic validation without database config")
         
         for key, value in web_data_layers.items():
             self._validate_page_load_basic(key, value)
             self._validate_form_basic(key, value)
         
-        print("INFO: Basic validation completed, found %s issues (matching exact validation format)" % len(self.negative_log))
+        logger.info(
+            "Basic validation completed, found %s issues",
+            len(self.negative_log),
+        )
 
     def _log_completion(self, total_pages: int):
         """Log validation completion"""
@@ -440,52 +446,52 @@ class ExactValidationService:
         try:
             self.summary = []
             self.negative_log = []
-            print(f"🚀 VALIDATION START: project_id={project_id}, total_pages={total_pages}, scanned_pages={scanned_pages}")
-            print(f"🔍 WEB_DATA received: {web_data[:200]}..." if len(str(web_data)) > 200 else f"🔍 WEB_DATA received: {web_data}")
+            logger.info(f"🚀 VALIDATION START: project_id={project_id}, total_pages={total_pages}, scanned_pages={scanned_pages}")
+            logger.debug(f"🔍 WEB_DATA received: {web_data[:200]}..." if len(str(web_data)) > 200 else f"🔍 WEB_DATA received: {web_data}")
             
             if self.log_capture:
                 self.log_capture.add_log("INFO:  Validator created with config path: /app")
             
             # Handle None or empty web_data
             if not web_data or web_data == "None":
-                print("⚠️ WARNING: web_data is None or empty, setting to empty dict")
+                logger.warning("⚠️ WARNING: web_data is None or empty, setting to empty dict")
                 web_data = "{}"
             
             # Get project data from database
-            print("📊 STEP 1: Getting project data from database...")
+            logger.info("📊 STEP 1: Getting project data from database...")
             project_data, error_result = self._get_project_data(project_id, total_pages, scanned_pages)
             if error_result:
-                print("❌ STEP 1 FAILED: Database error, returning default summary")
+                logger.error("❌ STEP 1 FAILED: Database error, returning default summary")
                 return error_result
             
-            print(" STEP 1 SUCCESS: Got project data from database")
+            logger.info(" STEP 1 SUCCESS: Got project data from database")
             res_output, res_output1 = project_data
             
             # Parse validation data
-            print("📋 STEP 2: Parsing validation data...")
-            print(f"🔍 res_output (events): {res_output[:100]}..." if len(str(res_output)) > 100 else f"🔍 res_output (events): {res_output}")
-            print(f"🔍 res_output1 (goals): {res_output1[:100]}..." if len(str(res_output1)) > 100 else f"🔍 res_output1 (goals): {res_output1}")
+            logger.info("📋 STEP 2: Parsing validation data...")
+            logger.debug(f"🔍 res_output (events): {res_output[:100]}..." if len(str(res_output)) > 100 else f"🔍 res_output (events): {res_output}")
+            logger.debug(f"🔍 res_output1 (goals): {res_output1[:100]}..." if len(str(res_output1)) > 100 else f"🔍 res_output1 (goals): {res_output1}")
             
             data_layer, excel_layer, parse_error = self._parse_validation_data(res_output, res_output1, total_pages, scanned_pages)
             if parse_error:
-                print("❌ STEP 2 FAILED: JSON parsing error, returning default summary")
+                logger.error("❌ STEP 2 FAILED: JSON parsing error, returning default summary")
                 return parse_error
             
-            print(f" STEP 2 SUCCESS: Parsed data_layer={len(data_layer) if data_layer else 0} items, excel_layer={len(excel_layer) if excel_layer else 0} items")
+            logger.info(f" STEP 2 SUCCESS: Parsed data_layer={len(data_layer) if data_layer else 0} items, excel_layer={len(excel_layer) if excel_layer else 0} items")
             
             # Process web data and run validation
-            print("🔍 STEP 3: Processing web data and running validation...")
-            print(f"📊 Before validation: negative_log has {len(self.negative_log)} items")
+            logger.info("🔍 STEP 3: Processing web data and running validation...")
+            logger.debug(f"📊 Before validation: negative_log has {len(self.negative_log)} items")
             
             self._process_web_data(web_data, data_layer, excel_layer)
             
-            print(f"📊 After validation: negative_log has {len(self.negative_log)} items")
+            logger.debug(f"📊 After validation: negative_log has {len(self.negative_log)} items")
             if self.negative_log:
-                print("🔍 Sample negative_log items:")
+                logger.debug("🔍 Sample negative_log items:")
                 for i, item in enumerate(self.negative_log[:3]):  # Show first 3 items
-                    print(f"  {i+1}. {item}")
+                    logger.debug(f"  {i+1}. {item}")
             else:
-                print("⚠️ WARNING: negative_log is empty - no validation errors found!")
+                logger.debug("negative_log is empty - no validation errors found")
             
             summary_total = self._effective_summary_page_total(web_data, total_pages)
             if self.log_capture:
@@ -498,21 +504,17 @@ class ExactValidationService:
             self._log_completion(summary_total)
 
             # Generate summary
-            print("📋 STEP 4: Generating summary...")
+            logger.info("STEP 4: Generating summary...")
             results = self._generate_exact_summary(total_pages, scanned_pages, summary_total)
-            print(f" VALIDATION COMPLETE: Generated summary with {results.get('failed_pages', 0)} failed pages")
-            print(f"🔍 DEBUG [ENV]: validate_data returning: {results}")
+            logger.info(
+                "VALIDATION COMPLETE: Generated summary with %s failed pages",
+                results.get("failed_pages", 0),
+            )
+            logger.debug("validate_data returning: %s", results)
             return results
 
         except Exception as e:
-            print("❌ VALIDATION ERROR: %s" % str(e))
-            print("🔍 DEBUG [ENV]: Validation failed, falling back to default summary")
-            print(f"🔍 DEBUG [ENV]: negative_log before fallback: {len(self.negative_log)} items")
-            print(f"🔍 DEBUG [ENV]: Exception type: {type(e).__name__}")
-            print("🔍 DEBUG [ENV]: Exception traceback:")
-            import traceback
-            traceback.print_exc()
-            logging.error("Error in validation: %s", e)
+            logger.exception("VALIDATION ERROR: %s", e)
             return self._generate_failure_summary(total_pages, scanned_pages, str(e))
 
     def _validate_form_load(self, key, value, data_layer, excel_layer, console_data_value):
@@ -609,7 +611,7 @@ class ExactValidationService:
     def _validate_no_interaction_clicks(self, key, value):
         """Validate no interaction clicks"""
         href = []
-        print(value["no_interaction_clicks"])
+        logger.debug(value["no_interaction_clicks"])
         for no_click in value["no_interaction_clicks"]:
             href.append({"href": no_click["href"], "text": no_click["txt"]})
 
@@ -739,10 +741,10 @@ class ExactValidationService:
         """Generate exact summary like original"""
         denom = summary_page_total if summary_page_total is not None else total_pages
 
-        print("SUCCESS: Validation completed. Found %s issues" % len(self.negative_log))
-        print(f"🔍 DEBUG [ENV]: negative_log contents: {self.negative_log[:5]}...")  # Show first 5 errors
-        print(f"🔍 DEBUG [ENV]: negative_log length: {len(self.negative_log)}")
-        print(f"🔍 DEBUG [ENV]: negative_log type: {type(self.negative_log)}")
+        logger.info("SUCCESS: Validation completed. Found %s issues" % len(self.negative_log))
+        logger.debug(f"🔍 DEBUG [ENV]: negative_log contents: {self.negative_log[:5]}...")  # Show first 5 errors
+        logger.debug(f"🔍 DEBUG [ENV]: negative_log length: {len(self.negative_log)}")
+        logger.debug(f"🔍 DEBUG [ENV]: negative_log type: {type(self.negative_log)}")
 
         failed_pages = 0
         passed_pages = denom
@@ -786,7 +788,7 @@ class ExactValidationService:
         if self.write_output_files:
             output_paths = self._write_output_artifacts(grouped_output, self.summary)
             if output_paths:
-                print("SUCCESS: Summary report saved to %s" % output_paths.get("summary_report"))
+                logger.info("SUCCESS: Summary report saved to %s" % output_paths.get("summary_report"))
 
         result = ExactValidationResult(
             total_pages=denom,
@@ -802,15 +804,12 @@ class ExactValidationService:
         )
         self.last_result = result
         legacy = result.to_legacy_dict()
-        print(f"🔍 DEBUG [ENV]: _generate_exact_summary returning: {legacy}")
+        logger.debug(f"🔍 DEBUG [ENV]: _generate_exact_summary returning: {legacy}")
         return legacy
 
 # Global log capture instance
 log_capture = LogCapture()
 
-# Setup logging
-logging.basicConfig(level=logging.INFO, format='%(message)s')
-logger = logging.getLogger(__name__)
 
 # Add custom handler to capture logs
 class CustomLogHandler(logging.Handler):
@@ -818,6 +817,7 @@ class CustomLogHandler(logging.Handler):
         log_capture.add_log("%s: %s" % (record.levelname, record.getMessage()))
 
 custom_handler = CustomLogHandler()
+custom_handler.setLevel(logging.INFO)
 logger.addHandler(custom_handler)
 
 # Ensure default output directory exists

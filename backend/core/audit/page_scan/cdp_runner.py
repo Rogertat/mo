@@ -62,6 +62,21 @@ def _shutdown_page_collection_loop(loop: asyncio.AbstractEventLoop) -> None:
         logger.debug("event loop close after page collection: %s", close_exc)
 
 
+def run_async_with_browser_loop(coro: Any) -> Any:
+    """Run an awaitable on a Windows-Proactor-capable loop (Celery sync bridge).
+
+    Shared by page collection and Deep Scan CDP discovery so Chromium subprocess
+    spawn works on Windows workers.
+    """
+    loop = _new_page_collection_loop()
+    asyncio.set_event_loop(loop)
+    try:
+        return loop.run_until_complete(coro)
+    finally:
+        _shutdown_page_collection_loop(loop)
+        asyncio.set_event_loop(None)
+
+
 async def collect_page_via_cdp(
     url: str,
     *,
@@ -70,10 +85,21 @@ async def collect_page_via_cdp(
 ) -> Dict[str, Any]:
     """Async CDP page collection for one URL."""
     from core.browser.nodriver_pool import nodriver_enabled
+    from core.platform.ids import PLATFORM_LAUNCH, resolve_collection_platform_id
 
-    platform_id = "launch"
     if platforms:
-        platform_id = str(platforms[0] or "launch").strip().lower() or "launch"
+        platform_id = resolve_collection_platform_id(platforms)
+    else:
+        # Empty platforms must not silently become Launch for GTM/AEP runs.
+        # Callers (schedule stamp / Celery kwargs / watchdog) should always pass
+        # the selected platform; default only as a last resort.
+        logger.warning(
+            "collect_page_via_cdp url=%s called without platforms; "
+            "defaulting to %s (stamp audit_type/platforms on the audit row)",
+            url,
+            PLATFORM_LAUNCH,
+        )
+        platform_id = PLATFORM_LAUNCH
 
     if not nodriver_enabled():
         return {
@@ -148,10 +174,8 @@ def execute_page_collection(
     Chromium pipes attached to a closed loop in solo Celery workers, which surfaced
     as empty ``OSError`` right after nodriver logged ``starting``.
     """
-    loop = _new_page_collection_loop()
-    asyncio.set_event_loop(loop)
     try:
-        return loop.run_until_complete(
+        return run_async_with_browser_loop(
             collect_page_via_cdp(
                 url,
                 platforms=platforms,
@@ -167,9 +191,6 @@ def execute_page_collection(
             exc_info=True,
         )
         raise RuntimeError(f"page_collection_failed: {message}") from exc
-    finally:
-        _shutdown_page_collection_loop(loop)
-        asyncio.set_event_loop(None)
 
 
 def persist_page_result_to_db(

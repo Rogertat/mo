@@ -98,6 +98,58 @@ _INPUT_FIELD_FILTER_KEYS = frozenset(
     }
 )
 
+# Selection family: tabs/filters click inject; sort / multi-select change inject.
+_SELECTION_CLICK_FILTER_KEYS = frozenset({"tabs", "filters", "category_selection"})
+_SELECTION_CHANGE_FILTER_KEYS = frozenset({"sort_selection", "multi_select_dropdown"})
+_SELECTION_FILTER_KEYS = _SELECTION_CLICK_FILTER_KEYS | _SELECTION_CHANGE_FILTER_KEYS
+_NAVIGATION_CLICK_FILTER_KEYS = frozenset(
+    {
+        "menu_navigation",
+        "hamburger_menu",
+        "breadcrumb_navigation",
+        "pagination",
+        "sidebar_navigation",
+        "anchor_link_navigation",
+    }
+)
+_POPUP_CLICK_FILTER_KEYS = frozenset({"tooltip", "side_drawer", "fullscreen_overlay"})
+_MEDIA_CLICK_FILTER_KEYS = frozenset(
+    {
+        "carousel_slider",
+        "video_play_pause",
+        "image_zoom",
+        "lightbox_interaction",
+        "gallery_interaction",
+    }
+)
+_FEEDBACK_CLICK_FILTER_KEYS = frozenset(
+    {
+        "loading_indicators",
+        "progress_bars",
+        "success_messages",
+        "error_messages",
+        "toast_notifications",
+        "confirmation_dialogs",
+    }
+)
+_GESTURE_CLICK_FILTER_KEYS = frozenset(
+    {
+        "swipe",
+        "drag_and_drop",
+        "pinch_zoom",
+        "pull_to_refresh",
+        "long_press",
+    }
+)
+# AEP gesture recipes use isolated eventTypes (not linkClicks).
+_GESTURE_AEP_EVENT_BY_KEY = {
+    "swipe": ("web.gesture.swipe", "Swipe"),
+    "drag_and_drop": ("web.gesture.dragDrop", "Drag and drop"),
+    "pinch_zoom": ("web.gesture.pinchZoom", "Pinch zoom"),
+    "pull_to_refresh": ("web.gesture.pullToRefresh", "Pull to refresh"),
+    "long_press": ("web.gesture.longPress", "Long press"),
+}
+
 _FORM_SUBTYPES: Tuple[Tuple[str, str, List[str]], ...] = (
     ("text_input", "text_input_tracking", ["Input"]),
     ("checkbox_selection", "checkbox_selection_tracking", ["Input"]),
@@ -246,6 +298,251 @@ def _launch_auth_click_row(
         "optional_fields": ["placement"],
         "field_bindings": _click_interaction_bindings(category),
         "dimension_mappings": list(CLICK_INTERACTION_DIMENSIONS),
+        "scenario_id": scenario_id,
+        "issue_types": list(issue_types),
+        "is_active": True,
+        "sort_order": sort_order,
+    }
+
+
+def _launch_selection_click_row(
+    key: str,
+    label: str,
+    scenario_id: str,
+    issue_types: List[str],
+    sort_order: int,
+) -> Dict[str, Any]:
+    """Launch selection click heals: Core Click inject (tabs / filters)."""
+    category = site_click_category_literal(key, "Selection")
+    return {
+        "interaction_filter_key": key,
+        "platform": PLATFORM_ADOBE_LAUNCH,
+        "label": label,
+        "coarse_interaction": "Click",
+        "datalayer_event_name": CLICK_INTERACTION_EVENT,
+        "datalayer_root": CLICK_INTERACTION_ROOT,
+        "event_trigger_type": "click",
+        "beacon_type": "link",
+        "required_fields": ["label", "category"],
+        "optional_fields": ["placement"],
+        "field_bindings": _click_interaction_bindings(category),
+        "dimension_mappings": list(CLICK_INTERACTION_DIMENSIONS),
+        "scenario_id": scenario_id,
+        "issue_types": list(issue_types),
+        "is_active": True,
+        "sort_order": sort_order,
+    }
+
+
+def _launch_navigation_click_row(
+    key: str,
+    label: str,
+    scenario_id: str,
+    issue_types: List[str],
+    sort_order: int,
+) -> Dict[str, Any]:
+    """Launch navigation click heals: Core Click inject (menu / breadcrumb / …)."""
+    category = site_click_category_literal(key, "Navigation")
+    return {
+        "interaction_filter_key": key,
+        "platform": PLATFORM_ADOBE_LAUNCH,
+        "label": label,
+        "coarse_interaction": "Click",
+        "datalayer_event_name": CLICK_INTERACTION_EVENT,
+        "datalayer_root": CLICK_INTERACTION_ROOT,
+        "event_trigger_type": "click",
+        "beacon_type": "link",
+        "required_fields": ["label", "category"],
+        "optional_fields": ["placement"],
+        "field_bindings": _click_interaction_bindings(category),
+        "dimension_mappings": list(CLICK_INTERACTION_DIMENSIONS),
+        "scenario_id": scenario_id,
+        "issue_types": list(issue_types),
+        "is_active": True,
+        "sort_order": sort_order,
+    }
+
+
+def _launch_popup_click_row(
+    key: str,
+    label: str,
+    scenario_id: str,
+    issue_types: List[str],
+    sort_order: int,
+) -> Dict[str, Any]:
+    """Launch popup/overlay click heals: Core Click inject (tooltip / drawer / overlay)."""
+    category = site_click_category_literal(key, "Popup")
+    return {
+        "interaction_filter_key": key,
+        "platform": PLATFORM_ADOBE_LAUNCH,
+        "label": label,
+        "coarse_interaction": "Click",
+        "datalayer_event_name": CLICK_INTERACTION_EVENT,
+        "datalayer_root": CLICK_INTERACTION_ROOT,
+        "event_trigger_type": "click",
+        "beacon_type": "link",
+        "required_fields": ["label", "category"],
+        "optional_fields": ["placement"],
+        "field_bindings": _click_interaction_bindings(category),
+        "dimension_mappings": list(CLICK_INTERACTION_DIMENSIONS),
+        "scenario_id": scenario_id,
+        "issue_types": list(issue_types),
+        "is_active": True,
+        "sort_order": sort_order,
+    }
+
+
+def _launch_media_click_row(
+    key: str,
+    label: str,
+    scenario_id: str,
+    issue_types: List[str],
+    sort_order: int,
+) -> Dict[str, Any]:
+    """Launch media click heals: Core Click inject (carousel / zoom / lightbox / video)."""
+    category = site_click_category_literal(key, "Media")
+    coarse = "Video" if key == "video_play_pause" else "Click"
+    return {
+        "interaction_filter_key": key,
+        "platform": PLATFORM_ADOBE_LAUNCH,
+        "label": label,
+        "coarse_interaction": coarse,
+        "datalayer_event_name": CLICK_INTERACTION_EVENT,
+        "datalayer_root": CLICK_INTERACTION_ROOT,
+        "event_trigger_type": "click",
+        "beacon_type": "link",
+        "required_fields": ["label", "category"],
+        "optional_fields": ["placement"],
+        "field_bindings": _click_interaction_bindings(category),
+        "dimension_mappings": list(CLICK_INTERACTION_DIMENSIONS),
+        "scenario_id": scenario_id,
+        "issue_types": list(issue_types),
+        "is_active": True,
+        "sort_order": sort_order,
+    }
+
+
+def _launch_feedback_click_row(
+    key: str,
+    label: str,
+    scenario_id: str,
+    issue_types: List[str],
+    sort_order: int,
+) -> Dict[str, Any]:
+    """Launch feedback click heals: Core Click inject on toast / dialog / status CSS."""
+    category = site_click_category_literal(key, "Feedback")
+    return {
+        "interaction_filter_key": key,
+        "platform": PLATFORM_ADOBE_LAUNCH,
+        "label": label,
+        "coarse_interaction": "Click",
+        "datalayer_event_name": CLICK_INTERACTION_EVENT,
+        "datalayer_root": CLICK_INTERACTION_ROOT,
+        "event_trigger_type": "click",
+        "beacon_type": "link",
+        "required_fields": ["label", "category"],
+        "optional_fields": ["placement"],
+        "field_bindings": _click_interaction_bindings(category),
+        "dimension_mappings": list(CLICK_INTERACTION_DIMENSIONS),
+        "scenario_id": scenario_id,
+        "issue_types": list(issue_types),
+        "is_active": True,
+        "sort_order": sort_order,
+    }
+
+
+def _launch_gesture_click_row(
+    key: str,
+    label: str,
+    scenario_id: str,
+    issue_types: List[str],
+    sort_order: int,
+) -> Dict[str, Any]:
+    """Launch gesture heals: Core Click inject on gesture surfaces (AEP uses custom-code)."""
+    category = site_click_category_literal(key, "Gesture")
+    return {
+        "interaction_filter_key": key,
+        "platform": PLATFORM_ADOBE_LAUNCH,
+        "label": label,
+        "coarse_interaction": "Click",
+        "datalayer_event_name": CLICK_INTERACTION_EVENT,
+        "datalayer_root": CLICK_INTERACTION_ROOT,
+        "event_trigger_type": "click",
+        "beacon_type": "link",
+        "required_fields": ["label", "category"],
+        "optional_fields": ["placement"],
+        "field_bindings": _click_interaction_bindings(category),
+        "dimension_mappings": list(CLICK_INTERACTION_DIMENSIONS),
+        "scenario_id": scenario_id,
+        "issue_types": list(issue_types),
+        "is_active": True,
+        "sort_order": sort_order,
+    }
+
+
+def _launch_selection_change_row(
+    key: str,
+    label: str,
+    scenario_id: str,
+    issue_types: List[str],
+    sort_order: int,
+) -> Dict[str, Any]:
+    """Launch selection change heals: Core Change → fieldChange (never option value)."""
+    return {
+        "interaction_filter_key": key,
+        "platform": PLATFORM_ADOBE_LAUNCH,
+        "label": label,
+        "coarse_interaction": "Form",
+        "datalayer_event_name": "fieldChange",
+        "datalayer_root": "form",
+        "event_trigger_type": "change",
+        "beacon_type": "link",
+        "required_fields": ["name"],
+        "optional_fields": ["category"],
+        "field_bindings": {
+            "name": KEY_ELEMENT_NAME,
+            "category": "literal:Selection",
+        },
+        "dimension_mappings": [
+            {"name": LABEL_FORM_NAME, "data_layer_path": "form.name"},
+            {"name": "Form Category", "data_layer_path": "form.category"},
+        ],
+        "scenario_id": scenario_id,
+        "issue_types": list(issue_types),
+        "is_active": True,
+        "sort_order": sort_order,
+    }
+
+
+def _gtm_selection_change_row(
+    key: str,
+    label: str,
+    scenario_id: str,
+    issue_types: List[str],
+    sort_order: int,
+) -> Dict[str, Any]:
+    """GTM selection change heals: change listener inject (field name/id only)."""
+    return {
+        "interaction_filter_key": key,
+        "platform": PLATFORM_GTM,
+        "label": label,
+        "coarse_interaction": "Form",
+        "datalayer_event_name": key,
+        "datalayer_root": "",
+        "event_trigger_type": "change",
+        "beacon_type": None,
+        "required_fields": ["form_id"],
+        "optional_fields": ["form_name", "field_name"],
+        "field_bindings": {
+            "form_id": KEY_ELEMENT_NAME,
+            "form_name": KEY_ELEMENT_NAME,
+            "field_name": KEY_ELEMENT_NAME,
+        },
+        "dimension_mappings": [
+            {"name": LABEL_FORM_ID, "data_layer_path": "form_id"},
+            {"name": LABEL_FORM_NAME, "data_layer_path": "form_name"},
+            {"name": "Field Name", "data_layer_path": "field_name"},
+        ],
         "scenario_id": scenario_id,
         "issue_types": list(issue_types),
         "is_active": True,
@@ -507,7 +804,224 @@ def _rows_for_subtype(
             gtm_row = _gtm_form_row(key, label, scenario_id, issue_types, sort_order)
         return [launch_row, gtm_row, aep_row]
     # click / interaction default — category literals match site CLICK_SUBTYPES
+    # Selection change keys: Core Change inject (sort / multi-select), not clickInteraction.
+    if key in _SELECTION_CHANGE_FILTER_KEYS:
+        rows = [
+            _launch_selection_change_row(key, label, scenario_id, issue_types, sort_order),
+            _gtm_selection_change_row(key, label, scenario_id, issue_types, sort_order),
+            _aep_interaction_row(
+                interaction_filter_key=key,
+                label=label,
+                scenario_id=scenario_id,
+                sort_order=sort_order,
+                event_type="web.webinteraction.linkClicks",
+                root=KEY_WEB_WEB_INTERACTION,
+                required_fields=["name"],
+                field_bindings=_aep_click_bindings(),
+                dimension_mappings=_aep_click_dimensions(),
+                issue_types=issue_types,
+            ),
+        ]
+        return rows
+
     category = site_click_category_literal(key, label)
+    if key in _SELECTION_CLICK_FILTER_KEYS:
+        rows = [
+            _launch_selection_click_row(key, label, scenario_id, issue_types, sort_order),
+            _gtm_flat_click_row(
+                interaction_filter_key=key,
+                label=label,
+                scenario_id=scenario_id,
+                sort_order=sort_order,
+                event_name=key,
+                issue_types=issue_types,
+            ),
+            _aep_interaction_row(
+                interaction_filter_key=key,
+                label=label,
+                scenario_id=scenario_id,
+                sort_order=sort_order,
+                event_type="web.webinteraction.linkClicks",
+                root=KEY_WEB_WEB_INTERACTION,
+                required_fields=["name"],
+                field_bindings=_aep_click_bindings(),
+                dimension_mappings=_aep_click_dimensions(),
+                issue_types=issue_types,
+            ),
+        ]
+        return rows
+
+    if key in _NAVIGATION_CLICK_FILTER_KEYS:
+        rows = [
+            _launch_navigation_click_row(key, label, scenario_id, issue_types, sort_order),
+            _gtm_flat_click_row(
+                interaction_filter_key=key,
+                label=label,
+                scenario_id=scenario_id,
+                sort_order=sort_order,
+                event_name=key,
+                issue_types=issue_types,
+            ),
+            _aep_interaction_row(
+                interaction_filter_key=key,
+                label=label,
+                scenario_id=scenario_id,
+                sort_order=sort_order,
+                event_type="web.webinteraction.linkClicks",
+                root=KEY_WEB_WEB_INTERACTION,
+                required_fields=["name"],
+                field_bindings=_aep_click_bindings(),
+                dimension_mappings=_aep_click_dimensions(),
+                issue_types=issue_types,
+            ),
+        ]
+        return rows
+
+    if key in _POPUP_CLICK_FILTER_KEYS:
+        rows = [
+            _launch_popup_click_row(key, label, scenario_id, issue_types, sort_order),
+            _gtm_flat_click_row(
+                interaction_filter_key=key,
+                label=label,
+                scenario_id=scenario_id,
+                sort_order=sort_order,
+                event_name=key,
+                issue_types=issue_types,
+            ),
+        ]
+        if key == "fullscreen_overlay":
+            # AEP keeps viewport impression; Launch/GTM use click inject on overlay CSS.
+            rows.append(
+                _aep_interaction_row(
+                    interaction_filter_key=key,
+                    label=label,
+                    scenario_id=scenario_id,
+                    sort_order=sort_order,
+                    event_type="web.overlay.impression",
+                    root=KEY_WEB_WEB_INTERACTION,
+                    required_fields=["name"],
+                    field_bindings={"name": "literal:<Overlay>", "type": LITERAL_OTHER},
+                    dimension_mappings=[
+                        {"name": "Overlay", "data_layer_path": KEY_WEB_WEB_INTERACTION_NAME},
+                    ],
+                    coarse_interaction="Popup",
+                    event_trigger_type="viewport",
+                    issue_types=issue_types,
+                )
+            )
+        else:
+            rows.append(
+                _aep_interaction_row(
+                    interaction_filter_key=key,
+                    label=label,
+                    scenario_id=scenario_id,
+                    sort_order=sort_order,
+                    event_type="web.webinteraction.linkClicks",
+                    root=KEY_WEB_WEB_INTERACTION,
+                    required_fields=["name"],
+                    field_bindings=_aep_click_bindings(),
+                    dimension_mappings=_aep_click_dimensions(),
+                    issue_types=issue_types,
+                )
+            )
+        return rows
+
+    if key in _MEDIA_CLICK_FILTER_KEYS:
+        rows = [
+            _launch_media_click_row(key, label, scenario_id, issue_types, sort_order),
+            _gtm_flat_click_row(
+                interaction_filter_key=key,
+                label=label,
+                scenario_id=scenario_id,
+                sort_order=sort_order,
+                event_name=key,
+                issue_types=issue_types,
+            ),
+            _aep_interaction_row(
+                interaction_filter_key=key,
+                label=label,
+                scenario_id=scenario_id,
+                sort_order=sort_order,
+                event_type="web.webinteraction.linkClicks",
+                root=KEY_WEB_WEB_INTERACTION,
+                required_fields=["name"],
+                field_bindings=_aep_click_bindings(),
+                dimension_mappings=_aep_click_dimensions(),
+                issue_types=issue_types,
+            ),
+        ]
+        return rows
+
+    if key in _FEEDBACK_CLICK_FILTER_KEYS:
+        # Launch/GTM: click inject on AEP feedback CSS. AEP observe-only keys stay
+        # without a click contract (legacy observed-tracking verdict).
+        rows = [
+            _launch_feedback_click_row(key, label, scenario_id, issue_types, sort_order),
+            _gtm_flat_click_row(
+                interaction_filter_key=key,
+                label=label,
+                scenario_id=scenario_id,
+                sort_order=sort_order,
+                event_name=key,
+                issue_types=issue_types,
+            ),
+        ]
+        if key not in _AEP_NO_CONTRACT_KEYS:
+            rows.append(
+                _aep_interaction_row(
+                    interaction_filter_key=key,
+                    label=label,
+                    scenario_id=scenario_id,
+                    sort_order=sort_order,
+                    event_type="web.webinteraction.linkClicks",
+                    root=KEY_WEB_WEB_INTERACTION,
+                    required_fields=["name"],
+                    field_bindings=_aep_click_bindings(),
+                    dimension_mappings=_aep_click_dimensions(),
+                    issue_types=issue_types,
+                )
+            )
+        return rows
+
+    if key in _GESTURE_CLICK_FILTER_KEYS:
+        # Launch/GTM: click inject on gesture CSS (proof uses click). AEP keeps
+        # isolated web.gesture.* eventTypes so they cannot false-PASS linkClicks.
+        event_type, gesture_name = _GESTURE_AEP_EVENT_BY_KEY[key]
+        rows = [
+            _launch_gesture_click_row(key, label, scenario_id, issue_types, sort_order),
+            _gtm_flat_click_row(
+                interaction_filter_key=key,
+                label=label,
+                scenario_id=scenario_id,
+                sort_order=sort_order,
+                event_name=key,
+                issue_types=issue_types,
+            ),
+            _aep_interaction_row(
+                interaction_filter_key=key,
+                label=label,
+                scenario_id=scenario_id,
+                sort_order=sort_order,
+                event_type=event_type,
+                root=KEY_WEB_WEB_INTERACTION,
+                required_fields=["name"],
+                field_bindings={
+                    "name": f"literal:{gesture_name}",
+                    "type": LITERAL_OTHER,
+                },
+                dimension_mappings=[
+                    {
+                        "name": "Gesture",
+                        "data_layer_path": KEY_WEB_WEB_INTERACTION_NAME,
+                    },
+                ],
+                coarse_interaction="Gesture",
+                event_trigger_type="custom",
+                issue_types=issue_types,
+            ),
+        ]
+        return rows
+
     rows = [
         _internal_campaign_row(
             interaction_filter_key=key,
@@ -524,29 +1038,7 @@ def _rows_for_subtype(
             issue_types=issue_types,
         ),
     ]
-    if key == "fullscreen_overlay":
-        # The impression IS the product for full-screen takeovers (CTR denominator) and the
-        # WBS 9.5 recipe deploys an enters-viewport impression rule — a click contract here
-        # would demand a click that dismisses the takeover before it can be measured.
-        rows.append(
-            _aep_interaction_row(
-                interaction_filter_key=key,
-                label=label,
-                scenario_id=scenario_id,
-                sort_order=sort_order,
-                event_type="web.overlay.impression",
-                root=KEY_WEB_WEB_INTERACTION,
-                required_fields=["name"],
-                field_bindings={"name": "literal:<Overlay>", "type": LITERAL_OTHER},
-                dimension_mappings=[
-                    {"name": "Overlay", "data_layer_path": KEY_WEB_WEB_INTERACTION_NAME},
-                ],
-                coarse_interaction="Popup",
-                event_trigger_type="viewport",
-                issue_types=issue_types,
-            )
-        )
-    elif key not in _AEP_NO_CONTRACT_KEYS:
+    if key not in _AEP_NO_CONTRACT_KEYS:
         rows.append(
             _aep_interaction_row(
                 interaction_filter_key=key,

@@ -28,11 +28,12 @@ AUDIT_ORPHAN_REAPER_STALE_S=900
 # Optional Celery worker/beat file logs under logs/celery/ (default off)
 # ENABLE_CELERY_LOGS=true
 
-# Always-on schedules (Celery Beat) — FastAPI not required for firing
+# Always-on schedules (Celery Beat) — sole timer when durable workers run
 AUDIT_SCHEDULE_BEAT_ENABLED=1
 AUDIT_SCHEDULE_BEAT_SECONDS=30
-# Optional: disable API poller when Beat is the sole timer
-# AUDIT_SCHEDULE_API_LOOP_ENABLED=0
+AUDIT_SCHEDULE_API_LOOP_ENABLED=0
+AUDIT_SCHEDULE_USE_INPROCESS_EXECUTOR=0
+# Tag / Page / Deep (manual + scheduled) enqueue via core.jobs.enqueue_scan
 ```
 
 ## Start worker + Beat (Windows)
@@ -44,19 +45,28 @@ run-audit-worker.bat
 run-audit-beat.bat
 ```
 
-`run-audit-worker.bat` (Phase 13) starts:
+`run-audit-worker.bat` (Phase 13 / P1) starts:
 
-1. One **control** solo worker: `audit-orchestrator`, `audit-discovery`, `audit-aggregate`
-2. **`AUDIT_PAGE_WORKERS`** solo workers on `audit-page` only (default 2)
+1. One **control** solo worker: `audit-orchestrator`, `audit-aggregate` (no discovery)
+2. One **discovery** solo worker: `audit-discovery` only (CDP BFS cannot starve control)
+3. **`AUDIT_PAGE_WORKERS`** solo workers on `audit-page` only (default 2)
 
 Solo pools do not enforce Celery hard time limits; Phase 10 page budgets still bound each page. Multiple page processes keep one hung page from freezing the run.
+
+When ``AUDIT_SCHEDULE_BEAT_ENABLED=0``, delete ``backend/celerybeat-schedule.*``
+before restarting Beat so stale ``audit.sweep_due_schedules`` entries do not
+flood the control worker. Prefer the FastAPI schedule loop in that recipe.
 
 ### Linux / prod (prefork)
 
 ```bash
-# Control plane
+# Control plane (orchestrator + aggregate + watchdog consumer)
 celery -A core.jobs.audit_celery_app.audit_celery_app worker \
-  -Q audit-orchestrator,audit-discovery,audit-aggregate -l info -c 1
+  -Q audit-orchestrator,audit-aggregate -l info -c 1 -n audit-control@%h
+
+# Discovery (separate process — long CDP BFS)
+celery -A core.jobs.audit_celery_app.audit_celery_app worker \
+  -Q audit-discovery -l info -c 1 --pool=solo -n audit-discovery@%h
 
 # Page workers — hard time limits enforce here
 celery -A core.jobs.audit_celery_app.audit_celery_app worker \

@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Protocol
 
 from core.heal.verification_status import (
+    ROLLED_BACK,
     PROOF_FAILED,
     PROOF_INCONCLUSIVE,
     VERIFIED,
@@ -267,6 +268,8 @@ def _sync_launch_proof_to_heal_history(
             status = str(result.verification_status or "").strip().upper()
             if status == VERIFIED:
                 manifest_status = "verified"
+            elif status == ROLLED_BACK:
+                manifest_status = "rolled_back"
             elif status == PROOF_FAILED:
                 manifest_status = "failed"
             elif status == PROOF_INCONCLUSIVE:

@@ -393,6 +393,34 @@ _CLICK_LIKE_FILTER_KEYS = frozenset(
         "otp_verification",
         "forgot_password",
         "social_login",
+        "tabs",
+        "filters",
+        "category_selection",
+        "menu_navigation",
+        "hamburger_menu",
+        "breadcrumb_navigation",
+        "pagination",
+        "sidebar_navigation",
+        "anchor_link_navigation",
+        "tooltip",
+        "side_drawer",
+        "fullscreen_overlay",
+        "carousel_slider",
+        "video_play_pause",
+        "image_zoom",
+        "lightbox_interaction",
+        "gallery_interaction",
+        "loading_indicators",
+        "progress_bars",
+        "success_messages",
+        "error_messages",
+        "toast_notifications",
+        "confirmation_dialogs",
+        "swipe",
+        "drag_and_drop",
+        "pinch_zoom",
+        "pull_to_refresh",
+        "long_press",
     }
 )
 
@@ -448,6 +476,7 @@ def _default_heal_gap_code_for_row(row: Dict[str, Any]) -> Optional[str]:
 def _ensure_cdp_selector_metadata(row: Dict[str, Any]) -> Dict[str, Any]:
     """Backfill heal CSS selector metadata for CDP audit rows."""
     from core.heal.launch.core.launch_rule_scope import (
+        element_id_selector,
         is_audit_stamp_selector,
         resolve_production_selectors_from_element,
     )
@@ -457,6 +486,17 @@ def _ensure_cdp_selector_metadata(row: Dict[str, Any]) -> Dict[str, Any]:
         return row
     enriched = dict(row)
     element = dict(meta)
+
+    # Prefer a real HTML id over audit stamps or weak aria-label/title fallbacks.
+    id_sel = element_id_selector(element)
+    if id_sel:
+        element["selector"] = id_sel
+        element["selector_unique"] = True
+        element["selector_source"] = "element_id"
+        element.pop("selector_candidates", None)
+        enriched["element_metadata"] = element
+        return enriched
+
     selector = str(element.get("selector") or "").strip()
     if selector and is_audit_stamp_selector(selector):
         production = resolve_production_selectors_from_element(element)

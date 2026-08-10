@@ -253,6 +253,16 @@ def env_heal_proof_rollback_on_fail() -> bool:
     return _env_truthy("HEAL_PROOF_ROLLBACK_ON_FAIL", "false")
 
 
+def env_heal_proof_allow_side_effects() -> bool:
+    """When ON, form/search/video proof may submit/navigate/play unmuted. Default OFF."""
+    return _env_truthy("HEAL_PROOF_ALLOW_SIDE_EFFECTS", "false")
+
+
+def env_heal_proof_allow_generic_click() -> bool:
+    """When ON, click/hover proof may fall back to first visible control. Default OFF."""
+    return _env_truthy("HEAL_PROOF_ALLOW_GENERIC_CLICK", "false")
+
+
 def env_heal_recheck_proof_enabled() -> bool:
     """Master switch for interaction proof during manual/scheduled re-check (Release 6).
 
@@ -315,12 +325,13 @@ def _env_positive_int(name: str, default: int) -> int:
 
 
 def env_audit_deep_cdp_discovery_max_pages() -> int:
-    """BFS inventory floor for Deep Scan CDP discovery (default 200).
+    """Default CDP BFS discovery page cap for Deep Scan (default 20,000).
 
-    Effective discovery limit is ``max(this, requested_page_target)`` — see
+    Aligns with ``AUDIT_MAX_PAGES_PER_RUN``. Explicit UI/schedule
+    ``requested_page_target`` (10/25/50/100) still wins when provided — see
     ``core.audit.depth_limits.effective_discovery_max_pages``.
     """
-    return _env_positive_int("AUDIT_DEEP_CDP_DISCOVERY_MAX_PAGES", 200)
+    return _env_positive_int("AUDIT_DEEP_CDP_DISCOVERY_MAX_PAGES", 20000)
 
 
 def env_audit_max_pages_per_run() -> int:
@@ -329,8 +340,12 @@ def env_audit_max_pages_per_run() -> int:
 
 
 def env_audit_deep_sitemap_seed_limit() -> int:
-    """Sitemap / seed inventory cap feeding Deep Scan reconciliation (default 200)."""
-    return _env_positive_int("AUDIT_DEEP_SITEMAP_SEED_LIMIT", 200)
+    """Sitemap / seed inventory cap feeding Deep Scan (default 20,000).
+
+    Kept in lockstep with discovery / safety caps so manual, diagnose, and
+    scheduled Deep Scans share one inventory ceiling.
+    """
+    return _env_positive_int("AUDIT_DEEP_SITEMAP_SEED_LIMIT", 20000)
 
 
 def env_audit_max_concurrent_urls() -> int:
@@ -376,6 +391,15 @@ def env_audit_browser_teardown_timeout_s() -> int:
 def env_audit_discovery_budget_s() -> int:
     """Max wall time for HTTP/sitemap URL discovery crawl (default 900s)."""
     return _env_positive_int("AUDIT_DISCOVERY_BUDGET_S", 900)
+
+
+def env_audit_deep_cdp_discovery_budget_s() -> int:
+    """Max wall time for durable CDP BFS discovery (default 900s).
+
+    Enforced inside the crawler (Windows-safe). On expiry, discovery returns
+    partial URLs and/or falls back to sitemap seeds instead of hanging forever.
+    """
+    return _env_positive_int("AUDIT_DEEP_CDP_DISCOVERY_BUDGET_S", 900)
 
 
 def env_audit_reachability_budget_s() -> int:

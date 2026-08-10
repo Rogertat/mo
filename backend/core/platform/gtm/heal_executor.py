@@ -34,8 +34,15 @@ from core.platform.gtm.deploy_catalog import (
 )
 from core.platform.gtm.ga4_collect_utils import (
     GTM_AUTH_INTERACTION_FILTER_KEYS,
+    GTM_FEEDBACK_INTERACTION_FILTER_KEYS,
+    GTM_GESTURE_INTERACTION_FILTER_KEYS,
     GTM_INPUT_INTERACTION_FILTER_KEYS,
     GTM_INJECT_INTERACTION_FILTER_KEYS,
+    GTM_MEDIA_INTERACTION_FILTER_KEYS,
+    GTM_NAVIGATION_INTERACTION_FILTER_KEYS,
+    GTM_POPUP_INTERACTION_FILTER_KEYS,
+    GTM_SELECTION_CHANGE_INTERACTION_FILTER_KEYS,
+    GTM_SELECTION_CLICK_INTERACTION_FILTER_KEYS,
 )
 from core.platform.gtm.manifest import new_deploy_manifest, record_created, record_updated
 from core.heal.manifest import set_publish_pre_snapshot
@@ -546,6 +553,20 @@ def _gtm_event_name_from_heal_row(row: Dict[str, Any]) -> str:
         return filter_key
     if filter_key in GTM_INPUT_INTERACTION_FILTER_KEYS:
         return filter_key
+    if filter_key in GTM_SELECTION_CLICK_INTERACTION_FILTER_KEYS:
+        return filter_key
+    if filter_key in GTM_SELECTION_CHANGE_INTERACTION_FILTER_KEYS:
+        return filter_key
+    if filter_key in GTM_NAVIGATION_INTERACTION_FILTER_KEYS:
+        return filter_key
+    if filter_key in GTM_POPUP_INTERACTION_FILTER_KEYS:
+        return filter_key
+    if filter_key in GTM_MEDIA_INTERACTION_FILTER_KEYS:
+        return filter_key
+    if filter_key in GTM_FEEDBACK_INTERACTION_FILTER_KEYS:
+        return filter_key
+    if filter_key in GTM_GESTURE_INTERACTION_FILTER_KEYS:
+        return filter_key
     return ""
 
 
@@ -554,7 +575,7 @@ def _is_gtm_input_event_definition(event_def: Dict[str, Any]) -> bool:
     if not isinstance(event_def, dict):
         return False
     event_name = str(event_def.get("event_name") or "").strip().lower()
-    return event_name in GTM_INPUT_INTERACTION_FILTER_KEYS
+    return event_name in GTM_INPUT_INTERACTION_FILTER_KEYS | GTM_SELECTION_CHANGE_INTERACTION_FILTER_KEYS
 
 
 def _is_gtm_auth_event_definition(event_def: Dict[str, Any]) -> bool:
@@ -564,6 +585,19 @@ def _is_gtm_auth_event_definition(event_def: Dict[str, Any]) -> bool:
     event_name = str(event_def.get("event_name") or "").strip().lower()
     if event_name in GTM_AUTH_INTERACTION_FILTER_KEYS:
         return True
+    if event_name in GTM_SELECTION_CLICK_INTERACTION_FILTER_KEYS:
+        # Selection clicks use link_text params, not auth form_id heuristics.
+        return False
+    if event_name in GTM_NAVIGATION_INTERACTION_FILTER_KEYS:
+        return False
+    if event_name in GTM_POPUP_INTERACTION_FILTER_KEYS:
+        return False
+    if event_name in GTM_MEDIA_INTERACTION_FILTER_KEYS:
+        return False
+    if event_name in GTM_FEEDBACK_INTERACTION_FILTER_KEYS:
+        return False
+    if event_name in GTM_GESTURE_INTERACTION_FILTER_KEYS:
+        return False
     params = event_def.get("parameters") if isinstance(event_def.get("parameters"), dict) else {}
     param_paths = {str(v).strip().lower() for v in params.values() if str(v).strip()}
     param_names = {str(k).strip().lower() for k in params.keys() if str(k).strip()}
@@ -582,9 +616,21 @@ def _is_gtm_click_event_definition(event_def: Dict[str, Any]) -> bool:
         return False
     if _is_gtm_input_event_definition(event_def):
         return False
+    event_name = str(event_def.get("event_name") or "").strip().lower()
+    if event_name in GTM_SELECTION_CLICK_INTERACTION_FILTER_KEYS:
+        return True
+    if event_name in GTM_NAVIGATION_INTERACTION_FILTER_KEYS:
+        return True
+    if event_name in GTM_POPUP_INTERACTION_FILTER_KEYS:
+        return True
+    if event_name in GTM_MEDIA_INTERACTION_FILTER_KEYS:
+        return True
+    if event_name in GTM_FEEDBACK_INTERACTION_FILTER_KEYS:
+        return True
+    if event_name in GTM_GESTURE_INTERACTION_FILTER_KEYS:
+        return True
     if _is_gtm_auth_event_definition(event_def):
         return True
-    event_name = str(event_def.get("event_name") or "").strip().lower()
     if not event_name:
         return False
     if event_name in {"page_view", "pageview", "page_load", "pageload"}:
@@ -721,8 +767,8 @@ def _collect_gtm_click_inject_specs(
         filter_key = _gtm_click_filter_key_from_row(row)
         if filter_key in _GTM_NON_CLICK_FILTER_KEYS:
             continue
-        if filter_key in GTM_INPUT_INTERACTION_FILTER_KEYS:
-            # Input family uses change inject, not click.
+        if filter_key in GTM_INPUT_INTERACTION_FILTER_KEYS | GTM_SELECTION_CHANGE_INTERACTION_FILTER_KEYS:
+            # Input / selection-change families use change inject, not click.
             continue
         event_name = _gtm_event_name_from_heal_row(row)
         if not event_name:
@@ -799,7 +845,7 @@ def _collect_gtm_change_inject_specs(
         if not isinstance(row, dict):
             continue
         filter_key = _gtm_click_filter_key_from_row(row)
-        if filter_key not in GTM_INPUT_INTERACTION_FILTER_KEYS:
+        if filter_key not in GTM_INPUT_INTERACTION_FILTER_KEYS | GTM_SELECTION_CHANGE_INTERACTION_FILTER_KEYS:
             continue
         event_name = _gtm_event_name_from_heal_row(row) or filter_key
         if not event_name:
@@ -3281,7 +3327,7 @@ class GtmHealExecutor:
         elif deferred_proof or proof_requested:
             manifest_status = "published_unverified"
         else:
-            manifest_status = "verified"
+            manifest_status = "published_unverified"
 
         deploy_manifest = completion.get("deploy_manifest") or {}
         if not isinstance(deploy_manifest, dict):
@@ -3308,4 +3354,7 @@ class GtmHealExecutor:
         if proof_job_id:
             out["proof_job_id"] = proof_job_id
             out["verification_status"] = "VERIFYING"
+        elif proof_requested:
+            out["verification_status"] = "PUBLISHED_UNVERIFIED"
+            out["proof_skip_reason"] = "proof_not_scheduled"
         return out

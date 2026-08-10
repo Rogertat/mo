@@ -6,7 +6,7 @@ Manages WebSocket connections and broadcasts audit status updates
 
 import asyncio
 import logging
-from typing import Any, Awaitable, Dict, List, Optional, TypeVar
+from typing import Any, Awaitable, Callable, Dict, List, Optional, TypeVar
 
 from fastapi import WebSocket, WebSocketDisconnect
 from starlette.websockets import WebSocketState
@@ -45,13 +45,16 @@ class AuditWebSocketManager:
             return loop
         return None
 
-    async def _run_on_main_loop(self, coro: Awaitable[T]) -> Optional[T]:
+    async def _run_on_main_loop(self, coro_factory: Callable[[], Awaitable[T]]) -> Optional[T]:
         """
         Run a coroutine on the loop that owns WebSocket connections.
 
         Audits run in a worker thread with a separate event loop (for Playwright on
         Windows). WebSocket objects must be read/written only on the loop that
         accepted them, so cross-loop callers are marshalled via run_coroutine_threadsafe.
+
+        Accepts a zero-arg factory so the coroutine is only created when a runnable
+        main loop exists (Celery / workers have no API WebSocket loop).
         """
         main_loop = self._resolve_main_loop()
         if main_loop is None:
@@ -64,13 +67,13 @@ class AuditWebSocketManager:
             current_loop = None
 
         if current_loop is main_loop:
-            return await coro
+            return await coro_factory()
 
         if not main_loop.is_running():
             logger.debug("Main event loop is not running; skipping WebSocket dispatch")
             return None
 
-        future = asyncio.run_coroutine_threadsafe(coro, main_loop)
+        future = asyncio.run_coroutine_threadsafe(coro_factory(), main_loop)
         if current_loop is not None:
             return await asyncio.wrap_future(future)
 
@@ -127,7 +130,9 @@ class AuditWebSocketManager:
         Broadcast a message to all WebSocket connections for a specific audit session.
         Safe to call from the main loop or the audit worker thread loop.
         """
-        await self._run_on_main_loop(self._do_broadcast(audit_session_id, message))
+        await self._run_on_main_loop(
+            lambda: self._do_broadcast(audit_session_id, message)
+        )
 
     @staticmethod
     def _socket_is_connected(websocket: WebSocket) -> bool:

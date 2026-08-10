@@ -137,6 +137,7 @@ def test_build_heal_manifest_from_completion_uses_deploy_manifest_entities():
     assert manifest["healed_by_email"] == "healer@example.com"
     assert isinstance(manifest["created"], list)
     assert "status" in manifest
+    assert manifest["status"] == "published_unverified"
     assert "publish" in manifest
     assert "proof" in manifest
     assert manifest["contract_provenance"]["validation"]["publish_authorized"]

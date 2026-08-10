@@ -149,7 +149,13 @@ async def _run_tag_scan(project_data: dict, *, audit_id: int = 501) -> tuple:
                         enable_cdp_fallback=False,
                     )
 
-    saved = session.add.call_args_list[0][0][0]
+    saved = None
+    for call in session.add.call_args_list:
+        obj = call[0][0]
+        if hasattr(obj, "technical_details") and hasattr(obj, "evidence_summary"):
+            saved = obj
+            break
+    assert saved is not None, "expected Tag Scan to persist an audit row via session.add"
     return payload, saved
 
 

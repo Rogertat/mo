@@ -63,10 +63,76 @@ GTM_INPUT_INTERACTION_FILTER_KEYS = frozenset(
     }
 )
 
+# Selection family: tabs/filters click inject; sort / multi-select change inject.
+GTM_SELECTION_CLICK_INTERACTION_FILTER_KEYS = frozenset(
+    {"tabs", "filters", "category_selection"}
+)
+GTM_SELECTION_CHANGE_INTERACTION_FILTER_KEYS = frozenset(
+    {"sort_selection", "multi_select_dropdown"}
+)
+
+# Navigation family: all click-shaped inject (menu / breadcrumb / pagination / …).
+GTM_NAVIGATION_INTERACTION_FILTER_KEYS = frozenset(
+    {
+        "menu_navigation",
+        "hamburger_menu",
+        "breadcrumb_navigation",
+        "pagination",
+        "sidebar_navigation",
+        "anchor_link_navigation",
+    }
+)
+
+# Popup & Overlay: click-shaped inject (tooltip / drawer / fullscreen surface).
+GTM_POPUP_INTERACTION_FILTER_KEYS = frozenset(
+    {"tooltip", "side_drawer", "fullscreen_overlay"}
+)
+
+# Media family: click-shaped inject (carousel / video / zoom / lightbox / gallery).
+GTM_MEDIA_INTERACTION_FILTER_KEYS = frozenset(
+    {
+        "carousel_slider",
+        "video_play_pause",
+        "image_zoom",
+        "lightbox_interaction",
+        "gallery_interaction",
+    }
+)
+
+# Feedback: click-shaped inject (toast / confirm / status surfaces).
+GTM_FEEDBACK_INTERACTION_FILTER_KEYS = frozenset(
+    {
+        "loading_indicators",
+        "progress_bars",
+        "success_messages",
+        "error_messages",
+        "toast_notifications",
+        "confirmation_dialogs",
+    }
+)
+
+# Gesture: click-shaped inject on gesture surfaces.
+GTM_GESTURE_INTERACTION_FILTER_KEYS = frozenset(
+    {
+        "swipe",
+        "drag_and_drop",
+        "pinch_zoom",
+        "pull_to_refresh",
+        "long_press",
+    }
+)
+
 GTM_INJECT_INTERACTION_FILTER_KEYS = (
     GTM_CLICK_INTERACTION_FILTER_KEYS
     | GTM_AUTH_INTERACTION_FILTER_KEYS
     | GTM_INPUT_INTERACTION_FILTER_KEYS
+    | GTM_SELECTION_CLICK_INTERACTION_FILTER_KEYS
+    | GTM_SELECTION_CHANGE_INTERACTION_FILTER_KEYS
+    | GTM_NAVIGATION_INTERACTION_FILTER_KEYS
+    | GTM_POPUP_INTERACTION_FILTER_KEYS
+    | GTM_MEDIA_INTERACTION_FILTER_KEYS
+    | GTM_FEEDBACK_INTERACTION_FILTER_KEYS
+    | GTM_GESTURE_INTERACTION_FILTER_KEYS
 )
 
 GA4_CTA_LINK_PROOF_EVENT_NAMES = frozenset(
@@ -243,6 +309,34 @@ def is_gtm_auth_interaction_filter_key(filter_key: str) -> bool:
 
 def is_gtm_input_interaction_filter_key(filter_key: str) -> bool:
     return str(filter_key or "").strip().lower() in GTM_INPUT_INTERACTION_FILTER_KEYS
+
+
+def is_gtm_selection_click_interaction_filter_key(filter_key: str) -> bool:
+    return str(filter_key or "").strip().lower() in GTM_SELECTION_CLICK_INTERACTION_FILTER_KEYS
+
+
+def is_gtm_selection_change_interaction_filter_key(filter_key: str) -> bool:
+    return str(filter_key or "").strip().lower() in GTM_SELECTION_CHANGE_INTERACTION_FILTER_KEYS
+
+
+def is_gtm_navigation_interaction_filter_key(filter_key: str) -> bool:
+    return str(filter_key or "").strip().lower() in GTM_NAVIGATION_INTERACTION_FILTER_KEYS
+
+
+def is_gtm_popup_interaction_filter_key(filter_key: str) -> bool:
+    return str(filter_key or "").strip().lower() in GTM_POPUP_INTERACTION_FILTER_KEYS
+
+
+def is_gtm_media_interaction_filter_key(filter_key: str) -> bool:
+    return str(filter_key or "").strip().lower() in GTM_MEDIA_INTERACTION_FILTER_KEYS
+
+
+def is_gtm_feedback_interaction_filter_key(filter_key: str) -> bool:
+    return str(filter_key or "").strip().lower() in GTM_FEEDBACK_INTERACTION_FILTER_KEYS
+
+
+def is_gtm_gesture_interaction_filter_key(filter_key: str) -> bool:
+    return str(filter_key or "").strip().lower() in GTM_GESTURE_INTERACTION_FILTER_KEYS
 
 
 def is_gtm_inject_interaction_filter_key(filter_key: str) -> bool:

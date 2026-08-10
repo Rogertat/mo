@@ -276,7 +276,10 @@ def execute_gtm_rollback(
     config_id: int,
     project_id: int,
     event_names: Optional[List[str]] = None,
+    scenario_ids: Optional[List[str]] = None,
+    row_keys: Optional[List[str]] = None,
     include_base: bool = False,
+    full_rollback: Optional[bool] = None,
     rolled_back_by_email: Optional[str] = None,
     rolled_back_by_user_id: Optional[int] = None,
 ) -> Dict[str, Any]:
@@ -292,13 +295,36 @@ def execute_gtm_rollback(
     if manifest.get("rolled_back"):
         raise ValueError("This implementation was already rolled back")
 
+    from core.platform.gtm.scope import resolve_gtm_rollback_event_names
+
+    resolved_events = resolve_gtm_rollback_event_names(
+        event_names=event_names,
+        scenario_ids=scenario_ids,
+        row_keys=row_keys,
+        manifest=manifest,
+    )
+
     heal_context = manifest.get("heal_context") or {}
-    if include_base is False and heal_context.get("deploy_all_goals"):
+    if full_rollback is True:
         include_base = True
+    elif full_rollback is False:
+        if not resolved_events and not include_base:
+            return {
+                "success": False,
+                "skipped": True,
+                "reason": "empty_rollback_scope",
+                "implementation_id": implementation_id,
+                "event_names": [],
+                "deleted": {"tags": [], "triggers": [], "variables": []},
+                "errors": [],
+            }
+    else:
+        if include_base is False and heal_context.get("deploy_all_goals"):
+            include_base = True
 
     scoped = filter_manifest_for_rollback(
         manifest,
-        event_names=event_names,
+        event_names=resolved_events,
         include_base=include_base,
     )
     created = as_nested_buckets(scoped, field="created", platform="gtm")
@@ -444,18 +470,34 @@ def execute_gtm_rollback(
     if active_workspace:
         manifest["post_publish_workspace_id"] = str(active_workspace)
 
-    manifest["rolled_back"] = True
-    manifest["rolled_back_at"] = datetime.now(timezone.utc).isoformat()
+    is_partial = bool(resolved_events) and not include_base
+    if is_partial:
+        partial_rollbacks = list(manifest.get("partial_rollbacks") or [])
+        if not isinstance(partial_rollbacks, list):
+            partial_rollbacks = []
+        partial_rollbacks.append(
+            {
+                "event_names": list(resolved_events or []),
+                "rolled_back_at": datetime.now(timezone.utc).isoformat(),
+                "rolled_back_by_email": rolled_back_by_email,
+            }
+        )
+        manifest["partial_rollbacks"] = partial_rollbacks
+    else:
+        manifest["rolled_back"] = True
+        manifest["rolled_back_at"] = datetime.now(timezone.utc).isoformat()
+        if rolled_back_by_email:
+            manifest["rolled_back_by_email"] = rolled_back_by_email
+        if rolled_back_by_user_id is not None:
+            manifest["rolled_back_by_user_id"] = rolled_back_by_user_id
     manifest["rollback_workspace_id"] = workspace_id
-    if rolled_back_by_email:
-        manifest["rolled_back_by_email"] = rolled_back_by_email
-    if rolled_back_by_user_id is not None:
-        manifest["rolled_back_by_user_id"] = rolled_back_by_user_id
 
     gtm_result = {
         "implementation_id": implementation_id,
         "status": "completed",
         "gtm_rollback_status": "completed",
+        "partial": is_partial,
+        "event_names": list(resolved_events or []),
         "deleted": deleted,
         "restored": restored,
         "errors": errors,
@@ -560,7 +602,7 @@ def append_gtm_heal_history(
         heal_id=deploy_manifest.get("heal_id") or implementation_id,
         project_id=getattr(config, "project_id", None),
         actor_user_id=actor_user_id or deploy_manifest.get("healed_by_user_id"),
-        status=str(deploy_manifest.get("status") or "verified"),
+        status=str(deploy_manifest.get("status") or "published_unverified"),
     )
     if actor_email and not storage_manifest.get("healed_by_email"):
         storage_manifest["healed_by_email"] = actor_email

@@ -7,7 +7,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { SidebarTrigger } from "@/components/ui/sidebar"
 import { Separator } from "@/components/ui/separator"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
-import { Shield, Pencil, Trash2, Check, Search, Users, Settings, Save, ChevronLeft, ChevronDown, ChevronUp, ScrollText, Network, KeyRound, GitBranch, Palette } from "lucide-react"
+import { Shield, Pencil, Trash2, Check, Search, Users, Settings, Save, ChevronLeft, ChevronDown, ChevronUp, ScrollText, Network, KeyRound, GitBranch, Palette, MousePointerClick } from "lucide-react"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { Checkbox } from "@/components/ui/checkbox"
 import { useState, useEffect, useCallback } from "react"
@@ -30,6 +30,7 @@ import { toast } from "@/components/ui/use-toast"
 import { Badge } from "@/components/ui/badge"
 import { SettingsActivityLog } from "@/components/settings-activity-log"
 import { HealInteractionMappingsSettings } from "@/components/heal-interaction-mappings-settings"
+import { InteractionManagementPage } from "@/components/interaction-management/interaction-management-page"
 import { WhiteLabelingSettings } from "@/components/white-label/white-labeling"
 import { ProjectPagination } from "@/components/project-pagination"
 
@@ -40,6 +41,7 @@ type SettingsTab =
   | "password"
   | "heal_mappings"
   | "white_labeling"
+  | "interactions"
 
 const SETTINGS_TABS = new Set<SettingsTab>([
   "users",
@@ -48,6 +50,7 @@ const SETTINGS_TABS = new Set<SettingsTab>([
   "password",
   "heal_mappings",
   "white_labeling",
+  "interactions",
 ])
 
 function parseSettingsTab(value: string | null): SettingsTab | null {
@@ -154,7 +157,13 @@ export default function SettingsPage() {
   useEffect(() => {
     // Wait until role is known so we don't bounce admin deep-links during initial load.
     if (!currentUserRole) return
-    if (!isAdmin && (settingsTab === "users" || settingsTab === "heal_mappings" || settingsTab === "white_labeling")) {
+    if (
+      !isAdmin &&
+      (settingsTab === "users" ||
+        settingsTab === "heal_mappings" ||
+        settingsTab === "white_labeling" ||
+        settingsTab === "interactions")
+    ) {
       setSettingsTab("integrations")
       setSearchParams(
         (prev) => {
@@ -489,6 +498,22 @@ export default function SettingsPage() {
               >
                 <Palette className="h-4 w-4" />
                 White Labeling
+              </button>
+            )}
+
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() => selectSettingsTab("interactions")}
+                className={[
+                  "inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-md transition-colors whitespace-nowrap shrink-0",
+                  settingsTab === "interactions"
+                    ? "bg-green-600 text-white shadow"
+                    : "text-muted-foreground hover:text-foreground",
+                ].join(" ")}
+              >
+                <MousePointerClick className="h-4 w-4" />
+                Interaction Management
               </button>
             )}
 
@@ -1165,6 +1190,10 @@ export default function SettingsPage() {
 
       {isAdmin && settingsTab === "white_labeling" && (
         <WhiteLabelingSettings embedded />
+      )}
+
+      {isAdmin && settingsTab === "interactions" && (
+        <InteractionManagementPage />
       )}
 
       {settingsTab === "integrations" && (

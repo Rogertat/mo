@@ -49,6 +49,56 @@ export function normalizeAuditTypeValue(value: unknown): AuditType | null {
   return inferred[0] ?? null
 }
 
+type TechnicalDetailsForAuditType = {
+  audit_type?: unknown
+  platforms?: unknown
+  tag_scan_status?: unknown
+  tag_scan?: {
+    tag_scan_status?: unknown
+    mapping?: { platform?: unknown }
+    parse?: Record<string, unknown>
+  }
+}
+
+/**
+ * Resolve UI audit type from technical_details (and optional URL/session hint).
+ * Prefer explicit audit_type; fall back to Tag Scan status/mapping so GTM runs
+ * never render as Adobe Launch when audit_type was not stamped.
+ */
+export function resolveAuditTypeFromTechnicalDetails(
+  technicalDetails?: TechnicalDetailsForAuditType | null,
+  fallback?: unknown
+): AuditType | null {
+  const tech = technicalDetails && typeof technicalDetails === "object" ? technicalDetails : null
+  const fromExplicit = normalizeAuditTypeValue(tech?.audit_type)
+  if (fromExplicit) return fromExplicit
+
+  const platforms = tech?.platforms
+  if (Array.isArray(platforms)) {
+    for (const item of platforms) {
+      const fromPlatform = normalizeAuditTypeValue(item)
+      if (fromPlatform) return fromPlatform
+    }
+  }
+
+  const mappingPlatform = normalizeAuditTypeValue(tech?.tag_scan?.mapping?.platform)
+  if (mappingPlatform) return mappingPlatform
+
+  const parse = tech?.tag_scan?.parse
+  if (parse && typeof parse === "object") {
+    if (parse.gtm) return "gtm"
+    if (parse.aep || parse.aep_websdk) return "aep_websdk"
+    if (parse.adobe_launch || parse.launch) return "adobe_launch"
+  }
+
+  const status = asString(tech?.tag_scan_status ?? tech?.tag_scan?.tag_scan_status).toLowerCase()
+  if (status.startsWith("gtm_")) return "gtm"
+  if (status.startsWith("aep_")) return "aep_websdk"
+  if (status.startsWith("launch_")) return "adobe_launch"
+
+  return normalizeAuditTypeValue(fallback)
+}
+
 export function mergeAllowedAuditTypes(...sources: AuditType[][]): AuditType[] {
   const set = new Set<AuditType>()
   sources.flat().forEach((t) => {

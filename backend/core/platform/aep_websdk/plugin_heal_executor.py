@@ -255,7 +255,7 @@ class AepHealExecutor:
         elif deferred_proof or proof_requested:
             manifest_status = "published_unverified"
         else:
-            manifest_status = "verified"
+            manifest_status = "published_unverified"
 
         manifest = finalize_manifest_for_storage(
             manifest,
@@ -284,41 +284,45 @@ class AepHealExecutor:
         if proof_job_id:
             out["proof_job_id"] = proof_job_id
             out["verification_status"] = "VERIFYING"
+        elif proof_requested:
+            out["verification_status"] = "PUBLISHED_UNVERIFIED"
+            out["proof_skip_reason"] = "proof_not_scheduled"
 
+        # Inline prove only for explicit opt-in (tests / non-production). Production
+        # triggers keep skip_proof=True and use deferred proof jobs.
         if not deferred_proof and _should_run_inline_proof(cfg):
-            from core.platform.aep_websdk.heal_proof_driver import AepProofDriver
+            from core.proof.adapters import build_aep_proof_request
+            from core.proof.orchestrator import run_proof
+            from core.proof.persistence import InMemoryProofStore
 
-            proof_contract = dict(completion) if completion else dict(out)
-            if out["url"] and not proof_contract.get("heal_url"):
-                proof_contract["heal_url"] = out["url"]
-            if cfg.get("page_factory") is not None:
-                proof_contract["page_factory"] = cfg["page_factory"]
-            proof_result = await AepProofDriver().verify(str(out["url"] or ""), proof_contract)
-            out["proof"] = proof_result
-            if isinstance(proof_result, dict):
-                status = str(proof_result.get("status") or "").strip().lower()
-                summary = proof_result.get("summary") if isinstance(proof_result.get("summary"), dict) else {}
-                failed = status in {"failed", "fail", "proof_failed"} or int(
-                    summary.get("FAIL") or 0
-                ) > 0
-                if failed and bool(cfg.get("rollback_on_fail")):
-                    from core.platform.aep_websdk.rollback_executor import AepRollback
-
-                    rb = await AepRollback().revert_async(
-                        manifest,
-                        {
-                            **cfg,
-                            "property_id": str(
-                                cfg.get("property_id")
-                                or heal_context.get("property_id")
-                                or ""
-                            ),
-                            "tags_client": cfg.get("tags_client"),
-                        },
-                    )
-                    out["rolled_back"] = True
-                    out["rollback"] = rb
-                    out["status"] = "PROOF_FAILED_ROLLED_BACK"
+            req = build_aep_proof_request(
+                implementation_id=implementation_id,
+                config_id=config_id,
+                project_id=int(cfg.get("project_id") or 0),
+                heal_context=heal_context,
+                completion=completion,
+                project_details=dict(cfg.get("xdr_config") or {}),
+                rollback_on_fail=bool(cfg.get("rollback_on_fail")),
+            )
+            if cfg.get("page_factory") is not None and isinstance(req.expected_contract, dict):
+                req.expected_contract = {
+                    **req.expected_contract,
+                    "page_factory": cfg["page_factory"],
+                }
+            proof_result_obj = await run_proof(
+                req,
+                store=InMemoryProofStore(),
+                rollback_fn=None if not cfg.get("rollback_on_fail") else None,
+            )
+            out["proof"] = (
+                proof_result_obj.driver_result
+                if isinstance(proof_result_obj.driver_result, dict)
+                else {"status": proof_result_obj.verification_status}
+            )
+            out["verification_status"] = proof_result_obj.verification_status
+            out["rolled_back"] = bool(proof_result_obj.rolled_back)
+            if proof_result_obj.rolled_back:
+                out["status"] = "PROOF_FAILED_ROLLED_BACK"
 
         if not cfg.get("skip_activity_log"):
             try:

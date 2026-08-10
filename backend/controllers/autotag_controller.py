@@ -37,7 +37,10 @@ from core.heal.launch.core.deploy_plan import (
     resolve_scoped_project_data_for_heal,
     validate_heal_deploy_project_data,
 )
-from core.heal.launch.core.runtime_proof import enrich_heal_rows_source_urls
+from core.heal.launch.core.runtime_proof import (
+    enrich_heal_rows_element_context,
+    enrich_heal_rows_source_urls,
+)
 from core.platform.launch.rule_components import (
     build_rule_component_payloads,
     build_send_beacon_settings,
@@ -181,7 +184,7 @@ data_processor = SimpleDataProcessor()
 
 logger = logging.getLogger(__name__)
 
-from models.autotag_api_schemas import DynamicImplementationRequest, OAuthRequest, GtmSchemaDetails, GtmConfigureRequest, GtmTriggerImplementationRequest, AdobeTriggerImplementationRequest, AdobeHealImpactRequest, AdobeHealVerificationRequest, AdobeHealValidationLogRequest, AdobeHealRuntimeProofRequest, AdobeSendBeaconPreviewRequest, GtmRollbackRequest, AdobeRollbackRequest, AepTriggerImplementationRequest, AepHealPreviewRequest, AepHealRuntimeProofRequest, GtmHealRuntimeProofRequest, AepRollbackRequest, GtmOAuthStartRequest, GtmOAuthExchangeRequest, GtmApiCredentialsBody, GtmListContainersRequest, GtmListWorkspacesRequest, GtmResolveContainerRequest, GtmResolveWorkspaceRequest, GtmListClientsRequest, PropertyCreateRequest, ExtensionCreateRequest, ReportSuites, AutotagProcess, ComprehensiveExtensionRequest, ExtensionResult, ComprehensiveExtensionResponse, BackgroundExtensionRequest, BackgroundExtensionResponse, ExtensionProgressUpdate
+from models.autotag_api_schemas import DynamicImplementationRequest, OAuthRequest, GtmSchemaDetails, GtmConfigureRequest, GtmTriggerImplementationRequest, AdobeTriggerImplementationRequest, AdobeHealImpactRequest, AdobeHealVerificationRequest, AdobeHealValidationLogRequest, AdobeHealRuntimeProofRequest, AdobeSendBeaconPreviewRequest, GtmRollbackRequest, AdobeRollbackRequest, AepTriggerImplementationRequest, AepHealPreviewRequest, AepHealRuntimeProofRequest, GtmHealRuntimeProofRequest, GtmHealPreviewRequest, AepRollbackRequest, GtmOAuthStartRequest, GtmOAuthExchangeRequest, GtmApiCredentialsBody, GtmListContainersRequest, GtmListWorkspacesRequest, GtmResolveContainerRequest, GtmResolveWorkspaceRequest, GtmListClientsRequest, PropertyCreateRequest, ExtensionCreateRequest, ReportSuites, AutotagProcess, ComprehensiveExtensionRequest, ExtensionResult, ComprehensiveExtensionResponse, BackgroundExtensionRequest, BackgroundExtensionResponse, ExtensionProgressUpdate
 router = APIRouter(prefix="/api/autotag", tags=["Autotag Configuration"])
 
 from core.constants.autotag import (
@@ -3746,6 +3749,64 @@ def disconnect_gtm_configuration(
         db.rollback()
         logger.error("Error disconnecting GTM for project %s: %s", project_id, str(e))
         raise HTTPException(status_code=500, detail=f"Error disconnecting GTM: {str(e)}")
+
+
+@router.post("/gtm/heal-preview", response_model=Dict[str, Any])
+async def preview_gtm_heal(
+    request: GtmHealPreviewRequest,
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(get_current_user),
+):
+    """Read-only GTM heal preview — fingerprints selection for drift checks (Phase 6.3).
+
+    Writes nothing to Google Tag Manager. Trigger with ``preview_fingerprint`` returns
+    409 when the recomputed plan no longer matches.
+    """
+    require_deploy_executor(current_user)
+    try:
+        config = db.get(AutotagConfigureDB, request.config_id)
+        if not config:
+            raise HTTPException(
+                status_code=404,
+                detail=f"Configuration with ID {request.config_id} not found",
+            )
+        if config.project_id != request.project_id:
+            raise HTTPException(status_code=400, detail=MSG_CONFIG_ID_AND_PROJECT_ID_MISMATCH)
+
+        from core.heal.gtm.preview import build_gtm_heal_preview
+
+        heal_context = {
+            "issue_types": list(request.issue_types or []),
+            "categories": list(request.categories or []),
+            "scenario_ids": list(request.scenario_ids or []),
+            "row_keys": list(request.row_keys or []),
+            "heal_rows": enrich_heal_rows_source_urls(
+                list(request.heal_rows or []),
+                row_keys=list(request.row_keys or []),
+                heal_url=getattr(request, "heal_url", None),
+            ),
+        }
+        project_data = (
+            request.scoped_project_data
+            if isinstance(request.scoped_project_data, dict)
+            else {}
+        )
+        if not project_data:
+            try:
+                project_data = json.loads(config.auto_tag_project_details or "{}")
+            except json.JSONDecodeError:
+                project_data = {}
+        preview = build_gtm_heal_preview(heal_context, project_data=project_data)
+        preview["config_id"] = request.config_id
+        preview["project_id"] = request.project_id
+        return preview
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error("GTM heal preview failed: %s", e)
+        raise HTTPException(status_code=500, detail=f"GTM heal preview failed: {e}")
+
+
 @router.post("/gtm/trigger-implementation", response_model=Dict[str, Any])
 async def trigger_gtm_implementation(
     background_tasks: BackgroundTasks,
@@ -3806,11 +3867,16 @@ async def trigger_gtm_implementation(
             "scenario_ids": list(request.scenario_ids or []),
             "deploy_all_goals": bool(request.deploy_all_goals),
             "row_keys": list(request.row_keys or []),
-            "heal_rows": list(request.heal_rows or []),
+            "heal_rows": enrich_heal_rows_source_urls(
+                list(request.heal_rows or []),
+                row_keys=list(request.row_keys or []),
+                heal_url=getattr(request, "heal_url", None),
+            ),
             "scoped_project_data": request.scoped_project_data,
             "proof_requested": bool(request.auto_verify),
         }
         from core.heal.gtm.heal_url import resolve_gtm_heal_url
+        from core.heal.gtm.preview import assert_gtm_preview_fingerprint, build_gtm_heal_plan
 
         heal_url = str(getattr(request, "heal_url", "") or "").strip()
         if not heal_url:
@@ -3821,6 +3887,35 @@ async def trigger_gtm_implementation(
         if heal_url:
             heal_context["heal_url"] = heal_url
             heal_context["url"] = heal_url
+
+        fingerprint = str(getattr(request, "preview_fingerprint", None) or "").strip()
+        project_data_for_plan = (
+            request.scoped_project_data
+            if isinstance(request.scoped_project_data, dict)
+            else {}
+        )
+        if fingerprint:
+            try:
+                previewed_plan = assert_gtm_preview_fingerprint(
+                    heal_context,
+                    fingerprint,
+                    project_data=project_data_for_plan,
+                )
+            except ValueError:
+                raise HTTPException(
+                    status_code=409,
+                    detail=(
+                        "The GTM heal plan changed since it was previewed. "
+                        "Close the dialog and open Preview again to review the current plan."
+                    ),
+                )
+            heal_context["preview_plan"] = previewed_plan
+        elif request.deploy_request_id:
+            previewed_plan = build_gtm_heal_plan(
+                heal_context, project_data=project_data_for_plan
+            )
+            heal_context["preview_plan"] = previewed_plan
+
         if request.original_audit_id:
             heal_context["original_audit_id"] = request.original_audit_id
             from core.audit.workflow_timing import start_auto_heal_stage
@@ -3848,7 +3943,7 @@ async def trigger_gtm_implementation(
 
         start_heal_kwargs = dict(
             platform="gtm",
-            heal_rows=list(request.heal_rows or []),
+            heal_rows=list(heal_context.get("heal_rows") or []),
             config={
                 "implementation_id": implementation_id,
                 "config_id": request.config_id,
@@ -4622,7 +4717,7 @@ def _build_aep_heal_context(request: Any, schema_details: Dict[str, Any], comple
         "categories": list(request.categories or []),
         "scenario_ids": list(request.scenario_ids or []),
         "row_keys": list(request.row_keys or []),
-        "heal_rows": list(request.heal_rows or []),
+        "heal_rows": enrich_heal_rows_element_context(list(request.heal_rows or [])),
         "publish_environment": normalize_launch_publish_environment(request.publish_environment),
         # AEP connect options saved by the configure form (auto-fetched dropdowns).
         # publish_environment_id pins the EXACT environment the site's snippet loads
@@ -5711,6 +5806,8 @@ async def rollback_gtm_implementation(
                 "config_id": request.config_id,
                 "project_id": request.project_id,
                 "event_names": list(request.event_names or []) or None,
+                "scenario_ids": list(request.scenario_ids or []),
+                "row_keys": list(request.row_keys or []),
                 "include_base": bool(request.include_base),
                 "rolled_back_by_email": actor_email,
                 "rolled_back_by_user_id": actor_user_id,

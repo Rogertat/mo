@@ -69,10 +69,39 @@ def _consent_dismiss_timeout_s() -> float:
         return 3.0
 
 
+def _discovery_budget_s() -> float:
+    """Wall-clock budget for one CDP BFS discovery run (Windows-safe)."""
+    try:
+        from env_defaults import env_audit_deep_cdp_discovery_budget_s
+
+        return float(env_audit_deep_cdp_discovery_budget_s())
+    except Exception:
+        return 900.0
+
+
 def _max_pages(*, requested_page_target: Optional[int] = None) -> int:
     from core.audit.depth_limits import effective_discovery_max_pages
 
     return int(effective_discovery_max_pages(requested_page_target=requested_page_target))
+
+
+def _stamp_discovery_heartbeat(audit_session_id: Optional[str], *, visited: int, found: int) -> None:
+    """Best-effort Redis heartbeat so watchdog can tell slow vs dead discovery."""
+    session = str(audit_session_id or "").strip()
+    if not session:
+        return
+    try:
+        from core.jobs.audit_task_config import make_redis_client
+
+        client = make_redis_client()
+        if client is None:
+            return
+        key = f"xdr:deep_discovery_hb:{session}"
+        payload = f"{int(time.time())}:{int(visited)}:{int(found)}"
+        ttl = max(120, int(_discovery_budget_s()) + 300)
+        client.set(key, payload, ex=ttl)
+    except Exception as exc:
+        logger.debug("discovery heartbeat skipped: %s", exc)
 
 
 @dataclass
@@ -87,6 +116,7 @@ class DiscoveryResult:
     snapshot: Optional[FrontierSnapshot] = None
     inventory_truncated: bool = False
     discovery_max_pages: Optional[int] = None
+    deadline_exceeded: bool = False
 
     def as_metadata(self) -> Dict[str, Any]:
         meta = {
@@ -97,6 +127,7 @@ class DiscoveryResult:
             "failed_count": len(self.failed),
             "excluded_count": len(self.excluded),
             "inventory_truncated": bool(self.inventory_truncated),
+            "deadline_exceeded": bool(self.deadline_exceeded),
         }
         if self.discovery_max_pages is not None:
             meta["discovery_max_pages"] = int(self.discovery_max_pages)
@@ -126,8 +157,10 @@ async def run_cdp_bfs_discovery(
     seed_urls: Optional[Sequence[str]] = None,
     frontier: Optional[DiscoveryFrontier] = None,
     progress_callback: Optional[Any] = None,
+    deadline_s: Optional[float] = None,
 ) -> DiscoveryResult:
     """Rendered BFS discovery via nodriver with frontier dispositions."""
+    from core.audit.cdp_slice.waits import PageStepTimeout, bind_tab_timeouts
     from core.browser.cdp_browser_supervisor import CdpBrowserSupervisor
     from core.browser.nodriver_pool import nodriver_enabled
 
@@ -147,6 +180,9 @@ async def run_cdp_bfs_discovery(
         if max_pages is not None
         else _max_pages(requested_page_target=requested_page_target)
     )
+    budget_s = float(deadline_s) if deadline_s is not None else _discovery_budget_s()
+    budget_s = max(30.0, budget_s)
+    deadline_mono = time.monotonic() + budget_s
     session_id = str(audit_session_id or "").strip() or f"cdp-bfs:{seed}"
     owned_frontier = frontier is None
     fr = frontier or create_frontier(session_id)
@@ -164,11 +200,12 @@ async def run_cdp_bfs_discovery(
     failed_reasons: Dict[str, str] = {}
     last_progress_count = 0
     last_progress_mono = 0.0
+    deadline_exceeded = False
     try:
-        tab = await supervisor.open_tab(lease, URL_ABOUT_BLANK)
+        tab = bind_tab_timeouts(await supervisor.open_tab(lease, URL_ABOUT_BLANK))
         visited = 0
 
-        async def _emit_progress(*, force: bool = False) -> None:
+        async def _emit_progress(*, force: bool = False, current_url: str = "") -> None:
             nonlocal last_progress_count, last_progress_mono
             snap = fr.snapshot()
             found = len(snap.discovered) or max(1, visited)
@@ -179,8 +216,27 @@ async def run_cdp_bfs_discovery(
                 return
             last_progress_mono = now
             last_progress_count = found
-            activity = f"Discovering URLs… {found} found"
+            activity = f"Discovering URLs… {found} found ({visited}/{limit} visited)"
             urls_sample = list(snap.discovered[: min(found, 100)]) or [seed]
+            _stamp_discovery_heartbeat(
+                audit_session_id, visited=visited, found=found
+            )
+            if audit_logger is not None:
+                try:
+                    audit_logger.info(
+                        activity,
+                        data={
+                            "phase": "discovery_progress",
+                            "found": found,
+                            "visited": visited,
+                            "limit": limit,
+                            "current_url": current_url or None,
+                            "budget_remaining_s": max(0.0, deadline_mono - now),
+                        },
+                        url=current_url or entry_url,
+                    )
+                except Exception:
+                    pass
             if progress_callback is not None:
                 try:
                     result = progress_callback(
@@ -218,11 +274,26 @@ async def run_cdp_bfs_discovery(
         while visited < limit:
             if fr.is_cancelled():
                 break
+            if time.monotonic() >= deadline_mono:
+                deadline_exceeded = True
+                logger.warning(
+                    "CDP BFS discovery deadline exceeded session=%s budget_s=%.0f "
+                    "visited=%s limit=%s",
+                    session_id,
+                    budget_s,
+                    visited,
+                    limit,
+                )
+                if audit_logger is not None:
+                    audit_logger.warning(
+                        f"CDP discovery deadline exceeded after {visited} page(s) "
+                        f"(budget={budget_s:.0f}s); returning partial inventory"
+                    )
+                break
             current = fr.lease_next()
             if not current:
                 break
             visited += 1
-            from core.audit.cdp_slice.waits import PageStepTimeout
 
             try:
                 await tab.get(current)
@@ -254,10 +325,12 @@ async def run_cdp_bfs_discovery(
                 )
                 fr.enqueue(eligible)
                 fr.mark_visited(current)
-                await _emit_progress()
+                await _emit_progress(current_url=current)
                 if supervisor.should_recycle(lease):
                     lease = await supervisor.recycle_if_needed(lease)
-                    tab = await supervisor.open_tab(lease, URL_ABOUT_BLANK)
+                    tab = bind_tab_timeouts(
+                        await supervisor.open_tab(lease, URL_ABOUT_BLANK)
+                    )
             except PageStepTimeout as nav_timeout:
                 logger.warning(
                     "CDP BFS nav timeout on %s: %s — recording failed and continuing",
@@ -270,7 +343,7 @@ async def run_cdp_bfs_discovery(
                     )
                 failed_reasons[current] = f"nav_timeout:{nav_timeout}"
                 fr.mark_failed(current, str(nav_timeout))
-                await _emit_progress()
+                await _emit_progress(current_url=current)
                 continue
             except Exception as page_err:
                 logger.warning("CDP BFS failed on %s: %s", current, page_err)
@@ -282,10 +355,12 @@ async def run_cdp_bfs_discovery(
                 fr.mark_failed(current, str(page_err))
                 try:
                     lease = await supervisor.recover_from_crash(lease, page_err)
-                    tab = await supervisor.open_tab(lease, URL_ABOUT_BLANK)
+                    tab = bind_tab_timeouts(
+                        await supervisor.open_tab(lease, URL_ABOUT_BLANK)
+                    )
                 except Exception:
                     pass
-                await _emit_progress()
+                await _emit_progress(current_url=current)
                 continue
 
         snap = fr.snapshot()
@@ -294,14 +369,16 @@ async def run_cdp_bfs_discovery(
         if audit_logger is not None:
             audit_logger.info(
                 f"CDP BFS discovery finished: {len(ordered)} URL(s) from {entry_url} "
-                f"(frontier_empty={fr.is_empty()})"
+                f"(frontier_empty={fr.is_empty()}, deadline_exceeded={deadline_exceeded})"
             )
         failed = dict(failed_reasons)
         for url in snap.failed:
             failed.setdefault(url, "failed")
         frontier_empty = bool(fr.is_empty())
-        # Cap hit with remaining frontier ⇒ inventory is incomplete (never claim "complete").
-        inventory_truncated = (not frontier_empty) and visited >= limit
+        # Cap or wall-clock hit with work remaining ⇒ incomplete inventory.
+        inventory_truncated = bool(deadline_exceeded) or (
+            (not frontier_empty) and visited >= limit
+        )
         return DiscoveryResult(
             urls=ordered,
             frontier_empty=frontier_empty,
@@ -311,6 +388,7 @@ async def run_cdp_bfs_discovery(
             snapshot=snap,
             inventory_truncated=inventory_truncated,
             discovery_max_pages=limit,
+            deadline_exceeded=deadline_exceeded,
         )
     except Exception as exc:
         logger.exception("CDP BFS discovery failed for %s: %s", entry_url, exc)

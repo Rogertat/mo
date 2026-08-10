@@ -362,6 +362,7 @@ class LaunchHealExecutor:
             proof_job_id = None
             if deferred_proof:
                 from core.proof.adapters import maybe_schedule_deferred_launch_proof
+                from core.heal.lifecycle_log import log_heal_lifecycle
 
                 completion_for_proof = _load_completion_details(config_id)
                 proof_job_id = maybe_schedule_deferred_launch_proof(
@@ -376,8 +377,46 @@ class LaunchHealExecutor:
                 if proof_job_id:
                     out["proof_job_id"] = proof_job_id
                     out["verification_status"] = "VERIFYING"
+                    log_heal_lifecycle(
+                        "proof_scheduled",
+                        platform="launch",
+                        config_id=config_id,
+                        project_id=project_id,
+                        implementation_id=implementation_id,
+                        scenario_ids=list(heal_context.get("scenario_ids") or []),
+                        verification_status="VERIFYING",
+                        extra={"proof_job_id": proof_job_id},
+                    )
+                elif proof_requested:
+                    out["verification_status"] = "PUBLISHED_UNVERIFIED"
+                    out["proof_skip_reason"] = "proof_not_scheduled"
+                    log_heal_lifecycle(
+                        "proof_not_scheduled",
+                        platform="launch",
+                        config_id=config_id,
+                        project_id=project_id,
+                        implementation_id=implementation_id,
+                        verification_status="PUBLISHED_UNVERIFIED",
+                        extra={"reason": "proof_not_scheduled"},
+                    )
 
-            elif heal_context.get("auto_verify"):
+            elif proof_requested:
+                # Production contract: deferred proof owns prove. Do not imply verifying
+                # via the legacy inline auto-verify path when env flags block scheduling.
+                out["verification_status"] = "PUBLISHED_UNVERIFIED"
+                out["proof_skip_reason"] = "proof_not_scheduled"
+                from core.heal.lifecycle_log import log_heal_lifecycle
+
+                log_heal_lifecycle(
+                    "proof_not_scheduled",
+                    platform="launch",
+                    config_id=config_id,
+                    project_id=project_id,
+                    implementation_id=implementation_id,
+                    verification_status="PUBLISHED_UNVERIFIED",
+                    extra={"reason": "deferred_proof_disabled"},
+                )
+            elif heal_context.get("run_inline_proof"):
                 try:
                     from core.heal.launch.core.runtime_proof import run_post_heal_auto_verify
 
@@ -396,14 +435,14 @@ class LaunchHealExecutor:
                     )
                     out["proof"] = proof_result
                     logger.info(
-                        "Auto-verify after heal %s: skipped=%s rows=%s",
+                        "Inline proof after heal %s: skipped=%s rows=%s",
                         implementation_id,
                         proof_result.get("skipped"),
                         len(proof_result.get("row_results") or {}),
                     )
                 except Exception as verify_error:
                     logger.warning(
-                        "Auto-verify after heal %s failed: %s",
+                        "Inline proof after heal %s failed: %s",
                         implementation_id,
                         verify_error,
                         exc_info=True,

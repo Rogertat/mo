@@ -1,0 +1,28 @@
+{
+  "implementation_id": "adobe_impl_fixture_1",
+  "property_id": "PR_FIXTURE",
+  "status": "published_unverified",
+  "heal_context": {
+    "scenario_ids": ["cta_click_1"],
+    "row_keys": ["https://example.com::Click::cta::0"],
+    "publish_environment": "development"
+  },
+  "created": [
+    {
+      "id": "RL_CREATED_1",
+      "name": "Auto Heal - Click CTA",
+      "type": "rule",
+      "scenario_id": "cta_click_1"
+    }
+  ],
+  "updated": [],
+  "publish": {
+    "pre_snapshot": {
+      "library_id": "LB_PRE",
+      "environment": "development"
+    },
+    "library_id": "LB_HEAL",
+    "environment": "development"
+  },
+  "proof": {}
+}

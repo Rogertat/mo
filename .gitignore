@@ -123,3 +123,9 @@ backend/coverage.xml.bak
 backend/htmlcov/
 frontend/coverage/
 .scannerwork/
+delete-all-audit-schedules.bat
+delete-all-schedules.bat
+run-backend.bat
+run-audit-beat.bat
+/run-backend.bat/*
+/run-audit-beat.bat/*

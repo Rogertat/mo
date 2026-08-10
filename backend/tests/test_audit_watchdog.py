@@ -13,6 +13,7 @@ from core.audit.deep_scan.page_ledger import (
     get_page_ledger,
 )
 from core.jobs.audit_watchdog import (
+    _platforms_from_audit,
     _snapshot_audit_for_watchdog,
     check_orchestrate_task_failure,
     enforce_run_deadline,
@@ -106,6 +107,23 @@ def test_snapshot_audit_survives_session_close():
     assert snap.id == 42
     assert snap.technical_details["platforms"] == ["ga4"]
     assert snap.interaction_scope == ["click"]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "technical,expected",
+    [
+        ({"platforms": ["gtm"]}, ["gtm"]),
+        ({"audit_type": "adobe_launch"}, ["launch"]),
+        ({"platforms": ["aep"]}, ["aep_websdk"]),
+        ({"audit_type": "ga4"}, ["gtm"]),
+        ({"durable_progress": {"payload": {"platforms": ["websdk"]}}}, ["aep_websdk"]),
+        ({}, []),
+    ],
+)
+def test_platforms_from_audit_normalizes_aliases(technical, expected):
+    audit = SimpleNamespace(technical_details=technical)
+    assert _platforms_from_audit(audit) == expected
 
 
 @pytest.mark.unit

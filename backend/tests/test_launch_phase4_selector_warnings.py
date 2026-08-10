@@ -179,3 +179,75 @@ def test_resolve_production_selectors_from_button_metadata():
     # placement_id tokens (e.g. card_listing) are semantic, not live CSS — no landmark scope.
     assert not any("card_listing" in s for s in selectors)
 
+
+def test_form_with_html_id_prefers_id_over_aria_label_fallback():
+    """Regression: contact forms blocked as selector_not_approved while id existed."""
+    from core.heal.launch.core.contract_bridge import ensure_heal_row_inject_prerequisites
+    from core.heal.launch.core.launch_rule_scope import (
+        element_selector_is_weak,
+        resolve_element_selector_for_heal,
+        resolve_production_selectors_from_element,
+    )
+    from core.heal.launch.core.trigger_mode import decide_trigger_mode
+    from core.contract.generator import TrackingContract
+
+    element = {
+        "id": "contactForm",
+        "tag": "form",
+        "engine": "nodriver_cdp",
+        "selector": '[data-cdp-audit-btn="form:1"]',
+        "control_label": "Full Name Email Address Phone Number Subject",
+        "selector_unique": False,
+        "selector_source": "cdp_stamp",
+    }
+    assert resolve_production_selectors_from_element(element) == ["#contactForm"]
+    assert resolve_element_selector_for_heal("form", element) == "#contactForm"
+    assert element_selector_is_weak(element) is False
+
+    row = ensure_heal_row_inject_prerequisites(
+        {
+            "scenario_id": "cdp_launch_form_1",
+            "interaction_filter_key": "form",
+            "gap_code": "missing_tracking",
+            "event_name_approved": True,
+            "data_layer_namespace": "adobeDataLayer",
+            "duplicate_risk_preflight": {"passed": True},
+            "element_metadata": element,
+            "expected_contract": {
+                "platform": "adobe_launch",
+                "provenance": {},
+                "datalayer_root": "form",
+                "datalayer_event_name": "formStart",
+                "event_trigger_type": "focus",
+                "interaction_filter_key": "form",
+                "required_field_paths": ["form.name"],
+                "expected_datalayer_push": {
+                    "event": "formStart",
+                    "form": {"name": "<Form Name>", "category": "<Form Category>"},
+                },
+            },
+        }
+    )
+    meta = row["element_metadata"]
+    assert meta["selector"] == "#contactForm"
+    assert meta["selector_unique"] is True
+    assert meta["selector_source"] == "element_id"
+
+    contract = TrackingContract(
+        platform="adobe_launch",
+        scenario_id="cdp_launch_form_1",
+        interaction_filter_key="form",
+        datalayer_root="form",
+        datalayer_event_name="formStart",
+        event_trigger_type="focus",
+        required_field_paths=["form.name"],
+        expected_datalayer_push={
+            "event": "formStart",
+            "form": {"name": "<Form Name>", "category": "<Form Category>"},
+        },
+        provenance={},
+    )
+    decision = decide_trigger_mode(row, contract, meta)
+    assert decision["trigger_mode"] == "inject"
+    assert decision["trigger_mode_inputs"]["selector_approved"] is True
+

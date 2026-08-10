@@ -10,9 +10,11 @@ from core.platform.ids import (
     PLATFORM_GTM,
     PLATFORM_LAUNCH,
     PlatformId,
+    coerce_canonical_platforms,
     is_canonical_platform_id,
     normalize_platform_id,
     require_platform_id,
+    resolve_collection_platform_id,
 )
 
 
@@ -66,3 +68,44 @@ def test_require_platform_id_ok():
 def test_require_platform_id_rejects_unknown():
     with pytest.raises(ValueError, match="Unsupported platform_id"):
         require_platform_id("unknown_platform")
+
+
+@pytest.mark.parametrize(
+    "audit_type,expected",
+    [
+        ("launch", [PLATFORM_LAUNCH]),
+        ("adobe_launch", [PLATFORM_LAUNCH]),
+        ("gtm", [PLATFORM_GTM]),
+        ("ga4", [PLATFORM_GTM]),
+        ("aep_websdk", [PLATFORM_AEP_WEBSDK]),
+        ("aep", [PLATFORM_AEP_WEBSDK]),
+    ],
+)
+def test_coerce_canonical_platforms_from_audit_type(audit_type, expected):
+    assert coerce_canonical_platforms(audit_type=audit_type) == expected
+
+
+def test_coerce_canonical_platforms_prefers_list_and_dedupes():
+    assert coerce_canonical_platforms(
+        ["gtm", "adobe_launch", "gtm", "unknown"],
+        audit_type="aep",
+    ) == [PLATFORM_GTM, PLATFORM_LAUNCH]
+
+
+def test_coerce_canonical_platforms_empty():
+    assert coerce_canonical_platforms(None) == []
+    assert coerce_canonical_platforms([]) == []
+
+
+@pytest.mark.parametrize(
+    "platforms,expected",
+    [
+        (["gtm"], PLATFORM_GTM),
+        (["adobe_launch"], PLATFORM_LAUNCH),
+        (["aep"], PLATFORM_AEP_WEBSDK),
+        ([], PLATFORM_LAUNCH),
+        (None, PLATFORM_LAUNCH),
+    ],
+)
+def test_resolve_collection_platform_id(platforms, expected):
+    assert resolve_collection_platform_id(platforms) == expected

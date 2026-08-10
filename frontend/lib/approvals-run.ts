@@ -73,7 +73,11 @@ async function runApprovedRollback(
       request.project_id,
       request.config_id,
       implementationId,
-      shared
+      {
+        ...shared,
+        scenarioIds: asStringArray(payload.scenario_ids),
+        rowKeys: asStringArray(payload.row_keys),
+      }
     )
   } else if (platform === "aep") {
     rollbackResult = await rollbackAepAutoHealDeploy(request.project_id, request.config_id, implementationId, {

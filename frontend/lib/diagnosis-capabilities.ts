@@ -1,4 +1,5 @@
 import type { AuditInteractionFilterKeySpec } from "@/lib/audit-interaction-filter-config"
+import { toBackendAuditType } from "@/lib/audit-platform-ids"
 
 export type DiagnosisCapabilitiesResponse = {
   audit_type: string
@@ -31,13 +32,9 @@ export type DiagnosisCapabilitiesResponse = {
   }>
 }
 
-/** Maps UI audit types (adobe_launch) to backend capability keys (launch). */
+/** Maps UI audit types (adobe_launch) to backend capability keys (launch | gtm | aep_websdk). */
 export function toDiagnosisCapabilitiesAuditType(auditType: string): string {
-  const raw = auditType.trim().toLowerCase()
-  if (raw === "adobe_launch" || raw === "launch") return "launch"
-  if (raw === "aep" || raw === "aep_websdk") return "aep_websdk"
-  if (raw === "gtm") return "gtm"
-  return raw
+  return toBackendAuditType(auditType)
 }
 
 export async function fetchDiagnosisCapabilities(

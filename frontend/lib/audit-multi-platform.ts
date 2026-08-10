@@ -7,7 +7,15 @@ import {
   isMultiPlatformAuditResponse,
   resolveDiscoveryModeForApi,
 } from "@/lib/audit-api"
+import {
+  toBackendAuditType,
+  toBackendAuditTypes,
+  type BackendAuditType,
+} from "@/lib/audit-platform-ids"
 import { SCAN_TYPE_DEEP, SCAN_TYPE_TAG } from "@/lib/scan-types"
+
+export type { BackendAuditType }
+export { toBackendAuditType } from "@/lib/audit-platform-ids"
 
 export type PlatformAuditSession = {
   sessionId: string
@@ -27,25 +35,23 @@ export function backendTypeToFrontend(type: string): AuditType {
   if (normalized === "launch" || normalized === "adobe_launch" || normalized === "adobe") {
     return "adobe_launch"
   }
-  if (normalized === "gtm") return "gtm"
+  if (
+    normalized === "gtm" ||
+    normalized === "ga4" ||
+    normalized === "google_tag_manager" ||
+    normalized === "googletagmanager"
+  ) {
+    return "gtm"
+  }
   return "aep_websdk"
 }
 
-export function frontendTypeToBackend(type: AuditType): string {
-  return type === "adobe_launch" ? "launch" : type
+export function frontendTypeToBackend(type: AuditType | string): BackendAuditType {
+  return toBackendAuditType(type)
 }
 
-export function frontendTypesToBackend(types: AuditType[]): string[] {
-  const seen = new Set<string>()
-  const out: string[] = []
-  for (const type of types) {
-    const backend = frontendTypeToBackend(type)
-    if (!seen.has(backend)) {
-      seen.add(backend)
-      out.push(backend)
-    }
-  }
-  return out
+export function frontendTypesToBackend(types: Array<AuditType | string>): BackendAuditType[] {
+  return toBackendAuditTypes(types)
 }
 
 export function dedupeAuditTypes(types: AuditType[]): AuditType[] {

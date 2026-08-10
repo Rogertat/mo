@@ -59,6 +59,8 @@ class GtmTriggerImplementationRequest(BaseModel):
     heal_url: Optional[str] = None
     auto_verify: bool = False
     deploy_request_id: Optional[int] = None  # approval being executed (consume-once)
+    # Phase 6.3 preview-then-apply: fingerprint from /gtm/heal-preview.
+    preview_fingerprint: Optional[str] = None
 
 class AdobeTriggerImplementationRequest(BaseModel):
     config_id: int
@@ -141,6 +143,8 @@ class GtmRollbackRequest(BaseModel):
     config_id: int
     project_id: int
     event_names: List[str] = Field(default_factory=list)
+    scenario_ids: List[str] = Field(default_factory=list)
+    row_keys: List[str] = Field(default_factory=list)
     include_base: bool = False
     deploy_request_id: Optional[int] = None  # approval being executed (consume-once)
 
@@ -195,6 +199,22 @@ class AepHealRuntimeProofRequest(BaseModel):
 class GtmHealRuntimeProofRequest(BaseModel):
     config_id: int
     project_id: int
+
+
+class GtmHealPreviewRequest(BaseModel):
+    """Read-only preview of a GTM Auto-Heal selection (fingerprint for drift checks)."""
+
+    config_id: int
+    project_id: int
+    issue_types: List[str] = Field(default_factory=list)
+    categories: List[str] = Field(default_factory=list)
+    scenario_ids: List[str] = Field(default_factory=list)
+    row_keys: List[str] = Field(default_factory=list)
+    heal_rows: List[Dict[str, Any]] = Field(default_factory=list)
+    scoped_project_data: Optional[Dict[str, Any]] = None
+    original_audit_id: Optional[int] = None
+    heal_url: Optional[str] = None
+
 
 class AepRollbackRequest(BaseModel):
     implementation_id: str

@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Heal proof click targets</title>
+  </head>
+  <body>
+    <!-- Button A is first in DOM; healed selector must target B only. -->
+    <button id="btn-first" type="button" onclick="window.__clickedId='btn-first'">
+      First CTA
+    </button>
+    <button id="btn-healed" type="button" onclick="window.__clickedId='btn-healed'">
+      Healed CTA
+    </button>
+    <script>
+      window.__clickedId = null;
+      document.getElementById("btn-first").addEventListener("click", function () {
+        window.__clickedId = "btn-first";
+      });
+      document.getElementById("btn-healed").addEventListener("click", function () {
+        window.__clickedId = "btn-healed";
+      });
+    </script>
+  </body>
+</html>

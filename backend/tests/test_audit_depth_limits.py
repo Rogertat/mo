@@ -29,8 +29,8 @@ def test_tier_depths_unchanged():
     assert svc._convert_audit_depth_to_limit("25") == 25
     assert svc._convert_audit_depth_to_limit("50") == 50
     assert svc._convert_audit_depth_to_limit("100") == 100
-    assert svc._convert_audit_depth_to_limit("all") == 100000
-    assert svc._convert_audit_depth_to_limit("entire") == 100000
+    assert svc._convert_audit_depth_to_limit("all") == 20000
+    assert svc._convert_audit_depth_to_limit("entire") == 20000
 
 
 @pytest.mark.unit
