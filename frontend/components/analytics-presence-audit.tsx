@@ -95,7 +95,7 @@ export function AnalyticsPresenceAudit({ projectId, projectName }: AnalyticsPres
         url: newAuditUrl,
         enable_proxy_rotation: true,
         max_concurrent: 3,
-        audit_type: "launch",
+        audit_types: ["launch"],
       })
       const primary = primaryAuditRunSlot(result)
 

@@ -587,7 +587,7 @@ export default function EnvironmentDetailsPage() {
         enable_proxy_rotation: true,
         max_concurrent: 3,
         audit_depth: cleanDepth,
-        audit_type: cleanAuditType,
+        audit_types: [cleanAuditType],
         interaction_scope:
           payload.interactionScope.length > 0 ? payload.interactionScope : undefined,
         show_infrastructure_issues: payload.showInfrastructureIssues,

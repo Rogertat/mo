@@ -445,22 +445,20 @@ export class AuditApiService {
     return ApiClient.post<DetectLaunchersResponse>('/audit/detect-launchers', { url })
   }
 
-  // Run analytics presence audit (Adobe or GTM based on audit_type)
+  // Run analytics presence audit (platforms in audit_types)
   static async runAnalyticsPresenceAudit(
     request: AuditRequest
   ): Promise<AuditResponse | MultiPlatformAuditResponse> {
     // Always send canonical backend ids (gtm | launch | aep_websdk).
     let payload = normalizeAuditRequestPlatforms(request)
-    if (
-      payload.interaction_scope?.length &&
-      payload.audit_type &&
-      !payload.audit_types?.length
-    ) {
+    const primaryType =
+      payload.audit_types?.length === 1 ? payload.audit_types[0] : undefined
+    if (payload.interaction_scope?.length && primaryType) {
       try {
         const { fetchDiagnosisCapabilities, filterSupportedInteractionScope } = await import(
           "@/lib/diagnosis-capabilities"
         )
-        const caps = await fetchDiagnosisCapabilities(payload.audit_type)
+        const caps = await fetchDiagnosisCapabilities(primaryType)
         const filtered = filterSupportedInteractionScope(
           payload.interaction_scope,
           caps.supported_interaction_keys
