@@ -20,6 +20,7 @@ type DashboardRow = Record<string, unknown> & {
   audit_row_id?: string
   audit_group_id?: string
   is_multi_platform?: boolean
+  latest_status?: string | null
   latest_audit_types?: AuditType[]
   latest_scan_type?: ScanType | null
   latest_scan_type_label?: string
