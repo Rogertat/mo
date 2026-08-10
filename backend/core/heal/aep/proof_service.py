@@ -3,10 +3,10 @@ the scheduled re-check.
 
 Given the ``completion_details`` of a finished AEP heal (which carries ``heal_plan``,
 ``correlation_id`` and ``heal_url``, persisted by the deploy), this proves the already-deployed
-heal fired — **read-only: it drives a headless browser and reads Edge beacons; it writes nothing
-to Adobe and never rolls back**. Both browser-touching seams are injected:
+heal fired — **read-only: it drives a headless CDP/nodriver browser and reads Edge beacons; it
+writes nothing to Adobe and never rolls back**. Both browser-touching seams are injected:
 
-  * ``page_factory`` — an async context manager yielding a Playwright ``page``.
+  * ``page_factory`` — an async context manager yielding a CDP page adapter (no Playwright).
   * ``verify`` — defaults to ``aep_heal_proof_driver.verify_aep_heal``.
 
 so the dispatch logic is unit-tested with a fake page + fake verify (no Chromium, no DB).
@@ -73,38 +73,18 @@ async def run_aep_heal_proof_for_config(
 
 @asynccontextmanager
 async def real_audit_page_factory():
-    """Production ``page_factory``: lease a browser, open a page, yield, and clean up.
+    """Production ``page_factory`` for post-heal proof: CDP/nodriver only (no Playwright).
 
-    Uses nodriver/CDP when ``AUDIT_BROWSER_ENGINE`` enables it; otherwise the Playwright
-    audit pool (data-layer + sendBeacon capture hooks via ``new_audit_browser_context``).
+    Requires ``AUDIT_BROWSER_ENGINE=nodriver|cdp|cdp-nodriver`` — same engine as audit CDP.
     """
+    from core.browser.cdp_page_adapter import open_cdp_page
     from core.browser.nodriver_pool import nodriver_enabled
 
-    if nodriver_enabled():
-        from core.browser.cdp_page_adapter import open_cdp_page
+    if not nodriver_enabled():
+        raise RuntimeError(
+            "Post-heal proof requires AUDIT_BROWSER_ENGINE=nodriver|cdp "
+            "(Playwright is not used for Launch/GTM/AEP heal proof)"
+        )
 
-        async with open_cdp_page() as page:
-            yield page
-        return
-
-    from core.browser.pool import audit_browser_pool
-    from core.browser.audit_browser import new_audit_browser_context
-
-    lease = await audit_browser_pool.checkout()
-    context = await new_audit_browser_context(lease.browser)
-    page = await context.new_page()
-    try:
+    async with open_cdp_page() as page:
         yield page
-    finally:
-        try:
-            await page.close()
-        except Exception:
-            pass
-        try:
-            await context.close()
-        except Exception:
-            pass
-        try:
-            await audit_browser_pool.checkin(lease)
-        except Exception:
-            pass

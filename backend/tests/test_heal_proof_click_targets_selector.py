@@ -58,6 +58,53 @@ async def test_click_interaction_hits_healed_button_b_not_first(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_click_interaction_prefers_trusted_playwright_click(monkeypatch):
+    """Launch Core Click needs isTrusted events — prefer locator.click over dispatchEvent."""
+    monkeypatch.setattr(
+        "core.heal.launch.core.proof_drivers.scripts._allow_generic_click",
+        lambda: False,
+    )
+    calls: list[str] = []
+
+    class _FakeLocator:
+        def __init__(self, sel: str):
+            self.sel = sel
+
+        def filter(self, **_kwargs):
+            return self
+
+        @property
+        def first(self):
+            return self
+
+        async def count(self):
+            return 1
+
+        async def click(self, **_kwargs):
+            calls.append(f"click:{self.sel}")
+
+    class _FakePage:
+        def locator(self, sel: str):
+            return _FakeLocator(sel)
+
+        async def evaluate(self, *_a, **_k):
+            raise AssertionError("trusted click should not fall back to dispatchEvent")
+
+    await click_interaction(
+        _FakePage(),
+        {
+            "scenario_id": "cdp_launch_dropdown_1",
+            "interaction_filter_key": "dropdown",
+            "element_context": {
+                "selector": '[aria-haspopup], [aria-expanded]',
+                "control_label": "Toggle menu",
+            },
+        },
+    )
+    assert calls and calls[0].startswith("click:")
+
+
+@pytest.mark.asyncio
 async def test_click_interaction_playwright_two_buttons(monkeypatch):
     """Optional stronger check with real Chromium when playwright browsers are installed."""
     pytest.importorskip("playwright")

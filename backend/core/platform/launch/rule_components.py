@@ -31,6 +31,7 @@ DELEGATE_CLEAR_VARIABLES = "adobe-analytics::actions::clear-variables"
 DELEGATE_APPEND_TO_LIST = "common-analytics-plugins::actions::initialize-apl"
 DELEGATE_CORE_CLICK = "core::events::click"
 DELEGATE_CORE_HOVER = "core::events::hover"
+DELEGATE_CORE_ENTERS_VIEWPORT = "core::events::enters-viewport"
 DELEGATE_CORE_CUSTOM_CODE_EVENT = "core::events::custom-code"
 DELEGATE_CUSTOM_CODE_ACTION = "core::actions::custom-code"
 
@@ -90,7 +91,11 @@ def heal_uses_click_trigger(rule: Dict[str, Any]) -> bool:
     """True when inject mode uses Core Click + CSS selector (CTA / link heals)."""
     if str(rule.get("trigger_mode") or "").strip().lower() != "inject":
         return False
-    if heal_uses_scroll_inject_trigger(rule) or heal_uses_hover_inject_trigger(rule):
+    if (
+        heal_uses_scroll_inject_trigger(rule)
+        or heal_uses_hover_inject_trigger(rule)
+        or heal_uses_impression_inject_trigger(rule)
+    ):
         return False
     return True
 
@@ -114,6 +119,18 @@ def heal_uses_hover_inject_trigger(rule: Dict[str, Any]) -> bool:
     from core.heal.launch.core.launch_rule_scope import is_hover_interaction
 
     return is_hover_interaction(
+        str(rule.get("interaction_filter_key") or ""),
+        str(rule.get("trigger_type") or ""),
+    )
+
+
+def heal_uses_impression_inject_trigger(rule: Dict[str, Any]) -> bool:
+    """True when inject mode uses Core enters-viewport (toast / status feedback)."""
+    if str(rule.get("trigger_mode") or "").strip().lower() != "inject":
+        return False
+    from core.heal.launch.core.launch_rule_scope import is_feedback_impression_interaction
+
+    return is_feedback_impression_interaction(
         str(rule.get("interaction_filter_key") or ""),
         str(rule.get("trigger_type") or ""),
     )
@@ -223,6 +240,7 @@ def classify_rule_components_trigger_mode(
     has_click_event = False
     has_hover_event = False
     has_scroll_event = False
+    has_impression_event = False
     has_push_action = False
     event_key = ""
     element_selector = ""
@@ -245,6 +263,11 @@ def classify_rule_components_trigger_mode(
             element_selector = (
                 str(settings.get("elementSelector") or "").strip() or element_selector
             )
+        elif delegate_id == DELEGATE_CORE_ENTERS_VIEWPORT:
+            has_impression_event = True
+            element_selector = (
+                str(settings.get("elementSelector") or "").strip() or element_selector
+            )
         elif delegate_id == DELEGATE_CORE_CUSTOM_CODE_EVENT:
             source = str(settings.get("source") or "")
             if "milestones" in source or "scrollPercent" in source:
@@ -255,7 +278,11 @@ def classify_rule_components_trigger_mode(
                 has_push_action = True
 
     if has_listen_event and (
-        has_click_event or has_hover_event or has_scroll_event or has_push_action
+        has_click_event
+        or has_hover_event
+        or has_scroll_event
+        or has_impression_event
+        or has_push_action
     ):
         mode, reason = "blocked", "mixed_event_sources"
     elif has_listen_event:
@@ -264,6 +291,8 @@ def classify_rule_components_trigger_mode(
         mode, reason = "inject", "legacy_core_click_push"
     elif has_hover_event and has_push_action:
         mode, reason = "inject", "legacy_core_hover_push"
+    elif has_impression_event and has_push_action:
+        mode, reason = "inject", "legacy_core_enters_viewport_push"
     elif has_scroll_event and has_push_action:
         mode, reason = "inject", "legacy_core_scroll_push"
     else:
@@ -322,6 +351,7 @@ __all__ = [
     "validate_trigger_mode_intent",
     "heal_uses_click_trigger",
     "heal_uses_hover_inject_trigger",
+    "heal_uses_impression_inject_trigger",
     "heal_uses_scroll_inject_trigger",
     "DELEGATE_CORE_CLICK",
     "DELEGATE_CORE_HOVER",
@@ -812,6 +842,7 @@ def build_rule_component_payloads(
     core_id = extension_ids.get(EXTENSION_CORE)
     use_click_trigger = heal_uses_click_trigger(rule)
     use_hover_trigger = heal_uses_hover_inject_trigger(rule)
+    use_impression_trigger = heal_uses_impression_inject_trigger(rule)
     use_scroll_inject = heal_uses_scroll_inject_trigger(rule)
     payloads: List[Dict[str, Any]] = []
 
@@ -890,6 +921,41 @@ def build_rule_component_payloads(
         set_variables_order = 1
         send_beacon_order = 2
         clear_variables_order = 3
+    elif use_impression_trigger:
+        if not core_id:
+            raise ValueError(
+                f"Cannot build impression-trigger heal rule for '{rule.get('name')}': "
+                f"missing '{EXTENSION_CORE}' extension."
+            )
+        payloads.append(
+            {
+                "delegate_descriptor_id": DELEGATE_CORE_ENTERS_VIEWPORT,
+                "name": f"Enters viewport — {metric_name}",
+                "order": None,
+                "settings": {
+                    "elementSelector": str(rule.get("element_selector") or "").strip(),
+                    # firstEntry: one fire per matching element per page view (dynamic
+                    # toasts / banners are still picked up by Core's element poller).
+                    "frequency": "firstEntry",
+                },
+                "extension_id": core_id,
+            }
+        )
+        payloads.append(
+            {
+                "delegate_descriptor_id": DELEGATE_CUSTOM_CODE_ACTION,
+                "name": "Push data layer",
+                "order": 0,
+                "settings": {
+                    "language": "javascript",
+                    "source": str(rule.get("heal_datalayer_push_source") or "").strip(),
+                },
+                "extension_id": core_id,
+            }
+        )
+        set_variables_order = 1
+        send_beacon_order = 2
+        clear_variables_order = 3
     elif use_click_trigger:
         if not core_id:
             raise ValueError(
@@ -943,12 +1009,25 @@ def build_rule_component_payloads(
         clear_variables_order = 2
 
     condition_source = str(rule.get("condition_source") or "").strip()
-    if not condition_source and not use_click_trigger and not use_scroll_inject:
+    if (
+        not condition_source
+        and not use_click_trigger
+        and not use_scroll_inject
+        and not use_impression_trigger
+        and not use_hover_trigger
+    ):
         # Recover family/subtype gates when observed merges dropped stamp metadata.
         condition_source = _synthesize_listen_condition_source(rule)
         if condition_source:
             rule = {**rule, "condition_source": condition_source}
-    if condition_source and core_id and not use_click_trigger and not use_scroll_inject:
+    if (
+        condition_source
+        and core_id
+        and not use_click_trigger
+        and not use_scroll_inject
+        and not use_impression_trigger
+        and not use_hover_trigger
+    ):
         payloads.append(
             {
                 "delegate_descriptor_id": CORE_CONDITIONS_CUSTOM_CODE,
@@ -1472,6 +1551,15 @@ def validate_rule_components_have_send_beacon(
         # Hover heals: Core Hover → push adobeDataLayer → Set Variables → Beacon → Clear.
         required = {
             DELEGATE_CORE_HOVER,
+            DELEGATE_CUSTOM_CODE_ACTION,
+            DELEGATE_SET_VARIABLES,
+            DELEGATE_SEND_BEACON,
+            DELEGATE_CLEAR_VARIABLES,
+        }
+    elif heal_uses_impression_inject_trigger(rule):
+        # Toast / status feedback: enters-viewport → push → Set → Beacon → Clear.
+        required = {
+            DELEGATE_CORE_ENTERS_VIEWPORT,
             DELEGATE_CUSTOM_CODE_ACTION,
             DELEGATE_SET_VARIABLES,
             DELEGATE_SEND_BEACON,

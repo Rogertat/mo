@@ -73,7 +73,7 @@ _MEDIA_FAMILY_FILTER_KEYS = frozenset(
         "gallery_interaction",
     }
 )
-# Feedback: toast/confirm click; loading/progress/success/error scoped to status CSS.
+# Feedback: toast/status impressions + confirmation click; family CSS in _FEEDBACK_*.
 _FEEDBACK_FAMILY_FILTER_KEYS = frozenset(
     {
         "loading_indicators",
@@ -259,11 +259,12 @@ _MEDIA_FAMILY_SELECTORS: Dict[str, str] = {
     ),
 }
 
-# Feedback — toast/confirm click; status surfaces use AEP impression CSS via Core Click.
+# Feedback — toast / status surfaces are IMPRESSIONS (enters-viewport); confirm stays click.
+# Selectors align with feedback_probe + AEP catalog (include ``.notification``).
 _FEEDBACK_FAMILY_SELECTORS: Dict[str, str] = {
     "toast_notifications": (
-        '.toast, [class*="toast" i], [class*="snackbar" i], '
-        '[role="status"][aria-live]'
+        '.toast, .notification, [class*="toast" i], [class*="snackbar" i], '
+        '[class*="notification" i], [role="status"][aria-live]'
     ),
     "confirmation_dialogs": (
         'dialog button, [role="dialog"] button, '
@@ -286,6 +287,19 @@ _FEEDBACK_FAMILY_SELECTORS: Dict[str, str] = {
         ".message-success"
     ),
 }
+
+# Toast / loading / progress / success / error fire when the surface APPEARS
+# (Core enters-viewport), not when the visitor clicks it. Confirmation dialogs
+# remain click-scoped (Dismiss / OK / Cancel).
+_FEEDBACK_IMPRESSION_FILTER_KEYS = frozenset(
+    {
+        "toast_notifications",
+        "loading_indicators",
+        "progress_bars",
+        "success_messages",
+        "error_messages",
+    }
+)
 
 # Gesture — AEP gesture_probe / rules.py selectors via Core Click inject.
 _GESTURE_FAMILY_SELECTORS: Dict[str, str] = {
@@ -932,6 +946,19 @@ def is_hover_interaction(interaction_filter_key: str = "", trigger_type: str = "
     return canonicalize_trigger_type(trigger_type) == "hover"
 
 
+def is_feedback_impression_interaction(
+    interaction_filter_key: str = "",
+    trigger_type: str = "",
+) -> bool:
+    """True for toast/status feedback heals that use Core enters-viewport."""
+    key = str(interaction_filter_key or "").strip().lower()
+    if key in _FEEDBACK_IMPRESSION_FILTER_KEYS:
+        return True
+    from core.platform.launch.trigger_types import canonicalize_trigger_type
+
+    return canonicalize_trigger_type(trigger_type) in {"viewport", "enters-viewport", "impression"}
+
+
 def build_heal_hover_push_source(contract: TrackingContract) -> str:
     """
     JavaScript for Core Custom Code that pushes the hover payload on mouseover.
@@ -1134,6 +1161,7 @@ __all__ = [
     "element_selector_is_weak",
     "is_audit_stamp_selector",
     "is_family_scoped_filter_key",
+    "is_feedback_impression_interaction",
     "is_hover_interaction",
     "resolve_element_selector_for_heal",
     "resolve_production_selectors_from_element",
