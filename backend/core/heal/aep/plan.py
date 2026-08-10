@@ -1257,8 +1257,19 @@ _INTERACTION_FILTER_CATEGORY = {
 
 # Image/card/logo clicks often carry the full CTA in control_label (e.g. "Arun Mehta …")
 # without a separate nearest heading — still enough to deploy a scoped rule.
+# Hover family CDP rows similarly often lack section/product; selector + label is enough.
 _SCOPED_CLICK_LABEL_ONLY_KEYS = frozenset(
-    {"image_click", "card_click", "logo_home", "search"}
+    {
+        "image_click",
+        "card_click",
+        "logo_home",
+        "search",
+        "hover",
+        "hover_tooltip",
+        "hover_dropdown",
+        "hover_zoom",
+        "hover_animation",
+    }
 )
 
 
@@ -1317,6 +1328,19 @@ def enrich_scoped_heal_element_metadata(
     label = str(enriched.get("control_label") or enriched.get("text") or "").strip()
     if label:
         enriched["control_label"] = label
+    # Prefer explicit CSS; otherwise use Launch/AEP family selectors for hover so
+    # CDP rows without a unique stamp still get a deployable mouseover scope.
+    if not str(enriched.get("selector") or "").strip() and key.startswith("hover"):
+        try:
+            from core.heal.launch.core.launch_rule_scope import (
+                resolve_element_selector_for_heal,
+            )
+
+            family_sel = resolve_element_selector_for_heal(key, enriched)
+            if family_sel:
+                enriched["selector"] = family_sel
+        except Exception:  # noqa: BLE001
+            pass
     if key == "search" or str(enriched.get("interaction_kind") or "").strip().lower() == "search":
         from core.interaction.probes.internal_search_probe import enrich_search_metadata_for_heal
 
@@ -1330,6 +1354,12 @@ def enrich_heal_row_element_metadata(row: Dict[str, Any]) -> Dict[str, Any]:
         return row
     enriched_row = dict(row)
     meta = enriched_row.get("element_metadata") if isinstance(enriched_row.get("element_metadata"), dict) else {}
+    # Heal triggers may only carry top-level element_context (audit evidence / FE).
+    ctx = enriched_row.get("element_context") if isinstance(enriched_row.get("element_context"), dict) else {}
+    if ctx:
+        merged = dict(ctx)
+        merged.update({k: v for k, v in meta.items() if v not in (None, "")})
+        meta = merged
     sid = str(enriched_row.get("scenario_id") or "").strip()
     filter_key = str(enriched_row.get("interaction_filter_key") or "").strip().lower()
     if not filter_key:
@@ -1512,8 +1542,12 @@ def build_aep_heal_plan(
             selector = str((meta or {}).get("selector") or selector).strip()
         elif trigger in _SCOPED_CLICK_METADATA_TRIGGERS and selector:
             if not scoped_click_metadata_is_heal_ready(meta or {}, filter_key=filter_key):
-                skipped.append(sid)
-                continue
+                # Incomplete element context (e.g. CDP hover with selector but no
+                # section/product). Do NOT skip — fall through to the grouped
+                # one-rule-per-recipe deploy that uses recipe default selectors.
+                selector = ""
+                meta = dict(meta or {})
+                meta.pop("selector", None)
 
         effective_trigger, event_selector, scoped_kind = _search_heal_trigger_and_selector(
             recipe_id,

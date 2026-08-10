@@ -126,6 +126,56 @@ def test_hover_recipe_is_healable():
     assert fix["xdm_path"] == "web.webInteraction.linkClicks"
 
 
+def test_cdp_hover_dropdown_partial_metadata_is_deployable():
+    """CDP hover rows often have selector without section/product — must not 400.
+
+    Regression: incomplete scoped metadata skipped the row with
+    'missing element context or no matching recipe'.
+    """
+    sid = "cdp_aep_websdk_hover_dropdown_1"
+    # Selector + label → scoped hover fix
+    plan = build_aep_heal_plan(
+        {},
+        {
+            "scenario_ids": [sid],
+            "heal_rows": [
+                {
+                    "scenario_id": sid,
+                    "interaction_filter_key": "hover_dropdown",
+                    "element_metadata": {
+                        "selector": "[aria-haspopup]",
+                        "text": "Services",
+                    },
+                }
+            ],
+        },
+    )
+    assert plan["skipped_scenarios"] == []
+    assert len(plan["fixes"]) == 1
+    assert plan["fixes"][0]["recipe_id"] == "aep_hover_tracking"
+    assert plan["fixes"][0]["trigger"] == "mouseover"
+    assert plan["fixes"][0].get("element_selector") == "[aria-haspopup]"
+
+    # Selector only (no label) → grouped fallback, still deployable
+    plan2 = build_aep_heal_plan(
+        {},
+        {
+            "scenario_ids": [sid],
+            "heal_rows": [
+                {
+                    "scenario_id": sid,
+                    "interaction_filter_key": "hover_dropdown",
+                    "element_metadata": {"selector": "div.menu"},
+                }
+            ],
+        },
+    )
+    assert plan2["skipped_scenarios"] == []
+    assert len(plan2["fixes"]) == 1
+    assert plan2["fixes"][0]["recipe_id"] == "aep_hover_tracking"
+    assert plan2["fixes"][0].get("rule_name") == "AEP Heal - Hover sendEvent"
+
+
 def test_form_start_recipe_closed_gap():
     # Was deferred (Core has no focus event); now heals via a click-on-form-field approximation.
     assert "aep_form_start_tracking" in AEP_HEAL_RECIPES
