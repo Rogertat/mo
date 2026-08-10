@@ -1341,10 +1341,30 @@ def enrich_scoped_heal_element_metadata(
                 enriched["selector"] = family_sel
         except Exception:  # noqa: BLE001
             pass
+    # Search must rewrite audit stamps via placeholder/id before the generic
+    # stamp resolver (which prefers aria-label/title and skips placeholder).
     if key == "search" or str(enriched.get("interaction_kind") or "").strip().lower() == "search":
         from core.interaction.probes.internal_search_probe import enrich_search_metadata_for_heal
 
         enriched = enrich_search_metadata_for_heal(enriched)
+    # CDP audit stamps (data-cdp-audit-btn) exist only in the probe browser session.
+    # Deploying them publishes a rule that never matches the live site (Products
+    # dropdown click → no alloy call). Replace with production/family selectors.
+    from core.heal.launch.core.launch_rule_scope import (
+        is_audit_stamp_selector,
+        resolve_element_selector_for_heal,
+    )
+
+    stored_selector = str(enriched.get("selector") or "").strip()
+    if is_audit_stamp_selector(stored_selector):
+        resolve_key = key or str(trigger or "").strip().lower()
+        resolved = resolve_element_selector_for_heal(resolve_key, enriched)
+        if resolved and not is_audit_stamp_selector(resolved):
+            enriched["selector"] = resolved
+            enriched["selector_source"] = "production_resolved"
+        else:
+            enriched.pop("selector", None)
+            enriched["selector_source"] = "cleared_audit_stamp"
     return enriched
 
 

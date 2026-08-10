@@ -551,6 +551,46 @@ def test_cdp_search_row_replaces_audit_stamp_selector_before_deploy():
     assert '[data-cdp-audit-btn="' not in fix["element_selector"]
 
 
+def test_cdp_dropdown_row_never_deploys_audit_stamp_selector():
+    """Regression: xerabankaep Products click had no alloy call (2026-08-10).
+
+    Heal published ``AEP Heal - Dropdown: Toggle menu`` scoped to
+    ``[data-cdp-audit-btn="dropdown:1"]`` — an audit-only stamp missing on the
+    live DOM. Live Products clicks never matched; proof could still pass while
+    the stamp existed in the probe session.
+    """
+    plan = build_aep_heal_plan(
+        {},
+        {
+            "scenario_ids": ["cdp_aep_websdk_dropdown_1"],
+            "heal_rows": [
+                {
+                    "scenario_id": "cdp_aep_websdk_dropdown_1",
+                    "interaction_filter_key": "dropdown",
+                    "scenario_title": "AEP Web SDK Dropdown - Toggle menu",
+                    "element_metadata": {
+                        "selector": '[data-cdp-audit-btn="dropdown:1"]',
+                        "tag": "a",
+                        "control_label": "Toggle menu",
+                        "section_heading": "Toggle menu",
+                        "engine": "nodriver_cdp",
+                        "selector_source": "cdp_stamp",
+                    },
+                }
+            ],
+        },
+    )
+    assert plan["skipped_scenarios"] == []
+    assert len(plan["fixes"]) == 1
+    fix = plan["fixes"][0]
+    assert fix["recipe_id"] == "aep_dropdown_tracking"
+    assert fix["trigger"] == "dropdown"
+    assert '[data-cdp-audit-btn="' not in str(fix.get("element_selector") or "")
+    selector = str(fix.get("element_selector") or "")
+    assert selector
+    assert "dropdown-toggle" in selector or "aria-haspopup" in selector or "aria-expanded" in selector
+
+
 def test_search_heal_never_deploys_grouped_all_forms_fallback():
     plan = build_aep_heal_plan({}, {"scenario_ids": ["internal_search_tracking"]})
     assert plan["fixes"] == []
