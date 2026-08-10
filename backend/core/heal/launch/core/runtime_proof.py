@@ -997,67 +997,43 @@ async def run_heal_runtime_proof(
     except Exception:
         nodriver_enabled = lambda: False  # type: ignore
 
+    if not nodriver_enabled():
+        from core.heal.launch.core.status_logging import log_heal_runtime_proof_result
+
+        log_heal_runtime_proof_result(
+            project_id=project_id,
+            original_audit_id=original_audit_id,
+            heal_url=heal_url,
+            skipped=True,
+            reason="cdp_unavailable",
+            row_results={},
+        )
+        return {
+            "skipped": True,
+            "reason": "cdp_unavailable",
+            "row_results": {},
+        }
+
+    from core.browser.cdp_page_adapter import CdpBrowserSession
+
     row_results: Dict[str, Any] = {}
-
-    if nodriver_enabled():
-        from core.browser.cdp_page_adapter import CdpBrowserSession
-
-        session = CdpBrowserSession()
-        try:
-            await session.start()
-            for contract in contracts:
-                page = await session.new_page()
-                try:
-                    result = await run_runtime_proof_for_contract(page, contract)
-                finally:
-                    await page.close()
-                storage_key = str(result.get("storage_key") or "").strip()
-                if storage_key:
-                    row_results[storage_key] = result
-                else:
-                    fallback = f"{result.get('source_url')}::{result.get('scenario_id')}"
-                    row_results[fallback] = result
-        finally:
-            await session.close()
-    else:
-        try:
-            from playwright.async_api import async_playwright
-        except ImportError:
-            from core.heal.launch.core.status_logging import log_heal_runtime_proof_result
-
-            log_heal_runtime_proof_result(
-                project_id=project_id,
-                original_audit_id=original_audit_id,
-                heal_url=heal_url,
-                skipped=True,
-                reason="playwright_unavailable",
-                row_results={},
-            )
-            return {
-                "skipped": True,
-                "reason": "playwright_unavailable",
-                "row_results": {},
-            }
-
-        async with async_playwright() as playwright:
-            browser = await playwright.chromium.launch(headless=True)
-            context = await browser.new_context(ignore_https_errors=True)
+    session = CdpBrowserSession()
+    try:
+        await session.start()
+        for contract in contracts:
+            page = await session.new_page()
             try:
-                for contract in contracts:
-                    page = await context.new_page()
-                    try:
-                        result = await run_runtime_proof_for_contract(page, contract)
-                    finally:
-                        await page.close()
-                    storage_key = str(result.get("storage_key") or "").strip()
-                    if storage_key:
-                        row_results[storage_key] = result
-                    else:
-                        fallback = f"{result.get('source_url')}::{result.get('scenario_id')}"
-                        row_results[fallback] = result
+                result = await run_runtime_proof_for_contract(page, contract)
             finally:
-                await context.close()
-                await browser.close()
+                await page.close()
+            storage_key = str(result.get("storage_key") or "").strip()
+            if storage_key:
+                row_results[storage_key] = result
+            else:
+                fallback = f"{result.get('source_url')}::{result.get('scenario_id')}"
+                row_results[fallback] = result
+    finally:
+        await session.close()
 
     from core.heal.launch.core.status_logging import log_heal_runtime_proof_result
 

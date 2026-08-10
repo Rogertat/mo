@@ -370,7 +370,7 @@ class GtmProofDriver:
         return await self._collect_page(url)
 
     async def _collect_page(self, url: str) -> Dict[str, Any]:
-        """Collect one page via GtmDataLayerService (Playwright + g/collect intercept)."""
+        """Collect one page via GtmDataLayerService (CDP/nodriver + g/collect intercept)."""
         service = self._data_layer_service
         if service is None:
             from core.platform.gtm.data_layer import GtmDataLayerService

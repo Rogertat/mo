@@ -1,9 +1,9 @@
 """Playwright-shaped page adapter over nodriver/CDP tabs.
 
-Used by Quick Scan and heal runtime_proof when ``AUDIT_BROWSER_ENGINE`` is
+Used by Quick Scan and post-heal runtime proof when ``AUDIT_BROWSER_ENGINE`` is
 ``nodriver`` / ``cdp`` / ``cdp-nodriver``. Callers keep ``page.goto`` /
-``page.evaluate`` / ``page.on("request")`` style code; Playwright stays the
-fallback when nodriver is disabled.
+``page.evaluate`` / ``page.on("request")`` style code. Heal proof never falls
+back to Playwright.
 """
 
 from __future__ import annotations
@@ -48,21 +48,49 @@ class _ResponseLike:
 
 
 class CdpLocator:
-    """Minimal locator surface used by Quick Scan consent + AEP proof actions."""
+    """Minimal locator surface used by Quick Scan consent + heal proof actions."""
 
-    def __init__(self, page: "CdpPageAdapter", selector: str) -> None:
+    def __init__(
+        self,
+        page: "CdpPageAdapter",
+        selector: str,
+        *,
+        has_text: Optional[str] = None,
+    ) -> None:
         self._page = page
         self._selector = selector
+        self._has_text = str(has_text or "").strip() or None
 
     @property
     def first(self) -> "CdpLocator":
         return self
 
+    def filter(self, *, has_text: str = "", **_kwargs: Any) -> "CdpLocator":
+        return CdpLocator(self._page, self._selector, has_text=has_text)
+
+    async def count(self) -> int:
+        script = f"""
+        (() => {{
+          const nodes = Array.from(document.querySelectorAll({json.dumps(self._selector)}));
+          const needle = {json.dumps(self._has_text or "")};
+          if (!needle) return nodes.length;
+          return nodes.filter((el) => (el.textContent || '').includes(needle)).length;
+        }})()
+        """
+        try:
+            return int(await self._page.evaluate(script) or 0)
+        except Exception:
+            return 0
+
     async def is_visible(self, timeout: float = 0) -> bool:
         _ = timeout
         script = f"""
         (() => {{
-          const el = document.querySelector({json.dumps(self._selector)});
+          const nodes = Array.from(document.querySelectorAll({json.dumps(self._selector)}));
+          const needle = {json.dumps(self._has_text or "")};
+          const el = needle
+            ? nodes.find((n) => (n.textContent || '').includes(needle))
+            : nodes[0];
           if (!el) return false;
           const style = window.getComputedStyle(el);
           if (!style || style.display === 'none' || style.visibility === 'hidden') return false;
@@ -75,11 +103,25 @@ class CdpLocator:
         except Exception:
             return False
 
-    async def click(self, timeout: float = 5000) -> None:
+    async def click(self, timeout: float = 5000, **_kwargs: Any) -> None:
         _ = timeout
-        from core.audit.cdp_slice.runtime import click_selector
+        if self._has_text:
+            script = f"""
+            (() => {{
+              const nodes = Array.from(document.querySelectorAll({json.dumps(self._selector)}));
+              const needle = {json.dumps(self._has_text)};
+              const el = nodes.find((n) => (n.textContent || '').includes(needle));
+              if (!el) return false;
+              el.scrollIntoView({{block: 'center', inline: 'nearest'}});
+              el.click();
+              return true;
+            }})()
+            """
+            ok = bool(await self._page.evaluate(script))
+        else:
+            from core.audit.cdp_slice.runtime import click_selector
 
-        ok = await click_selector(self._page.tab, self._selector)
+            ok = await click_selector(self._page.tab, self._selector)
         if not ok:
             raise TimeoutError(f"CDP click failed for selector: {self._selector}")
 
