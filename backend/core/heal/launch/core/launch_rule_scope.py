@@ -341,8 +341,14 @@ _HOVER_FAMILY_SELECTORS: Dict[str, str] = {
         '[class*="dropdown" i] > button'
     ),
     "hover_zoom": (
+        # Explicit zoom markers PLUS common card/gallery image surfaces. Sites like
+        # Xera Bank zoom via ``.blog-card:hover .blog-card-image img { transform: scale() }``
+        # with no zoom class on the <img> — the old marker-only selector never matched.
         '[data-zoom], [class*="zoom-on-hover" i], [class*="hover-zoom" i], '
-        'img[class*="zoom" i], .zoomable'
+        'img[class*="zoom" i], .zoomable, '
+        '.blog-card img, .blog-card-image img, [class*="blog-card"] img, '
+        '.gallery-item img, [class*="gallery"] img, '
+        'article img, figure img, [class*="card"] img'
     ),
     "hover_animation": (
         '[data-hover], [class*="hover" i], [class*="animate-on-hover" i], '

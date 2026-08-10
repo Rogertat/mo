@@ -897,8 +897,15 @@ def event_settings_for(trigger: str, element_selector: str = "") -> Dict[str, An
     if not sel:
         return default_event_settings(trigger)
     settings: Dict[str, Any] = {"elementSelector": sel}
-    if t == "formview":
-        settings["frequency"] = "firstEntry"
+    # Selector overrides must keep trigger-required settings. Dropping hover ``delay``
+    # (schema minimum 1) makes Core Hover never fire; dropping ``frequency`` on
+    # enters-viewport impressions re-fires on every scroll pass.
+    base = default_event_settings(trigger)
+    if isinstance(base, dict):
+        if "frequency" in base:
+            settings["frequency"] = base["frequency"]
+        if "delay" in base:
+            settings["delay"] = base["delay"]
     return settings
 
 

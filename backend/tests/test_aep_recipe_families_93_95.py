@@ -23,6 +23,7 @@ from core.platform.aep_websdk.rules import (
     build_xdm_data_element_payload,
     default_event_settings,
     event_delegate_for_trigger,
+    event_settings_for,
 )
 from util.aep_xdm_utils import has_web_interaction_link_click, push_is_xdm_interaction
 
@@ -133,6 +134,22 @@ def test_hover_delay_meets_core_schema_minimum():
     beacons on trusted dwell+wiggle hovers; schema pulled from the live extension package."""
     delay = default_event_settings("mouseover")["delay"]
     assert isinstance(delay, (int, float)) and delay >= 1
+
+
+def test_hover_selector_override_preserves_delay():
+    """Heal passes a scoped elementSelector; delay must survive or Core Hover never fires."""
+    settings = event_settings_for(
+        "mouseover",
+        '.blog-card img, [class*="blog-card"] img',
+    )
+    assert settings["elementSelector"].startswith(".blog-card img")
+    assert isinstance(settings.get("delay"), (int, float)) and settings["delay"] >= 1
+
+
+def test_toastimpression_selector_override_preserves_frequency():
+    settings = event_settings_for("toastimpression", ".notification, .toast")
+    assert settings["elementSelector"] == ".notification, .toast"
+    assert settings.get("frequency") == "firstEntry"
 
 
 @pytest.mark.parametrize(
