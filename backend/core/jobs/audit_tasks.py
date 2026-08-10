@@ -1233,6 +1233,21 @@ def scan_page_task(
         task_id=str(getattr(self.request, "id", "") or ""),
     )
 
+    from core.audit.deep_scan.durable_crawl_log import audit_type_for_platforms
+    from core.interaction.detection_logger import (
+        get_interaction_detection_run,
+        start_interaction_detection_run,
+    )
+
+    run_log = get_interaction_detection_run(audit_session_id)
+    if run_log is None:
+        run_log = start_interaction_detection_run(
+            audit_session_id,
+            audit_type_for_platforms(platforms),
+            project_id=getattr(crawl_log, "project_id", None),
+            initial_url=url,
+        )
+
     ledger = get_page_ledger(audit_session_id)
     snapshot = ledger.snapshot()
     for existing in snapshot.pages:
@@ -1342,6 +1357,7 @@ def scan_page_task(
                 url,
                 platforms=platforms,
                 interaction_scope=interaction_scope,
+                audit_logger=crawl_log,
             )
         except Exception as exc:
             log_durable_event(
@@ -1453,6 +1469,26 @@ def scan_page_task(
             ok=bool(collection.get("ok", True)),
         )
         live_snap = ledger.snapshot()
+        if run_log is not None:
+            try:
+                run_log.url_start(
+                    url,
+                    url_index=int(live_snap.completed_count) + 1,
+                    total_urls=max(1, int(live_snap.page_count)),
+                    engine_label="durable_page_scan",
+                )
+                run_log.stage(url, "cdp_collect", "completed" if collection_ok else "failed")
+                run_log.page_interaction_rollup(
+                    url,
+                    inventory=list(collection.get("inventory") or []),
+                    scenarios=list(collection.get("scenarios") or []),
+                )
+            except Exception as rollup_err:
+                logger.debug(
+                    "interaction detection rollup skipped url=%s: %s",
+                    url,
+                    rollup_err,
+                )
         persist_one_url_live(
             audit_id=audit_id,
             audit_session_id=audit_session_id,
