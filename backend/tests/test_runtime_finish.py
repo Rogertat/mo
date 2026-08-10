@@ -424,3 +424,91 @@ async def test_finish_runtime_verification_stamps_validation_and_gate(monkeypatc
     assert audit.scenario_results is None
     emit.assert_called_once()
     assert session.add.called
+
+
+def test_persist_terminal_audit_failure_marks_failed():
+    from core.audit.aggregation import runtime_finish as mod
+
+    audit = MagicMock()
+    audit.id = 42
+    audit.overall_status = "RUNNING"
+    audit.technical_details = {"audit_type": "launch"}
+    audit.recommendations = ["Audit in progress..."]
+    audit.evidence_summary = {}
+
+    session = MagicMock()
+    session.get.return_value = audit
+
+    with patch.object(mod, "get_db_session") as mock_db:
+        mock_db.return_value.__enter__.return_value = session
+        ok = mod.persist_terminal_audit_failure(
+            audit_id=42,
+            audit_session_id="audit_sess",
+            reason="page_scan_durable_enqueue_failed",
+            phase="scheduled_durable_enqueue",
+            scan_type="page_scan",
+            audit_type="gtm",
+            schedule_id=9,
+            scheduled=True,
+        )
+
+    assert ok is True
+    assert audit.overall_status == "FAILED"
+    assert audit.technical_details["background_failure"]["reason"] == (
+        "page_scan_durable_enqueue_failed"
+    )
+    assert audit.technical_details["scheduled"] is True
+    assert audit.technical_details["scan_type"] == "page_scan"
+    assert audit.technical_details["audit_type"] == "gtm"
+    session.commit.assert_called_once()
+
+
+def test_persist_best_effort_terminal_result_from_scenarios():
+    from core.audit.aggregation import runtime_finish as mod
+
+    audit = MagicMock()
+    audit.id = 7
+    audit.overall_status = "RUNNING"
+    audit.technical_details = {"scan_type": "page_scan"}
+    audit.evidence_summary = {}
+    audit.scenario_results = []
+    audit.recommendations = []
+
+    session = MagicMock()
+    session.get.return_value = audit
+
+    with patch.object(mod, "get_db_session") as mock_db:
+        mock_db.return_value.__enter__.return_value = session
+        with patch.object(
+            mod,
+            "build_audit_data_from_row",
+            return_value={
+                "scenario_results": [
+                    {"scenario_id": "s1", "status": "PASS", "title": "Click"}
+                ]
+            },
+        ):
+            with patch.object(mod, "persist_finish_scenario_rows", return_value=1):
+                with patch.object(
+                    mod,
+                    "apply_terminal_audit_fields",
+                    return_value={
+                        "overall_status": "COMPLETED",
+                        "health_score": 80,
+                        "total_scenarios": 1,
+                        "skipped": False,
+                    },
+                ) as apply_term:
+                    out = mod.persist_best_effort_terminal_result(
+                        audit_id=7,
+                        audit_session_id="sess-7",
+                        scan_type="page_scan",
+                        failure_reason="exact_validation_boom",
+                    )
+
+    assert out["ok"] is True
+    assert out["fallback"] is True
+    assert out["completeness_status"] == "partial"
+    apply_term.assert_called_once()
+    assert "verification_spine_fallback" in audit.technical_details
+    session.commit.assert_called_once()

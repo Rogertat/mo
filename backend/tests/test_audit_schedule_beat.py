@@ -227,6 +227,31 @@ def test_try_enqueue_durable_deep_scan_uses_celery_despite_inprocess_flag(
     assert kwargs.get("urls") is None
 
 
+def test_try_enqueue_returns_none_when_celery_task_id_missing(monkeypatch):
+    """Empty task id must not look like a successful enqueue."""
+    monkeypatch.setenv("AUDIT_DEEP_DURABLE_ORCHESTRATION", "1")
+    from core.audit import scheduler
+    from models.analytics_presence_schemas import AnalyticsPresenceAuditRequest
+
+    req = AnalyticsPresenceAuditRequest(
+        project_id=1,
+        url="https://example.com",
+        scan_type="page_scan",
+        audit_depth="single",
+        audit_type="launch",
+        urls=["https://example.com"],
+    )
+
+    with patch(
+        "core.jobs.enqueue_scan.enqueue_scan_work",
+        return_value={"ok": True, "celery_task_id": None, "scan_type": "page_scan"},
+    ):
+        assert (
+            scheduler.try_enqueue_durable_scheduled_scan(req, "audit_empty", 9)
+            is None
+        )
+
+
 def test_try_enqueue_returns_none_when_durable_off(monkeypatch):
     monkeypatch.delenv("AUDIT_DEEP_DURABLE_ORCHESTRATION", raising=False)
     monkeypatch.setenv("AUDIT_DEEP_DURABLE_ORCHESTRATION", "0")

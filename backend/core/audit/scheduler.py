@@ -205,7 +205,11 @@ def try_enqueue_durable_scheduled_scan(
     if not result or not result.get("ok"):
         return None
     task_id = result.get("celery_task_id")
-    return str(task_id) if task_id else ""
+    # Empty task id must not be treated as success — that left RUNNING audits
+    # with no worker and nothing stored in Website Audit Results.
+    if not task_id:
+        return None
+    return str(task_id)
 
 
 def _fail_scheduled_durable_enqueue(
@@ -218,57 +222,26 @@ def _fail_scheduled_durable_enqueue(
     audit_type: Optional[str] = None,
 ) -> None:
     """Mark a scheduled audit FAILED when durable Celery enqueue cannot proceed."""
-    try:
-        from sqlalchemy.orm.attributes import flag_modified
-        from sqlmodel import select
+    from core.audit.aggregation.runtime_finish import persist_terminal_audit_failure
 
-        from database import get_db_session
-
-        with get_db_session() as session:
-            audit = session.get(AnalyticsPresenceAuditDB, audit_id)
-            if audit is None:
-                audit = session.exec(
-                    select(AnalyticsPresenceAuditDB).where(
-                        AnalyticsPresenceAuditDB.audit_session_id
-                        == audit_session_id
-                    )
-                ).first()
-            if audit is None:
-                return
-            technical = dict(audit.technical_details or {})
-            technical["scheduled"] = True
-            if schedule_id is not None:
-                technical["schedule_id"] = int(schedule_id)
-            technical["schedule_trigger_mode"] = "durable_enqueue_failed"
-            technical["durable_orchestration"] = True
-            technical["background_failure"] = {
-                "phase": "scheduled_durable_enqueue",
-                "reason": reason,
-                "scan_type": scan_type,
-            }
-            if scan_type:
-                technical["scan_type"] = scan_type
-            if audit_type:
-                from core.platform.ids import normalize_platform_id
-
-                platform = normalize_platform_id(audit_type)
-                technical["audit_type"] = platform
-                technical["platforms"] = [platform]
-            audit.technical_details = technical
-            flag_modified(audit, "technical_details")
-            audit.overall_status = "FAILED"
-            audit.recommendations = [
-                f"Scheduled audit failed: durable Celery enqueue unavailable ({reason}). "
-                "Ensure audit workers are running on AUDIT_CELERY_BROKER_URL."
-            ]
-            session.add(audit)
-            session.commit()
-    except Exception as exc:
-        logger.warning(
-            "Failed to stamp durable enqueue failure session=%s: %s",
-            audit_session_id,
-            exc,
-        )
+    persist_terminal_audit_failure(
+        audit_id=int(audit_id or 0),
+        audit_session_id=audit_session_id,
+        reason=reason,
+        phase="scheduled_durable_enqueue",
+        scan_type=scan_type,
+        audit_type=audit_type,
+        schedule_id=schedule_id,
+        scheduled=True,
+        recommendations=[
+            f"Scheduled audit failed: durable Celery enqueue unavailable ({reason}). "
+            "Ensure audit workers are running on AUDIT_CELERY_BROKER_URL."
+        ],
+        extra_technical={
+            "schedule_trigger_mode": "durable_enqueue_failed",
+            "durable_orchestration": True,
+        },
+    )
 
 
 def _scheduled_deep_inventory_seeds(
@@ -355,8 +328,16 @@ def _start_scheduled_audit(session: Session, schedule: AuditScheduleDB) -> str:
     in-process ``PageScanService`` when durable is on — same Celery crawl path
     as Manual Diagnose. Tag Scan / durable-off may still use background threads.
     """
-    from core.audit.scan_types import SCAN_TYPE_PAGE, resolve_scan_type
-    from core.jobs.audit_task_config import durable_orchestration_enabled
+    from core.audit.scan_types import (
+        SCAN_TYPE_DEEP,
+        SCAN_TYPE_PAGE,
+        SCAN_TYPE_TAG,
+        resolve_scan_type,
+    )
+    from core.jobs.audit_task_config import (
+        durable_orchestration_enabled,
+        schedule_use_inprocess_executor,
+    )
 
     audit_session_id = f"audit_{uuid.uuid4()}"
 
@@ -414,13 +395,21 @@ def _start_scheduled_audit(session: Session, schedule: AuditScheduleDB) -> str:
     if celery_task_id is not None:
         return audit_session_id
 
-    # Page Scan + durable must not silently take PageScanService in-process —
-    # that path yields different scenario counts / completeness than Celery.
-    if durable_orchestration_enabled() and req_scan_type == SCAN_TYPE_PAGE:
-        reason = "page_scan_durable_enqueue_failed"
+    # Durable-on: do not fall back to fragile Beat daemon threads for Page/Deep/Tag.
+    # Tag may still use in-process when AUDIT_SCHEDULE_USE_INPROCESS_EXECUTOR is set.
+    allow_tag_inprocess = (
+        req_scan_type == SCAN_TYPE_TAG and schedule_use_inprocess_executor()
+    )
+    if (
+        durable_orchestration_enabled()
+        and req_scan_type in {SCAN_TYPE_PAGE, SCAN_TYPE_DEEP, SCAN_TYPE_TAG}
+        and not allow_tag_inprocess
+    ):
+        reason = f"{req_scan_type or 'scan'}_durable_enqueue_failed"
         logger.error(
-            "Scheduled Page Scan durable enqueue failed session=%s schedule_id=%s; "
+            "Scheduled %s durable enqueue failed session=%s schedule_id=%s; "
             "not falling back to in-process",
+            req_scan_type,
             audit_session_id,
             getattr(schedule, "id", None),
         )
@@ -429,7 +418,7 @@ def _start_scheduled_audit(session: Session, schedule: AuditScheduleDB) -> str:
             audit_session_id=audit_session_id,
             schedule_id=getattr(schedule, "id", None),
             reason=reason,
-            scan_type=SCAN_TYPE_PAGE,
+            scan_type=req_scan_type,
             audit_type=getattr(req, "audit_type", None) or schedule.audit_type,
         )
         return audit_session_id

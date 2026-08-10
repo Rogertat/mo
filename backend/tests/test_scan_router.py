@@ -163,21 +163,115 @@ class TestScanRouter:
                     "core.jobs.audit_task_config.durable_orchestration_enabled",
                     return_value=True,
                 ):
-                    with patch.object(ScanRouter, "should_route", return_value=True):
-                        with patch.object(ScanRouter, "schedule_in_executor") as mock_schedule:
-                            with patch(
-                                "core.audit.audit_thread_runner.run_audit_in_thread"
-                            ) as mock_legacy:
+                    with patch(
+                        "core.jobs.audit_task_config.schedule_use_inprocess_executor",
+                        return_value=True,
+                    ):
+                        with patch.object(ScanRouter, "should_route", return_value=True):
+                            with patch.object(ScanRouter, "schedule_in_executor") as mock_schedule:
                                 with patch(
-                                    "core.audit.scheduler.asyncio.get_running_loop",
-                                    return_value=loop,
-                                ):
-                                    with patch.object(scheduler, "_stamp_schedule_trigger_meta"):
-                                        scheduler._start_scheduled_audit(session, schedule)
+                                    "core.audit.audit_thread_runner.run_audit_in_thread"
+                                ) as mock_legacy:
+                                    with patch(
+                                        "core.audit.scheduler.asyncio.get_running_loop",
+                                        return_value=loop,
+                                    ):
+                                        with patch.object(scheduler, "_stamp_schedule_trigger_meta"):
+                                            scheduler._start_scheduled_audit(session, schedule)
 
         mock_schedule.assert_called_once()
         mock_legacy.assert_not_called()
         loop.run_in_executor.assert_not_called()
+
+    def test_scheduler_tag_scan_durable_enqueue_failure_does_not_fallback(self):
+        """Tag Scan fail-loud when durable is on and in-process escape hatch is off."""
+        from core.audit import scheduler
+
+        schedule = MagicMock()
+        schedule.project_id = 1
+        schedule.target_url = "https://example.com"
+        schedule.audit_depth = "single"
+        schedule.audit_type = "gtm"
+        schedule.id = 66
+        schedule.scan_type = "tag_scan"
+        schedule.target_urls_json = None
+        schedule.interaction_scope = None
+
+        session = MagicMock()
+
+        def _refresh_tag(obj):
+            obj.id = 1500
+
+        session.refresh = MagicMock(side_effect=_refresh_tag)
+        request = _request(scan_type="tag_scan")
+
+        with patch.object(scheduler, "AnalyticsPresenceAuditRequest", return_value=request):
+            with patch.object(scheduler, "try_enqueue_durable_scheduled_scan", return_value=None):
+                with patch(
+                    "core.jobs.audit_task_config.durable_orchestration_enabled",
+                    return_value=True,
+                ):
+                    with patch(
+                        "core.jobs.audit_task_config.schedule_use_inprocess_executor",
+                        return_value=False,
+                    ):
+                        with patch.object(
+                            scheduler, "_fail_scheduled_durable_enqueue"
+                        ) as mock_fail:
+                            with patch.object(
+                                scheduler, "_dispatch_in_background"
+                            ) as mock_dispatch:
+                                session_id = scheduler._start_scheduled_audit(
+                                    session, schedule
+                                )
+
+        assert session_id.startswith("audit_")
+        mock_fail.assert_called_once()
+        assert mock_fail.call_args.kwargs.get("scan_type") == "tag_scan"
+        mock_dispatch.assert_not_called()
+
+    def test_scheduler_deep_scan_durable_enqueue_failure_does_not_fallback(self):
+        """Deep Scan must not take fragile Beat in-process when durable is on."""
+        from core.audit import scheduler
+
+        schedule = MagicMock()
+        schedule.project_id = 1
+        schedule.target_url = "https://example.com"
+        schedule.audit_depth = "entire"
+        schedule.audit_type = "launch"
+        schedule.id = 67
+        schedule.scan_type = "deep_scan"
+        schedule.target_urls_json = None
+        schedule.interaction_scope = None
+
+        session = MagicMock()
+
+        def _refresh_deep(obj):
+            obj.id = 1501
+
+        session.refresh = MagicMock(side_effect=_refresh_deep)
+        request = _request(scan_type="deep_scan", audit_depth="entire")
+
+        with patch.object(scheduler, "AnalyticsPresenceAuditRequest", return_value=request):
+            with patch.object(scheduler, "try_enqueue_durable_scheduled_scan", return_value=None):
+                with patch(
+                    "core.jobs.audit_task_config.durable_orchestration_enabled",
+                    return_value=True,
+                ):
+                    with patch.object(
+                        scheduler, "_fail_scheduled_durable_enqueue"
+                    ) as mock_fail:
+                        with patch.object(
+                            scheduler, "_dispatch_in_background"
+                        ) as mock_dispatch:
+                            session_id = scheduler._start_scheduled_audit(
+                                session, schedule
+                            )
+
+        assert session_id.startswith("audit_")
+        mock_fail.assert_called_once()
+        assert mock_fail.call_args.kwargs.get("scan_type") == "deep_scan"
+        mock_dispatch.assert_not_called()
 
     def test_scheduler_page_scan_durable_enqueue_failure_does_not_fallback(self):
         """Page Scan must not take in-process PageScanService when durable is on."""

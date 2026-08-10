@@ -50,6 +50,7 @@ from core.audit.scan_types import (
     resolve_effective_audit_depth,
     resolve_scan_type,
     resolve_target_url,
+    SCAN_TYPE_DEEP,
     SCAN_TYPE_PAGE,
 )
 from core.audit.diagnosis_capabilities import (
@@ -4734,6 +4735,23 @@ def _schedule_presence_platform_audit(
     platform_scan_type = resolve_scan_type(req_with_normalized)
     durable_on = durable_orchestration_enabled()
 
+    def _mark_durable_enqueue_failed(reason: str) -> None:
+        from core.audit.aggregation.runtime_finish import persist_terminal_audit_failure
+
+        persist_terminal_audit_failure(
+            audit_id=int(audit_record_id or 0),
+            audit_session_id=audit_session_id,
+            reason=reason,
+            phase="manual_durable_enqueue",
+            scan_type=platform_scan_type,
+            audit_type=platform,
+            recommendations=[
+                f"Audit failed: durable Celery enqueue unavailable ({reason}). "
+                "Ensure audit workers are running on AUDIT_CELERY_BROKER_URL."
+            ],
+            extra_technical={"durable_orchestration": True},
+        )
+
     if durable_on and ScanRouter.should_route(req_with_normalized):
         enqueued = enqueue_scan_work(
             req_with_normalized,
@@ -4741,17 +4759,26 @@ def _schedule_presence_platform_audit(
             audit_record_id,
             trigger=TRIGGER_MANUAL,
         )
-        if enqueued and enqueued.get("ok"):
+        if enqueued and enqueued.get("ok") and enqueued.get("celery_task_id"):
             return
         if enqueued and enqueued.get("blocked"):
+            _mark_durable_enqueue_failed(
+                str((enqueued.get("reason") or "enqueue_blocked"))
+            )
             return
         if enqueued and enqueued.get("skip_celery"):
-            if platform_scan_type == SCAN_TYPE_PAGE:
+            if platform_scan_type in {SCAN_TYPE_PAGE, SCAN_TYPE_DEEP}:
+                _mark_durable_enqueue_failed(
+                    str(enqueued.get("reason") or "skip_celery")
+                )
                 return
-        elif platform_scan_type == SCAN_TYPE_PAGE:
+            # Tag Scan may fall through to in-process ScanRouter (has FastAPI loop).
+        elif platform_scan_type in {SCAN_TYPE_PAGE, SCAN_TYPE_DEEP}:
+            _mark_durable_enqueue_failed("page_or_deep_durable_enqueue_failed")
             return
 
-    if durable_on and platform_scan_type == SCAN_TYPE_PAGE:
+    if durable_on and platform_scan_type in {SCAN_TYPE_PAGE, SCAN_TYPE_DEEP}:
+        _mark_durable_enqueue_failed(f"{platform_scan_type}_durable_enqueue_failed")
         return
 
     if ScanRouter.should_route(req_with_normalized):

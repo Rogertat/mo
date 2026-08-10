@@ -127,6 +127,169 @@ def apply_terminal_audit_fields(
     }
 
 
+def persist_terminal_audit_failure(
+    *,
+    audit_id: int = 0,
+    audit_session_id: str = "",
+    reason: str,
+    phase: str,
+    scan_type: Optional[str] = None,
+    audit_type: Optional[str] = None,
+    schedule_id: Optional[int] = None,
+    scheduled: Optional[bool] = None,
+    recommendations: Optional[List[str]] = None,
+    extra_technical: Optional[Dict[str, Any]] = None,
+) -> bool:
+    """Persist a terminal FAILED audit row for Website Audit Results.
+
+    Shared by manual enqueue blocks, scheduled durable enqueue failures, and
+    in-process ScanRouter crashes so every scan leaves a durable result.
+    """
+    if not audit_id and not audit_session_id:
+        return False
+    try:
+        with get_db_session() as session:
+            audit = None
+            if audit_id:
+                audit = session.get(AnalyticsPresenceAuditDB, int(audit_id))
+            if audit is None and audit_session_id:
+                audit = session.exec(
+                    select(AnalyticsPresenceAuditDB).where(
+                        AnalyticsPresenceAuditDB.audit_session_id == audit_session_id
+                    )
+                ).first()
+            if audit is None:
+                return False
+
+            current = str(getattr(audit, "overall_status", "") or "").strip().upper()
+            if current in {"CANCELLED", "CANCELED", "COMPLETED", "FAILED"}:
+                return True
+
+            technical = dict(audit.technical_details or {})
+            if scheduled is not None:
+                technical["scheduled"] = bool(scheduled)
+            if schedule_id is not None:
+                technical["schedule_id"] = int(schedule_id)
+            if scan_type:
+                technical["scan_type"] = str(scan_type)
+            if audit_type:
+                from core.platform.ids import normalize_platform_id
+
+                platform = normalize_platform_id(audit_type)
+                technical["audit_type"] = platform
+                technical["platforms"] = [platform]
+            technical["background_failure"] = {
+                "phase": str(phase or "unknown"),
+                "reason": str(reason or "unknown")[:1000],
+                "scan_type": scan_type,
+            }
+            if extra_technical:
+                for key, value in extra_technical.items():
+                    if value is not None:
+                        technical[key] = value
+            audit.technical_details = technical
+            flag_modified(audit, "technical_details")
+            audit.overall_status = "FAILED"
+            if recommendations:
+                audit.recommendations = list(recommendations)
+            elif not list(getattr(audit, "recommendations", None) or []):
+                audit.recommendations = [
+                    f"Audit failed: {str(reason or phase)[:500]}"
+                ]
+            session.add(audit)
+            session.commit()
+            return True
+    except Exception as exc:
+        logger.warning(
+            "persist_terminal_audit_failure failed session=%s: %s",
+            audit_session_id or audit_id,
+            exc,
+        )
+        return False
+
+
+def persist_best_effort_terminal_result(
+    *,
+    audit_id: int,
+    audit_session_id: str,
+    scan_type: str = SCAN_TYPE_DEEP,
+    failure_reason: str = "",
+) -> Dict[str, Any]:
+    """Terminalize an audit from page collections / live scenarios after finish errors.
+
+    Ensures Website Audit Results always get a stored result even when ExactValidation
+    or the full verification spine fails after pages were collected.
+    """
+    with get_db_session() as session:
+        audit = None
+        if audit_id:
+            audit = session.get(AnalyticsPresenceAuditDB, int(audit_id))
+        if audit is None and audit_session_id:
+            audit = session.exec(
+                select(AnalyticsPresenceAuditDB).where(
+                    AnalyticsPresenceAuditDB.audit_session_id == audit_session_id
+                )
+            ).first()
+        if audit is None:
+            return {"ok": False, "reason": "audit_not_found"}
+
+        current = str(getattr(audit, "overall_status", "") or "").strip().upper()
+        if current in {"CANCELLED", "CANCELED"}:
+            return {"ok": True, "skipped": True, "overall_status": current}
+
+        data = build_audit_data_from_row(audit, session=session)
+        scenarios = list(data.get("scenario_results") or [])
+        completeness = "partial" if scenarios else "failed"
+        if failure_reason:
+            technical = dict(getattr(audit, "technical_details", None) or {})
+            technical["verification_spine_fallback"] = {
+                "reason": str(failure_reason)[:1000],
+                "phase": "best_effort_terminal",
+            }
+            audit.technical_details = technical
+            flag_modified(audit, "technical_details")
+
+        terminal = apply_terminal_audit_fields(
+            audit,
+            scenarios=scenarios,
+            completeness_status=completeness,
+        )
+        if not terminal.get("skipped"):
+            try:
+                persist_finish_scenario_rows(
+                    session,
+                    audit_id=int(audit.id),
+                    scenarios=scenarios,
+                )
+            except Exception as scenario_exc:
+                logger.warning(
+                    "best-effort scenario persist failed session=%s: %s",
+                    audit_session_id,
+                    scenario_exc,
+                )
+        evidence = dict(getattr(audit, "evidence_summary", None) or {})
+        evidence["scan_type"] = scan_type
+        evidence["completeness_status"] = completeness
+        evidence.pop("live_partial", None)
+        audit.evidence_summary = evidence
+        flag_modified(audit, "evidence_summary")
+        technical = dict(getattr(audit, "technical_details", None) or {})
+        technical["scan_type"] = scan_type
+        technical.pop("live_partial", None)
+        audit.technical_details = technical
+        flag_modified(audit, "technical_details")
+        session.add(audit)
+        session.commit()
+        return {
+            "ok": True,
+            "overall_status": terminal.get("overall_status"),
+            "health_score": terminal.get("health_score"),
+            "total_scenarios": terminal.get("total_scenarios"),
+            "completeness_status": completeness,
+            "fallback": True,
+        }
+
+
 def _scenario_db_row(
     audit_id: int,
     scenario_data: Mapping[str, Any],

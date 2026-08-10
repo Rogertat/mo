@@ -10,9 +10,11 @@ from core.audit.aggregation.runtime_finish import (
     finish_runtime_verification,
     map_engine_validation_to_contract,
     merge_page_collection_into_audit_data,
+    persist_best_effort_terminal_result,
     persist_finish_scenario_rows,
     persist_live_scenario_rows,
     persist_one_url_live,
+    persist_terminal_audit_failure,
     run_finish_runtime_verification,
 )
 from core.audit.aggregation.audit_aggregator import (
@@ -31,9 +33,11 @@ __all__ = [
     "mandatory_work_is_non_terminal",
     "map_engine_validation_to_contract",
     "merge_page_collection_into_audit_data",
+    "persist_best_effort_terminal_result",
     "persist_finish_scenario_rows",
     "persist_live_scenario_rows",
     "persist_one_url_live",
+    "persist_terminal_audit_failure",
     "run_exact_validation_from_runtime",
     "run_finish_runtime_verification",
 ]

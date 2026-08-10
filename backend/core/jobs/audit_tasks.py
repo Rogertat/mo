@@ -162,7 +162,11 @@ def recover_stuck_scheduled_audits_sync() -> Dict[str, Any]:
             tech["stuck_age_seconds"] = int(age_s)
             tech["stuck_recovery_reason"] = "running_zero_scenarios_timeout"
             audit.technical_details = tech
-            audit.overall_status = "FAIL"
+            # FAILED (not FAIL) so dashboard maps to Failed / engine-crash, not Completed.
+            audit.overall_status = "FAILED"
+            audit.recommendations = [
+                "Scheduled audit recovered as failed: stuck RUNNING with zero scenarios."
+            ]
 
             session.add(audit)
 
@@ -1690,12 +1694,14 @@ def aggregate_scan_task(
         )
 
     # Phase 6: aggregator → ExactValidation → gate → persist → audit_completed WS.
+    from core.audit.scan_types import SCAN_TYPE_DEEP, SCAN_TYPE_PAGE
+
     verification: Dict[str, Any] = {}
+    finish_scan_type = SCAN_TYPE_DEEP
     try:
         from sqlmodel import select
 
         from core.audit.aggregation.runtime_finish import run_finish_runtime_verification
-        from core.audit.scan_types import SCAN_TYPE_DEEP, SCAN_TYPE_PAGE
         from database import get_db_session
         from models import AnalyticsPresenceAuditDB
 
@@ -1703,7 +1709,6 @@ def aggregate_scan_task(
         frontier_empty = True
         inventory_truncated = False
         discovery_max_pages = None
-        finish_scan_type = SCAN_TYPE_DEEP
         with get_db_session() as session:
             audit = session.get(AnalyticsPresenceAuditDB, audit_id)
             if audit is None:
@@ -1754,6 +1759,23 @@ def aggregate_scan_task(
             verify_err,
         )
         verification = {"ok": False, "reason": str(verify_err)}
+        try:
+            from core.audit.aggregation.runtime_finish import (
+                persist_best_effort_terminal_result,
+            )
+
+            verification = persist_best_effort_terminal_result(
+                audit_id=int(audit_id),
+                audit_session_id=audit_session_id,
+                scan_type=finish_scan_type,
+                failure_reason=str(verify_err),
+            ) or verification
+        except Exception as fallback_err:
+            logger.warning(
+                "Best-effort terminal persist failed session=%s: %s",
+                audit_session_id,
+                fallback_err,
+            )
 
     gate_status = str(
         (verification.get("completeness_status") if isinstance(verification, dict) else None)
