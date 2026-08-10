@@ -1,9 +1,10 @@
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, WebSocket, WebSocketDisconnect, Body
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Body
 from fastapi.responses import Response
 from sqlmodel import Session, select, desc, delete, SQLModel
 from datetime import datetime, timezone, timedelta
 from typing import List, Optional, Dict, Any, Union, Tuple
-from sqlalchemy import func
+from sqlalchemy import func, text, union_all
+from sqlalchemy.orm import load_only
 from db.engine import get_db, get_db_readonly, engine
 import asyncio
 import sys
@@ -12,72 +13,63 @@ import platform
 from models import (
     ProjectDB, GoalDB, KpiCategoryDB, KpiDB, TypeDB, 
     MetricDB, DimensionDB, EvarDB, PropertyDB, EventDB, 
-    UserDB, SignupRequestDB, ActivityLogDB, IntegrationSettingDB, KpiStructuredDetailsDB, Industry, AutotagConfigureDB, ProjectCompleteDetailsDB, 
+    UserDB, ActivityLogDB, IntegrationSettingDB, KpiStructuredDetailsDB, Industry, AutotagConfigureDB, ProjectCompleteDetailsDB, 
     AuditDB, AuditLogDB, AnalyticsPresenceAuditDB, AnalyticsPresenceScenarioDB, AutotagDB, AuditSessionLogDB, AuditScheduleDB,
     utc_now
 )
-from models.project_schemas import Project, ProjectCreate, ProjectUpdate
+from models.project_schemas import ProjectCreate, ProjectUpdate
 from models.industry_schemas import Platform, Environment, AnalyticsTool, IndustryResponse, IndustryCreateRequest
 from models.user_schemas import (
     User, UserCreate, UserLogin, UserUpdate, UserStatusUpdate, BulkDeleteUsersRequest, TokenResponse,
 )
 from models.event_schemas import EventCreate, EventUpdate
-from models.mapping_schemas import CategoryCreate, CategoryUpdate, Category
+from models.mapping_schemas import CategoryCreate, CategoryUpdate
 from models.audit_schemas import (
-    Audit, AuditCreate, AuditUpdate, AuditLog, AuditLogCreate, AuditLogUpdate,
-    AuditSchedule, AuditScheduleCreate, AuditScheduleUpdate,
+    AuditCreate, AuditUpdate, AuditLogCreate, AuditLogUpdate,
+    AuditScheduleCreate, AuditScheduleUpdate,
 )
 from models.analytics_presence_schemas import (
-    AnalyticsPresenceAudit, AnalyticsPresenceAuditCreate, AnalyticsPresenceAuditUpdate,
-    AnalyticsPresenceScenario, AnalyticsPresenceScenarioCreate, AnalyticsPresenceScenarioUpdate,
-    AnalyticsPresenceAuditRequest, AnalyticsPresenceAuditResponse, AnalyticsPresenceAuditSummary,
+    AnalyticsPresenceAudit, AnalyticsPresenceScenario, AnalyticsPresenceAuditRequest, AnalyticsPresenceAuditResponse, AnalyticsPresenceAuditSummary,
     PlatformAuditSlot, MultiPlatformAuditResponse, AuditGroupLookupResponse,
     DetectLaunchersRequest, DetectLaunchersResponse,
 )
-from middleware.auth import create_user, authenticate_user, get_users, get_password_hash, verify_password
+from middleware.auth import create_user, authenticate_user, get_password_hash, verify_password
 from middleware.jwt_auth import create_access_token, get_current_user
-from core.governance.activity_log import log_activity, log_activity_for_actor, safe_json_string
+from core.governance.activity_log import log_activity
 from core.governance.deploy_authz import (
     assert_project_read_access,
     assert_viewer_url_allowed,
     deny_viewer_write,
     require_admin,
 )
-from core.audit.orchestrator import AuditOrchestrator, ComprehensiveAuditService
+from core.audit.orchestrator import AuditOrchestrator
 from core.audit.audit_thread_runner import run_audit_in_thread
-from core.audit.issue_counting import normalize_audit_url
 from core.audit.scan_types import (
     resolve_effective_audit_depth,
+    resolve_page_scan_urls,
     resolve_scan_type,
-    resolve_target_url,
     SCAN_TYPE_PAGE,
 )
-from core.audit.diagnosis_capabilities import (
-    normalize_capabilities_audit_type,
-    get_diagnosis_capabilities,
-)
-from core.audit.interaction_scope import GATE_INFRASTRUCTURE, scope_keys_include_gate
+from core.audit.diagnosis_capabilities import get_diagnosis_capabilities
+from core.audit.page_collections import load_discovered_interactions_for_audit
 from core.audit.scan_router import ScanRouter
 from core.contract.goals import get_goals_manager
-from core.interaction.discovery.discovery_engine import DEFAULT_DISCOVERY_MODE, normalize_discovery_mode
+from core.interaction.discovery.discovery_engine import summarize_discoveries
 from core.jobs.audit_task_config import durable_orchestration_enabled
 from core.jobs.enqueue_scan import TRIGGER_MANUAL, enqueue_scan_work
 import json
 import traceback
 import logging
 import uuid
-from core.realtime.websocket_manager import websocket_manager
-from middleware.websocket_auth import get_websocket_auth_middleware
 from core.browser.web_proxy_settings import WEB_PROXY_SETTING_KEY
-from sqlalchemy import text, union_all
-from sqlalchemy.orm import load_only
+from core.constants.discovery import DEFAULT_DISCOVERY_MODE
 import re
 import random
 import smtplib
 import ssl
 from email.message import EmailMessage
 
-from env_defaults import env_application_url, env_from_name, env_smtp_settings
+from env_defaults import env_smtp_settings
 
 logger = logging.getLogger(__name__)
 
@@ -93,7 +85,6 @@ from core.constants.messages import (
     GOAL_NOT_FOUND,
     KPI_CATEGORY_NOT_FOUND,
     KPI_NOT_FOUND,
-    MOBILE_REGEX,
     PROJECT_NOT_FOUND,
 )
 from core.governance.project import (
@@ -271,7 +262,6 @@ def _ensure_activity_schema(db: Session) -> None:
         tables = set(insp.get_table_names())
         if "activity_logs" not in tables:
             # Create missing tables (includes activity_logs).
-            import models  # ensure models are loaded
             SQLModel.metadata.create_all(engine)
     except Exception as e:
         logger.warning(f"[activity] schema check failed: {e}")
@@ -293,7 +283,6 @@ def _ensure_integration_schema(db: Session, *, force: bool = False) -> None:
         insp = inspect(bind)
         tables = set(insp.get_table_names())
         if "integration_settings" not in tables:
-            import models  # ensure models are loaded
             SQLModel.metadata.create_all(engine)
         else:
             cols_info = insp.get_columns("integration_settings")
@@ -339,7 +328,6 @@ def _ensure_audit_schedule_schema(db: Session, *, force: bool = False) -> None:
         insp = inspect(db.get_bind())
         tables = set(insp.get_table_names())
         if "audit_schedules" not in tables:
-            import models  # ensure models are loaded
             SQLModel.metadata.create_all(engine)
         else:
             cols = {c.get("name") for c in insp.get_columns("audit_schedules")}
@@ -676,7 +664,6 @@ def _ensure_signup_request_schema(db: Session, *, force: bool = False) -> None:
         insp = inspect(db.get_bind())
         tables = set(insp.get_table_names())
         if "signup_requests" not in tables:
-            import models
             SQLModel.metadata.create_all(engine)
     except Exception as e:
         logger.warning(f"[signup-requests] schema check failed: {e}")
@@ -697,7 +684,6 @@ def _ensure_user_domain_schema(db: Session, *, force: bool = False) -> None:
         insp = inspect(db.get_bind())
         tables = set(insp.get_table_names())
         if "users" not in tables:
-            import models
             SQLModel.metadata.create_all(engine)
         else:
             cols = {c.get("name") for c in insp.get_columns("users")}
@@ -4688,22 +4674,18 @@ def _build_presence_audit_technical_details(
     request: AnalyticsPresenceAuditRequest,
     *,
     platform: str,
-    normalized_requested_urls: List[str],
-    audit_depth_value: str,
-    interaction_scope: Optional[List[str]],
-    show_infrastructure_issues: bool,
-    discovery_mode: str,
     audit_group_id: Optional[str] = None,
     audit_types_requested: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
+    requested_urls = resolve_page_scan_urls(request)
     details: Dict[str, Any] = {
-        "requested_urls": normalized_requested_urls,
+        "requested_urls": requested_urls,
         "audit_type": platform,
-        "multi_url_analysis": len(normalized_requested_urls) > 1,
-        "audit_depth_requested": audit_depth_value,
-        "interaction_scope": interaction_scope,
-        "show_infrastructure_issues": show_infrastructure_issues,
-        "discovery_mode": discovery_mode,
+        "multi_url_analysis": len(requested_urls) > 1,
+        "audit_depth_requested": resolve_effective_audit_depth(request),
+        "interaction_scope": request.interaction_scope,
+        "show_infrastructure_issues": request.show_infrastructure_issues,
+        "discovery_mode": request.discovery_mode,
     }
     scan_type_value = resolve_scan_type(request)
     if scan_type_value:
@@ -4790,147 +4772,27 @@ async def run_analytics_presence_audit(
     db: Session = Depends(get_db),
     current_user: UserDB = Depends(get_current_user),
 ):
-    scan_type = resolve_scan_type(request)
-    if scan_type is not None:
-        normalized_url = resolve_target_url(request)
-    else:
-        normalized_url = normalize_audit_url(request.url)
+    effective_platforms = list(request.audit_types)
 
-    if request.audit_types:
-        effective_platforms = list(request.audit_types)
-    else:
-        stored = get_goals_manager().get_platform_selection(db, project_id=request.project_id)
-        stored_platforms = list(stored.get("platforms") or [])
-        if stored_platforms:
-            effective_platforms = stored_platforms
-        else:
-            effective_platforms = [normalize_capabilities_audit_type(request.audit_type or "launch")]
-
-    interaction_scope = request.interaction_scope
-    show_infrastructure_issues = request.show_infrastructure_issues
-    if interaction_scope is not None:
-        if not scope_keys_include_gate(interaction_scope, GATE_INFRASTRUCTURE, db):
-            show_infrastructure_issues = False
-
-    discovery_mode = normalize_discovery_mode(request.discovery_mode.strip().lower())
-
-    raw_requested_urls = request.urls or []
-    normalized_requested_urls: List[str] = []
-    seen_requested: set = set()
-    for raw_url in raw_requested_urls:
-        if not isinstance(raw_url, str):
-            continue
-        candidate = raw_url.strip()
-        if not candidate:
-            continue
-        normalized_candidate = normalize_audit_url(candidate)
-        if normalized_candidate not in seen_requested:
-            seen_requested.add(normalized_candidate)
-            normalized_requested_urls.append(normalized_candidate)
-    if not normalized_requested_urls:
-        normalized_requested_urls = [normalized_url]
-
-    audit_depth_value = (
-        resolve_effective_audit_depth(request)
-        if scan_type is not None
-        else request.audit_depth or "single"
-    )
-    actor_user_id = current_user.id
-    actor_email = current_user.email
-
-    if len(effective_platforms) == 1:
-        audit_type_for_record = effective_platforms[0]
-        audit_session_id = f"audit_{uuid.uuid4()}"
-        initial_technical_details = _build_presence_audit_technical_details(
-            request,
-            platform=audit_type_for_record,
-            normalized_requested_urls=normalized_requested_urls,
-            audit_depth_value=audit_depth_value,
-            interaction_scope=interaction_scope,
-            show_infrastructure_issues=show_infrastructure_issues,
-            discovery_mode=discovery_mode,
-        )
-
-        audit_record = AnalyticsPresenceAuditDB(
-            audit_session_id=audit_session_id,
-            project_id=request.project_id,
-            url=normalized_url,
-            overall_status="RUNNING",
-            health_score=0,
-            total_scenarios=0,
-            passed_scenarios=0,
-            failed_scenarios=0,
-            warning_scenarios=0,
-            recommendations=["Audit in progress..."],
-            technical_details=initial_technical_details,
-            interaction_scope=interaction_scope,
-            show_infrastructure_issues=show_infrastructure_issues,
-        )
-        db.add(audit_record)
-        db.commit()
-        db.refresh(audit_record)
-
-        log_activity(
-            db,
-            actor=current_user,
-            category="audit",
-            action="AUDIT_RUN_START",
-            description=f"Started analytics audit for project {request.project_id}",
-            details={
-                "project_id": request.project_id,
-                "url": normalized_url,
-                "audit_session_id": audit_session_id,
-                "audit_id": audit_record.id,
-                "audit_type": audit_type_for_record,
-                "audit_depth": audit_depth_value,
-            },
-        )
-
-        platform_caps = get_diagnosis_capabilities(audit_type_for_record, session=db)
-        _schedule_presence_platform_audit(
-            request,
-            platform=audit_type_for_record,
-            normalized_url=normalized_url,
-            audit_session_id=audit_session_id,
-            audit_record_id=audit_record.id,
-            actor_user_id=actor_user_id,
-            actor_email=actor_email,
-            interaction_scope=interaction_scope,
-            show_infrastructure_issues=show_infrastructure_issues,
-        )
-
-        return AnalyticsPresenceAuditResponse(
-            audit_session_id=audit_session_id,
-            status="RUNNING",
-            message="Audit started successfully",
-            audit_id=audit_record.id,
-            task_id=None,
-            supported_interaction_keys=list(
-                platform_caps.get("supported_interaction_keys") or []
-            ),
-        )
-
-    audit_group_id = uuid.uuid4().hex
+    multi_platform = len(effective_platforms) > 1
+    audit_group_id = uuid.uuid4().hex if multi_platform else None
     platform_slots: List[PlatformAuditSlot] = []
+    single_response: Optional[AnalyticsPresenceAuditResponse] = None
+    primary_url = resolve_page_scan_urls(request)[0]
 
     for platform in effective_platforms:
         audit_session_id = f"audit_{uuid.uuid4()}"
         initial_technical_details = _build_presence_audit_technical_details(
             request,
             platform=platform,
-            normalized_requested_urls=normalized_requested_urls,
-            audit_depth_value=audit_depth_value,
-            interaction_scope=interaction_scope,
-            show_infrastructure_issues=show_infrastructure_issues,
-            discovery_mode=discovery_mode,
             audit_group_id=audit_group_id,
-            audit_types_requested=effective_platforms,
+            audit_types_requested=effective_platforms if multi_platform else None,
         )
 
         audit_record = AnalyticsPresenceAuditDB(
             audit_session_id=audit_session_id,
             project_id=request.project_id,
-            url=normalized_url,
+            url=primary_url,
             overall_status="RUNNING",
             health_score=0,
             total_scenarios=0,
@@ -4939,61 +4801,58 @@ async def run_analytics_presence_audit(
             warning_scenarios=0,
             recommendations=["Audit in progress..."],
             technical_details=initial_technical_details,
-            interaction_scope=interaction_scope,
-            show_infrastructure_issues=show_infrastructure_issues,
+            interaction_scope=request.interaction_scope,
+            show_infrastructure_issues=request.show_infrastructure_issues,
             audit_group_id=audit_group_id,
         )
         db.add(audit_record)
         db.commit()
         db.refresh(audit_record)
 
-        log_activity(
-            db,
-            actor=current_user,
-            category="audit",
-            action="AUDIT_RUN_START",
-            description=f"Started multi-platform analytics audit for project {request.project_id}",
-            details={
-                "project_id": request.project_id,
-                "url": normalized_url,
-                "audit_session_id": audit_session_id,
-                "audit_id": audit_record.id,
-                "audit_type": platform,
-                "audit_depth": audit_depth_value,
-                "audit_group_id": audit_group_id,
-                "audit_types_requested": effective_platforms,
-            },
+        platform_caps = get_diagnosis_capabilities(platform, session=db)
+        _schedule_presence_platform_audit(
+            request,
+            platform=platform,
+            normalized_url=primary_url,
+            audit_session_id=audit_session_id,
+            audit_record_id=audit_record.id,
+            actor_user_id=current_user.id,
+            actor_email=current_user.email,
+            interaction_scope=request.interaction_scope,
+            show_infrastructure_issues=request.show_infrastructure_issues,
         )
 
-        platform_caps = get_diagnosis_capabilities(platform, session=db)
-        platform_slots.append(
-            PlatformAuditSlot(
-                audit_type=platform,
+        if multi_platform:
+            platform_slots.append(
+                PlatformAuditSlot(
+                    audit_type=platform,
+                    audit_session_id=audit_session_id,
+                    audit_id=audit_record.id,
+                    status="RUNNING",
+                    supported_interaction_keys=list(
+                        platform_caps.get("supported_interaction_keys") or []
+                    ),
+                )
+            )
+        else:
+            single_response = AnalyticsPresenceAuditResponse(
                 audit_session_id=audit_session_id,
-                audit_id=audit_record.id,
                 status="RUNNING",
+                message="Audit started successfully",
+                audit_id=audit_record.id,
+                task_id=None,
                 supported_interaction_keys=list(
                     platform_caps.get("supported_interaction_keys") or []
                 ),
             )
-        )
-        _schedule_presence_platform_audit(
-            request,
-            platform=platform,
-            normalized_url=normalized_url,
-            audit_session_id=audit_session_id,
-            audit_record_id=audit_record.id,
-            actor_user_id=actor_user_id,
-            actor_email=actor_email,
-            interaction_scope=interaction_scope,
-            show_infrastructure_issues=show_infrastructure_issues,
-        )
 
-    return MultiPlatformAuditResponse(
-        audit_group_id=audit_group_id,
-        platforms=platform_slots,
-        message="Multi-platform audit started",
-    )
+    if multi_platform:
+        return MultiPlatformAuditResponse(
+            audit_group_id=audit_group_id,
+            platforms=platform_slots,
+            message="Multi-platform audit started",
+        )
+    return single_response
 
 
 @router.get(
@@ -5010,10 +4869,6 @@ def read_discovered_interactions(
     current_user: UserDB = Depends(get_current_user),
 ) -> Dict[str, Any]:
     """Return interaction discovery inventory (page-collection rows, legacy fallback)."""
-    from sqlmodel import select
-
-    from models import AnalyticsPresenceAuditDB
-
     _ = current_user
     audit = db.exec(
         select(AnalyticsPresenceAuditDB).where(
@@ -5027,8 +4882,6 @@ def read_discovered_interactions(
     items: List[Any] = []
     storage = "legacy_technical_details"
     try:
-        from core.audit.page_collections import load_discovered_interactions_for_audit
-
         items, _page_count = load_discovered_interactions_for_audit(
             db,
             audit_id=audit.id,
@@ -5056,11 +4909,6 @@ def read_discovered_interactions(
         if offset or limit is not None:
             end = None if limit is None else offset + int(limit)
             items = items[offset:end]
-
-    from core.interaction.discovery.discovery_engine import (
-        DEFAULT_DISCOVERY_MODE,
-        summarize_discoveries,
-    )
 
     summary = technical_details.get("discovered_summary")
     if not isinstance(summary, dict):
@@ -5599,7 +5447,6 @@ def get_analytics_presence_audit_dashboard(
 def get_analytics_presence_audit(audit_session_id: str, db: Session = Depends(get_db_readonly)):
     """Get analytics presence audit results by session ID"""
     from core.audit.presence import AuditPresence
-    from models import AnalyticsPresenceAuditDB
     
     service = AuditPresence(db)
     audit = service.get_audit_by_session_id(audit_session_id)
@@ -5984,7 +5831,6 @@ def get_audit_status(audit_session_id: str, db: Session = Depends(get_db_readonl
                 if "progress_percentage" in str(log):
                     # Try to extract progress from log data
                     try:
-                        import json
                         if "data" in log and isinstance(log["data"], dict):
                             if "progress_percentage" in log["data"]:
                                 real_time_status["progress_percentage"] = log["data"]["progress_percentage"]

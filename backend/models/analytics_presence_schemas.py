@@ -1,8 +1,14 @@
 from typing import List, Optional, Dict, Any, Union
-from pydantic import BaseModel, Field, ValidationError, EmailStr, field_validator, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 from datetime import datetime
 
+from core.audit.diagnosis_capabilities import (
+    normalize_audit_types,
+    normalize_capabilities_audit_type,
+)
+from core.audit.scan_types import validate_scan_request
 from core.constants.discovery import DEFAULT_DISCOVERY_MODE
+from core.interaction.discovery.discovery_engine import normalize_discovery_mode
 
 class AnalyticsPresenceScenarioBase(BaseModel):
     scenario_id: str = Field(..., max_length=100, description="Scenario identifier (e.g., scenario_1)")
@@ -115,8 +121,6 @@ class AnalyticsPresenceAuditRequest(BaseModel):
             "When provided, backend will audit these URLs (deduped/normalized) instead of crawling from `url`."
         ),
     )
-    enable_proxy_rotation: bool = Field(True, description="Whether to use proxy rotation")
-    max_concurrent: int = Field(3, ge=1, le=10, description="Maximum concurrent audits")
     audit_depth: str = Field("single", description="Audit depth (single, 10, 25, 50, 100, all)")
     audit_type: str = Field("launch", description="Audit type: launch (Adobe Launch/Analytics) or aep_websdk (AEP Web SDK)")
     audit_types: Optional[List[str]] = Field(
@@ -155,18 +159,22 @@ class AnalyticsPresenceAuditRequest(BaseModel):
         None,
         description="Optional inventory seed URLs for deep scan discovery",
     )
-    enable_screenshots: Optional[bool] = Field(
-        None,
-        description="Optional runtime screenshot policy override. None uses scan defaults.",
-    )
+
+    @field_validator("audit_type")
+    @classmethod
+    def _normalize_audit_type(cls, value: str) -> str:
+        return normalize_capabilities_audit_type(value or "launch") or "launch"
+
+    @field_validator("discovery_mode")
+    @classmethod
+    def _normalize_discovery_mode(cls, value: str) -> str:
+        return normalize_discovery_mode(value)
 
     @field_validator("audit_types")
     @classmethod
     def _normalize_audit_types(cls, value: Optional[List[str]]) -> Optional[List[str]]:
         if value is None:
             return value
-        from core.audit.diagnosis_capabilities import normalize_audit_types
-
         return normalize_audit_types(value)
 
     @field_validator("scan_type")
@@ -178,11 +186,16 @@ class AnalyticsPresenceAuditRequest(BaseModel):
         return normalized or None
 
     @model_validator(mode="after")
-    def _validate_scan_contract(self) -> "AnalyticsPresenceAuditRequest":
-        from core.audit.scan_types import validate_scan_request
+    def _coalesce_audit_types(self) -> "AnalyticsPresenceAuditRequest":
+        if not self.audit_types:
+            self.audit_types = [self.audit_type]
+        return self
 
+    @model_validator(mode="after")
+    def _validate_scan_contract(self) -> "AnalyticsPresenceAuditRequest":
         validate_scan_request(self)
         return self
+
 
 class PlatformAuditSlot(BaseModel):
     audit_type: str = Field(..., description="Normalized platform: launch | gtm | aep_websdk")

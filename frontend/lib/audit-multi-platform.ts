@@ -153,11 +153,10 @@ export async function startAnalyticsPresenceAudit(input: {
     ...(input.scanType ? { scan_type: input.scanType } : {}),
   }
 
-  const response = await AuditApiService.runAnalyticsPresenceAudit(
-    backendTypes.length > 1
-      ? { ...basePayload, audit_types: backendTypes }
-      : { ...basePayload, audit_type: backendTypes[0] }
-  )
+  const response = await AuditApiService.runAnalyticsPresenceAudit({
+    ...basePayload,
+    audit_types: backendTypes,
+  })
 
   return mapRunResponseToStartResult(response, auditTypes)
 }
