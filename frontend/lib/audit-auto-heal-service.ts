@@ -1090,6 +1090,7 @@ export type GtmRollbackResult = {
   db_save_status?: string
   warning?: string
   message?: string
+  partial?: boolean
 }
 
 export type AdobeRollbackResult = {

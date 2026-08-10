@@ -16,6 +16,7 @@ from core.audit.deep_scan.state_machine import (
     COMPLETED,
     DISCOVERING,
     FAILED,
+    PARTIAL,
     QUEUING_PAGES,
     SCANNING_PAGES,
     VERIFYING,
@@ -43,6 +44,15 @@ def prepare_durable_deep_scan(
     machine = get_state_machine(audit_session_id)
     snap = machine.transition(DISCOVERING, reason="durable_start")
     persist_snapshot_to_redis(snap)
+    try:
+        from core.audit.deep_scan.request_meta import stamp_durable_phase
+
+        stamp_durable_phase(
+            audit_session_id=audit_session_id,
+            phase=DISCOVERING,
+        )
+    except Exception as stamp_exc:
+        logger.debug("durable phase stamp skipped: %s", stamp_exc)
 
     limits = load_audit_task_limits()
     ledger = get_page_ledger(
@@ -83,10 +93,34 @@ def mark_durable_scan_finished(
     *,
     audit_session_id: str,
     success: bool = True,
+    partial: bool = False,
     reason: str = "",
+    outcome: Optional[str] = None,
 ) -> Dict[str, Any]:
+    """Advance durable state to a terminal COMPLETED / PARTIAL / FAILED.
+
+    Prefer ``outcome`` when provided (``completed`` | ``partial`` | ``failed``).
+    Otherwise ``partial=True`` wins over ``success``.
+    """
     if not durable_orchestration_enabled():
         return {"durable_orchestration": False}
+
+    normalized = str(outcome or "").strip().upper()
+    if normalized in {COMPLETED, PARTIAL, FAILED}:
+        target = normalized
+    elif partial:
+        target = PARTIAL
+    elif success:
+        target = COMPLETED
+    else:
+        target = FAILED
+
+    if target == COMPLETED:
+        finish_reason = reason or "completed"
+    elif target == PARTIAL:
+        finish_reason = reason or "partial"
+    else:
+        finish_reason = reason or "failed"
 
     machine = get_state_machine(audit_session_id)
     try:
@@ -115,15 +149,14 @@ def mark_durable_scan_finished(
                 fencing_token=machine.fencing_token,
                 reason="aggregate_done",
             )
-        target = COMPLETED if success else FAILED
         if machine.state == VERIFYING:
             machine.transition(
                 target,
                 fencing_token=machine.fencing_token,
-                reason=reason or ("completed" if success else "failed"),
+                reason=finish_reason,
             )
-        elif machine.state not in (COMPLETED, FAILED) and not success:
-            machine.transition(FAILED, reason=reason or "failed", force=True)
+        elif machine.state not in (COMPLETED, PARTIAL, FAILED):
+            machine.transition(target, reason=finish_reason, force=True)
     except Exception as exc:
         logger.warning("Durable state finish transition failed: %s", exc)
         try:

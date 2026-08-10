@@ -674,6 +674,17 @@ async def finish_runtime_verification(
         or prior_technical.get("requested_page_target")
         or prior_recon.get("requested_page_target")
     )
+    deadline_exceeded = bool(
+        prior_evidence.get("deadline_exceeded")
+        or prior_technical.get("deadline_exceeded")
+        or prior_recon.get("deadline_exceeded")
+    )
+    discovery_status = str(
+        prior_evidence.get("discovery_status")
+        or prior_technical.get("discovery_status")
+        or prior_recon.get("discovery_status")
+        or ("partial" if inventory_truncated or deadline_exceeded else "")
+    ).strip().lower()
 
     ev_mapped = {
         "validation_status": "not_run",
@@ -755,7 +766,10 @@ async def finish_runtime_verification(
     if scan_type == SCAN_TYPE_DEEP:
         coverage["frontier_empty"] = bool(frontier_empty)
         coverage["bfs_frontier_empty"] = bool(frontier_empty)
-        coverage["inventory_truncated"] = bool(inventory_truncated)
+        coverage["inventory_truncated"] = bool(inventory_truncated or deadline_exceeded)
+        coverage["deadline_exceeded"] = bool(deadline_exceeded)
+        if discovery_status:
+            coverage["discovery_status"] = discovery_status
         if discovery_max_pages is not None:
             coverage["discovery_max_pages"] = int(discovery_max_pages)
         if requested_page_target is not None:
@@ -811,17 +825,21 @@ async def finish_runtime_verification(
     evidence_out["exact_validation_run"] = bool(ev_mapped["exact_validation_run"])
     evidence_out["exact_validation_pass"] = ev_mapped.get("exact_validation_pass")
     if scan_type == SCAN_TYPE_DEEP:
-        evidence_out["inventory_truncated"] = bool(inventory_truncated)
+        evidence_out["inventory_truncated"] = bool(inventory_truncated or deadline_exceeded)
         evidence_out["bfs_frontier_empty"] = bool(frontier_empty)
+        evidence_out["deadline_exceeded"] = bool(deadline_exceeded)
+        if discovery_status:
+            evidence_out["discovery_status"] = discovery_status
         if discovery_max_pages is not None:
             evidence_out["discovery_max_pages"] = int(discovery_max_pages)
         if requested_page_target is not None:
             evidence_out["requested_page_target"] = int(requested_page_target)
-        if bool(inventory_truncated):
+        if bool(inventory_truncated or deadline_exceeded):
             evidence_out["deep_scan_disclaimer"] = (
                 "Inventory capped — audited declared pages only, not the whole site."
             )
             technical_out["inventory_truncated"] = True
+            technical_out["deadline_exceeded"] = bool(deadline_exceeded)
             if discovery_max_pages is not None:
                 technical_out["discovery_max_pages"] = int(discovery_max_pages)
     from core.audit.coverage.stamp import apply_classic_page_count_fields

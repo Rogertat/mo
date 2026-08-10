@@ -67,9 +67,12 @@ def recover_stuck_scheduled_audits_sync() -> Dict[str, Any]:
     from models import AnalyticsPresenceAuditDB, AuditScheduleDB, utc_now
 
     from core.jobs.audit_stuck_recovery import utc_age_seconds
-    from core.jobs.audit_task_config import set_cancel_requested
+    from core.jobs.audit_task_config import (
+        schedule_stuck_threshold_seconds,
+        set_cancel_requested,
+    )
 
-    threshold_s = int(os.getenv("AUDIT_SCHEDULE_STUCK_AUDIT_SECONDS", "420"))
+    threshold_s = int(schedule_stuck_threshold_seconds())
     max_recoveries = int(os.getenv("AUDIT_SCHEDULE_STUCK_AUDIT_MAX_RECOVERIES", "3"))
 
     now = utc_now()
@@ -118,6 +121,30 @@ def recover_stuck_scheduled_audits_sync() -> Dict[str, Any]:
             if age_s is None or age_s < threshold_s:
                 # Fresh scheduled runs are RUNNING with 0 scenarios briefly — do not
                 # set cancel flags until they exceed the stuck threshold.
+                skipped.append(audit.audit_session_id)
+                continue
+
+            # Phase-aware: durable Deep Scan discovery may run up to ~900s+ with
+            # zero scenarios. Do not cancel healthy discovery via the 420s timer.
+            from core.jobs.audit_stuck_recovery import (
+                should_skip_stuck_cancel_for_durable,
+            )
+
+            evidence = dict(getattr(audit, "evidence_summary", None) or {})
+            skip, skip_reason = should_skip_stuck_cancel_for_durable(
+                str(audit.audit_session_id or ""),
+                tech=tech,
+                evidence=evidence,
+                age_s=age_s,
+                schedule_threshold_s=threshold_s,
+            )
+            if skip:
+                logger.info(
+                    "schedule stuck recovery skipped session=%s reason=%s age_s=%s",
+                    audit.audit_session_id,
+                    skip_reason,
+                    int(age_s) if age_s is not None else -1,
+                )
                 skipped.append(audit.audit_session_id)
                 continue
 
@@ -210,6 +237,16 @@ def _dispatch_aggregate_if_drained(audit_session_id: str, audit_id: int) -> bool
         return False
 
 
+def _defer_attempt_limit() -> int:
+    """Max lease attempt that may still defer-to-end (Phase 5 / AUDIT_DEFER_MAX_ATTEMPTS)."""
+    try:
+        from core.jobs.audit_task_config import defer_max_attempts
+
+        return max(1, int(defer_max_attempts()))
+    except Exception:
+        return 1
+
+
 def _handle_collection_failure(
     *,
     self,
@@ -240,7 +277,7 @@ def _handle_collection_failure(
         status="failed",
         error_message=error_message,
     )
-    if int(attempt) <= 1 and hasattr(ledger, "defer_to_end"):
+    if int(attempt) <= _defer_attempt_limit() and hasattr(ledger, "defer_to_end"):
         deferred = ledger.defer_to_end(
             page_id,
             lease_token=token,
@@ -286,6 +323,144 @@ def _handle_collection_failure(
         )
     except Exception as dlq_err:
         logger.warning(MSG_FAILED_TO_RECORD_DLQ_ENTRY_S, dlq_err)
+    _dispatch_aggregate_if_drained(audit_session_id, audit_id)
+    return {
+        "ok": False,
+        "reason": "collection_failed",
+        "error": error_message,
+        "page_id": page_id,
+        "url": url,
+        "attempt": attempt,
+        "deferred": False,
+        "requeued": False,
+        "dead_lettered": True,
+    }
+
+
+def _collection_is_page_budget_exceeded(collection: Dict[str, Any]) -> bool:
+    """True when CDP slice hit the per-page wall-clock budget."""
+    if str(collection.get("blocked_reason") or "") == "page_budget_exceeded":
+        return True
+    for scenario in collection.get("scenarios") or []:
+        if not isinstance(scenario, dict):
+            continue
+        if str(scenario.get("blocked_reason") or "") == "page_budget_exceeded":
+            return True
+        if str(scenario.get("scenario_id") or "") == "page_budget_exceeded":
+            return True
+    return False
+
+
+def _handle_page_budget_exceeded(
+    *,
+    self,
+    ledger: Any,
+    audit_session_id: str,
+    audit_id: int,
+    page_id: str,
+    url: str,
+    attempt: int,
+    token: str,
+    collection: Dict[str, Any],
+    platforms: Optional[List[str]],
+    interaction_scope: Optional[List[str]],
+) -> Dict[str, Any]:
+    """Defer first-pass page_budget_exceeded; terminal-fail on retry wave.
+
+    Partial scenarios are still persisted so evidence is not lost when the
+    retry wave also times out.
+    """
+    reason = "page_budget_exceeded"
+    logger.warning(
+        "scan_page page budget exceeded url=%s attempt=%s scenarios=%s",
+        url,
+        attempt,
+        collection.get("scenario_count"),
+    )
+    # Keep partial evidence even when we defer or terminal-fail the page.
+    try:
+        _persist_page_collection_to_audit(
+            audit_id=audit_id,
+            audit_session_id=audit_session_id,
+            url=url,
+            scenarios=list(collection.get("scenarios") or []),
+            inventory=list(collection.get("inventory") or []),
+            ok=False,
+        )
+    except Exception as persist_exc:
+        logger.warning(
+            "Failed to persist budget-exceeded scenarios for %s: %s",
+            url,
+            persist_exc,
+        )
+    _persist_page_result_to_db(
+        audit_id=audit_id,
+        audit_session_id=audit_session_id,
+        url=url,
+        status="failed",
+        error_message=reason,
+    )
+
+    if int(attempt) <= _defer_attempt_limit() and hasattr(ledger, "defer_to_end"):
+        deferred = ledger.defer_to_end(
+            page_id,
+            lease_token=token,
+            reason=reason,
+        )
+        if deferred:
+            _top_up_page_dispatches(
+                audit_session_id,
+                audit_id,
+                platforms=platforms,
+                interaction_scope=interaction_scope,
+            )
+            _dispatch_aggregate_if_drained(audit_session_id, audit_id)
+            return {
+                "ok": False,
+                "reason": "page_budget_deferred",
+                "error": reason,
+                "page_id": page_id,
+                "url": url,
+                "attempt": attempt,
+                "deferred": True,
+                "dead_lettered": False,
+                "blocked_reason": reason,
+            }
+
+    ledger.fail(
+        page_id,
+        lease_token=token,
+        reason=reason,
+        requeue=False,
+    )
+    try:
+        from core.jobs.audit_dead_letter import record_dead_letter
+
+        record_dead_letter(
+            audit_session_id=audit_session_id,
+            audit_id=audit_id,
+            page_id=str(page_id or ""),
+            url=url,
+            attempt=int(attempt or 0),
+            reason="page_budget_exceeded_terminal",
+            error=reason,
+            task_id=str(getattr(self.request, "id", "") or ""),
+        )
+    except Exception as dlq_err:
+        logger.warning(MSG_FAILED_TO_RECORD_DLQ_ENTRY_S, dlq_err)
+    _dispatch_aggregate_if_drained(audit_session_id, audit_id)
+    return {
+        "ok": False,
+        "reason": "page_budget_exceeded",
+        "error": reason,
+        "page_id": page_id,
+        "url": url,
+        "attempt": attempt,
+        "deferred": False,
+        "requeued": False,
+        "dead_lettered": True,
+        "blocked_reason": reason,
+    }
     _dispatch_aggregate_if_drained(audit_session_id, audit_id)
     return {
         "ok": False,
@@ -832,6 +1007,16 @@ def discover_urls_task(
     machine = get_state_machine(audit_session_id)
     if machine.state == "CREATED":
         persist_snapshot_to_redis(machine.transition(DISCOVERING, reason="discover_task"))
+        try:
+            from core.audit.deep_scan.request_meta import stamp_durable_phase
+
+            stamp_durable_phase(
+                audit_session_id=audit_session_id,
+                phase=DISCOVERING,
+                audit_id=int(audit_id) if audit_id else None,
+            )
+        except Exception:
+            pass
     elif machine.state not in {DISCOVERING, QUEUING_PAGES, SCANNING_PAGES}:
         log_durable_event(
             crawl_log,
@@ -921,6 +1106,16 @@ def discover_urls_task(
                 reason="discovery_urls_stable",
             )
         )
+        try:
+            from core.audit.deep_scan.request_meta import stamp_durable_phase
+
+            stamp_durable_phase(
+                audit_session_id=audit_session_id,
+                phase=QUEUING_PAGES,
+                audit_id=int(audit_id) if audit_id else None,
+            )
+        except Exception:
+            pass
     added = ledger.enqueue_urls(reconciled.urls)
     persist_snapshot_to_redis(
         machine.transition(
@@ -929,6 +1124,16 @@ def discover_urls_task(
             reason="page_tasks_seeded",
         )
     )
+    try:
+        from core.audit.deep_scan.request_meta import stamp_durable_phase
+
+        stamp_durable_phase(
+            audit_session_id=audit_session_id,
+            phase=SCANNING_PAGES,
+            audit_id=int(audit_id) if audit_id else None,
+        )
+    except Exception:
+        pass
     _top_up_page_dispatches(
         audit_session_id,
         audit_id,
@@ -1162,6 +1367,34 @@ def scan_page_task(
                 attempt=attempt,
                 token=token,
                 exc=exc,
+                platforms=platforms,
+                interaction_scope=interaction_scope,
+            )
+
+        # Phase 3: soft page-budget timeout — defer first pass, fail on retry.
+        if _collection_is_page_budget_exceeded(collection):
+            log_durable_event(
+                crawl_log,
+                f"scan_page page_budget_exceeded attempt={attempt}",
+                level="warning",
+                data={
+                    "phase": "scan_page_budget_exceeded",
+                    "page_id": page_id,
+                    "attempt": attempt,
+                    "scenario_count": collection.get("scenario_count"),
+                },
+                url=url,
+            )
+            return _handle_page_budget_exceeded(
+                self=self,
+                ledger=ledger,
+                audit_session_id=audit_session_id,
+                audit_id=audit_id,
+                page_id=page_id,
+                url=url,
+                attempt=attempt,
+                token=token,
+                collection=collection,
                 platforms=platforms,
                 interaction_scope=interaction_scope,
             )
@@ -1490,12 +1723,86 @@ def aggregate_scan_task(
         (verification.get("completeness_status") if isinstance(verification, dict) else None)
         or ""
     ).lower()
-    success = snap.failed_count == 0 and gate_status in {"complete", "partial", ""}
+
+    from core.audit.deep_scan.durable_status import (
+        apply_deep_scan_outcome_report,
+        build_deep_scan_outcome_report,
+        discovery_meta_from_audit_maps,
+        resolve_durable_finish_outcome,
+    )
+    from core.audit.deep_scan.request_meta import stamp_durable_phase
+
+    outcome_report: Dict[str, Any] = {}
+    try:
+        from sqlalchemy.orm.attributes import flag_modified
+        from sqlmodel import select
+
+        from database import get_db_session
+        from models import AnalyticsPresenceAuditDB
+
+        with get_db_session() as session:
+            audit = session.get(AnalyticsPresenceAuditDB, audit_id)
+            if audit is None:
+                audit = session.exec(
+                    select(AnalyticsPresenceAuditDB).where(
+                        AnalyticsPresenceAuditDB.audit_session_id
+                        == audit_session_id
+                    )
+                ).first()
+            if audit is not None:
+                evidence = dict(getattr(audit, "evidence_summary", None) or {})
+                technical = dict(getattr(audit, "technical_details", None) or {})
+                discovery_meta = discovery_meta_from_audit_maps(evidence, technical)
+                outcome_report = build_deep_scan_outcome_report(
+                    ledger_snap=snap,
+                    discovery_meta=discovery_meta,
+                    completeness_status=gate_status
+                    or str(evidence.get("completeness_status") or ""),
+                )
+                if not gate_status:
+                    gate_status = str(
+                        outcome_report.get("completeness_status") or ""
+                    ).lower()
+                evidence_out, technical_out = apply_deep_scan_outcome_report(
+                    evidence, technical, outcome_report
+                )
+                audit.evidence_summary = evidence_out
+                audit.technical_details = technical_out
+                flag_modified(audit, "evidence_summary")
+                flag_modified(audit, "technical_details")
+                session.add(audit)
+                session.commit()
+    except Exception as outcome_err:
+        logger.warning(
+            "Deep Scan PARTIAL outcome stamp failed session=%s: %s",
+            audit_session_id,
+            outcome_err,
+        )
+        outcome_report = build_deep_scan_outcome_report(
+            ledger_snap=snap,
+            completeness_status=gate_status,
+        )
+
+    durable_outcome = resolve_durable_finish_outcome(
+        completeness_status=gate_status,
+        outcome_report=outcome_report,
+    )
+    success = durable_outcome != FAILED
     finished = mark_durable_scan_finished(
         audit_session_id=audit_session_id,
-        success=success and gate_status != "failed",
+        success=durable_outcome == COMPLETED,
+        partial=durable_outcome == PARTIAL,
+        outcome=durable_outcome,
         reason="aggregate_complete",
     )
+    try:
+        stamp_durable_phase(
+            audit_session_id=audit_session_id,
+            phase=durable_outcome,
+            audit_id=int(audit_id),
+        )
+    except Exception:
+        pass
     publish_progress_event(
         audit_session_id,
         durable_progress_event(
@@ -1504,12 +1811,15 @@ def aggregate_scan_task(
             payload={
                 "audit_id": audit_id,
                 "success": success,
+                "partial": durable_outcome == PARTIAL,
+                "durable_outcome": durable_outcome,
                 "completeness_status": verification.get("completeness_status")
                 if isinstance(verification, dict)
-                else None,
+                else outcome_report.get("completeness_status"),
                 "validation_status": verification.get("validation_status")
                 if isinstance(verification, dict)
                 else None,
+                "deep_scan_outcome": outcome_report,
             },
         ),
     )
@@ -1558,17 +1868,20 @@ def aggregate_scan_task(
         log_durable_event(
             crawl_log,
             f"aggregate_scan completed success={success} "
+            f"outcome={durable_outcome} "
             f"pages={snap.page_count} completed={snap.completed_count} "
             f"failed={snap.failed_count}",
             data={
                 "phase": "aggregate_completed",
                 "success": success,
+                "durable_outcome": durable_outcome,
                 "page_count": snap.page_count,
                 "completed_count": snap.completed_count,
                 "failed_count": snap.failed_count,
                 "completeness_status": verification.get("completeness_status")
                 if isinstance(verification, dict)
-                else None,
+                else outcome_report.get("completeness_status"),
+                "deep_scan_outcome": outcome_report,
             },
         )
     except Exception as crawl_exc:
@@ -1581,4 +1894,6 @@ def aggregate_scan_task(
         "ledger": snap.as_dict(),
         "state": finished,
         "verification": verification,
+        "deep_scan_outcome": outcome_report,
+        "durable_outcome": durable_outcome,
     }
