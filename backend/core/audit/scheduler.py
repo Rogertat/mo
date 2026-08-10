@@ -30,6 +30,12 @@ from database import engine
 from models import AnalyticsPresenceAuditDB, AuditScheduleDB, ProjectDB, utc_now
 from models.analytics_presence_schemas import AnalyticsPresenceAuditRequest
 
+from core.jobs.audit_enqueue_contract import (
+    TRIGGER_SCHEDULED,
+    build_audit_trace_context,
+    log_audit_trace,
+)
+
 logger = logging.getLogger(__name__)
 
 
@@ -41,6 +47,39 @@ def _normalize_schedule_audit_type(raw: Optional[str]) -> str:
     from core.platform.ids import normalize_platform_id
 
     return normalize_platform_id(raw or "launch")
+
+
+def _schedule_trace(
+    *,
+    schedule_id: Optional[int] = None,
+    project_id: Optional[int] = None,
+    audit_session_id: Optional[str] = None,
+    audit_id: Optional[int] = None,
+    platform: Optional[str] = None,
+    scan_type: Optional[str] = None,
+    operation: Optional[str] = None,
+    status: Optional[str] = None,
+    error: Optional[str] = None,
+    database_operation: Optional[str] = None,
+    task_id: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Build Phase 01 correlation context for scheduler hops."""
+    return build_audit_trace_context(
+        project_id=project_id,
+        schedule_id=schedule_id,
+        audit_session_id=audit_session_id,
+        audit_id=audit_id,
+        task_id=task_id,
+        platform=platform,
+        scan_type=scan_type,
+        trigger=TRIGGER_SCHEDULED,
+        execution_source="scheduler",
+        operation=operation,
+        status=status,
+        error=error,
+        database_operation=database_operation,
+        result_id=audit_id,
+    )
 
 
 def _to_aware_utc_for_compare(dt: datetime) -> datetime:
@@ -128,6 +167,7 @@ def _stamp_schedule_trigger_meta(
                 return
             technical = dict(audit.technical_details or {})
             technical["scheduled"] = True
+            technical["enqueue_trigger"] = TRIGGER_SCHEDULED
             if schedule_id is not None:
                 technical["schedule_id"] = int(schedule_id)
             technical["schedule_trigger_mode"] = mode
@@ -175,18 +215,37 @@ def try_enqueue_durable_scheduled_scan(
     path when durable is on — same as Manual Diagnose (no in-process diversion).
     Scheduled **deep_scan** always defers URL discovery (``urls=None``).
     Explicit URL lists stay on **page_scan** only.
+
+    Uses the Phase 01 ``enqueue_or_persist_failure`` contract so empty task ids
+    and blocked enqueues terminal-fail the Website Audit Results row.
     """
     from core.jobs.audit_task_config import (
         durable_orchestration_enabled,
         schedule_use_inprocess_executor,
     )
-    from core.jobs.enqueue_scan import TRIGGER_SCHEDULED, enqueue_scan_work
+    from core.jobs.audit_enqueue_contract import enqueue_or_persist_failure
     from core.audit.scan_types import SCAN_TYPE_DEEP, SCAN_TYPE_PAGE, resolve_scan_type
 
     if not durable_orchestration_enabled():
         return None
 
     scan_type = resolve_scan_type(request)
+    # Legacy null scan_type: do not force durable enqueue; caller may use
+    # in-process ScanRouter (Phase 03 deferred backfill).
+    if scan_type is None:
+        log_audit_trace(
+            "enqueue_fallback",
+            _schedule_trace(
+                schedule_id=schedule_id,
+                audit_session_id=audit_session_id,
+                audit_id=audit_id,
+                operation="create",
+                status="legacy_null_scan_type",
+                error="legacy_null_scan_type",
+            ),
+        )
+        return None
+
     # FastAPI-only escape hatch: Tag Scan may stay in-process when explicitly
     # requested. Page + Deep always enqueue Celery so results match Manual Diagnose.
     if (
@@ -195,21 +254,18 @@ def try_enqueue_durable_scheduled_scan(
     ):
         return None
 
-    result = enqueue_scan_work(
+    outcome = enqueue_or_persist_failure(
         request,
         audit_session_id,
         audit_id,
         schedule_id=schedule_id,
         trigger=TRIGGER_SCHEDULED,
+        allow_tag_inprocess_fallback=False,
+        failure_phase="scheduled_durable_enqueue",
     )
-    if not result or not result.get("ok"):
-        return None
-    task_id = result.get("celery_task_id")
-    # Empty task id must not be treated as success — that left RUNNING audits
-    # with no worker and nothing stored in Website Audit Results.
-    if not task_id:
-        return None
-    return str(task_id)
+    if outcome.get("ok"):
+        return str(outcome.get("celery_task_id") or "") or None
+    return None
 
 
 def _fail_scheduled_durable_enqueue(
@@ -221,7 +277,11 @@ def _fail_scheduled_durable_enqueue(
     scan_type: Optional[str] = None,
     audit_type: Optional[str] = None,
 ) -> None:
-    """Mark a scheduled audit FAILED when durable Celery enqueue cannot proceed."""
+    """Mark a scheduled audit FAILED when durable Celery enqueue cannot proceed.
+
+    Prefer ``enqueue_or_persist_failure`` for new call sites; kept for tests and
+    explicit refusal paths that already know the reason.
+    """
     from core.audit.aggregation.runtime_finish import persist_terminal_audit_failure
 
     persist_terminal_audit_failure(
@@ -240,6 +300,7 @@ def _fail_scheduled_durable_enqueue(
         extra_technical={
             "schedule_trigger_mode": "durable_enqueue_failed",
             "durable_orchestration": True,
+            "enqueue_trigger": "scheduled",
         },
     )
 
@@ -320,13 +381,18 @@ def _dispatch_in_background(
         ).start()
 
 
-def _start_scheduled_audit(session: Session, schedule: AuditScheduleDB) -> str:
+def _start_scheduled_audit(session: Session, schedule: AuditScheduleDB) -> Dict[str, Any]:
     """
     Create an audit record and trigger scan work.
 
     Prefers durable Celery enqueue (no FastAPI). Page Scan never falls back to
     in-process ``PageScanService`` when durable is on — same Celery crawl path
-    as Manual Diagnose. Tag Scan / durable-off may still use background threads.
+    as Manual Diagnose. Tag Scan / durable-off / legacy null ``scan_type`` may
+    still use background threads.
+
+    Returns ``{ok, audit_session_id, audit_id, celery_task_id?, error?, mode?}``.
+    ``ok=False`` means enqueue failed closed (Website Audit Results terminal FAIL);
+    the schedule sweep must set ``last_status=trigger_failed``.
     """
     from core.audit.scan_types import (
         SCAN_TYPE_DEEP,
@@ -340,6 +406,8 @@ def _start_scheduled_audit(session: Session, schedule: AuditScheduleDB) -> str:
     )
 
     audit_session_id = f"audit_{uuid.uuid4()}"
+    schedule_id = getattr(schedule, "id", None)
+    project_id = int(getattr(schedule, "project_id", 0) or 0) or None
 
     # Ensure a new scheduled session never inherits a stale Redis/in-memory cancel flag.
     try:
@@ -359,11 +427,14 @@ def _start_scheduled_audit(session: Session, schedule: AuditScheduleDB) -> str:
         "audit_type": platform,
         "platforms": [platform],
         "scheduled": True,
+        "enqueue_trigger": TRIGGER_SCHEDULED,
     }
-    if getattr(schedule, "id", None) is not None:
-        initial_technical["schedule_id"] = int(schedule.id)
+    if schedule_id is not None:
+        initial_technical["schedule_id"] = int(schedule_id)
     if scan_type:
         initial_technical["scan_type"] = scan_type
+    else:
+        initial_technical["legacy_null_scan_type"] = True
 
     audit_record = AnalyticsPresenceAuditDB(
         audit_session_id=audit_session_id,
@@ -381,6 +452,22 @@ def _start_scheduled_audit(session: Session, schedule: AuditScheduleDB) -> str:
     session.add(audit_record)
     session.commit()
     session.refresh(audit_record)
+    audit_id = int(audit_record.id)
+
+    log_audit_trace(
+        "scheduled_audit_created",
+        _schedule_trace(
+            schedule_id=schedule_id,
+            project_id=project_id,
+            audit_session_id=audit_session_id,
+            audit_id=audit_id,
+            platform=platform,
+            scan_type=scan_type,
+            operation="create",
+            status="RUNNING",
+            database_operation="INSERT",
+        ),
+    )
 
     req = _build_request_from_schedule(schedule)
     scope = getattr(schedule, "interaction_scope", None) or None
@@ -389,20 +476,35 @@ def _start_scheduled_audit(session: Session, schedule: AuditScheduleDB) -> str:
     celery_task_id = try_enqueue_durable_scheduled_scan(
         req,
         audit_session_id,
-        int(audit_record.id),
-        schedule_id=getattr(schedule, "id", None),
+        audit_id,
+        schedule_id=schedule_id,
     )
     if celery_task_id is not None:
-        return audit_session_id
+        return {
+            "ok": True,
+            "audit_session_id": audit_session_id,
+            "audit_id": audit_id,
+            "celery_task_id": celery_task_id,
+            "mode": "celery",
+            "error": None,
+        }
 
     # Durable-on: do not fall back to fragile Beat daemon threads for Page/Deep/Tag.
     # Tag may still use in-process when AUDIT_SCHEDULE_USE_INPROCESS_EXECUTOR is set.
+    # Legacy null scan_type is intentionally allowed to fall through to in-process.
+    # try_enqueue may already have terminal-failed via enqueue_or_persist_failure;
+    # _fail_scheduled_durable_enqueue is idempotent for already-FAILED rows.
     allow_tag_inprocess = (
         req_scan_type == SCAN_TYPE_TAG and schedule_use_inprocess_executor()
     )
+    is_known_router_type = req_scan_type in {
+        SCAN_TYPE_PAGE,
+        SCAN_TYPE_DEEP,
+        SCAN_TYPE_TAG,
+    }
     if (
         durable_orchestration_enabled()
-        and req_scan_type in {SCAN_TYPE_PAGE, SCAN_TYPE_DEEP, SCAN_TYPE_TAG}
+        and is_known_router_type
         and not allow_tag_inprocess
     ):
         reason = f"{req_scan_type or 'scan'}_durable_enqueue_failed"
@@ -411,22 +513,29 @@ def _start_scheduled_audit(session: Session, schedule: AuditScheduleDB) -> str:
             "not falling back to in-process",
             req_scan_type,
             audit_session_id,
-            getattr(schedule, "id", None),
+            schedule_id,
         )
         _fail_scheduled_durable_enqueue(
-            audit_id=int(audit_record.id),
+            audit_id=audit_id,
             audit_session_id=audit_session_id,
-            schedule_id=getattr(schedule, "id", None),
+            schedule_id=schedule_id,
             reason=reason,
             scan_type=req_scan_type,
             audit_type=getattr(req, "audit_type", None) or schedule.audit_type,
         )
-        return audit_session_id
+        return {
+            "ok": False,
+            "audit_session_id": audit_session_id,
+            "audit_id": audit_id,
+            "celery_task_id": None,
+            "mode": "durable_enqueue_failed",
+            "error": reason,
+        }
 
     _stamp_schedule_trigger_meta(
-        audit_id=int(audit_record.id),
+        audit_id=audit_id,
         audit_session_id=audit_session_id,
-        schedule_id=getattr(schedule, "id", None),
+        schedule_id=schedule_id,
         mode="in_process_thread",
         audit_type=getattr(req, "audit_type", None) or schedule.audit_type,
         platforms=[str(getattr(req, "audit_type", None) or schedule.audit_type or "launch")],
@@ -434,11 +543,17 @@ def _start_scheduled_audit(session: Session, schedule: AuditScheduleDB) -> str:
     _dispatch_in_background(
         req,
         audit_session_id,
-        int(audit_record.id),
+        audit_id,
         interaction_scope=list(scope) if scope else None,
     )
-    return audit_session_id
-
+    return {
+        "ok": True,
+        "audit_session_id": audit_session_id,
+        "audit_id": audit_id,
+        "celery_task_id": None,
+        "mode": "in_process_thread",
+        "error": None,
+    }
 
 def _try_claim_due_schedule(
     session: Session, schedule: AuditScheduleDB
@@ -450,7 +565,24 @@ def _try_claim_due_schedule(
     on ``FOR UPDATE`` (portable across Postgres and SQLite).
     """
     previous_next = schedule.next_run_at
+    schedule_id = getattr(schedule, "id", None)
     if previous_next is None or not schedule.is_active:
+        log_audit_trace(
+            "schedule_claim",
+            _schedule_trace(
+                schedule_id=schedule_id,
+                project_id=getattr(schedule, "project_id", None),
+                platform=_normalize_schedule_audit_type(
+                    getattr(schedule, "audit_type", None)
+                ),
+                scan_type=str(getattr(schedule, "scan_type", None) or "").strip().lower()
+                or None,
+                operation="update",
+                status="skipped",
+                error="inactive_or_undated",
+            ),
+            level=logging.DEBUG,
+        )
         return False
 
     new_next = _compute_next_run_at(schedule, from_run_at=previous_next)
@@ -474,6 +606,17 @@ def _try_claim_due_schedule(
     session.commit()
     if int(result.rowcount or 0) != 1:
         session.refresh(schedule)
+        log_audit_trace(
+            "schedule_claim",
+            _schedule_trace(
+                schedule_id=schedule_id,
+                project_id=getattr(schedule, "project_id", None),
+                operation="update",
+                status="skipped",
+                database_operation="UPDATE",
+                error="cas_lost",
+            ),
+        )
         return False
 
     schedule.last_status = "triggering"
@@ -482,6 +625,21 @@ def _try_claim_due_schedule(
     if deactivate:
         schedule.is_active = False
     session.refresh(schedule)
+    log_audit_trace(
+        "schedule_claim",
+        _schedule_trace(
+            schedule_id=schedule_id,
+            project_id=getattr(schedule, "project_id", None),
+            platform=_normalize_schedule_audit_type(
+                getattr(schedule, "audit_type", None)
+            ),
+            scan_type=str(getattr(schedule, "scan_type", None) or "").strip().lower()
+            or None,
+            operation="update",
+            status="claimed",
+            database_operation="UPDATE",
+        ),
+    )
     return True
 
 
@@ -492,6 +650,69 @@ def _claim_due_schedule(session: Session, schedule: AuditScheduleDB) -> None:
         raise RuntimeError(
             f"Failed to claim audit schedule id={schedule_id}"
         )
+
+
+def _finalize_schedule_trigger(
+    schedule: AuditScheduleDB,
+    *,
+    start_result: Optional[Dict[str, Any]] = None,
+    exc: Optional[Exception] = None,
+) -> str:
+    """Apply last_status / last_audit_session_id after claim+start; return status."""
+    if exc is not None:
+        schedule.last_status = "trigger_failed"
+        error = str(exc)
+        session_id = getattr(schedule, "last_audit_session_id", None)
+        log_audit_trace(
+            "schedule_trigger_final",
+            _schedule_trace(
+                schedule_id=getattr(schedule, "id", None),
+                project_id=getattr(schedule, "project_id", None),
+                audit_session_id=session_id,
+                scan_type=str(getattr(schedule, "scan_type", None) or "").strip().lower()
+                or None,
+                operation="update",
+                status="trigger_failed",
+                database_operation="UPDATE",
+                error=error,
+            ),
+            level=logging.ERROR,
+        )
+        return "trigger_failed"
+
+    result = start_result or {}
+    session_id = str(result.get("audit_session_id") or "") or None
+    if session_id:
+        schedule.last_audit_session_id = session_id
+    schedule.last_run_at = utc_now()
+    if result.get("ok"):
+        schedule.last_status = "triggered"
+        status = "triggered"
+        level = logging.INFO
+        error = None
+    else:
+        schedule.last_status = "trigger_failed"
+        status = "trigger_failed"
+        level = logging.ERROR
+        error = str(result.get("error") or "trigger_failed")
+    log_audit_trace(
+        "schedule_trigger_final",
+        _schedule_trace(
+            schedule_id=getattr(schedule, "id", None),
+            project_id=getattr(schedule, "project_id", None),
+            audit_session_id=session_id,
+            audit_id=result.get("audit_id"),
+            task_id=result.get("celery_task_id"),
+            scan_type=str(getattr(schedule, "scan_type", None) or "").strip().lower()
+            or None,
+            operation="update",
+            status=status,
+            database_operation="UPDATE",
+            error=error,
+        ),
+        level=level,
+    )
+    return status
 
 
 def process_due_schedules_once_sync() -> Dict[str, Any]:
@@ -506,7 +727,24 @@ def process_due_schedules_once_sync() -> Dict[str, Any]:
         from db.query.audit_queries import list_due_audit_schedules
 
         due_schedules = list_due_audit_schedules(session, now, limit=50)
+        due_count = len(due_schedules or [])
+        log_audit_trace(
+            "schedule_sweep",
+            {
+                **_schedule_trace(operation="read", status="start"),
+                "due_count": due_count,
+            },
+        )
         if not due_schedules:
+            log_audit_trace(
+                "schedule_sweep",
+                {
+                    **_schedule_trace(operation="read", status="ok"),
+                    "due_count": 0,
+                    "triggered": 0,
+                    "failed": 0,
+                },
+            )
             return {
                 "ok": True,
                 "due": 0,
@@ -552,25 +790,28 @@ def process_due_schedules_once_sync() -> Dict[str, Any]:
                 continue
 
             try:
-                session_id = _start_scheduled_audit(session, schedule)
-                schedule.last_run_at = utc_now()
-                schedule.last_status = "triggered"
-                schedule.last_audit_session_id = session_id
-                triggered += 1
+                start_result = _start_scheduled_audit(session, schedule)
+                final_status = _finalize_schedule_trigger(
+                    schedule, start_result=start_result
+                )
+                if final_status == "triggered":
+                    triggered += 1
+                else:
+                    failed += 1
             except Exception as exc:
                 logger.exception(
                     "Failed to trigger scheduled audit id=%s: %s",
                     schedule.id,
                     exc,
                 )
-                schedule.last_status = "trigger_failed"
+                _finalize_schedule_trigger(schedule, exc=exc)
                 failed += 1
             finally:
                 schedule.updated_date = utc_now()
                 session.add(schedule)
                 session.commit()
 
-    return {
+    summary = {
         "ok": True,
         "due": triggered + failed + skipped_inactive + skipped_claimed,
         "triggered": triggered,
@@ -578,6 +819,18 @@ def process_due_schedules_once_sync() -> Dict[str, Any]:
         "skipped_inactive": skipped_inactive,
         "skipped_claimed": skipped_claimed,
     }
+    log_audit_trace(
+        "schedule_sweep",
+        {
+            **_schedule_trace(operation="read", status="ok"),
+            "due_count": summary["due"],
+            "triggered": triggered,
+            "failed": failed,
+            "skipped_inactive": skipped_inactive,
+            "skipped_claimed": skipped_claimed,
+        },
+    )
+    return summary
 
 
 async def process_due_schedules_once() -> None:

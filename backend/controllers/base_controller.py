@@ -45,8 +45,6 @@ from core.governance.deploy_authz import (
 from core.audit.orchestrator import AuditOrchestrator
 from core.audit.audit_thread_runner import run_audit_in_thread
 from core.audit.scan_types import (
-    resolve_effective_audit_depth,
-    resolve_page_scan_urls,
     resolve_scan_type,
     SCAN_TYPE_DEEP,
     SCAN_TYPE_PAGE,
@@ -56,8 +54,14 @@ from core.audit.page_collections import load_discovered_interactions_for_audit
 from core.audit.scan_router import ScanRouter
 from core.contract.goals import get_goals_manager
 from core.interaction.discovery.discovery_engine import summarize_discoveries
+from core.audit.manual_presence_run import (
+    insert_running_presence_audit,
+    log_api_scan_received,
+    validate_manual_run,
+)
 from core.jobs.audit_task_config import durable_orchestration_enabled
-from core.jobs.enqueue_scan import TRIGGER_MANUAL, enqueue_scan_work
+from core.jobs.audit_enqueue_contract import enqueue_or_persist_failure
+from core.jobs.enqueue_scan import TRIGGER_MANUAL
 import json
 import traceback
 import logging
@@ -654,6 +658,86 @@ def _serialize_schedule_list_item(
     if project_name is not None:
         row["project_name"] = project_name
     return row
+
+
+_SCHEDULE_RUNNING_AUDIT_STATUSES = (
+    "RUNNING",
+    "IN_PROGRESS",
+    STATUS_IN_PROGRESS_UPPER,
+    "QUEUED",
+    "STARTED",
+    "PENDING",
+)
+
+
+def _cancel_running_audit_for_stopped_schedule(
+    db: Session, schedule: AuditScheduleDB
+) -> Optional[AnalyticsPresenceAuditDB]:
+    """Cancel a linked RUNNING audit when soft-deactivating a schedule.
+
+    Never deletes ``analytics_presence_audits`` rows — history is preserved.
+    """
+    running_audit = None
+    running_set = {s.upper() for s in _SCHEDULE_RUNNING_AUDIT_STATUSES}
+
+    linked_session_id = str(getattr(schedule, "last_audit_session_id", None) or "").strip()
+    if linked_session_id:
+        linked_audit = db.exec(
+            select(AnalyticsPresenceAuditDB).where(
+                AnalyticsPresenceAuditDB.audit_session_id == linked_session_id
+            )
+        ).first()
+        if linked_audit is not None:
+            linked_status = str(linked_audit.overall_status or "").strip().upper()
+            if linked_status in running_set:
+                running_audit = linked_audit
+
+    if running_audit is None:
+        running_audit = db.exec(
+            select(AnalyticsPresenceAuditDB)
+            .where(
+                AnalyticsPresenceAuditDB.project_id == schedule.project_id,
+                AnalyticsPresenceAuditDB.url == schedule.target_url,
+                AnalyticsPresenceAuditDB.overall_status.in_(_SCHEDULE_RUNNING_AUDIT_STATUSES),
+            )
+            .order_by(desc(AnalyticsPresenceAuditDB.created_date))
+            .limit(1)
+        ).first()
+
+    # Fallback when URL normalization differs between schedule target and audit url.
+    if running_audit is None:
+        running_audit = db.exec(
+            select(AnalyticsPresenceAuditDB)
+            .where(
+                AnalyticsPresenceAuditDB.project_id == schedule.project_id,
+                AnalyticsPresenceAuditDB.overall_status.in_(_SCHEDULE_RUNNING_AUDIT_STATUSES),
+            )
+            .order_by(desc(AnalyticsPresenceAuditDB.created_date))
+            .limit(1)
+        ).first()
+
+    if running_audit is None:
+        return None
+
+    try:
+        AuditOrchestrator.cancel_audit(running_audit.audit_session_id)
+    except Exception as exc:
+        logger.warning(
+            "Failed to signal cancellation for audit_session_id=%s while stopping schedule_id=%s: %s",
+            running_audit.audit_session_id,
+            schedule.id,
+            exc,
+        )
+    running_audit.overall_status = "CANCELLED"
+    running_audit.recommendations = ["Audit was cancelled by schedule stop action"]
+    db.add(running_audit)
+    return running_audit
+
+
+def _schedule_snapshot_for_diff(schedule: AuditScheduleDB) -> Dict[str, Any]:
+    from core.audit.schedule_crud import serialize_schedule_detail
+
+    return serialize_schedule_detail(schedule)
 
 
 def _ensure_signup_request_schema(db: Session, *, force: bool = False) -> None:
@@ -3870,6 +3954,13 @@ def create_audit_schedule(
     deny_viewer_write(current_user)
     _ensure_audit_schedule_schema(db)
 
+    from core.audit.schedule_crud import (
+        compute_create_next_run_at,
+        log_schedule_crud,
+        require_schedule_scan_type,
+        serialize_schedule_detail,
+    )
+
     project = db.get(ProjectDB, payload.project_id)
     if not project or not project.is_active:
         raise HTTPException(status_code=404, detail="Project not found or inactive")
@@ -3881,6 +3972,11 @@ def create_audit_schedule(
         raise HTTPException(status_code=400, detail="run_at is required for once schedule")
     if payload.schedule_type == "interval_days" and (not payload.interval_days or payload.interval_days < 1):
         raise HTTPException(status_code=400, detail="interval_days must be >= 1 for interval_days schedule")
+
+    try:
+        scan_type_value = require_schedule_scan_type(payload.scan_type)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     from core.audit.depth_limits import (
         normalize_audit_depth,
@@ -3898,10 +3994,11 @@ def create_audit_schedule(
         if run_at_utc < now_utc:
             raise HTTPException(status_code=400, detail="run_at cannot be in the past")
 
-    next_run_at = payload.run_at
-    if payload.schedule_type == "interval_days":
-        # Start recurring schedule from explicit run_at (if provided) else immediately.
-        next_run_at = payload.run_at or utc_now()
+    next_run_at = compute_create_next_run_at(
+        schedule_type=payload.schedule_type,
+        run_at=payload.run_at,
+        now=now_utc,
+    )
 
     normalized_target_urls = normalize_target_url_list(payload.target_urls)
     audit_depth_value = normalize_audit_depth(payload.audit_depth or "single")
@@ -3919,14 +4016,15 @@ def create_audit_schedule(
 
     from core.audit.scheduler import _normalize_schedule_audit_type
 
+    audit_type_value = _normalize_schedule_audit_type(payload.audit_type)
     schedule = AuditScheduleDB(
         project_id=payload.project_id,
         target_url=payload.target_url.strip(),
         target_urls_json=normalized_target_urls,
         # Same ids as Manual Diagnose: launch | gtm | aep_websdk
-        audit_type=_normalize_schedule_audit_type(payload.audit_type),
+        audit_type=audit_type_value,
         audit_depth=audit_depth_value,
-        scan_type=(str(payload.scan_type).strip().lower() if payload.scan_type else None),
+        scan_type=scan_type_value,
         interaction_scope=(
             [str(k).strip() for k in (payload.interaction_scope or []) if str(k).strip()]
             or None
@@ -3948,28 +4046,27 @@ def create_audit_schedule(
         category="audit",
         action="AUDIT_SCHEDULE_CREATE",
         description=f"Created audit schedule for project {payload.project_id}",
-        details={"schedule_id": schedule.id, "project_id": payload.project_id, "schedule_type": payload.schedule_type},
+        details={
+            "schedule_id": schedule.id,
+            "project_id": payload.project_id,
+            "schedule_type": payload.schedule_type,
+            "scan_type": scan_type_value,
+        },
+    )
+    log_schedule_crud(
+        "schedule_create",
+        operation="create",
+        schedule_id=schedule.id,
+        project_id=schedule.project_id,
+        platform=audit_type_value,
+        scan_type=scan_type_value,
+        status="scheduled",
+        database_operation="INSERT",
+        execution_source="UI",
+        next_run_at=schedule.next_run_at,
     )
 
-    return {
-        "id": schedule.id,
-        "project_id": schedule.project_id,
-        "target_url": schedule.target_url,
-        "target_urls": schedule.target_urls_json or [],
-        "audit_type": schedule.audit_type,
-        "audit_depth": schedule.audit_depth,
-        "scan_type": schedule.scan_type,
-        "interaction_scope": schedule.interaction_scope or [],
-        "schedule_type": schedule.schedule_type,
-        "run_at": schedule.run_at.isoformat() if schedule.run_at else None,
-        "interval_days": schedule.interval_days,
-        "next_run_at": schedule.next_run_at.isoformat() if schedule.next_run_at else None,
-        "last_run_at": schedule.last_run_at.isoformat() if schedule.last_run_at else None,
-        "last_status": schedule.last_status,
-        "last_audit_session_id": schedule.last_audit_session_id,
-        "is_active": schedule.is_active,
-        "created_date": schedule.created_date.isoformat(),
-    }
+    return serialize_schedule_detail(schedule)
 
 
 @router.get("/api/audit-schedules", response_model=Dict, tags=["AuditSchedules"])
@@ -4076,6 +4173,16 @@ def list_all_audit_schedules(
             ms_reconcile,
             duration_ms,
         )
+        from core.audit.schedule_crud import log_schedule_crud
+
+        log_schedule_crud(
+            "schedule_read",
+            operation="read",
+            status="ok",
+            database_operation="SELECT",
+            execution_source="UI",
+            count=total_count,
+        )
         return {
             "count": total_count,
             "page": page,
@@ -4161,6 +4268,17 @@ def list_project_audit_schedules(
             len(schedules),
             duration_ms,
         )
+        from core.audit.schedule_crud import log_schedule_crud
+
+        log_schedule_crud(
+            "schedule_read",
+            operation="read",
+            project_id=project_id,
+            status="ok",
+            database_operation="SELECT",
+            execution_source="UI",
+            count=total_count,
+        )
         return {
             "project_id": project_id,
             "count": total_count,
@@ -4185,22 +4303,12 @@ def list_project_audit_schedules(
         raise
 
 
-@router.put("/api/audit-schedules/{schedule_id}", response_model=Dict, tags=["AuditSchedules"])
-def update_audit_schedule(
-    schedule_id: int,
+def _apply_audit_schedule_update_fields(
+    schedule: AuditScheduleDB,
     payload: AuditScheduleUpdate,
-    db: Session = Depends(get_db),
-    current_user: UserDB = Depends(get_current_user),
-):
-    deny_viewer_write(current_user)
-    _ensure_audit_schedule_schema(db)
-
-    schedule = db.get(AuditScheduleDB, schedule_id)
-    if not schedule:
-        raise HTTPException(status_code=404, detail="Audit schedule not found")
-
-    stopping_schedule = payload.is_active is False
-
+    schedule_id: int,
+) -> None:
+    """Apply non-timing field patches onto ``schedule`` (mutates in place)."""
     if payload.target_url is not None:
         schedule.target_url = payload.target_url.strip()
     if payload.target_urls is not None:
@@ -4233,13 +4341,23 @@ def update_audit_schedule(
                 schedule.audit_depth,
             )
     if payload.scan_type is not None:
-        schedule.scan_type = str(payload.scan_type).strip().lower() or None
+        from core.audit.schedule_crud import normalize_scan_type_for_update
+
+        try:
+            schedule.scan_type = normalize_scan_type_for_update(payload.scan_type)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
     if payload.interaction_scope is not None:
-        cleaned_scope = [str(k).strip() for k in payload.interaction_scope if str(k).strip()]
+        cleaned_scope = [
+            str(k).strip() for k in payload.interaction_scope if str(k).strip()
+        ]
         schedule.interaction_scope = cleaned_scope or None
     if payload.schedule_type is not None:
         if payload.schedule_type not in {"once", "interval_days"}:
-            raise HTTPException(status_code=400, detail="schedule_type must be one of: once, interval_days")
+            raise HTTPException(
+                status_code=400,
+                detail="schedule_type must be one of: once, interval_days",
+            )
         schedule.schedule_type = payload.schedule_type
     if payload.run_at is not None:
         schedule.run_at = payload.run_at
@@ -4248,87 +4366,44 @@ def update_audit_schedule(
     if payload.is_active is not None:
         schedule.is_active = payload.is_active
 
-    now_utc = utc_now()
-    # Allow deactivating/stopping schedules even when their run_at is in the past.
-    # Past-time validation is only relevant for active schedules.
-    if schedule.is_active and schedule.run_at is not None:
-        run_at_utc = schedule.run_at.astimezone(timezone.utc) if schedule.run_at.tzinfo else schedule.run_at.replace(tzinfo=timezone.utc)
-        if run_at_utc < now_utc:
-            raise HTTPException(status_code=400, detail="run_at cannot be in the past")
 
-    if schedule.schedule_type == "once":
-        if not schedule.run_at:
-            raise HTTPException(status_code=400, detail="run_at is required for once schedule")
-        schedule.next_run_at = schedule.run_at if schedule.is_active else None
-    else:
-        if not schedule.interval_days or schedule.interval_days < 1:
-            raise HTTPException(status_code=400, detail="interval_days must be >= 1 for interval_days schedule")
-        schedule.next_run_at = schedule.run_at or schedule.next_run_at or utc_now()
+def summarize_schedule_field_changes(
+    before: Dict[str, Any], schedule: AuditScheduleDB
+) -> List[str]:
+    from core.audit.schedule_crud import summarize_schedule_updates
 
-    if stopping_schedule:
-        running_audit_statuses = [
-            "RUNNING",
-            "IN_PROGRESS",
-            STATUS_IN_PROGRESS_UPPER,
-            "QUEUED",
-            "STARTED",
-            "PENDING",
-        ]
-        running_audit = None
+    return summarize_schedule_updates(
+        before=before, after=_schedule_snapshot_for_diff(schedule)
+    )
 
-        # Prefer the session this schedule actually launched (one-time runs
-        # deactivate is_active on claim, so Stop must still find that run).
-        linked_session_id = str(getattr(schedule, "last_audit_session_id", None) or "").strip()
-        if linked_session_id:
-            linked_audit = db.exec(
-                select(AnalyticsPresenceAuditDB).where(
-                    AnalyticsPresenceAuditDB.audit_session_id == linked_session_id
-                )
-            ).first()
-            if linked_audit is not None:
-                linked_status = str(linked_audit.overall_status or "").strip().upper()
-                if linked_status in {s.upper() for s in running_audit_statuses}:
-                    running_audit = linked_audit
 
-        if running_audit is None:
-            running_audit = db.exec(
-                select(AnalyticsPresenceAuditDB)
-                .where(
-                    AnalyticsPresenceAuditDB.project_id == schedule.project_id,
-                    AnalyticsPresenceAuditDB.url == schedule.target_url,
-                    AnalyticsPresenceAuditDB.overall_status.in_(running_audit_statuses),
-                )
-                .order_by(desc(AnalyticsPresenceAuditDB.created_date))
-                .limit(1)
-            ).first()
+def _soft_deactivate_audit_schedule(
+    db: Session,
+    schedule: AuditScheduleDB,
+    *,
+    current_user: UserDB,
+) -> Dict[str, Any]:
+    """Soft-delete: ``is_active=false``; never deletes Website Audit Results."""
+    from core.audit.schedule_crud import (
+        compute_update_next_run_at,
+        log_schedule_crud,
+        serialize_schedule_detail,
+    )
 
-        # Fallback when URL normalization differs between schedule target and audit url.
-        if running_audit is None:
-            running_audit = db.exec(
-                select(AnalyticsPresenceAuditDB)
-                .where(
-                    AnalyticsPresenceAuditDB.project_id == schedule.project_id,
-                    AnalyticsPresenceAuditDB.overall_status.in_(running_audit_statuses),
-                )
-                .order_by(desc(AnalyticsPresenceAuditDB.created_date))
-                .limit(1)
-            ).first()
-
-        if running_audit is not None:
-            try:
-                AuditOrchestrator.cancel_audit(running_audit.audit_session_id)
-            except Exception as exc:
-                logger.warning(
-                    "Failed to signal cancellation for audit_session_id=%s while stopping schedule_id=%s: %s",
-                    running_audit.audit_session_id,
-                    schedule.id,
-                    exc,
-                )
-            running_audit.overall_status = "CANCELLED"
-            running_audit.recommendations = ["Audit was cancelled by schedule stop action"]
-            db.add(running_audit)
-
-        schedule.last_status = "cancelled"
+    before = _schedule_snapshot_for_diff(schedule)
+    schedule.is_active = False
+    _cancel_running_audit_for_stopped_schedule(db, schedule)
+    schedule.last_status = "cancelled"
+    try:
+        schedule.next_run_at = compute_update_next_run_at(
+            schedule_type=schedule.schedule_type,
+            is_active=False,
+            run_at=schedule.run_at,
+            interval_days=schedule.interval_days,
+            existing_next_run_at=schedule.next_run_at,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     schedule.updated_date = utc_now()
     db.add(schedule)
@@ -4339,30 +4414,170 @@ def update_audit_schedule(
         db,
         actor=current_user,
         category="audit",
-        action="AUDIT_SCHEDULE_UPDATE",
-        description=f"Updated audit schedule {schedule_id}",
-        details={"schedule_id": schedule_id, "project_id": schedule.project_id},
+        action="AUDIT_SCHEDULE_DEACTIVATE",
+        description=f"Soft-deleted (deactivated) audit schedule {schedule.id}",
+        details={"schedule_id": schedule.id, "project_id": schedule.project_id},
+    )
+    log_schedule_crud(
+        "schedule_deactivate",
+        operation="delete",
+        schedule_id=schedule.id,
+        project_id=schedule.project_id,
+        platform=schedule.audit_type,
+        scan_type=getattr(schedule, "scan_type", None),
+        status="inactive",
+        database_operation="UPDATE",
+        execution_source="UI",
+        changed_fields=summarize_schedule_field_changes(before, schedule),
+        next_run_at=schedule.next_run_at,
+    )
+    return serialize_schedule_detail(schedule)
+
+
+@router.put("/api/audit-schedules/{schedule_id}", response_model=Dict, tags=["AuditSchedules"])
+def update_audit_schedule(
+    schedule_id: int,
+    payload: AuditScheduleUpdate,
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(get_current_user),
+):
+    deny_viewer_write(current_user)
+    _ensure_audit_schedule_schema(db)
+
+    from core.audit.schedule_crud import (
+        compute_update_next_run_at,
+        log_schedule_crud,
+        serialize_schedule_detail,
     )
 
-    return {
-        "id": schedule.id,
-        "project_id": schedule.project_id,
-        "target_url": schedule.target_url,
-        "target_urls": schedule.target_urls_json or [],
-        "audit_type": schedule.audit_type,
-        "audit_depth": schedule.audit_depth,
-        "scan_type": getattr(schedule, "scan_type", None),
-        "interaction_scope": getattr(schedule, "interaction_scope", None) or [],
-        "schedule_type": schedule.schedule_type,
-        "run_at": schedule.run_at.isoformat() if schedule.run_at else None,
-        "interval_days": schedule.interval_days,
-        "next_run_at": schedule.next_run_at.isoformat() if schedule.next_run_at else None,
-        "last_run_at": schedule.last_run_at.isoformat() if schedule.last_run_at else None,
-        "last_status": schedule.last_status,
-        "last_audit_session_id": getattr(schedule, "last_audit_session_id", None),
-        "is_active": schedule.is_active,
-        "updated_date": schedule.updated_date.isoformat() if schedule.updated_date else None,
-    }
+    schedule = db.get(AuditScheduleDB, schedule_id)
+    if not schedule:
+        raise HTTPException(status_code=404, detail="Audit schedule not found")
+
+    project = db.get(ProjectDB, schedule.project_id)
+    if project is not None:
+        _assert_project_access(project, current_user)
+
+    stopping_schedule = payload.is_active is False
+    before = _schedule_snapshot_for_diff(schedule)
+
+    _apply_audit_schedule_update_fields(schedule, payload, schedule_id)
+
+    now_utc = utc_now()
+    # Allow deactivating/stopping schedules even when their run_at is in the past.
+    # Past-time validation is only relevant for active schedules.
+    if schedule.is_active and schedule.run_at is not None:
+        run_at_utc = (
+            schedule.run_at.astimezone(timezone.utc)
+            if schedule.run_at.tzinfo
+            else schedule.run_at.replace(tzinfo=timezone.utc)
+        )
+        if run_at_utc < now_utc:
+            raise HTTPException(status_code=400, detail="run_at cannot be in the past")
+
+    try:
+        schedule.next_run_at = compute_update_next_run_at(
+            schedule_type=schedule.schedule_type,
+            is_active=bool(schedule.is_active),
+            run_at=schedule.run_at,
+            interval_days=schedule.interval_days,
+            existing_next_run_at=schedule.next_run_at,
+            now=now_utc,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    if stopping_schedule:
+        _cancel_running_audit_for_stopped_schedule(db, schedule)
+        schedule.last_status = "cancelled"
+
+    schedule.updated_date = utc_now()
+    db.add(schedule)
+    db.commit()
+    db.refresh(schedule)
+
+    changed = summarize_schedule_field_changes(before, schedule)
+    log_activity(
+        db,
+        actor=current_user,
+        category="audit",
+        action=(
+            "AUDIT_SCHEDULE_DEACTIVATE" if stopping_schedule else "AUDIT_SCHEDULE_UPDATE"
+        ),
+        description=(
+            f"Soft-deleted (deactivated) audit schedule {schedule_id}"
+            if stopping_schedule
+            else f"Updated audit schedule {schedule_id}"
+        ),
+        details={"schedule_id": schedule_id, "project_id": schedule.project_id},
+    )
+    if stopping_schedule:
+        log_schedule_crud(
+            "schedule_deactivate",
+            operation="delete",
+            schedule_id=schedule.id,
+            project_id=schedule.project_id,
+            platform=schedule.audit_type,
+            scan_type=getattr(schedule, "scan_type", None),
+            status="inactive",
+            database_operation="UPDATE",
+            execution_source="UI",
+            changed_fields=changed,
+            next_run_at=schedule.next_run_at,
+        )
+    else:
+        log_schedule_crud(
+            "schedule_update",
+            operation="update",
+            schedule_id=schedule.id,
+            project_id=schedule.project_id,
+            platform=schedule.audit_type,
+            scan_type=getattr(schedule, "scan_type", None),
+            status=schedule.last_status or "ok",
+            database_operation="UPDATE",
+            execution_source="UI",
+            changed_fields=changed,
+            next_run_at=schedule.next_run_at,
+        )
+
+    return serialize_schedule_detail(schedule)
+
+
+@router.delete("/api/audit-schedules/{schedule_id}", response_model=Dict, tags=["AuditSchedules"])
+def delete_audit_schedule(
+    schedule_id: int,
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(get_current_user),
+):
+    """Soft-delete alias: sets ``is_active=false``; preserves Website Audit Results history."""
+    deny_viewer_write(current_user)
+    _ensure_audit_schedule_schema(db)
+
+    schedule = db.get(AuditScheduleDB, schedule_id)
+    if not schedule:
+        raise HTTPException(status_code=404, detail="Audit schedule not found")
+
+    project = db.get(ProjectDB, schedule.project_id)
+    if project is not None:
+        _assert_project_access(project, current_user)
+
+    if not schedule.is_active:
+        from core.audit.schedule_crud import log_schedule_crud, serialize_schedule_detail
+
+        log_schedule_crud(
+            "schedule_deactivate",
+            operation="delete",
+            schedule_id=schedule.id,
+            project_id=schedule.project_id,
+            platform=schedule.audit_type,
+            scan_type=getattr(schedule, "scan_type", None),
+            status="inactive",
+            database_operation="UPDATE",
+            execution_source="UI",
+        )
+        return serialize_schedule_detail(schedule)
+
+    return _soft_deactivate_audit_schedule(db, schedule, current_user=current_user)
 
 
 @router.post("/api/audit-schedules/{schedule_id}/run-now", response_model=Dict, tags=["AuditSchedules"])
@@ -4671,33 +4886,6 @@ def detect_launchers_endpoint(
         raise HTTPException(status_code=500, detail=str(e))
 
 
-def _build_presence_audit_technical_details(
-    request: AnalyticsPresenceAuditRequest,
-    *,
-    platform: str,
-    audit_group_id: Optional[str] = None,
-    audit_types_requested: Optional[List[str]] = None,
-) -> Dict[str, Any]:
-    requested_urls = resolve_page_scan_urls(request)
-    details: Dict[str, Any] = {
-        "requested_urls": requested_urls,
-        "audit_type": platform,
-        "multi_url_analysis": len(requested_urls) > 1,
-        "audit_depth_requested": resolve_effective_audit_depth(request),
-        "interaction_scope": request.interaction_scope,
-        "show_infrastructure_issues": request.show_infrastructure_issues,
-        "discovery_mode": request.discovery_mode,
-    }
-    scan_type_value = resolve_scan_type(request)
-    if scan_type_value:
-        details["scan_type"] = scan_type_value
-    if audit_group_id:
-        details["audit_group_id"] = audit_group_id
-    if audit_types_requested:
-        details["audit_types_requested"] = audit_types_requested
-    return details
-
-
 def _schedule_presence_platform_audit(
     request: AnalyticsPresenceAuditRequest,
     *,
@@ -4717,50 +4905,44 @@ def _schedule_presence_platform_audit(
     platform_scan_type = resolve_scan_type(req_with_normalized)
     durable_on = durable_orchestration_enabled()
 
-    def _mark_durable_enqueue_failed(reason: str) -> None:
+    if durable_on and ScanRouter.should_route(req_with_normalized):
+        # Shared Phase 01 contract: enqueue or terminal-fail (Tag may fall back).
+        outcome = enqueue_or_persist_failure(
+            req_with_normalized,
+            audit_session_id,
+            audit_record_id,
+            trigger=TRIGGER_MANUAL,
+            allow_tag_inprocess_fallback=True,
+            failure_phase="manual_durable_enqueue",
+        )
+        if outcome.get("ok"):
+            return
+        if not outcome.get("fallback_allowed"):
+            return
+        # Tag may continue to in-process ScanRouter.
+
+    if durable_on and platform_scan_type in {SCAN_TYPE_PAGE, SCAN_TYPE_DEEP}:
+        # Safety net: never run Page/Deep in-process when durable is on.
+        # Idempotent if the contract already terminal-failed the row.
         from core.audit.aggregation.runtime_finish import persist_terminal_audit_failure
 
         persist_terminal_audit_failure(
             audit_id=int(audit_record_id or 0),
             audit_session_id=audit_session_id,
-            reason=reason,
+            reason=f"{platform_scan_type}_durable_enqueue_failed",
             phase="manual_durable_enqueue",
             scan_type=platform_scan_type,
             audit_type=platform,
             recommendations=[
-                f"Audit failed: durable Celery enqueue unavailable ({reason}). "
+                f"Audit failed: durable Celery enqueue unavailable "
+                f"({platform_scan_type}_durable_enqueue_failed). "
                 "Ensure audit workers are running on AUDIT_CELERY_BROKER_URL."
             ],
-            extra_technical={"durable_orchestration": True},
+            extra_technical={
+                "durable_orchestration": True,
+                "enqueue_trigger": TRIGGER_MANUAL,
+            },
         )
-
-    if durable_on and ScanRouter.should_route(req_with_normalized):
-        enqueued = enqueue_scan_work(
-            req_with_normalized,
-            audit_session_id,
-            audit_record_id,
-            trigger=TRIGGER_MANUAL,
-        )
-        if enqueued and enqueued.get("ok") and enqueued.get("celery_task_id"):
-            return
-        if enqueued and enqueued.get("blocked"):
-            _mark_durable_enqueue_failed(
-                str((enqueued.get("reason") or "enqueue_blocked"))
-            )
-            return
-        if enqueued and enqueued.get("skip_celery"):
-            if platform_scan_type in {SCAN_TYPE_PAGE, SCAN_TYPE_DEEP}:
-                _mark_durable_enqueue_failed(
-                    str(enqueued.get("reason") or "skip_celery")
-                )
-                return
-            # Tag Scan may fall through to in-process ScanRouter (has FastAPI loop).
-        elif platform_scan_type in {SCAN_TYPE_PAGE, SCAN_TYPE_DEEP}:
-            _mark_durable_enqueue_failed("page_or_deep_durable_enqueue_failed")
-            return
-
-    if durable_on and platform_scan_type in {SCAN_TYPE_PAGE, SCAN_TYPE_DEEP}:
-        _mark_durable_enqueue_failed(f"{platform_scan_type}_durable_enqueue_failed")
         return
 
     if ScanRouter.should_route(req_with_normalized):
@@ -4799,42 +4981,29 @@ async def run_analytics_presence_audit(
     db: Session = Depends(get_db),
     current_user: UserDB = Depends(get_current_user),
 ):
-    effective_platforms = list(request.audit_types)
+    log_api_scan_received(request)
+    try:
+        effective_platforms, primary_url = validate_manual_run(request)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     multi_platform = len(effective_platforms) > 1
     audit_group_id = uuid.uuid4().hex if multi_platform else None
     platform_slots: List[PlatformAuditSlot] = []
     single_response: Optional[AnalyticsPresenceAuditResponse] = None
-    primary_url = resolve_page_scan_urls(request)[0]
+    types_requested = effective_platforms if multi_platform else None
 
     for platform in effective_platforms:
         audit_session_id = f"audit_{uuid.uuid4()}"
-        initial_technical_details = _build_presence_audit_technical_details(
-            request,
+        audit_record = insert_running_presence_audit(
+            db,
+            request=request,
             platform=platform,
-            audit_group_id=audit_group_id,
-            audit_types_requested=effective_platforms if multi_platform else None,
-        )
-
-        audit_record = AnalyticsPresenceAuditDB(
             audit_session_id=audit_session_id,
-            project_id=request.project_id,
-            url=primary_url,
-            overall_status="RUNNING",
-            health_score=0,
-            total_scenarios=0,
-            passed_scenarios=0,
-            failed_scenarios=0,
-            warning_scenarios=0,
-            recommendations=["Audit in progress..."],
-            technical_details=initial_technical_details,
-            interaction_scope=request.interaction_scope,
-            show_infrastructure_issues=request.show_infrastructure_issues,
+            primary_url=primary_url,
             audit_group_id=audit_group_id,
+            audit_types_requested=types_requested,
         )
-        db.add(audit_record)
-        db.commit()
-        db.refresh(audit_record)
 
         platform_caps = get_diagnosis_capabilities(platform, session=db)
         _schedule_presence_platform_audit(

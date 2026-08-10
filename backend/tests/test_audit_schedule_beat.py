@@ -504,6 +504,9 @@ def test_stamp_schedule_durable_markers_with_task_id():
     assert tech["celery_task_id"] == "task-page-1"
     assert tech["mode"] == "celery_beat_or_worker_page"
     assert tech["schedule_trigger_mode"] == "celery_beat_or_worker_page"
+    assert tech["enqueue_trigger"] == "scheduled"
+    assert tech["scheduled"] is True
+    assert tech["schedule_id"] == 9
     assert tech["audit_type"] == "gtm"
     assert tech["platforms"] == ["gtm"]
     assert audit.evidence_summary["durable_orchestration"] is True
@@ -603,9 +606,297 @@ def test_stamp_schedule_in_process_has_no_durable_markers():
 
     tech = audit.technical_details
     assert tech["schedule_trigger_mode"] == "in_process_thread"
+    assert tech["enqueue_trigger"] == "scheduled"
+    assert tech["scheduled"] is True
     assert tech["audit_type"] == "launch"
     assert tech["platforms"] == ["launch"]
     assert "durable_orchestration" not in tech
     assert "celery_task_id" not in tech
     assert "mode" not in tech
     assert "durable_orchestration" not in audit.evidence_summary
+
+
+def test_concurrent_claim_only_one_winner():
+    """Simulated dual-timer CAS: only the first UPDATE rowcount=1 wins."""
+    from core.audit.scheduler import _try_claim_due_schedule
+    from models import utc_now
+
+    now = utc_now()
+    schedule = MagicMock()
+    schedule.id = 99
+    schedule.project_id = 1
+    schedule.audit_type = "gtm"
+    schedule.scan_type = "page_scan"
+    schedule.schedule_type = "interval_days"
+    schedule.interval_days = 1
+    schedule.next_run_at = now
+    schedule.is_active = True
+
+    winner = MagicMock()
+    winner.rowcount = 1
+    loser = MagicMock()
+    loser.rowcount = 0
+
+    session_a = MagicMock()
+    session_a.execute.return_value = winner
+    session_b = MagicMock()
+    session_b.execute.return_value = loser
+
+    assert _try_claim_due_schedule(session_a, schedule) is True
+    # Second claim sees same previous next_run_at snapshot but CAS loses.
+    schedule.next_run_at = now
+    schedule.is_active = True
+    assert _try_claim_due_schedule(session_b, schedule) is False
+
+
+def test_finalize_schedule_trigger_sets_trigger_failed_on_enqueue_error():
+    from core.audit.scheduler import _finalize_schedule_trigger
+
+    schedule = MagicMock()
+    schedule.id = 5
+    schedule.project_id = 2
+    schedule.scan_type = "page_scan"
+    schedule.last_audit_session_id = None
+
+    status = _finalize_schedule_trigger(
+        schedule,
+        start_result={
+            "ok": False,
+            "audit_session_id": "audit_fail",
+            "audit_id": 88,
+            "error": "page_scan_durable_enqueue_failed",
+            "celery_task_id": None,
+        },
+    )
+    assert status == "trigger_failed"
+    assert schedule.last_status == "trigger_failed"
+    assert schedule.last_audit_session_id == "audit_fail"
+
+
+def test_finalize_schedule_trigger_sets_triggered_on_success():
+    from core.audit.scheduler import _finalize_schedule_trigger
+
+    schedule = MagicMock()
+    schedule.id = 6
+    schedule.project_id = 2
+    schedule.scan_type = "deep_scan"
+
+    status = _finalize_schedule_trigger(
+        schedule,
+        start_result={
+            "ok": True,
+            "audit_session_id": "audit_ok",
+            "audit_id": 89,
+            "celery_task_id": "celery-1",
+            "error": None,
+        },
+    )
+    assert status == "triggered"
+    assert schedule.last_status == "triggered"
+    assert schedule.last_audit_session_id == "audit_ok"
+
+
+def test_start_scheduled_audit_stamps_and_returns_celery_success(monkeypatch):
+    monkeypatch.setenv("AUDIT_DEEP_DURABLE_ORCHESTRATION", "1")
+    from core.audit import scheduler
+
+    schedule = MagicMock()
+    schedule.project_id = 1
+    schedule.target_url = "https://example.com"
+    schedule.audit_depth = "single"
+    schedule.audit_type = "launch"
+    schedule.id = 44
+    schedule.scan_type = "page_scan"
+    schedule.target_urls_json = ["https://example.com"]
+    schedule.interaction_scope = None
+
+    session = MagicMock()
+
+    def _refresh(obj):
+        obj.id = 501
+
+    session.refresh = MagicMock(side_effect=_refresh)
+
+    with patch.object(
+        scheduler,
+        "try_enqueue_durable_scheduled_scan",
+        return_value="task-stamp-1",
+    ):
+        with patch.object(scheduler, "_dispatch_in_background") as mock_dispatch:
+            result = scheduler._start_scheduled_audit(session, schedule)
+
+    assert result["ok"] is True
+    assert result["celery_task_id"] == "task-stamp-1"
+    assert result["audit_session_id"].startswith("audit_")
+    mock_dispatch.assert_not_called()
+    created = session.add.call_args[0][0]
+    tech = created.technical_details
+    assert tech["scheduled"] is True
+    assert tech["schedule_id"] == 44
+    assert tech["enqueue_trigger"] == "scheduled"
+    assert tech["scan_type"] == "page_scan"
+
+
+def test_start_scheduled_audit_enqueue_fail_returns_not_ok(monkeypatch):
+    monkeypatch.setenv("AUDIT_DEEP_DURABLE_ORCHESTRATION", "1")
+    from core.audit import scheduler
+
+    schedule = MagicMock()
+    schedule.project_id = 1
+    schedule.target_url = "https://example.com"
+    schedule.audit_depth = "single"
+    schedule.audit_type = "gtm"
+    schedule.id = 45
+    schedule.scan_type = "page_scan"
+    schedule.target_urls_json = None
+    schedule.interaction_scope = None
+
+    session = MagicMock()
+
+    def _refresh(obj):
+        obj.id = 502
+
+    session.refresh = MagicMock(side_effect=_refresh)
+
+    with patch.object(
+        scheduler, "try_enqueue_durable_scheduled_scan", return_value=None
+    ):
+        with patch(
+            "core.jobs.audit_task_config.durable_orchestration_enabled",
+            return_value=True,
+        ):
+            with patch.object(scheduler, "_fail_scheduled_durable_enqueue") as mock_fail:
+                with patch.object(
+                    scheduler, "_dispatch_in_background"
+                ) as mock_dispatch:
+                    result = scheduler._start_scheduled_audit(session, schedule)
+
+    assert result["ok"] is False
+    assert result["error"] == "page_scan_durable_enqueue_failed"
+    mock_fail.assert_called_once()
+    mock_dispatch.assert_not_called()
+
+
+def test_start_scheduled_audit_legacy_null_scan_type_allows_inprocess(monkeypatch):
+    """Phase 03 deferred backfill: null scan_type stays legacy in-process."""
+    monkeypatch.setenv("AUDIT_DEEP_DURABLE_ORCHESTRATION", "1")
+    from core.audit import scheduler
+
+    schedule = MagicMock()
+    schedule.project_id = 1
+    schedule.target_url = "https://example.com"
+    schedule.audit_depth = "single"
+    schedule.audit_type = "launch"
+    schedule.id = 46
+    schedule.scan_type = None
+    schedule.target_urls_json = None
+    schedule.interaction_scope = None
+
+    session = MagicMock()
+
+    def _refresh(obj):
+        obj.id = 503
+
+    session.refresh = MagicMock(side_effect=_refresh)
+
+    with patch.object(
+        scheduler, "try_enqueue_durable_scheduled_scan", return_value=None
+    ):
+        with patch(
+            "core.jobs.audit_task_config.durable_orchestration_enabled",
+            return_value=True,
+        ):
+            with patch.object(scheduler, "_stamp_schedule_trigger_meta") as mock_stamp:
+                with patch.object(
+                    scheduler, "_dispatch_in_background"
+                ) as mock_dispatch:
+                    with patch.object(
+                        scheduler, "_fail_scheduled_durable_enqueue"
+                    ) as mock_fail:
+                        result = scheduler._start_scheduled_audit(session, schedule)
+
+    assert result["ok"] is True
+    assert result["mode"] == "in_process_thread"
+    mock_dispatch.assert_called_once()
+    mock_fail.assert_not_called()
+    mock_stamp.assert_called_once()
+    created = session.add.call_args[0][0]
+    assert created.technical_details.get("legacy_null_scan_type") is True
+    assert created.technical_details.get("enqueue_trigger") == "scheduled"
+
+
+def test_try_enqueue_returns_none_for_legacy_null_scan_type(monkeypatch):
+    monkeypatch.setenv("AUDIT_DEEP_DURABLE_ORCHESTRATION", "1")
+    monkeypatch.setenv("AUDIT_SCHEDULE_USE_INPROCESS_EXECUTOR", "0")
+    from core.audit import scheduler
+    from models.analytics_presence_schemas import AnalyticsPresenceAuditRequest
+
+    req = AnalyticsPresenceAuditRequest(
+        project_id=1,
+        url="https://example.com",
+        audit_depth="single",
+        audit_type="launch",
+    )
+    assert getattr(req, "scan_type", None) in (None, "")
+
+    with patch(
+        "core.jobs.audit_enqueue_contract.enqueue_or_persist_failure"
+    ) as mock_enqueue:
+        assert (
+            scheduler.try_enqueue_durable_scheduled_scan(req, "audit_legacy", 1)
+            is None
+        )
+    mock_enqueue.assert_not_called()
+
+
+def test_process_due_marks_trigger_failed_when_start_not_ok(monkeypatch):
+    from core.audit import scheduler
+    from models import utc_now
+
+    now = utc_now()
+    due = MagicMock()
+    due.id = 70
+
+    schedule = MagicMock()
+    schedule.id = 70
+    schedule.project_id = 1
+    schedule.is_active = True
+    schedule.next_run_at = now - timedelta(minutes=1)
+    schedule.scan_type = "page_scan"
+    schedule.audit_type = "gtm"
+
+    project = MagicMock()
+    project.is_active = True
+
+    session = MagicMock()
+    session.get.side_effect = lambda model, pk: (
+        schedule if model.__name__ == "AuditScheduleDB" else project
+    )
+    session_cm = MagicMock()
+    session_cm.__enter__.return_value = session
+    session_cm.__exit__.return_value = False
+
+    monkeypatch.setattr(scheduler, "Session", lambda *_a, **_k: session_cm)
+    monkeypatch.setattr(scheduler, "engine", object())
+
+    with patch(
+        "db.query.audit_queries.list_due_audit_schedules", return_value=[due]
+    ):
+        with patch.object(scheduler, "_try_claim_due_schedule", return_value=True):
+            with patch.object(
+                scheduler,
+                "_start_scheduled_audit",
+                return_value={
+                    "ok": False,
+                    "audit_session_id": "audit_tf",
+                    "audit_id": 9,
+                    "error": "page_scan_durable_enqueue_failed",
+                    "celery_task_id": None,
+                },
+            ):
+                result = scheduler.process_due_schedules_once_sync()
+
+    assert result["triggered"] == 0
+    assert result["failed"] == 1
+    assert schedule.last_status == "trigger_failed"
+    assert schedule.last_audit_session_id == "audit_tf"

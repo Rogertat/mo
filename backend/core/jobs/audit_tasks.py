@@ -215,7 +215,14 @@ def _is_retryable(exc: BaseException) -> bool:
     return not str(exc).strip()
 
 
-def _dispatch_aggregate_if_drained(audit_session_id: str, audit_id: int) -> bool:
+def _dispatch_aggregate_if_drained(
+    audit_session_id: str,
+    audit_id: int,
+    *,
+    task_id: Optional[str] = None,
+    platforms: Optional[List[str]] = None,
+    meta: Optional[Dict[str, Any]] = None,
+) -> bool:
     """Dispatch aggregate when the page ledger is drained (any scan_page exit).
 
     When the primary pass is empty but deferred pages remain, promote them and
@@ -231,7 +238,19 @@ def _dispatch_aggregate_if_drained(audit_session_id: str, audit_id: int) -> bool
         if result.get("reason") == "promoted_deferred":
             _top_up_page_dispatches(audit_session_id, int(audit_id))
             return False
-        return bool(result.get("dispatched"))
+        dispatched = bool(result.get("dispatched"))
+        if dispatched:
+            from core.jobs.audit_worker_trace import log_task_finished_handoff
+
+            log_task_finished_handoff(
+                audit_session_id=audit_session_id,
+                audit_id=int(audit_id),
+                task_id=task_id,
+                status="aggregating",
+                platforms=platforms,
+                meta=meta,
+            )
+        return dispatched
     except Exception as exc:
         logger.warning(
             "aggregate dispatch check failed session=%s: %s",
@@ -264,15 +283,31 @@ def _handle_collection_failure(
     exc: BaseException,
     platforms: Optional[List[str]],
     interaction_scope: Optional[List[str]],
+    meta: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Defer first-pass failures to end-of-queue; terminal-fail on retry wave."""
+    from core.jobs.audit_worker_trace import log_page_event
+
     error_message = format_page_collection_error(exc)
+    task_id = str(getattr(self.request, "id", "") or "")
     logger.warning(
         "scan_page collection failed url=%s attempt=%s: %s",
         url,
         attempt,
         error_message,
         exc_info=True,
+    )
+    log_page_event(
+        "page_failed",
+        audit_session_id=audit_session_id,
+        audit_id=audit_id,
+        task_id=task_id,
+        page_url=url,
+        page_status="failed",
+        platforms=platforms,
+        error=error_message,
+        meta=meta,
+        level=logging.WARNING,
     )
     _persist_page_result_to_db(
         audit_id=audit_id,
@@ -294,7 +329,13 @@ def _handle_collection_failure(
                 platforms=platforms,
                 interaction_scope=interaction_scope,
             )
-            _dispatch_aggregate_if_drained(audit_session_id, audit_id)
+            _dispatch_aggregate_if_drained(
+                audit_session_id,
+                audit_id,
+                task_id=task_id,
+                platforms=platforms,
+                meta=meta,
+            )
             return {
                 "ok": False,
                 "reason": "collection_deferred",
@@ -323,11 +364,17 @@ def _handle_collection_failure(
             attempt=int(attempt or 0),
             reason="collection_failed_terminal",
             error=error_message,
-            task_id=str(getattr(self.request, "id", "") or ""),
+            task_id=task_id,
         )
     except Exception as dlq_err:
         logger.warning(MSG_FAILED_TO_RECORD_DLQ_ENTRY_S, dlq_err)
-    _dispatch_aggregate_if_drained(audit_session_id, audit_id)
+    _dispatch_aggregate_if_drained(
+        audit_session_id,
+        audit_id,
+        task_id=task_id,
+        platforms=platforms,
+        meta=meta,
+    )
     return {
         "ok": False,
         "reason": "collection_failed",
@@ -368,18 +415,34 @@ def _handle_page_budget_exceeded(
     collection: Dict[str, Any],
     platforms: Optional[List[str]],
     interaction_scope: Optional[List[str]],
+    meta: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Defer first-pass page_budget_exceeded; terminal-fail on retry wave.
 
     Partial scenarios are still persisted so evidence is not lost when the
     retry wave also times out.
     """
+    from core.jobs.audit_worker_trace import log_page_event
+
     reason = "page_budget_exceeded"
+    task_id = str(getattr(self.request, "id", "") or "")
     logger.warning(
         "scan_page page budget exceeded url=%s attempt=%s scenarios=%s",
         url,
         attempt,
         collection.get("scenario_count"),
+    )
+    log_page_event(
+        "page_failed",
+        audit_session_id=audit_session_id,
+        audit_id=audit_id,
+        task_id=task_id,
+        page_url=url,
+        page_status="failed",
+        platforms=platforms,
+        error=reason,
+        meta=meta,
+        level=logging.WARNING,
     )
     # Keep partial evidence even when we defer or terminal-fail the page.
     try:
@@ -418,7 +481,13 @@ def _handle_page_budget_exceeded(
                 platforms=platforms,
                 interaction_scope=interaction_scope,
             )
-            _dispatch_aggregate_if_drained(audit_session_id, audit_id)
+            _dispatch_aggregate_if_drained(
+                audit_session_id,
+                audit_id,
+                task_id=task_id,
+                platforms=platforms,
+                meta=meta,
+            )
             return {
                 "ok": False,
                 "reason": "page_budget_deferred",
@@ -448,11 +517,17 @@ def _handle_page_budget_exceeded(
             attempt=int(attempt or 0),
             reason="page_budget_exceeded_terminal",
             error=reason,
-            task_id=str(getattr(self.request, "id", "") or ""),
+            task_id=task_id,
         )
     except Exception as dlq_err:
         logger.warning(MSG_FAILED_TO_RECORD_DLQ_ENTRY_S, dlq_err)
-    _dispatch_aggregate_if_drained(audit_session_id, audit_id)
+    _dispatch_aggregate_if_drained(
+        audit_session_id,
+        audit_id,
+        task_id=task_id,
+        platforms=platforms,
+        meta=meta,
+    )
     return {
         "ok": False,
         "reason": "page_budget_exceeded",
@@ -464,18 +539,6 @@ def _handle_page_budget_exceeded(
         "requeued": False,
         "dead_lettered": True,
         "blocked_reason": reason,
-    }
-    _dispatch_aggregate_if_drained(audit_session_id, audit_id)
-    return {
-        "ok": False,
-        "reason": "collection_failed",
-        "error": error_message,
-        "page_id": page_id,
-        "url": url,
-        "attempt": attempt,
-        "deferred": False,
-        "requeued": False,
-        "dead_lettered": True,
     }
 
 
@@ -547,11 +610,34 @@ def sweep_due_schedules_task(self) -> Dict[str, Any]:
     from core.jobs.audit_stuck_recovery import recover_stuck_durable_audits_sync
 
     durable_stuck = recover_stuck_durable_audits_sync()
+    from core.jobs.audit_enqueue_contract import (
+        build_audit_trace_context,
+        log_audit_trace,
+    )
+
+    log_audit_trace(
+        "schedule_sweep",
+        {
+            **build_audit_trace_context(
+                trigger="scheduled",
+                execution_source="Celery",
+                operation="read",
+                status="ok",
+                task_id=getattr(getattr(self, "request", None), "id", None),
+            ),
+            "due_count": result.get("due"),
+            "triggered": result.get("triggered"),
+            "failed": result.get("failed"),
+            "skipped_inactive": result.get("skipped_inactive"),
+            "skipped_claimed": result.get("skipped_claimed"),
+        },
+    )
     logger.info(
-        "audit.sweep_due_schedules triggered=%s failed=%s inactive=%s",
+        "audit.sweep_due_schedules triggered=%s failed=%s inactive=%s claimed_skip=%s",
         result.get("triggered"),
         result.get("failed"),
         result.get("skipped_inactive"),
+        result.get("skipped_claimed"),
     )
     return {
         "ok": True,
@@ -580,6 +666,10 @@ def orchestrate_tag_scan_task(
     )
     from core.audit.page_scan.cdp_runner import run_async_with_browser_loop
     from core.audit.scan_types import SCAN_TYPE_TAG
+    from core.jobs.audit_worker_trace import (
+        log_task_finished_handoff,
+        log_task_started,
+    )
     from models.analytics_presence_schemas import AnalyticsPresenceAuditRequest
 
     if not durable_orchestration_enabled():
@@ -592,12 +682,20 @@ def orchestrate_tag_scan_task(
         return {"ok": False, "reason": "cancelled", "audit_session_id": audit_session_id}
 
     platform = (platforms or ["launch"])[0]
+    task_id = str(getattr(self.request, "id", "") or "")
+    worker_meta = log_task_started(
+        audit_session_id=audit_session_id,
+        audit_id=int(audit_id),
+        task_id=task_id,
+        platforms=platforms,
+        scan_type=SCAN_TYPE_TAG,
+    )
     crawl_log = make_durable_audit_logger(
         audit_session_id,
         platforms=platforms,
         project_id=project_id,
         audit_id=int(audit_id or 0),
-        task_id=str(getattr(self.request, "id", "") or ""),
+        task_id=task_id,
     )
     log_durable_event(
         crawl_log,
@@ -609,6 +707,7 @@ def orchestrate_tag_scan_task(
             "platforms": list(platforms or []),
             "trigger": "manual_or_scheduled",
             "scan_type": SCAN_TYPE_TAG,
+            "schedule_id": worker_meta.get("schedule_id"),
         },
         url=entry_url,
     )
@@ -625,6 +724,8 @@ def orchestrate_tag_scan_task(
                     "entry_url": entry_url,
                     "scan_type": SCAN_TYPE_TAG,
                     "platforms": list(platforms or []),
+                    "schedule_id": worker_meta.get("schedule_id"),
+                    "task_id": task_id,
                 },
             ),
         )
@@ -632,7 +733,7 @@ def orchestrate_tag_scan_task(
         logger.debug("tag orchestrator progress skipped: %s", prog_exc)
 
     request = AnalyticsPresenceAuditRequest(
-        project_id=int(project_id or 0),
+        project_id=int(project_id or worker_meta.get("project_id") or 0),
         url=entry_url,
         audit_type=platform,
         scan_type=SCAN_TYPE_TAG,
@@ -669,6 +770,16 @@ def orchestrate_tag_scan_task(
             "audit.orchestrate_tag_scan failed session=%s: %s",
             audit_session_id,
             tag_exc,
+        )
+        log_task_finished_handoff(
+            audit_session_id=audit_session_id,
+            audit_id=int(audit_id),
+            task_id=task_id,
+            status="failed",
+            platforms=platforms,
+            scan_type=SCAN_TYPE_TAG,
+            error=str(tag_exc),
+            meta=worker_meta,
         )
         try:
             from core.jobs.audit_watchdog import abort_durable_run
@@ -743,6 +854,8 @@ def orchestrate_page_scan_task(
 ) -> Dict[str, Any]:
     """Durable Page Scan: seed ledger with 1–5 URLs (no BFS) and fan out scan_page."""
     from core.audit.deep_scan.orchestrator import durable_progress_event, prepare_durable_deep_scan
+    from core.audit.scan_types import SCAN_TYPE_PAGE
+    from core.jobs.audit_worker_trace import log_task_started
 
     if not durable_orchestration_enabled():
         return {
@@ -758,6 +871,15 @@ def orchestrate_page_scan_task(
         return {"ok": False, "reason": "no_urls", "audit_session_id": audit_session_id}
     if len(page_urls) > 5:
         page_urls = page_urls[:5]
+
+    task_id = str(getattr(self.request, "id", "") or "")
+    worker_meta = log_task_started(
+        audit_session_id=audit_session_id,
+        audit_id=int(audit_id),
+        task_id=task_id,
+        platforms=platforms,
+        scan_type=SCAN_TYPE_PAGE,
+    )
 
     if platforms:
         # Persist platform for watchdog redispatches (launch | gtm | aep_websdk).
@@ -787,7 +909,7 @@ def orchestrate_page_scan_task(
             audit_session_id,
             platforms=platforms,
             audit_id=int(audit_id or 0),
-            task_id=str(getattr(self.request, "id", "") or ""),
+            task_id=task_id,
         )
         log_durable_event(
             crawl_log,
@@ -799,6 +921,7 @@ def orchestrate_page_scan_task(
                 "page_count": len(page_urls),
                 "platforms": list(platforms or []),
                 "trigger": "manual_or_scheduled",
+                "schedule_id": worker_meta.get("schedule_id"),
             },
             url=page_urls[0] if page_urls else None,
         )
@@ -820,6 +943,8 @@ def orchestrate_page_scan_task(
                 "audit_id": audit_id,
                 "page_count": len(page_urls),
                 "scan_type": "page_scan",
+                "schedule_id": worker_meta.get("schedule_id"),
+                "task_id": task_id,
             },
         ),
     )
@@ -846,6 +971,8 @@ def orchestrate_deep_scan_task(
 ) -> Dict[str, Any]:
     """Initialize durable state and dispatch discovery or page work."""
     from core.audit.deep_scan.orchestrator import durable_progress_event, prepare_durable_deep_scan
+    from core.audit.scan_types import SCAN_TYPE_DEEP
+    from core.jobs.audit_worker_trace import log_task_started
 
     if not durable_orchestration_enabled():
         return {
@@ -859,6 +986,15 @@ def orchestrate_deep_scan_task(
     from core.audit.deep_scan.request_meta import (
         normalize_orchestrate_seed_urls,
         stamp_durable_deep_scan_request_meta,
+    )
+
+    task_id = str(getattr(self.request, "id", "") or "")
+    worker_meta = log_task_started(
+        audit_session_id=audit_session_id,
+        audit_id=int(audit_id),
+        task_id=task_id,
+        platforms=platforms,
+        scan_type=SCAN_TYPE_DEEP,
     )
 
     seed_urls = normalize_orchestrate_seed_urls(urls, entry_url)
@@ -887,7 +1023,7 @@ def orchestrate_deep_scan_task(
             audit_session_id,
             platforms=platforms,
             audit_id=int(audit_id or 0),
-            task_id=str(getattr(self.request, "id", "") or ""),
+            task_id=task_id,
         )
         log_durable_event(
             crawl_log,
@@ -900,6 +1036,7 @@ def orchestrate_deep_scan_task(
                 "platforms": list(platforms or []),
                 "discovery_deferred": seed_urls is None,
                 "trigger": "manual_or_scheduled",
+                "schedule_id": worker_meta.get("schedule_id"),
             },
             url=entry_url,
         )
@@ -933,6 +1070,8 @@ def orchestrate_deep_scan_task(
                 "entry_url": entry_url,
                 "journeys": len(journeys or []),
                 "discovery_deferred": seed_urls is None,
+                "schedule_id": worker_meta.get("schedule_id"),
+                "task_id": task_id,
             },
         ),
     )
@@ -988,11 +1127,23 @@ def discover_urls_task(
     if is_cancel_requested(audit_session_id):
         return {"ok": False, "reason": "cancelled"}
 
+    from core.audit.scan_types import SCAN_TYPE_DEEP
+    from core.jobs.audit_worker_trace import log_task_started
+
+    task_id = str(getattr(self.request, "id", "") or "")
+    worker_meta = log_task_started(
+        audit_session_id=audit_session_id,
+        audit_id=int(audit_id or 0),
+        task_id=task_id,
+        platforms=platforms,
+        scan_type=SCAN_TYPE_DEEP,
+    )
+
     crawl_log = make_durable_audit_logger(
         audit_session_id,
         platforms=platforms,
         audit_id=int(audit_id or 0),
-        task_id=str(getattr(self.request, "id", "") or ""),
+        task_id=task_id,
     )
     log_durable_event(
         crawl_log,
@@ -1004,6 +1155,7 @@ def discover_urls_task(
             "platforms": list(platforms or []),
             "audit_id": audit_id,
             "force_sitemap_fallback": bool(force_sitemap_fallback),
+            "schedule_id": worker_meta.get("schedule_id"),
         },
         url=entry_url,
     )
@@ -1230,11 +1382,25 @@ def scan_page_task(
     if is_cancel_requested(audit_session_id):
         return {"ok": False, "reason": "cancelled", "audit_session_id": audit_session_id}
 
+    from core.jobs.audit_worker_trace import (
+        load_audit_worker_meta,
+        log_page_event,
+        log_platform_scan_result,
+        resolve_platform,
+        summarize_page_collection,
+    )
+
+    task_id = str(getattr(self.request, "id", "") or "")
+    worker_meta = load_audit_worker_meta(
+        audit_id=int(audit_id or 0),
+        audit_session_id=audit_session_id,
+    )
+
     crawl_log = make_durable_audit_logger(
         audit_session_id,
         platforms=platforms,
         audit_id=int(audit_id or 0),
-        task_id=str(getattr(self.request, "id", "") or ""),
+        task_id=task_id,
     )
 
     from core.audit.deep_scan.durable_crawl_log import audit_type_for_platforms
@@ -1256,7 +1422,13 @@ def scan_page_task(
     snapshot = ledger.snapshot()
     for existing in snapshot.pages:
         if existing.url == url and existing.status == "completed":
-            _dispatch_aggregate_if_drained(audit_session_id, audit_id)
+            _dispatch_aggregate_if_drained(
+                audit_session_id,
+                audit_id,
+                task_id=task_id,
+                platforms=platforms,
+                meta=worker_meta,
+            )
             return {
                 "ok": True,
                 "task_id": self.request.id,
@@ -1280,7 +1452,13 @@ def scan_page_task(
         )
         if leased is None:
             # Another worker may have finished the last page — don't wait on Beat.
-            _dispatch_aggregate_if_drained(audit_session_id, audit_id)
+            _dispatch_aggregate_if_drained(
+                audit_session_id,
+                audit_id,
+                task_id=task_id,
+                platforms=platforms,
+                meta=worker_meta,
+            )
             return {
                 "ok": False,
                 "reason": "no_lease",
@@ -1295,7 +1473,13 @@ def scan_page_task(
 
     if is_cancel_requested(audit_session_id):
         ledger.fail(page_id, lease_token=token, reason="cancelled", requeue=False)
-        _dispatch_aggregate_if_drained(audit_session_id, audit_id)
+        _dispatch_aggregate_if_drained(
+            audit_session_id,
+            audit_id,
+            task_id=task_id,
+            platforms=platforms,
+            meta=worker_meta,
+        )
         return {
             "ok": False,
             "reason": "cancelled",
@@ -1340,6 +1524,16 @@ def scan_page_task(
             },
         )
 
+    log_page_event(
+        "page_started",
+        audit_session_id=audit_session_id,
+        audit_id=audit_id,
+        task_id=task_id,
+        page_url=url,
+        page_status="started",
+        platforms=platforms,
+        meta=worker_meta,
+    )
     log_durable_event(
         crawl_log,
         f"scan_page started page_id={page_id} attempt={attempt} "
@@ -1350,6 +1544,8 @@ def scan_page_task(
             "attempt": attempt,
             "platforms": list(platforms or []),
             "audit_id": audit_id,
+            "schedule_id": worker_meta.get("schedule_id"),
+            "task_id": task_id,
         },
         url=url,
     )
@@ -1389,6 +1585,7 @@ def scan_page_task(
                 exc=exc,
                 platforms=platforms,
                 interaction_scope=interaction_scope,
+                meta=worker_meta,
             )
 
         # Phase 3: soft page-budget timeout — defer first pass, fail on retry.
@@ -1417,7 +1614,20 @@ def scan_page_task(
                 collection=collection,
                 platforms=platforms,
                 interaction_scope=interaction_scope,
+                meta=worker_meta,
             )
+
+        platform_id = resolve_platform(platforms, worker_meta) or "launch"
+        log_platform_scan_result(
+            platform=platform_id,
+            status="ok" if bool(collection.get("ok", True)) else "failed",
+            audit_session_id=audit_session_id,
+            audit_id=audit_id,
+            task_id=task_id,
+            scan_type=worker_meta.get("scan_type"),
+            summary=summarize_page_collection(collection),
+            meta=worker_meta,
+        )
 
         # Persist before ledger.complete so a DB failure leaves the page
         # retryable (Phase 12 — do not mark drained without durable rows).
@@ -1432,6 +1642,18 @@ def scan_page_task(
             ),
         )
         if not collection_ok:
+            log_page_event(
+                "page_failed",
+                audit_session_id=audit_session_id,
+                audit_id=audit_id,
+                task_id=task_id,
+                page_url=url,
+                page_status="failed",
+                platforms=platforms,
+                error=str(collection.get("error") or "scenario_failures"),
+                meta=worker_meta,
+                level=logging.WARNING,
+            )
             # Soft-fail: collection returned without raising but marked not-ok.
             try:
                 from core.jobs.audit_dead_letter import record_dead_letter
@@ -1444,7 +1666,7 @@ def scan_page_task(
                     attempt=int(attempt or 0),
                     reason="collection_soft_fail",
                     error=str(collection.get("error") or "scenario_failures"),
-                    task_id=str(getattr(self.request, "id", "") or ""),
+                    task_id=task_id,
                 )
             except Exception as dlq_err:
                 logger.warning(MSG_FAILED_TO_RECORD_DLQ_ENTRY_S, dlq_err)
@@ -1516,11 +1738,17 @@ def scan_page_task(
                     attempt=int(attempt or 0),
                     reason="lease_mismatch",
                     error="lease_mismatch",
-                    task_id=str(getattr(self.request, "id", "") or ""),
+                    task_id=task_id,
                 )
             except Exception as dlq_err:
                 logger.warning(MSG_FAILED_TO_RECORD_DLQ_ENTRY_S, dlq_err)
-            _dispatch_aggregate_if_drained(audit_session_id, audit_id)
+            _dispatch_aggregate_if_drained(
+                audit_session_id,
+                audit_id,
+                task_id=task_id,
+                platforms=platforms,
+                meta=worker_meta,
+            )
             return {
                 "ok": False,
                 "reason": "lease_mismatch",
@@ -1545,8 +1773,22 @@ def scan_page_task(
                     "safety_policy_version": safety_policy_version,
                     "collection_mode": collection.get("mode"),
                     "scenario_count": collection.get("scenario_count"),
+                    "schedule_id": worker_meta.get("schedule_id"),
+                    "task_id": task_id,
                 },
             ),
+        )
+        page_status = "passed" if collection_ok else "failed"
+        log_page_event(
+            "page_completed",
+            audit_session_id=audit_session_id,
+            audit_id=audit_id,
+            task_id=task_id,
+            page_url=url,
+            page_status=page_status,
+            platforms=platforms,
+            meta=worker_meta,
+            level=logging.WARNING if not collection_ok else logging.INFO,
         )
         log_durable_event(
             crawl_log,
@@ -1566,7 +1808,13 @@ def scan_page_task(
             },
             url=url,
         )
-        _dispatch_aggregate_if_drained(audit_session_id, audit_id)
+        _dispatch_aggregate_if_drained(
+            audit_session_id,
+            audit_id,
+            task_id=task_id,
+            platforms=platforms,
+            meta=worker_meta,
+        )
         return {
             "ok": True,
             "task_id": self.request.id,

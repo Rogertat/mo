@@ -232,6 +232,36 @@ class TagScanService:
                 gtm_parse=gtm_parse,
                 aep_parse=aep_parse,
             )
+            try:
+                from core.jobs.audit_worker_trace import (
+                    log_platform_scan_result,
+                    summarize_tag_parse,
+                )
+
+                canonical = {
+                    "launch": "launch",
+                    "gtm": "gtm",
+                    "aep": "aep_websdk",
+                }.get(str(parser_platform or ""), str(parser_platform or "launch"))
+                parse_summary = summarize_tag_parse(
+                    platform=str(parser_platform or "launch"),
+                    launch_parse=launch_parse,
+                    gtm_parse=gtm_parse,
+                    aep_parse=aep_parse,
+                )
+                parse_status = str(parse_summary.get("parse_status") or "missing")
+                log_platform_scan_result(
+                    platform=canonical,
+                    status="ok" if parse_status not in {"failed", "missing"} else "failed",
+                    audit_session_id=audit_session_id,
+                    audit_id=audit_id,
+                    scan_type="tag_scan",
+                    summary=parse_summary,
+                )
+            except Exception as platform_log_exc:
+                logger.debug(
+                    "tag platform_scan_result log skipped: %s", platform_log_exc
+                )
             log_durable_event(
                 audit_logger,
                 f"Tag Scan parse done platform={parser_platform_label(parser_platform)}",

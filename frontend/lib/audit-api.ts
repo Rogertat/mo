@@ -306,7 +306,8 @@ export interface CreateAuditScheduleRequest {
   target_urls?: string[]
   audit_type?: string
   audit_depth?: string
-  scan_type?: string
+  /** Required: tag_scan | page_scan | deep_scan */
+  scan_type: string
   interaction_scope?: string[]
   schedule_type: 'once' | 'interval_days'
   run_at?: string
@@ -725,6 +726,11 @@ export class AuditApiService {
       `/audit-schedules/${scheduleId}`,
       normalizeAuditRequestPlatforms(payload)
     )
+  }
+
+  /** Soft-delete alias: sets is_active=false; historical Website Audit Results are kept. */
+  static async deleteAuditSchedule(scheduleId: number): Promise<AuditSchedule> {
+    return ApiClient.delete<AuditSchedule>(`/audit-schedules/${scheduleId}`)
   }
 
   static async runAuditScheduleNow(scheduleId: number): Promise<{

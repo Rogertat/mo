@@ -153,12 +153,32 @@ export async function startAnalyticsPresenceAudit(input: {
     ...(input.scanType ? { scan_type: input.scanType } : {}),
   }
 
+  if (typeof console !== "undefined" && typeof console.info === "function") {
+    console.info("ui_scan_request", {
+      project_id: input.projectId,
+      platforms: backendTypes,
+      scan_type: input.scanType ?? null,
+      execution_source: "UI",
+    })
+  }
+
   const response = await AuditApiService.runAnalyticsPresenceAudit({
     ...basePayload,
     audit_types: backendTypes,
   })
 
-  return mapRunResponseToStartResult(response, auditTypes)
+  const start = mapRunResponseToStartResult(response, auditTypes)
+  if (typeof console !== "undefined" && typeof console.info === "function") {
+    console.info("ui_scan_request_ack", {
+      project_id: input.projectId,
+      platforms: backendTypes,
+      scan_type: input.scanType ?? null,
+      execution_source: "UI",
+      audit_session_id: start.primarySessionId || null,
+      audit_group_id: start.auditGroupId ?? null,
+    })
+  }
+  return start
 }
 
 export async function cancelAuditGroup(sessions: AuditSessionMap): Promise<void> {

@@ -119,7 +119,8 @@ def stamp_durable_phase(
                 ).first()
             if audit is None:
                 return False
-            technical = dict(audit.technical_details or {})
+            previous = dict(audit.technical_details or {})
+            technical = dict(previous)
             evidence = dict(audit.evidence_summary or {})
             technical["durable_phase"] = state
             technical["scan_type"] = (
@@ -142,6 +143,9 @@ def stamp_durable_phase(
                 technical["discovery_in_progress"] = False
                 evidence.pop("discovery_in_progress", None)
                 technical["discovery_completed"] = True
+            from core.jobs.audit_worker_trace import preserve_correlation_keys
+
+            technical = preserve_correlation_keys(technical, previous)
             audit.technical_details = technical
             audit.evidence_summary = evidence
             flag_modified(audit, "technical_details")
@@ -190,9 +194,13 @@ def stamp_audit_platforms(
                 ).first()
             if audit is None:
                 return False
-            technical = dict(audit.technical_details or {})
+            previous = dict(audit.technical_details or {})
+            technical = dict(previous)
             technical["audit_type"] = canonical[0]
             technical["platforms"] = canonical
+            from core.jobs.audit_worker_trace import preserve_correlation_keys
+
+            technical = preserve_correlation_keys(technical, previous)
             audit.technical_details = technical
             flag_modified(audit, "technical_details")
             session.add(audit)

@@ -225,7 +225,8 @@ class TestScanRouter:
                                     session, schedule
                                 )
 
-        assert session_id.startswith("audit_")
+        assert session_id["ok"] is False
+        assert session_id["audit_session_id"].startswith("audit_")
         mock_fail.assert_called_once()
         assert mock_fail.call_args.kwargs.get("scan_type") == "tag_scan"
         mock_dispatch.assert_not_called()
@@ -268,7 +269,8 @@ class TestScanRouter:
                                 session, schedule
                             )
 
-        assert session_id.startswith("audit_")
+        assert session_id["ok"] is False
+        assert session_id["audit_session_id"].startswith("audit_")
         mock_fail.assert_called_once()
         assert mock_fail.call_args.kwargs.get("scan_type") == "deep_scan"
         mock_dispatch.assert_not_called()
@@ -312,7 +314,8 @@ class TestScanRouter:
                                     session, schedule
                                 )
 
-        assert session_id.startswith("audit_")
+        assert session_id["ok"] is False
+        assert session_id["audit_session_id"].startswith("audit_")
         mock_fail.assert_called_once()
         assert mock_fail.call_args.kwargs.get("scan_type") == "page_scan"
         mock_dispatch.assert_not_called()
@@ -350,6 +353,8 @@ class TestScanRouter:
                     ):
                         session_id = scheduler._start_scheduled_audit(session, schedule)
 
-        assert session_id.startswith("audit_")
+        assert session_id["ok"] is True
+        assert session_id["audit_session_id"].startswith("audit_")
+        assert session_id["celery_task_id"] == "celery-task-1"
         mock_enqueue.assert_called_once()
         mock_schedule.assert_not_called()
