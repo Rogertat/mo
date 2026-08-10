@@ -52,6 +52,7 @@ import {
   formatAuditDate
 } from "@/lib/audit-api"
 import { isAuditLivePartial, isAuditRunFinished } from "@/lib/audit-in-progress-polling"
+import { logUiResultsError, logUiResultsLoaded } from "@/lib/ui-scan-trace"
 import { auditWebSocket } from "@/services/audit-websocket"
 import { API_CONFIG, ApiError } from "@/lib/api-config"
 import { ProjectsApi } from "@/lib/api/projects-api"
@@ -602,7 +603,6 @@ const COMPLETED_AUDIT_STATUSES = new Set([
   "GOOD",
   "FAIR",
   "CRITICAL",
-  "FAILED",
 ])
 
 function scoreBandStatus(
@@ -668,13 +668,23 @@ function resolveAuditScoreStatus(
     status_description?: string | null
   } | null
 ): ScoreStatusDisplay {
-  if (auditData?.overall_status === "CANCELLED") {
+  if (auditData?.overall_status === "CANCELLED" || auditData?.overall_status === "CANCELED") {
     return {
       label: "Cancelled",
       color: "text-orange-600",
       bgColor: "bg-orange-100",
       textColor: "text-orange-800",
       description: "Audit was cancelled by user before completion",
+    }
+  }
+
+  if (auditData?.overall_status === "FAILED") {
+    return {
+      label: "Failed",
+      color: "text-red-600",
+      bgColor: "bg-red-100",
+      textColor: "text-red-800",
+      description: "Audit failed to complete successfully",
     }
   }
 
@@ -2100,6 +2110,13 @@ export function AuditResults({
           ...audit,
           recommendations: Array.isArray(audit.recommendations) ? audit.recommendations : []
         })
+        logUiResultsLoaded({
+          project_id: audit.project_id ?? null,
+          count: 1,
+          status_summary: audit.overall_status ?? null,
+          scan_id: audit.audit_session_id ?? null,
+          result_id: audit.id ?? null,
+        })
       }
       
       setError(null)
@@ -2112,6 +2129,10 @@ export function AuditResults({
       }
     } catch (err) {
       console.error("Error fetching audit data:", err)
+      logUiResultsError({
+        error: err instanceof Error ? err.message : "Failed to load audit results",
+        scan_id: null,
+      })
       setError("Failed to load audit results")
       setLoading(false)
     }
@@ -2120,18 +2141,11 @@ export function AuditResults({
   const fetchAuditBySessionId = async (sessionId: string, retryCount: number = 0) => {
     const maxRetries = 30 // ~60s while the audit row is committed after long runs (e.g. GTM)
     
-    // Check if audit is already completed - if so, don't retry
-    const isAuditCompleted = (status: string | null | undefined): boolean => {
-      if (!status) return false
-      const completedStatuses = ["COMPLETED", "PASS", "WARN", "FAIL", "ORPHAN", "POOR", "EXCELLENT", "GOOD", "FAIR", "CRITICAL", "CANCELLED", "UNKNOWN"]
-      return completedStatuses.includes(status.toUpperCase())
-    }
-    
-    // If we already have completed audit data for this session, don't refetch
+    // If we already have a terminal audit for this session, don't refetch
     if (
       auditData &&
       auditData.id &&
-      isAuditCompleted(auditData.overall_status) &&
+      isAuditRunFinished(auditData.overall_status, auditData) &&
       String(auditData.audit_session_id ?? "") === sessionId
     ) {
       console.log('Audit already completed and loaded for this session, skipping refetch')
@@ -2156,8 +2170,15 @@ export function AuditResults({
 
         await loadScenariosForAuditId(audit.id)
         
-        // If audit is completed, stop any further retries
-        if (isAuditCompleted(audit.overall_status)) {
+        // Stop retries for any terminal status (PASS/FAIL/FAILED/CANCELLED/…).
+        if (isAuditRunFinished(audit.overall_status, audit)) {
+          logUiResultsLoaded({
+            project_id: audit.project_id ?? null,
+            count: 1,
+            status_summary: audit.overall_status ?? null,
+            scan_id: audit.audit_session_id ?? sessionId,
+            result_id: audit.id ?? null,
+          })
           console.log('Audit completed, stopping retries')
           return
         }
@@ -2200,6 +2221,11 @@ export function AuditResults({
           ? "Audit not found. If it just finished, wait a moment and refresh the page."
           : "Failed to load audit results"
       )
+      logUiResultsError({
+        error:
+          err instanceof Error ? err.message : "Failed to load audit results",
+        scan_id: sessionId,
+      })
       setLoading(false)
     }
   }

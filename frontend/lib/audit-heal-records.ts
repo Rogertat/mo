@@ -262,9 +262,11 @@ const VERIFICATION_STATUS_RANK: Record<string, number> = {
   partial: 4,
   failed: 3,
   inconclusive: 2,
-  verifying: 1,
-  pending: 1,
-  published_unverified: 0,
+  // Optimistic client "verifying" must lose to backend PUBLISHED_UNVERIFIED
+  // (proof skipped / not scheduled) so the UI does not spin forever.
+  published_unverified: 1,
+  verifying: 0,
+  pending: 0,
 }
 
 function pickStrongerVerificationStatus(
@@ -499,11 +501,9 @@ export function buildHealStatusDisplayEvent(
 export function isHealRecordAwaitingProof(record?: AuditHealRecord | null): boolean {
   if (!record?.implementationId || record.rolledBack) return false
   const status = asString(record.verificationStatus).toLowerCase()
-  return (
-    status === "verifying" ||
-    status === "pending" ||
-    status === "published_unverified"
-  )
+  // published_unverified means publish finished without an in-flight proof job —
+  // show "Published — verification pending", not an endless Verifying spinner.
+  return status === "verifying" || status === "pending"
 }
 
 export function healScoreDeltaSummary(record?: AuditHealRecord | null): string | null {

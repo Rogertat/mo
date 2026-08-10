@@ -335,7 +335,7 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
         enable_proxy_rotation: true,
         max_concurrent: 3,
         audit_depth: cleanDepth,
-        audit_type: cleanAuditType,
+        audit_types: [cleanAuditType],
         ...(payload.interactionScope.length > 0
           ? {
               interaction_scope: payload.interactionScope,

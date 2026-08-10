@@ -822,7 +822,8 @@ def test_gtm_get_live_container_version_id_from_live_env():
             return self._payload
 
     class _Client:
-        def get(self, url, headers=None):
+        def request(self, method, url, headers=None, json=None, params=None):
+            assert method == "GET"
             if url.endswith("/environments/live"):
                 return _Resp(200, {"containerVersionId": "42"})
             return _Resp(404, {})
@@ -830,15 +831,20 @@ def test_gtm_get_live_container_version_id_from_live_env():
     assert get_live_container_version_id(_Client(), {}, "1", "2") == "42"
 
 
-def test_gtm_republish_container_version_posts_publish():
+def test_gtm_republish_container_version_posts_publish(monkeypatch):
+    from core.platform.gtm import api_client
+
+    monkeypatch.setattr(api_client.time, "sleep", lambda *_: None)
     calls = []
 
     class _Resp:
         status_code = 200
         text = "ok"
+        headers: dict = {}
 
     class _Client:
-        def post(self, url, headers=None, json=None):
+        def request(self, method, url, headers=None, json=None, params=None):
+            assert method == "POST"
             calls.append(url)
             return _Resp()
 

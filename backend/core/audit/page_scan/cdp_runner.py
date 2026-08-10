@@ -82,6 +82,7 @@ async def collect_page_via_cdp(
     *,
     platforms: Optional[List[str]] = None,
     interaction_scope: Optional[List[str]] = None,
+    audit_logger: Any = None,
 ) -> Dict[str, Any]:
     """Async CDP page collection for one URL."""
     from core.browser.nodriver_pool import nodriver_enabled
@@ -121,6 +122,7 @@ async def collect_page_via_cdp(
             platform_id,
             interaction_scope=interaction_scope,
             inventory_sink=inventory,
+            audit_logger=audit_logger,
         )
     except PageBudgetExceeded as budget_exc:
         scenarios = page_budget_exceeded_scenarios(
@@ -166,6 +168,7 @@ def execute_page_collection(
     *,
     platforms: Optional[List[str]] = None,
     interaction_scope: Optional[List[str]] = None,
+    audit_logger: Any = None,
 ) -> Dict[str, Any]:
     """Sync wrapper for Celery workers. Prefer ``collect_page_via_cdp`` in async code.
 
@@ -180,6 +183,7 @@ def execute_page_collection(
                 url,
                 platforms=platforms,
                 interaction_scope=interaction_scope,
+                audit_logger=audit_logger,
             )
         )
     except Exception as exc:

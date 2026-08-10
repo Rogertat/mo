@@ -61,7 +61,7 @@ export function toBackendAuditTypes(types: unknown[]): BackendAuditType[] {
   return out
 }
 
-/** Ensure run/schedule payloads carry canonical backend platform ids. */
+/** Ensure run payloads carry canonical backend platform ids in audit_types. */
 export function normalizeAuditRequestPlatforms<
   T extends { audit_type?: string; audit_types?: string[] }
 >(request: T): T {
@@ -72,7 +72,9 @@ export function normalizeAuditRequestPlatforms<
       ? toBackendAuditType(next.audit_type)
       : next.audit_types[0]
   } else if (next.audit_type != null && String(next.audit_type).trim() !== "") {
-    next.audit_type = toBackendAuditType(next.audit_type)
+    const normalized = toBackendAuditType(next.audit_type)
+    next.audit_type = normalized
+    next.audit_types = [normalized]
   }
   return next
 }

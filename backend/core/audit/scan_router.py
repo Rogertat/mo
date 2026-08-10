@@ -73,6 +73,32 @@ class ScanRouter:
                     show_infrastructure_issues=show_infrastructure_issues,
                 )
             )
+        except Exception as exc:
+            logger.exception(
+                "ScanRouter in-thread scan failed session=%s: %s",
+                audit_session_id,
+                exc,
+            )
+            try:
+                from core.audit.aggregation.runtime_finish import (
+                    persist_terminal_audit_failure,
+                )
+
+                persist_terminal_audit_failure(
+                    audit_id=int(audit_id or 0),
+                    audit_session_id=audit_session_id,
+                    reason=str(exc)[:1000],
+                    phase="scan_router_in_thread",
+                    scan_type=resolve_scan_type(request),
+                    audit_type=getattr(request, "audit_type", None),
+                    recommendations=[f"Audit failed: {str(exc)[:500]}"],
+                )
+            except Exception as persist_exc:
+                logger.warning(
+                    "Failed to persist ScanRouter failure session=%s: %s",
+                    audit_session_id,
+                    persist_exc,
+                )
         finally:
             try:
                 loop.run_until_complete(loop.shutdown_asyncgens())

@@ -159,6 +159,7 @@ class PageScanService:
                             page_url,
                             platforms=platforms,
                             interaction_scope=interaction_scope,
+                            audit_logger=audit_logger,
                         )
                     except Exception as page_err:
                         logger.warning(

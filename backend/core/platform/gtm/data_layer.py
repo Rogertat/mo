@@ -297,14 +297,18 @@ class GtmDataLayerService:
         return total_url, total_url, final_output
 
     async def collect_page(self, url: str) -> Dict[str, Any]:
-        """Collect GTM/GA4 signals for a single URL (heal-loop proof path)."""
+        """Collect GTM/GA4 signals for a single URL (heal-loop proof path).
+
+        Uses CDP/nodriver only — same engine as audit. Playwright is never used
+        for post-heal proof.
+        """
         target = str(url or "").strip()
         if not target:
             return {}
         self.console.clear()
         self._reset_probe_aggregates()
         self._ga4_events_for_url = defaultdict(list)
-        await self._process_single_url(target, 1, 1)
+        await self._process_single_url_via_cdp(target, 1, 1)
         for entry in self.console:
             if str(entry.get("url") or "").strip() == target:
                 return {
@@ -327,6 +331,113 @@ class GtmDataLayerService:
             "ga4_hits": [],
             "formtype": [{"Form": "No"}],
         }
+
+    async def _process_single_url_via_cdp(self, url: str, countt: int, total_url: int) -> None:
+        """Heal-proof page collect via CDP/nodriver (no Playwright)."""
+        from core.browser.cdp_page_adapter import open_cdp_page
+        from core.browser.nodriver_pool import nodriver_enabled
+
+        self._log(f"Testing page {countt}/{total_url}: {url}")
+        self.url_url = url
+
+        if not nodriver_enabled():
+            raise RuntimeError(
+                "GTM heal proof requires AUDIT_BROWSER_ENGINE=nodriver|cdp "
+                "(Playwright is not used for post-heal proof)"
+            )
+
+        try:
+            async with open_cdp_page() as page:
+                page.on("request", lambda req, u=url: self._on_ga4_request(req, u))
+                try:
+                    await page.goto(url, timeout=30000, wait_until="domcontentloaded")
+                    await page.wait_for_load_state("load", timeout=30000)
+                    try:
+                        await page.wait_for_function(
+                            f"() => {{ const d = window[{_DL_NS}]; return (Array.isArray(d) && d.length > 0) || "
+                            "(typeof window.google_tag_manager === 'object' && window.google_tag_manager !== null) || "
+                            "Array.from(document.querySelectorAll('script[src]')).some(s => { const u = (s.src||'').toLowerCase(); "
+                            "return u.includes('googletagmanager.com') || u.includes('gtm.js'); }); }",
+                            timeout=10000,
+                        )
+                    except Exception:
+                        await asyncio.sleep(5)
+                    else:
+                        await asyncio.sleep(1)
+
+                    probe = await page.evaluate(GTM_PAGE_PROBE_JS)
+                    if not isinstance(probe, dict):
+                        probe = {}
+                    gtm_container_detected = bool(probe.get("gtm_container_detected"))
+                    data_layer = probe.get("data_layer") or []
+                    if not isinstance(data_layer, list):
+                        data_layer = []
+
+                    ga4_n = len(getattr(self, "_ga4_events_for_url", {}).get(url, []) or [])
+                    self._log(
+                        "GTM probe %s detected=%s data_layer_items=%s ga4_hits=%s"
+                        % (url, gtm_container_detected, len(data_layer), ga4_n)
+                    )
+                    self._accumulate_probe_stats(
+                        gtm_container_detected, len(data_layer), ga4_n
+                    )
+
+                    formtype = [{"Form": "No"}]
+                    try:
+                        form_probe = await page.evaluate(
+                            """() => {
+                              const inputs = Array.from(document.querySelectorAll('input'));
+                              let visible = 0;
+                              for (const el of inputs) {
+                                const style = window.getComputedStyle(el);
+                                if (!style || style.display === 'none' || style.visibility === 'hidden') continue;
+                                const rect = el.getBoundingClientRect();
+                                if (rect.width > 0 && rect.height > 0) visible += 1;
+                              }
+                              return visible >= 2 ? [{Form: 'Yes'}] : [{Form: 'No'}];
+                            }"""
+                        )
+                        if isinstance(form_probe, list) and form_probe:
+                            formtype = form_probe
+                    except Exception as form_exc:
+                        logger.warning(
+                            "GTM form-type enumeration failed for %s: %s", url, form_exc
+                        )
+
+                    ga4_list = list(getattr(self, "_ga4_events_for_url", {}).get(url, []))
+                    self.console.append({
+                        "url": url,
+                        "data_layer": data_layer,
+                        "ga4_events": ga4_list,
+                        "ga4_hits": ga4_list,
+                        "formtype": formtype,
+                        "gtm_container_detected": gtm_container_detected,
+                        "detected": gtm_container_detected,
+                    })
+                except Exception as e:
+                    logger.warning(f"Page processing failed for {url}: {e}")
+                    self.console.append({
+                        "url": url,
+                        "data_layer": [],
+                        "ga4_events": [],
+                        "ga4_hits": [],
+                        "formtype": [{"Form": "No"}],
+                        "gtm_container_detected": False,
+                        "detected": False,
+                    })
+        except Exception as e:
+            logger.error(f"Browser error for {url}: {e}")
+            self.console.append({
+                "url": url,
+                "data_layer": [],
+                "ga4_events": [],
+                "ga4_hits": [],
+                "formtype": [{"Form": "No"}],
+                "gtm_container_detected": False,
+                "detected": False,
+            })
+            if "AUDIT_BROWSER_ENGINE" in str(e) or "nodriver|cdp" in str(e):
+                raise
 
     async def _process_single_url(self, url: str, countt: int, total_url: int) -> None:
         """Process a single URL: read dataLayer, intercept GA4 requests."""

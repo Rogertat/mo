@@ -55,13 +55,19 @@ class AuditScheduleBase(BaseModel):
     interval_days: Optional[int] = Field(None, ge=1, description="Interval in days for recurring schedule")
 
 class AuditScheduleCreate(AuditScheduleBase):
-    pass
+    # Phase 03: required on create (legacy nulls remain only for older rows).
+    scan_type: str = Field(
+        ...,
+        max_length=50,
+        description="Required scan type: page_scan | tag_scan | deep_scan",
+    )
 
 class AuditScheduleUpdate(BaseModel):
     target_url: Optional[str] = Field(None, max_length=500)
     target_urls: Optional[List[str]] = Field(None, description="Optional explicit URL list for scheduled re-audit")
     audit_type: Optional[str] = Field(None, max_length=50)
     audit_depth: Optional[str] = Field(None, max_length=50)
+    # When provided, must be a non-empty valid scan_type (cannot clear).
     scan_type: Optional[str] = Field(None, max_length=50)
     interaction_scope: Optional[List[str]] = Field(None)
     schedule_type: Optional[str] = Field(None, max_length=20)

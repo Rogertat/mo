@@ -99,16 +99,27 @@ GTM_MEDIA_INTERACTION_FILTER_KEYS = frozenset(
     }
 )
 
-# Feedback: click-shaped inject (toast / confirm / status surfaces).
-GTM_FEEDBACK_INTERACTION_FILTER_KEYS = frozenset(
+# Feedback: toast / status surfaces are IMPRESSIONS (visibility inject);
+# confirmation dialogs remain click-shaped.
+GTM_FEEDBACK_IMPRESSION_FILTER_KEYS = frozenset(
     {
         "loading_indicators",
         "progress_bars",
         "success_messages",
         "error_messages",
         "toast_notifications",
+    }
+)
+
+GTM_FEEDBACK_CLICK_FILTER_KEYS = frozenset(
+    {
         "confirmation_dialogs",
     }
+)
+
+# Feedback family (impression + click).
+GTM_FEEDBACK_INTERACTION_FILTER_KEYS = (
+    GTM_FEEDBACK_IMPRESSION_FILTER_KEYS | GTM_FEEDBACK_CLICK_FILTER_KEYS
 )
 
 # Gesture: click-shaped inject on gesture surfaces.
@@ -333,6 +344,10 @@ def is_gtm_media_interaction_filter_key(filter_key: str) -> bool:
 
 def is_gtm_feedback_interaction_filter_key(filter_key: str) -> bool:
     return str(filter_key or "").strip().lower() in GTM_FEEDBACK_INTERACTION_FILTER_KEYS
+
+
+def is_gtm_feedback_impression_filter_key(filter_key: str) -> bool:
+    return str(filter_key or "").strip().lower() in GTM_FEEDBACK_IMPRESSION_FILTER_KEYS
 
 
 def is_gtm_gesture_interaction_filter_key(filter_key: str) -> bool:

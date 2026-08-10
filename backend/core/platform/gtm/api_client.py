@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import logging
 import json
+import os
 import re
 import time
 from typing import Any, Dict, List, Optional, Tuple
@@ -15,6 +17,95 @@ MIME_APPLICATION_JSON = "application/json"
 WORKSPACE_ID_RE = re.compile(r"/workspaces/(\d+)")
 DEFAULT_AUTO_WORKSPACE_NAME = "Auto Analytics Workspace"
 MAX_GTM_WORKSPACES = 3
+
+logger = logging.getLogger(__name__)
+
+
+def gtm_http_timeout() -> httpx.Timeout:
+    """
+    Per-request timeout for GTM Tag Manager API calls.
+
+    Google's API is occasionally slow (workspace list / tag list / publish).
+    Override with GTM_HTTP_TIMEOUT_SECONDS (default 60).
+    """
+    try:
+        seconds = float(os.getenv("GTM_HTTP_TIMEOUT_SECONDS", "60") or "60")
+    except (TypeError, ValueError):
+        seconds = 60.0
+    seconds = max(15.0, min(seconds, 180.0))
+    # Keep connect tighter than read so hung DNS/TCP fails fast.
+    return httpx.Timeout(seconds, connect=min(20.0, seconds))
+
+
+def gtm_request_with_retry(
+    client: httpx.Client,
+    method: str,
+    url: str,
+    *,
+    headers: Optional[Dict[str, str]] = None,
+    json_body: Optional[Dict[str, Any]] = None,
+    params: Optional[Dict[str, str]] = None,
+    max_retries: int = 5,
+    base_backoff_seconds: float = 2.0,
+    min_pacing_seconds: float = 2.1,
+) -> httpx.Response:
+    """Make GTM API request with rate-limit + transient network/timeout retry."""
+    last_response: Optional[httpx.Response] = None
+    last_exc: Optional[BaseException] = None
+
+    for attempt in range(max_retries + 1):
+        try:
+            response = client.request(
+                method,
+                url,
+                headers=headers,
+                json=json_body,
+                params=params,
+            )
+            last_response = response
+            last_exc = None
+        except (httpx.TimeoutException, httpx.TransportError) as exc:
+            last_exc = exc
+            if attempt < max_retries:
+                sleep_seconds = base_backoff_seconds * (2**attempt)
+                logger.warning(
+                    "GTM API %s %s timed out/transport error (attempt %s/%s): %s; retrying in %.1fs",
+                    method,
+                    url,
+                    attempt + 1,
+                    max_retries + 1,
+                    exc,
+                    sleep_seconds,
+                )
+                time.sleep(sleep_seconds)
+                continue
+            raise RuntimeError(
+                f"GTM API {method} {url} failed after {max_retries + 1} attempts: {exc}"
+            ) from exc
+
+        if response.status_code != 429:
+            time.sleep(min_pacing_seconds)
+            return response
+
+        if attempt < max_retries:
+            sleep_seconds = base_backoff_seconds * (2**attempt)
+            retry_after = response.headers.get("Retry-After")
+            if retry_after:
+                try:
+                    sleep_seconds = max(sleep_seconds, float(retry_after))
+                except ValueError:
+                    pass
+            time.sleep(sleep_seconds)
+            continue
+
+        time.sleep(min_pacing_seconds)
+        return response
+
+    if last_exc is not None:
+        raise RuntimeError(f"GTM API {method} {url} failed: {last_exc}") from last_exc
+    if last_response is None:
+        raise RuntimeError("No GTM response received")
+    return last_response
 
 
 def parse_workspace_id_from_path(path: str) -> Optional[str]:
@@ -51,7 +142,9 @@ def get_live_container_version_id(
 ) -> Optional[str]:
     """Return the currently live/published container version id, if any."""
     base = container_api_base(account_id, container_id)
-    live_resp = client.get(f"{base}/environments/live", headers=headers)
+    live_resp = gtm_request_with_retry(
+        client, "GET", f"{base}/environments/live", headers=headers
+    )
     if live_resp.status_code == 200:
         data = (
             live_resp.json()
@@ -66,7 +159,9 @@ def get_live_container_version_id(
         if version_id:
             return version_id
 
-    headers_resp = client.get(f"{base}/version_headers", headers=headers)
+    headers_resp = gtm_request_with_retry(
+        client, "GET", f"{base}/version_headers", headers=headers
+    )
     if headers_resp.status_code != 200:
         return None
     payload = (
@@ -104,10 +199,12 @@ def republish_container_version(
     if not version_id:
         raise RuntimeError("GTM pre_snapshot version_id is required to republish")
     publish_path = f"accounts/{account_id}/containers/{container_id}/versions/{version_id}"
-    publish_resp = client.post(
+    publish_resp = gtm_request_with_retry(
+        client,
+        "POST",
         f"https://tagmanager.googleapis.com/tagmanager/v2/{publish_path}:publish",
         headers=headers,
-        json={},
+        json_body={},
     )
     if publish_resp.status_code not in (200, 201):
         raise RuntimeError(
@@ -137,7 +234,7 @@ def list_container_workspaces(
     container_id: str,
 ) -> List[Dict[str, Any]]:
     url = f"{container_api_base(account_id, container_id)}/workspaces"
-    resp = client.get(url, headers=headers)
+    resp = gtm_request_with_retry(client, "GET", url, headers=headers)
     if resp.status_code != 200:
         return []
     data = resp.json() if resp.headers.get("content-type", "").startswith(MIME_APPLICATION_JSON) else {}
@@ -153,11 +250,13 @@ def workspace_is_editable(
     workspace_id: str,
 ) -> bool:
     base = workspace_api_base(account_id, container_id, workspace_id)
-    ws_resp = client.get(base, headers=headers)
+    ws_resp = gtm_request_with_retry(client, "GET", base, headers=headers)
     if ws_resp.status_code != 200:
         return False
 
-    tags_resp = client.get(f"{base}/tags", headers=headers, params={"pageSize": 1})
+    tags_resp = gtm_request_with_retry(
+        client, "GET", f"{base}/tags", headers=headers, params={"pageSize": "1"}
+    )
     if tags_resp.status_code == 200:
         return True
     if tags_resp.status_code in (403, 404):
@@ -242,10 +341,12 @@ def create_container_workspace(
         workspace_name = f"{workspace_name} {int(time.time())}"
 
     url = f"{container_api_base(account_id, container_id)}/workspaces"
-    resp = client.post(
+    resp = gtm_request_with_retry(
+        client,
+        "POST",
         url,
         headers=headers,
-        json={
+        json_body={
             "name": workspace_name,
             "description": description,
         },
@@ -295,7 +396,9 @@ def resolve_or_create_deploy_workspace(
             container_id,
             preferred,
         )
-        ws_resp = client.get(
+        ws_resp = gtm_request_with_retry(
+            client,
+            "GET",
             workspace_api_base(account_id, container_id, workspace_id),
             headers=headers,
         )
@@ -311,7 +414,9 @@ def resolve_or_create_deploy_workspace(
         container_id,
         name=preferred_workspace_name or DEFAULT_AUTO_WORKSPACE_NAME,
     )
-    ws_resp = client.get(
+    ws_resp = gtm_request_with_retry(
+        client,
+        "GET",
         workspace_api_base(account_id, container_id, workspace_id),
         headers=headers,
     )
@@ -339,7 +444,7 @@ def fetch_entities_by_name(
         ("variables", "variable", "variableId"),
     ]
     for bucket, collection_key, id_key in mapping:
-        resp = client.get(f"{base}/{bucket}", headers=headers)
+        resp = gtm_request_with_retry(client, "GET", f"{base}/{bucket}", headers=headers)
         if resp.status_code != 200:
             continue
         data = resp.json() if resp.headers.get("content-type", "").startswith(MIME_APPLICATION_JSON) else {}
@@ -348,7 +453,7 @@ def fetch_entities_by_name(
             entity_id = str(item.get(id_key) or "").strip()
             if name and entity_id:
                 out[bucket][name] = {"id": entity_id, "name": name}
-        time.sleep(2.1)
+        # gtm_request_with_retry already paces successful calls.
     return out
 
 
@@ -373,10 +478,12 @@ def publish_workspace_version(
     *,
     version_label: str,
 ) -> Tuple[str, Optional[str]]:
-    version_resp = client.post(
+    version_resp = gtm_request_with_retry(
+        client,
+        "POST",
         f"{base}:create_version",
         headers=headers,
-        json={"name": version_label},
+        json_body={"name": version_label},
     )
     if version_resp.status_code not in (200, 201):
         raise RuntimeError(
@@ -411,10 +518,12 @@ def publish_workspace_version(
     if not publish_path:
         publish_path = f"accounts/{account_id}/containers/{container_id}/versions/{version_id}"
 
-    publish_resp = client.post(
+    publish_resp = gtm_request_with_retry(
+        client,
+        "POST",
         f"https://tagmanager.googleapis.com/tagmanager/v2/{publish_path}:publish",
         headers=headers,
-        json={},
+        json_body={},
     )
     if publish_resp.status_code not in (200, 201):
         raise RuntimeError(

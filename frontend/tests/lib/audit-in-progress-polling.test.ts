@@ -20,6 +20,8 @@ describe("audit in-progress polling helpers", () => {
     expect(isAuditRunFinished("IN_PROGRESS")).toBe(false)
     expect(isAuditRunFinished("PASS")).toBe(true)
     expect(isAuditRunFinished("FAILED")).toBe(true)
+    expect(isAuditRunFinished("CANCELLED")).toBe(true)
+    expect(isAuditRunFinished("FAIL")).toBe(true)
   })
 
   it("treats live partial audits as still running even when status is FAIL", () => {

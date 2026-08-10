@@ -183,6 +183,59 @@ describe("audit-heal-records adobe verification", () => {
     expect(isHealRecordReadyForRollback(merged[storageKey], "adobe_launch")).toBe(true)
   })
 
+  it("clears endless Verifying when backend settles as PUBLISHED_UNVERIFIED", () => {
+    // Regression: xerabank Launch dropdown (2026-08-10) stayed on Verifying…
+    // after deploy finished with proof_ran=false / PUBLISHED_UNVERIFIED because
+    // optimistic verifying outranked completion and awaited-proof included that status.
+    saveHealRecordsForBatch(projectId, {
+      rowKeys: [storageKey],
+      url: "https://example.com/apply",
+      implementationId: "adobe_impl_156_1786341423",
+      configId: 156,
+      issueTypes: ["Dark Data"],
+      categories: ["Tag Presence Audit"],
+      scenarioIds: ["cdp_launch_dropdown_1"],
+      platform: "adobe_launch",
+    })
+    expect(readHealRecords(projectId)[storageKey]?.verificationStatus).toBe("verifying")
+
+    const merged = mergeAdobeHealRecordsFromBackend(projectId, {
+      configurations: [
+        {
+          id: 156,
+          implementation_id: "adobe_impl_156_1786341423",
+          completion_details: {
+            implementation_id: "adobe_impl_156_1786341423",
+            verification_status: "PUBLISHED_UNVERIFIED",
+            proof_skip_reason: "deferred_proof_disabled",
+          },
+          auto_tag_schema_details: {
+            adobe_heal_history: [
+              {
+                implementation_id: "adobe_impl_156_1786341423",
+                config_id: 156,
+                completed_at: "2026-08-10T11:31:08.000Z",
+                row_keys: [storageKey],
+                heal_manifest: {
+                  deploy_status: "completed",
+                  status: "completed",
+                  heal_context: {
+                    row_keys: [storageKey],
+                    scenario_ids: ["cdp_launch_dropdown_1"],
+                  },
+                },
+              },
+            ],
+          },
+        },
+      ],
+    })
+
+    expect(merged[storageKey]?.verificationStatus).toBe("published_unverified")
+    expect(isHealRecordAwaitingProof(merged[storageKey])).toBe(false)
+    expect(healVerificationSummary(merged[storageKey])).toMatch(/verification pending/i)
+  })
+
   it("drops settled orphan local heal records that are missing from backend history", () => {
     saveHealRecordsForBatch(projectId, {
       rowKeys: [storageKey],

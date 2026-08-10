@@ -94,7 +94,7 @@ def test_shutdown_page_collection_loop_handles_pool_errors(monkeypatch):
 def test_execute_page_collection_uses_owned_loop(monkeypatch):
     seen = {}
 
-    async def _fake_collect(url, *, platforms=None, interaction_scope=None):
+    async def _fake_collect(url, *, platforms=None, interaction_scope=None, audit_logger=None):
         seen["loop"] = asyncio.get_running_loop()
         seen["url"] = url
         return {"ok": True, "mode": "stub", "url": url, "scenarios": []}
@@ -115,7 +115,7 @@ def test_execute_page_collection_uses_owned_loop(monkeypatch):
 
 
 def test_execute_page_collection_wraps_empty_errors(monkeypatch):
-    async def _boom(url, *, platforms=None, interaction_scope=None):
+    async def _boom(url, *, platforms=None, interaction_scope=None, audit_logger=None):
         raise OSError()
 
     def _fake_shutdown(loop):

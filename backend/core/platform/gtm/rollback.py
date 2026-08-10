@@ -23,6 +23,7 @@ from core.heal.manifest import (
 from core.platform.gtm.api_client import (
     extract_post_publish_workspace_id,
     fetch_entities_by_name,
+    gtm_http_timeout,
     persist_workspace_on_config,
     publish_workspace_version,
     republish_container_version,
@@ -150,7 +151,7 @@ def _token_from_refresh(client_id: str, client_secret: str, refresh_token: str) 
         "refresh_token": refresh_token,
         "grant_type": "refresh_token",
     }
-    with httpx.Client(timeout=20.0) as client:
+    with httpx.Client(timeout=gtm_http_timeout()) as client:
         resp = client.post(
             "https://oauth2.googleapis.com/token",
             data=token_payload,
@@ -409,7 +410,7 @@ def execute_gtm_rollback(
     pre_snapshot = get_publish_pre_snapshot(manifest)
     pre_version_id = str(pre_snapshot.get("version_id") or "").strip()
 
-    with httpx.Client(timeout=30.0) as client:
+    with httpx.Client(timeout=gtm_http_timeout()) as client:
         workspace_id, _ = resolve_or_create_deploy_workspace(
             client,
             headers,
