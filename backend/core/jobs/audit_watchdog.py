@@ -48,20 +48,32 @@ def is_durable_audit_row(audit: Any) -> bool:
 
 
 def _platforms_from_audit(audit: Any) -> List[str]:
+    from core.platform.ids import coerce_canonical_platforms
+
     technical = getattr(audit, "technical_details", None) or {}
     if not isinstance(technical, dict):
         return []
     platforms = technical.get("platforms") or technical.get("audit_type")
     if isinstance(platforms, list):
-        return [str(p) for p in platforms if str(p).strip()]
+        coerced = coerce_canonical_platforms(platforms)
+        if coerced:
+            return coerced
     if isinstance(platforms, str) and platforms.strip():
-        return [platforms.strip()]
+        coerced = coerce_canonical_platforms(audit_type=platforms)
+        if coerced:
+            return coerced
     progress = technical.get("durable_progress") or {}
     payload = progress.get("payload") if isinstance(progress, dict) else {}
     if isinstance(payload, dict):
-        plat = payload.get("platforms")
+        plat = payload.get("platforms") or payload.get("audit_type")
         if isinstance(plat, list):
-            return [str(p) for p in plat if str(p).strip()]
+            coerced = coerce_canonical_platforms(plat)
+            if coerced:
+                return coerced
+        if isinstance(plat, str) and plat.strip():
+            coerced = coerce_canonical_platforms(audit_type=plat)
+            if coerced:
+                return coerced
     return []
 
 
@@ -492,13 +504,23 @@ def run_watchdog_once(*, cooldown_s: Optional[float] = None) -> Dict[str, Any]:
         "deadlines": 0,
         "orchestrate_failures": 0,
         "stuck_recovered": 0,
+        "discovering_redispatched": 0,
+        "discovering_failed": 0,
         "errors": [],
     }
     try:
-        from core.jobs.audit_stuck_recovery import recover_stuck_durable_audits_sync
+        from core.jobs.audit_stuck_recovery import (
+            recover_stuck_discovering_audits_sync,
+            recover_stuck_durable_audits_sync,
+        )
 
         stuck = recover_stuck_durable_audits_sync()
         summary["stuck_recovered"] = int(stuck.get("recovered_count") or 0)
+        discovering = recover_stuck_discovering_audits_sync()
+        summary["discovering_redispatched"] = int(
+            discovering.get("redispatched_count") or 0
+        )
+        summary["discovering_failed"] = int(discovering.get("failed_count") or 0)
     except Exception as stuck_exc:
         logger.warning("watchdog durable stuck recovery failed: %s", stuck_exc)
         summary["errors"].append({"error": f"stuck_recovery:{stuck_exc}"})

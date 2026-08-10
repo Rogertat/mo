@@ -113,6 +113,45 @@ def test_build_weighted_audit_snapshot_preserves_running_during_live_partial():
     assert snapshot["health_score"] < 40
 
 
+def test_build_weighted_audit_snapshot_ignores_sticky_live_partial_when_terminal():
+    """Regression: finish cleared evidence live_partial but left technical True.
+
+    API remapped FAIL → RUNNING and the dashboard stayed In Progress.
+    """
+    from core.audit.scoring import (
+        build_weighted_audit_snapshot,
+        is_audit_run_in_progress,
+    )
+
+    class _Audit:
+        health_score = 3
+        overall_status = "FAIL"
+        evidence_summary = {"scan_type": "page_scan"}
+        technical_details = {"live_partial": True, "scan_type": "page_scan"}
+        total_scenarios = 72
+        passed_scenarios = 1
+        failed_scenarios = 39
+        warning_scenarios = 0
+
+    class _Row:
+        def __init__(self, scenario_id, scenario_title, status, source_url):
+            self.scenario_id = scenario_id
+            self.scenario_title = scenario_title
+            self.status = status
+            self.source_url = source_url
+
+    audit = _Audit()
+    assert is_audit_run_in_progress(audit) is False
+    snapshot = build_weighted_audit_snapshot(
+        audit,
+        [
+            _Row("gtm_tag_presence", "GTM Tag Presence", "FAIL", "https://example.com/"),
+            _Row("gtm_cta_tracking", "CTA Tracking", "FAIL", "https://example.com/"),
+        ],
+    )
+    assert snapshot["overall_status"] == "FAIL"
+
+
 def test_build_weighted_audit_snapshot_from_scenarios():
     from core.audit.scoring import build_weighted_audit_snapshot
 

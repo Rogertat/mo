@@ -24,9 +24,11 @@ def test_celery_page_limits_cover_page_budget(monkeypatch):
 
 def test_depth_target_lifts_discovery_cap(monkeypatch):
     monkeypatch.delenv("AUDIT_DEEP_CDP_DISCOVERY_MAX_PAGES", raising=False)
-    assert effective_discovery_max_pages(requested_page_target=100) == 200
+    monkeypatch.delenv("AUDIT_MAX_PAGES_PER_RUN", raising=False)
+    assert effective_discovery_max_pages(requested_page_target=100) == 100
     monkeypatch.setenv("AUDIT_DEEP_CDP_DISCOVERY_MAX_PAGES", "500")
-    assert effective_discovery_max_pages(requested_page_target=100) == 500
+    assert effective_discovery_max_pages() == 500
+    assert effective_discovery_max_pages(requested_page_target=100) == 100
     assert effective_discovery_max_pages(requested_page_target=1000) == 1000
 
 
@@ -51,7 +53,7 @@ def test_stamp_surfaces_inventory_truncated_on_evidence():
                 reconciliation_meta={
                     "inventory_truncated": True,
                     "discovery_max_pages": 200,
-                    "requested_page_target": 100000,
+                    "requested_page_target": 20000,
                     "bfs_frontier_empty": False,
                 },
             )
@@ -60,7 +62,7 @@ def test_stamp_surfaces_inventory_truncated_on_evidence():
     technical = audit.technical_details
     assert evidence["inventory_truncated"] is True
     assert evidence["discovery_max_pages"] == 200
-    assert evidence["requested_page_target"] == 100000
+    assert evidence["requested_page_target"] == 20000
     assert evidence["bfs_frontier_empty"] is False
     assert technical["inventory_truncated"] is True
     assert technical["discovery_max_pages"] == 200

@@ -59,7 +59,8 @@ def test_default_task_limits(monkeypatch):
     assert limits.orchestrator_hard == 3600
     assert limits.page_soft == 360
     assert limits.page_hard == 420
-    assert limits.visibility_timeout == 420
+    # Visibility floors to longest hard limit (orchestrator 3600), not page 420.
+    assert limits.visibility_timeout == 3600
     assert limits.worker_prefetch == 1
     assert limits.page_max_retries == 1
 
@@ -67,11 +68,21 @@ def test_default_task_limits(monkeypatch):
 def test_task_limits_honor_env(monkeypatch):
     monkeypatch.setenv("AUDIT_TASK_ORCHESTRATOR_SOFT", "14400")
     monkeypatch.setenv("AUDIT_TASK_ORCHESTRATOR_HARD", "15600")
+    monkeypatch.setenv("AUDIT_TASK_DISCOVERY_HARD", "7800")
     monkeypatch.setenv("AUDIT_TASK_VISIBILITY_TIMEOUT", "600")
     limits = load_audit_task_limits()
     assert limits.orchestrator_soft == 14400
     assert limits.orchestrator_hard == 15600
-    assert limits.visibility_timeout == 600
+    # Low explicit visibility is clamped up so discover_urls is not reclaimed.
+    assert limits.visibility_timeout == 15600
+
+
+def test_visibility_timeout_allows_raise_above_hard(monkeypatch):
+    monkeypatch.setenv("AUDIT_TASK_ORCHESTRATOR_HARD", "3600")
+    monkeypatch.setenv("AUDIT_TASK_DISCOVERY_HARD", "2700")
+    monkeypatch.setenv("AUDIT_TASK_VISIBILITY_TIMEOUT", "9000")
+    limits = load_audit_task_limits()
+    assert limits.visibility_timeout == 9000
 
 
 def test_broker_url_prefers_audit_specific(monkeypatch):

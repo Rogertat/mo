@@ -201,6 +201,10 @@ class RuntimeScanSession:
                 evidence_summary.pop("live_partial", None)
                 audit.evidence_summary = evidence_summary
                 flag_modified(audit, "evidence_summary")
+                technical_details = dict(getattr(audit, "technical_details", None) or {})
+                if technical_details.pop("live_partial", None) is not None:
+                    audit.technical_details = technical_details
+                    flag_modified(audit, "technical_details")
 
                 from core.audit.aggregation.runtime_finish import (
                     apply_terminal_audit_fields,

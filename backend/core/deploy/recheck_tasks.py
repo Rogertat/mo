@@ -27,6 +27,7 @@ _BROKER = (
 )
 
 celery_app = Celery("deploy_rechecks", broker=_BROKER, backend=_BROKER)
+celery_app.conf.worker_redirect_stdouts = False
 
 SCHEDULED_RECHECK_TASK = "deploy.scheduled_recheck"
 

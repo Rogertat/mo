@@ -25,6 +25,7 @@ import {
 } from "@/components/ui/alert-dialog"
 import { ProjectsApi, Project } from "@/lib/api/projects-api"
 import { AuditApiService, primaryAuditRunSlot, resolveDiscoveryModeForApi } from "@/lib/audit-api"
+import { toBackendAuditType } from "@/lib/audit-platform-ids"
 import { enrichProjectFromAudits, isRunningDbStatus } from "@/lib/audit-project-status"
 import { useToast } from "@/components/ui/use-toast"
 import { saveActiveAuditSession } from "@/lib/active-audit-session"
@@ -82,12 +83,8 @@ function getUrl(urlValue: string | undefined | null): string | undefined {
   return undefined
 }
 
-function mapAuditTypeToClean(
-  auditType: AuditType
-): "aep_websdk" | "gtm" | "launch" {
-  if (auditType === "aep_websdk") return "aep_websdk"
-  if (auditType === "gtm") return "gtm"
-  return "launch"
+function mapAuditTypeToClean(auditType: AuditType): "aep_websdk" | "gtm" | "launch" {
+  return toBackendAuditType(auditType)
 }
 
 function envBadgeClass(envId: string): string {

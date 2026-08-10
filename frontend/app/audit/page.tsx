@@ -112,7 +112,12 @@ export default function AuditPage() {
     }
     return readActiveAuditSession()?.interactionScope ?? []
   })
-  const [chosenAuditType, setChosenAuditType] = useState<AuditType>("adobe_launch")
+  const [chosenAuditType, setChosenAuditType] = useState<AuditType>(() => {
+    return (
+      normalizeAuditTypeValue(searchParams.get("auditType") ?? initialActivePlatform) ??
+      "adobe_launch"
+    )
+  })
   const [auditGroupId, setAuditGroupId] = useState<string | null>(initialAuditGroupId)
   const [currentAuditSessions, setCurrentAuditSessions] = useState<AuditSessionMap>(() => {
     const stored = readActiveAuditSession()
@@ -1111,6 +1116,7 @@ export default function AuditPage() {
             auditId={currentAuditId ?? undefined}
             auditSessionId={currentAuditSessionId ?? undefined}
             projectId={resolvedProjectId}
+            preferredAuditType={chosenAuditType || activePlatform || undefined}
             isLive={isLiveResults}
             onRunFinished={handleCompletionNavigation}
           />

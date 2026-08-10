@@ -129,9 +129,11 @@ class PageScanService:
                 audit_session_id=audit_session_id,
                 requested_urls=urls_val,
                 target_url=target_url,
+                audit_type=audit_type_normalized,
+                platforms=[audit_type_normalized],
             )
 
-            platforms = [str(audit_type_val)]
+            platforms = [audit_type_normalized]
 
             concurrency = min(_PAGE_SCAN_MAX_CONCURRENCY, max(1, len(urls_val)))
             semaphore = asyncio.Semaphore(concurrency)
@@ -294,6 +296,8 @@ class PageScanService:
                 target_url=target_url,
                 page_outcomes=page_outcomes,
                 finished=True,
+                audit_type=audit_type_normalized,
+                platforms=[audit_type_normalized],
             )
 
             runtime_session.finish(
@@ -343,11 +347,14 @@ class PageScanService:
         target_url: str,
         page_outcomes: Optional[List[Dict[str, Any]]] = None,
         finished: bool = False,
+        audit_type: Optional[str] = None,
+        platforms: Optional[List[str]] = None,
     ) -> None:
         try:
             from sqlalchemy.orm.attributes import flag_modified
             from sqlmodel import select
 
+            from core.platform.ids import coerce_canonical_platforms
             from database import get_db_session
             from models import AnalyticsPresenceAuditDB
 
@@ -369,6 +376,12 @@ class PageScanService:
                 technical["requested_urls"] = list(requested_urls)
                 technical["initial_url"] = target_url
                 technical["page_scan_pipeline"] = "cdp_direct"
+                canonical = coerce_canonical_platforms(
+                    platforms, audit_type=audit_type
+                )
+                if canonical:
+                    technical["audit_type"] = canonical[0]
+                    technical["platforms"] = canonical
                 if page_outcomes is not None:
                     technical["page_scan_outcomes"] = list(page_outcomes)
                 if finished:

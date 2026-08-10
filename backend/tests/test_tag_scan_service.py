@@ -25,6 +25,15 @@ FIXTURE = (
 LAUNCH_URL = "https://assets.adobedtm.com/launch-ENDEMO123456-development.min.js"
 
 
+def _saved_audit_from_session(session: MagicMock):
+    """Prefer the audit row among session.add calls (crawl logs may be added first)."""
+    for call in session.add.call_args_list:
+        obj = call[0][0]
+        if hasattr(obj, "technical_details") and hasattr(obj, "evidence_summary"):
+            return obj
+    raise AssertionError("expected Tag Scan to persist an audit row via session.add")
+
+
 @pytest.mark.asyncio
 class TestTagScanService:
     async def test_end_to_end_launch_slice(self):
@@ -152,7 +161,7 @@ class TestTagScanService:
         assert mapped_items, "expected at least one mapped XDR item from fixture"
 
         session.add.assert_called()
-        saved = session.add.call_args_list[0][0][0]
+        saved = _saved_audit_from_session(session)
         assert saved.evidence_summary["scan_type"] == "tag_scan"
         assert saved.evidence_summary["completeness_status"] == payload.completeness_status
         assert saved.evidence_summary["validation_status"] == payload.validation_status
@@ -245,7 +254,7 @@ class TestTagScanService:
         assert payload.coverage_summary["exact_validation_run"] is False
         assert payload.coverage_summary["exact_validation_pass"] is None
         assert payload.completeness_status == "awaiting_blueprint"
-        saved = session.add.call_args_list[0][0][0]
+        saved = _saved_audit_from_session(session)
         assert saved.evidence_summary["validation_status"] == "not_run"
         assert saved.evidence_summary["exact_validation_run"] is False
 
@@ -366,7 +375,7 @@ class TestTagScanService:
         assert payload.coverage_summary["exact_validation_pass"] is False
         assert payload.completeness_status in {"complete", "partial"}
 
-        saved = session.add.call_args_list[0][0][0]
+        saved = _saved_audit_from_session(session)
         assert saved.evidence_summary["validation_issue_count"] >= 1
         assert saved.overall_status != "FAIL"
         assert len(saved.recommendations) >= 2
@@ -559,7 +568,7 @@ class TestTagScanService:
         assert payload.completeness_status in {"complete", "partial", "failed"}
 
         session.add.assert_called()
-        saved = session.add.call_args_list[0][0][0]
+        saved = _saved_audit_from_session(session)
         assert saved.technical_details["tag_scan"]["parse"]["gtm"] is not None
         assert isinstance(saved.health_score, int)
         fetch_artifacts = saved.technical_details["tag_scan"]["fetch"]["artifacts"]

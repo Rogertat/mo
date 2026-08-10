@@ -222,6 +222,7 @@ import {
   isDeployConfigurationSaved,
   normalizeDeployAuditType,
 } from "@/lib/audit-deploy-connection"
+import { resolveAuditTypeFromTechnicalDetails } from "@/lib/audit-reaudit-dialog-types"
 import {
   fetchPlatformIntegrationStatus,
   platformStatusKeyForDeployOption,
@@ -345,6 +346,8 @@ interface AuditResultsProps {
   readonly auditId?: number
   readonly auditSessionId?: string
   readonly projectId?: number
+  /** Preferred platform from URL / parent when technical_details.audit_type is missing. */
+  readonly preferredAuditType?: string
   /** Opened via "Live Result" while the audit is still running (partial data, auto-refreshing). */
   readonly isLive?: boolean
   /** Called once when a live audit transitions to a finished state (so the parent can finalize). */
@@ -904,7 +907,15 @@ function isRowReadyForRollback(
   )
 }
 
-export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLive = false, onRunFinished }: AuditResultsProps) {
+export function AuditResults({
+  onBack,
+  auditId,
+  auditSessionId,
+  projectId,
+  preferredAuditType,
+  isLive = false,
+  onRunFinished,
+}: AuditResultsProps) {
   const { toast } = useToast()
   const runFinishedNotifiedRef = useRef(false)
   const healVerifyAbortRef = useRef<AbortController | null>(null)
@@ -1129,13 +1140,22 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       }).catch(() => {})
   }, [])
 
-  const resolvedAuditType = React.useMemo(
-    () =>
-      String(
-        (auditData?.technical_details as { audit_type?: string } | undefined)?.audit_type ?? ""
-      ).toLowerCase(),
-    [auditData?.technical_details]
-  )
+  const resolvedAuditType = React.useMemo(() => {
+    const fromTech = resolveAuditTypeFromTechnicalDetails(
+      auditData?.technical_details as {
+        audit_type?: unknown
+        platforms?: unknown
+        tag_scan_status?: unknown
+        tag_scan?: {
+          tag_scan_status?: unknown
+          mapping?: { platform?: unknown }
+          parse?: Record<string, unknown>
+        }
+      } | null,
+      preferredAuditType ?? searchParams.get("auditType") ?? searchParams.get("activePlatform")
+    )
+    return String(fromTech ?? "").toLowerCase()
+  }, [auditData?.technical_details, preferredAuditType, searchParams])
 
   const showInfrastructureIssues = React.useMemo(() => {
     const scope = auditData?.interaction_scope

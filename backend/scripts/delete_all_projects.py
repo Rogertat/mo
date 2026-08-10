@@ -34,6 +34,7 @@ from models import (
     ProjectCompleteDetailsDB,
     ProjectDB,
 )
+from models.analytics_presence import AuditPageCollectionDB
 from models.base import utc_now
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
@@ -73,6 +74,11 @@ def soft_delete_project(db, project: ProjectDB) -> None:
         select(AnalyticsPresenceAuditDB.id).where(AnalyticsPresenceAuditDB.project_id == project_id)
     ).all()
     if audit_ids:
+        db.exec(
+            delete(AuditPageCollectionDB).where(
+                AuditPageCollectionDB.audit_id.in_(audit_ids)
+            )
+        )
         db.exec(
             delete(AnalyticsPresenceScenarioDB).where(
                 AnalyticsPresenceScenarioDB.audit_id.in_(audit_ids)

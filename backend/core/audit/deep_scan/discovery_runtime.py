@@ -1,0 +1,298 @@
+"""Durable Deep Scan URL discovery: CDP Chrome first, sitemap/inventory fallback."""
+
+from __future__ import annotations
+
+import logging
+from typing import Any, Dict, List, Optional, Sequence
+
+logger = logging.getLogger(__name__)
+
+MODE_CDP_CHROME = "cdp_chrome"
+MODE_SITEMAP_FALLBACK = "sitemap_fallback"
+MODE_SITEMAP_ONLY = "sitemap_only"
+MODE_ENTRY_ONLY = "entry_only"
+
+
+def _platform_label(platforms: Optional[Sequence[str]]) -> str:
+    from core.platform.ids import PLATFORM_LAUNCH, resolve_collection_platform_id
+
+    if not platforms:
+        logger.warning(
+            "discovery_runtime platform missing; defaulting to %s",
+            PLATFORM_LAUNCH,
+        )
+        return PLATFORM_LAUNCH
+    return resolve_collection_platform_id(platforms)
+
+
+def collect_seed_sources_sync(
+    *,
+    entry_url: str,
+    inventory_seeds: Optional[List[str]] = None,
+    requested_page_target: Optional[int] = None,
+    audit_logger: Any = None,
+) -> Dict[str, List[str]]:
+    """Sync bridge for seed inventory (HTTP sitemap — no Chromium required)."""
+    import asyncio
+
+    from core.audit.deep_scan.inventory_reconciler import collect_seed_inventory
+
+    return asyncio.run(
+        collect_seed_inventory(
+            entry_url=entry_url,
+            inventory_seeds=inventory_seeds,
+            requested_page_target=requested_page_target,
+            audit_logger=audit_logger,
+        )
+    )
+
+
+def run_cdp_bfs_discovery_sync(
+    *,
+    entry_url: str,
+    audit_session_id: str,
+    frontier_seeds: Optional[List[str]],
+    requested_page_target: Optional[int],
+    audit_logger: Any = None,
+    deadline_s: Optional[float] = None,
+) -> Any:
+    """Run CDP BFS on a Windows-Proactor-capable loop."""
+    from core.audit.deep_scan.cdp_bfs_crawler import run_cdp_bfs_discovery
+    from core.audit.page_scan.cdp_runner import run_async_with_browser_loop
+
+    return run_async_with_browser_loop(
+        run_cdp_bfs_discovery(
+            entry_url,
+            audit_session_id=audit_session_id,
+            seed_urls=frontier_seeds or None,
+            requested_page_target=requested_page_target,
+            audit_logger=audit_logger,
+            deadline_s=deadline_s,
+        )
+    )
+
+
+def discover_urls_with_chrome_or_fallback(
+    *,
+    audit_session_id: str,
+    entry_url: str,
+    inventory_seeds: Optional[List[str]] = None,
+    platforms: Optional[List[str]] = None,
+    requested_page_target: Optional[int] = None,
+    audit_logger: Any = None,
+    force_sitemap_fallback: bool = False,
+) -> Dict[str, Any]:
+    """Collect seeds, try CDP Chrome discovery, fall back to sitemap/inventory.
+
+    Works the same for Launch / GTM / AEP — platform is only used for logging.
+    """
+    from core.audit.deep_scan.cdp_bfs_crawler import cdp_deep_discovery_enabled
+    from core.audit.deep_scan.durable_crawl_log import log_durable_event
+    from core.audit.page_scan.cdp_runner import format_page_collection_error
+    from core.browser.nodriver_pool import nodriver_enabled
+    from env_defaults import env_audit_deep_cdp_discovery_budget_s
+
+    platform = _platform_label(platforms)
+    seed_sources = collect_seed_sources_sync(
+        entry_url=entry_url,
+        inventory_seeds=inventory_seeds,
+        requested_page_target=requested_page_target,
+        audit_logger=audit_logger,
+    )
+    sitemap_count = len(seed_sources.get("sitemap") or [])
+    inventory_count = len(seed_sources.get("inventory_seeds") or [])
+    seed_cap = int(seed_sources.get("seed_cap") or 0)
+    rendered_urls: List[str] = list(seed_sources.get("entry") or [])
+    frontier_empty = True
+    discovery_meta: Dict[str, Any] = {}
+    discovery_mode = MODE_SITEMAP_ONLY
+    fallback_reason = ""
+
+    log_durable_event(
+        audit_logger,
+        f"Deep Scan discovery starting platform={platform} entry={entry_url}",
+        data={
+            "phase": "discovery",
+            "platform": platform,
+            "entry_url": entry_url,
+            "sitemap_urls": sitemap_count,
+            "inventory_seeds": inventory_count,
+            "seed_cap": seed_cap,
+            "sitemap_truncated": bool(seed_sources.get("sitemap_truncated")),
+            "force_sitemap_fallback": bool(force_sitemap_fallback),
+        },
+        url=entry_url,
+    )
+
+    cdp_on = bool(
+        (not force_sitemap_fallback)
+        and cdp_deep_discovery_enabled()
+        and nodriver_enabled()
+    )
+    if not cdp_on:
+        discovery_mode = (
+            MODE_SITEMAP_ONLY
+            if (sitemap_count or inventory_count)
+            else MODE_ENTRY_ONLY
+        )
+        if force_sitemap_fallback:
+            discovery_mode = (
+                MODE_SITEMAP_FALLBACK
+                if (sitemap_count or inventory_count)
+                else MODE_ENTRY_ONLY
+            )
+            fallback_reason = "force_sitemap_fallback"
+        reason = (
+            "force_sitemap_fallback"
+            if force_sitemap_fallback
+            else "cdp_disabled_or_nodriver_off"
+        )
+        logger.info(
+            "discover_urls mode=%s status=used session=%s platform=%s "
+            "reason=%s sitemap_urls=%s inventory_seeds=%s",
+            discovery_mode,
+            audit_session_id,
+            platform,
+            reason,
+            sitemap_count,
+            inventory_count,
+        )
+        log_durable_event(
+            audit_logger,
+            f"discover_urls mode={discovery_mode} reason={reason}",
+            data={
+                "discovery_mode": discovery_mode,
+                "platform": platform,
+                "sitemap_urls": sitemap_count,
+                "inventory_seeds": inventory_count,
+            },
+            url=entry_url,
+        )
+    else:
+        frontier_seeds: List[str] = []
+        for group in ("inventory_seeds", "sitemap", "historical"):
+            frontier_seeds.extend(seed_sources.get(group) or [])
+        try:
+            discovery = run_cdp_bfs_discovery_sync(
+                entry_url=entry_url,
+                audit_session_id=audit_session_id,
+                frontier_seeds=frontier_seeds or None,
+                requested_page_target=requested_page_target,
+                audit_logger=audit_logger,
+                deadline_s=float(env_audit_deep_cdp_discovery_budget_s()),
+            )
+            rendered_urls = list(discovery.urls or rendered_urls)
+            frontier_empty = bool(discovery.frontier_empty)
+            discovery_meta = discovery.as_metadata()
+            discovery_mode = MODE_CDP_CHROME
+            # Wall-clock hit with almost no rendered inventory → prefer sitemap seeds.
+            if (
+                bool(getattr(discovery, "deadline_exceeded", False))
+                and len(rendered_urls) <= 1
+                and (sitemap_count or inventory_count)
+            ):
+                discovery_mode = MODE_SITEMAP_FALLBACK
+                fallback_reason = "cdp_discovery_deadline_exceeded"
+                frontier_empty = True
+                logger.warning(
+                    "discover_urls mode=%s status=used session=%s platform=%s "
+                    "reason=%s cdp_urls=%s sitemap_urls=%s",
+                    discovery_mode,
+                    audit_session_id,
+                    platform,
+                    fallback_reason,
+                    len(rendered_urls),
+                    sitemap_count,
+                )
+                log_durable_event(
+                    audit_logger,
+                    f"discover_urls mode={discovery_mode} reason={fallback_reason}",
+                    level="warning",
+                    data={
+                        "discovery_mode": discovery_mode,
+                        "platform": platform,
+                        "fallback_reason": fallback_reason,
+                        "cdp_url_count": len(rendered_urls),
+                        "sitemap_urls": sitemap_count,
+                    },
+                    url=entry_url,
+                )
+            else:
+                logger.info(
+                    "discover_urls mode=%s status=success session=%s platform=%s "
+                    "urls=%s sitemap_urls=%s inventory_seeds=%s deadline_exceeded=%s",
+                    discovery_mode,
+                    audit_session_id,
+                    platform,
+                    len(rendered_urls),
+                    sitemap_count,
+                    inventory_count,
+                    bool(getattr(discovery, "deadline_exceeded", False)),
+                )
+                log_durable_event(
+                    audit_logger,
+                    f"discover_urls mode={discovery_mode} urls={len(rendered_urls)} "
+                    f"deadline_exceeded={bool(getattr(discovery, 'deadline_exceeded', False))}",
+                    data={
+                        "discovery_mode": discovery_mode,
+                        "platform": platform,
+                        "url_count": len(rendered_urls),
+                        "sitemap_urls": sitemap_count,
+                        "inventory_seeds": inventory_count,
+                        "deadline_exceeded": bool(
+                            getattr(discovery, "deadline_exceeded", False)
+                        ),
+                    },
+                    url=entry_url,
+                )
+        except Exception as exc:
+            fallback_reason = format_page_collection_error(exc)
+            discovery_mode = (
+                MODE_SITEMAP_FALLBACK
+                if (sitemap_count or inventory_count)
+                else MODE_ENTRY_ONLY
+            )
+            logger.warning(
+                "discover_urls mode=%s status=used session=%s platform=%s "
+                "reason=%s sitemap_urls=%s inventory_seeds=%s",
+                discovery_mode,
+                audit_session_id,
+                platform,
+                fallback_reason,
+                sitemap_count,
+                inventory_count,
+                exc_info=True,
+            )
+            log_durable_event(
+                audit_logger,
+                f"discover_urls mode={discovery_mode} fallback reason={fallback_reason}",
+                level="warning",
+                data={
+                    "discovery_mode": discovery_mode,
+                    "platform": platform,
+                    "fallback_reason": fallback_reason,
+                    "sitemap_urls": sitemap_count,
+                    "inventory_seeds": inventory_count,
+                },
+                url=entry_url,
+            )
+
+    discovery_meta = dict(discovery_meta or {})
+    discovery_meta["discovery_engine"] = discovery_mode
+    discovery_meta["discovery_platform"] = platform
+    if seed_cap:
+        discovery_meta["seed_cap"] = seed_cap
+    if seed_sources.get("sitemap_truncated"):
+        discovery_meta["sitemap_truncated"] = True
+    if fallback_reason:
+        discovery_meta["discovery_fallback_reason"] = fallback_reason
+
+    return {
+        "seed_sources": seed_sources,
+        "rendered_urls": rendered_urls,
+        "frontier_empty": frontier_empty,
+        "discovery_meta": discovery_meta,
+        "discovery_mode": discovery_mode,
+        "fallback_reason": fallback_reason,
+        "platform": platform,
+    }

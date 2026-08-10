@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from enum import Enum
-from typing import FrozenSet, Optional
+from typing import FrozenSet, List, Optional, Sequence
 
 
 class PlatformId(str, Enum):
@@ -63,3 +63,127 @@ def require_platform_id(raw: Optional[str]) -> str:
             f"{', '.join(sorted(CANONICAL_PLATFORM_IDS))}"
         )
     return normalized
+
+
+def coerce_canonical_platforms(
+    platforms: Optional[Sequence[str]] = None,
+    *,
+    audit_type: Optional[str] = None,
+) -> List[str]:
+    """Build a deduped list of canonical platform ids (launch / gtm / aep_websdk).
+
+    Prefers ``platforms`` entries; falls back to a single ``audit_type``.
+    Aliases such as ``adobe_launch`` / ``aep`` / ``ga4`` are normalized.
+    Unknown non-canonical values are skipped.
+    """
+    out: List[str] = []
+    seen: set[str] = set()
+
+    def _add(raw: Optional[str]) -> None:
+        if raw is None or str(raw).strip() == "":
+            return
+        normalized = normalize_platform_id(str(raw), default="")
+        if normalized not in CANONICAL_PLATFORM_IDS or normalized in seen:
+            return
+        seen.add(normalized)
+        out.append(normalized)
+
+    if platforms:
+        for item in platforms:
+            _add(str(item) if item is not None else None)
+    if not out:
+        _add(audit_type)
+    return out
+
+
+def infer_platform_from_technical_details(
+    technical_details: Optional[dict] = None,
+    *,
+    default: Optional[str] = None,
+) -> Optional[str]:
+    """Infer canonical platform from audit technical_details when audit_type is missing.
+
+    Used for Tag Scan rows that completed with ``tag_scan_status`` /
+    ``tag_scan.mapping.platform`` but never stamped ``audit_type`` (older
+    scheduled in-process path). Prefer explicit fields, then status prefix.
+    """
+    if not isinstance(technical_details, dict):
+        return normalize_platform_id(default, default="") or None
+
+    explicit = coerce_canonical_platforms(
+        technical_details.get("platforms"),
+        audit_type=technical_details.get("audit_type"),
+    )
+    if explicit:
+        return explicit[0]
+
+    tag_scan = technical_details.get("tag_scan")
+    if isinstance(tag_scan, dict):
+        mapping = tag_scan.get("mapping")
+        if isinstance(mapping, dict):
+            from_mapping = coerce_canonical_platforms(
+                None, audit_type=mapping.get("platform")
+            )
+            if from_mapping:
+                return from_mapping[0]
+        parse = tag_scan.get("parse")
+        if isinstance(parse, dict):
+            if parse.get("gtm"):
+                return PLATFORM_GTM
+            if parse.get("aep") or parse.get("aep_websdk"):
+                return PLATFORM_AEP_WEBSDK
+            if parse.get("adobe_launch") or parse.get("launch"):
+                return PLATFORM_LAUNCH
+
+    status = str(
+        technical_details.get("tag_scan_status")
+        or (tag_scan.get("tag_scan_status") if isinstance(tag_scan, dict) else "")
+        or ""
+    ).strip().lower()
+    if status.startswith("gtm_"):
+        return PLATFORM_GTM
+    if status.startswith("aep_"):
+        return PLATFORM_AEP_WEBSDK
+    if status.startswith("launch_"):
+        return PLATFORM_LAUNCH
+
+    if default is None:
+        return None
+    return normalize_platform_id(default)
+
+
+def ensure_platform_fields_on_technical_details(
+    technical_details: Optional[dict] = None,
+    *,
+    default: Optional[str] = None,
+) -> dict:
+    """Return a copy of technical_details with audit_type/platforms filled when missing."""
+    technical = dict(technical_details or {})
+    inferred = infer_platform_from_technical_details(technical, default=default)
+    if not inferred:
+        return technical
+    technical["audit_type"] = inferred
+    platforms = technical.get("platforms")
+    if not isinstance(platforms, list) or not platforms:
+        technical["platforms"] = [inferred]
+    else:
+        coerced = coerce_canonical_platforms(platforms, audit_type=inferred)
+        technical["platforms"] = coerced or [inferred]
+    return technical
+
+
+def resolve_collection_platform_id(
+    platforms: Optional[Sequence[str]] = None,
+    *,
+    audit_type: Optional[str] = None,
+    default: str = PLATFORM_LAUNCH,
+) -> str:
+    """Resolve the platform id used for CDP / discovery collection.
+
+    Uses the first canonical platform from ``platforms`` / ``audit_type``.
+    Only falls back to ``default`` when no platform was provided.
+    """
+    coerced = coerce_canonical_platforms(platforms, audit_type=audit_type)
+    if coerced:
+        return coerced[0]
+    return normalize_platform_id(default, default=PLATFORM_LAUNCH)

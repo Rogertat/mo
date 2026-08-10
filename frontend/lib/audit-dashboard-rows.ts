@@ -1,6 +1,7 @@
 import { enrichProjectFromAudits } from "@/lib/audit-project-status"
 import type { AnalyticsPresenceAudit, AuditDashboardProject, AuditType } from "@/lib/audit-api"
 import { backendTypeToFrontend } from "@/lib/audit-multi-platform"
+import { resolveAuditTypeFromTechnicalDetails } from "@/lib/audit-reaudit-dialog-types"
 import { isScanType, scanTypeLabel, type ScanType } from "@/lib/scan-types"
 import { asString, firstString } from "@/lib/as-string"
 
@@ -71,10 +72,11 @@ function resolveAuditType(
   normalizeAuditType: (value: unknown) => AuditType | "",
   persistedAuditTypeBySession: Record<string, string>
 ): AuditType | "" {
+  const fromTech = resolveAuditTypeFromTechnicalDetails(audit.technical_details)
+  if (fromTech) return fromTech
   return (
     normalizeAuditType(
-      audit.technical_details?.audit_type ??
-        audit.audit_type ??
+      audit.audit_type ??
         audit.analytics_tool ??
         audit.selected_tool ??
         audit.tool
