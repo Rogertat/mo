@@ -19,6 +19,9 @@ from core.interaction.probes.probe_common import (
     subtype_keys_for_scope,
 )
 
+
+WEB_WEBINTERACTION_FIELDCHANGE = "web.webinteraction.fieldChange"
+
 logger = logging.getLogger(__name__)
 
 MAX_PROBES_PER_SUBTYPE = 2
@@ -60,11 +63,11 @@ _SCENARIO_IDS = {
 
 # Mirrors AEP heal recipe event_type values in core/heal/aep/plan.py.
 _AEP_EXPECTED_EVENT_BY_SUBTYPE: Dict[str, str] = {
-    "text_input": "web.webinteraction.fieldChange",
-    "checkbox_selection": "web.webinteraction.fieldChange",
-    "radio_button_selection": "web.webinteraction.fieldChange",
-    "date_picker": "web.webinteraction.fieldChange",
-    "otp_input": "web.webinteraction.fieldChange",
+    "text_input": WEB_WEBINTERACTION_FIELDCHANGE,
+    "checkbox_selection": WEB_WEBINTERACTION_FIELDCHANGE,
+    "radio_button_selection": WEB_WEBINTERACTION_FIELDCHANGE,
+    "date_picker": WEB_WEBINTERACTION_FIELDCHANGE,
+    "otp_input": WEB_WEBINTERACTION_FIELDCHANGE,
     "file_upload": "web.webinteraction.fileUpload",
 }
 

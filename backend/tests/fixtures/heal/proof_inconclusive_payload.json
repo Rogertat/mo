@@ -1,0 +1,11 @@
+{
+  "status": "unverifiable",
+  "all_pass": false,
+  "rows": [
+    {
+      "row_key": "https://example.com::Click::cta::0",
+      "status": "LOW_CONFIDENCE",
+      "note": "bot block or timeout"
+    }
+  ]
+}

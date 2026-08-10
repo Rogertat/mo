@@ -108,6 +108,182 @@ def test_launch_auth_blueprint_has_click_shaped_event_name():
     assert otp["event_trigger_type"] == "click"
 
 
+def test_input_field_blueprints_use_change_inject_contracts():
+    rows = {
+        (row["interaction_filter_key"], row["platform"]): row
+        for row in default_tracking_blueprint_rows()
+    }
+    launch = rows[("text_input", PLATFORM_ADOBE_LAUNCH)]
+    assert launch["datalayer_event_name"] == "fieldChange"
+    assert launch["event_trigger_type"] == "change"
+    assert launch["datalayer_root"] == "form"
+    assert launch["scenario_id"] == "text_input_tracking"
+    assert launch["issue_types"] == ["Input"]
+    assert launch["field_bindings"]["category"] == "literal:Input"
+
+    gtm = rows[("checkbox_selection", PLATFORM_GTM)]
+    assert gtm["datalayer_event_name"] == "checkbox_selection"
+    assert gtm["event_trigger_type"] == "change"
+    assert gtm["scenario_id"] == "checkbox_selection_tracking"
+
+    aep = rows[("file_upload", PLATFORM_AEP_WEBSDK)]
+    assert aep["event_trigger_type"] == "change"
+    assert aep["datalayer_event_name"] == "web.webinteraction.fileUpload"
+    assert aep["scenario_id"] == "file_upload_tracking"
+
+
+def test_selection_blueprints_use_click_and_change_inject_contracts():
+    rows = {
+        (row["interaction_filter_key"], row["platform"]): row
+        for row in default_tracking_blueprint_rows()
+    }
+    tabs_launch = rows[("tabs", PLATFORM_ADOBE_LAUNCH)]
+    assert tabs_launch["datalayer_event_name"] == "clickInteraction"
+    assert tabs_launch["event_trigger_type"] == "click"
+    assert tabs_launch["field_bindings"]["category"] == "literal:Selection"
+
+    filters_gtm = rows[("filters", PLATFORM_GTM)]
+    assert filters_gtm["datalayer_event_name"] == "filters"
+    assert filters_gtm["event_trigger_type"] == "click"
+
+    sort_launch = rows[("sort_selection", PLATFORM_ADOBE_LAUNCH)]
+    assert sort_launch["datalayer_event_name"] == "fieldChange"
+    assert sort_launch["event_trigger_type"] == "change"
+    assert sort_launch["field_bindings"]["category"] == "literal:Selection"
+
+    multi_gtm = rows[("multi_select_dropdown", PLATFORM_GTM)]
+    assert multi_gtm["datalayer_event_name"] == "multi_select_dropdown"
+    assert multi_gtm["event_trigger_type"] == "change"
+
+
+def test_navigation_blueprints_use_click_inject_contracts():
+    rows = {
+        (row["interaction_filter_key"], row["platform"]): row
+        for row in default_tracking_blueprint_rows()
+    }
+    menu_launch = rows[("menu_navigation", PLATFORM_ADOBE_LAUNCH)]
+    assert menu_launch["datalayer_event_name"] == "clickInteraction"
+    assert menu_launch["event_trigger_type"] == "click"
+    assert menu_launch["field_bindings"]["category"] == "literal:Navigation"
+
+    hamburger_gtm = rows[("hamburger_menu", PLATFORM_GTM)]
+    assert hamburger_gtm["datalayer_event_name"] == "hamburger_menu"
+    assert hamburger_gtm["event_trigger_type"] == "click"
+
+    for key in (
+        "breadcrumb_navigation",
+        "pagination",
+        "sidebar_navigation",
+        "anchor_link_navigation",
+    ):
+        launch = rows[(key, PLATFORM_ADOBE_LAUNCH)]
+        assert launch["datalayer_event_name"] == "clickInteraction"
+        assert launch["event_trigger_type"] == "click"
+        gtm = rows[(key, PLATFORM_GTM)]
+        assert gtm["datalayer_event_name"] == key
+        assert gtm["event_trigger_type"] == "click"
+
+
+def test_popup_blueprints_use_click_inject_contracts():
+    rows = {
+        (row["interaction_filter_key"], row["platform"]): row
+        for row in default_tracking_blueprint_rows()
+    }
+    tooltip_launch = rows[("tooltip", PLATFORM_ADOBE_LAUNCH)]
+    assert tooltip_launch["datalayer_event_name"] == "clickInteraction"
+    assert tooltip_launch["event_trigger_type"] == "click"
+    assert tooltip_launch["field_bindings"]["category"] == "literal:Popup"
+
+    drawer_gtm = rows[("side_drawer", PLATFORM_GTM)]
+    assert drawer_gtm["datalayer_event_name"] == "side_drawer"
+    assert drawer_gtm["event_trigger_type"] == "click"
+
+    overlay_launch = rows[("fullscreen_overlay", PLATFORM_ADOBE_LAUNCH)]
+    assert overlay_launch["datalayer_event_name"] == "clickInteraction"
+    assert overlay_launch["event_trigger_type"] == "click"
+    overlay_aep = rows[("fullscreen_overlay", PLATFORM_AEP_WEBSDK)]
+    assert overlay_aep["event_trigger_type"] == "viewport"
+    assert "impression" in overlay_aep["datalayer_event_name"].lower()
+
+
+def test_media_blueprints_use_click_inject_contracts():
+    rows = {
+        (row["interaction_filter_key"], row["platform"]): row
+        for row in default_tracking_blueprint_rows()
+    }
+    carousel = rows[("carousel_slider", PLATFORM_ADOBE_LAUNCH)]
+    assert carousel["datalayer_event_name"] == "clickInteraction"
+    assert carousel["event_trigger_type"] == "click"
+    assert carousel["field_bindings"]["category"] == "literal:Media"
+
+    video = rows[("video_play_pause", PLATFORM_ADOBE_LAUNCH)]
+    assert video["datalayer_event_name"] == "clickInteraction"
+    assert video["coarse_interaction"] == "Video"
+    assert rows[("video_play_pause", PLATFORM_GTM)]["datalayer_event_name"] == "video_play_pause"
+
+    for key in ("image_zoom", "lightbox_interaction", "gallery_interaction"):
+        launch = rows[(key, PLATFORM_ADOBE_LAUNCH)]
+        assert launch["datalayer_event_name"] == "clickInteraction"
+        assert launch["event_trigger_type"] == "click"
+        assert rows[(key, PLATFORM_GTM)]["datalayer_event_name"] == key
+
+
+def test_feedback_blueprints_use_click_inject_contracts():
+    rows = {
+        (row["interaction_filter_key"], row["platform"]): row
+        for row in default_tracking_blueprint_rows()
+    }
+    toast = rows[("toast_notifications", PLATFORM_ADOBE_LAUNCH)]
+    assert toast["datalayer_event_name"] == "clickInteraction"
+    assert toast["event_trigger_type"] == "click"
+    assert toast["field_bindings"]["category"] == "literal:Feedback"
+    assert rows[("toast_notifications", PLATFORM_GTM)]["datalayer_event_name"] == "toast_notifications"
+    assert ("toast_notifications", PLATFORM_AEP_WEBSDK) in rows
+
+    confirm = rows[("confirmation_dialogs", PLATFORM_ADOBE_LAUNCH)]
+    assert confirm["datalayer_event_name"] == "clickInteraction"
+    assert rows[("confirmation_dialogs", PLATFORM_GTM)]["datalayer_event_name"] == "confirmation_dialogs"
+    assert ("confirmation_dialogs", PLATFORM_AEP_WEBSDK) in rows
+
+    for key in (
+        "loading_indicators",
+        "progress_bars",
+        "success_messages",
+        "error_messages",
+    ):
+        launch = rows[(key, PLATFORM_ADOBE_LAUNCH)]
+        assert launch["datalayer_event_name"] == "clickInteraction"
+        assert launch["event_trigger_type"] == "click"
+        assert launch["field_bindings"]["category"] == "literal:Feedback"
+        assert rows[(key, PLATFORM_GTM)]["datalayer_event_name"] == key
+        assert (key, PLATFORM_AEP_WEBSDK) not in rows
+
+
+def test_gesture_blueprints_use_click_inject_and_aep_gesture_events():
+    rows = {
+        (row["interaction_filter_key"], row["platform"]): row
+        for row in default_tracking_blueprint_rows()
+    }
+    aep_events = {
+        "swipe": "web.gesture.swipe",
+        "drag_and_drop": "web.gesture.dragDrop",
+        "pinch_zoom": "web.gesture.pinchZoom",
+        "pull_to_refresh": "web.gesture.pullToRefresh",
+        "long_press": "web.gesture.longPress",
+    }
+    for key, event_type in aep_events.items():
+        launch = rows[(key, PLATFORM_ADOBE_LAUNCH)]
+        assert launch["datalayer_event_name"] == "clickInteraction"
+        assert launch["event_trigger_type"] == "click"
+        assert launch["field_bindings"]["category"] == "literal:Gesture"
+        assert rows[(key, PLATFORM_GTM)]["datalayer_event_name"] == key
+        aep = rows[(key, PLATFORM_AEP_WEBSDK)]
+        assert aep["datalayer_event_name"] == event_type
+        assert aep["coarse_interaction"] == "Gesture"
+        assert aep["event_trigger_type"] == "custom"
+        assert "linkclicks" not in aep["datalayer_event_name"].lower()
+
+
 def test_aep_auth_blueprint_has_click_shaped_link_clicks():
     rows = {
         (row["interaction_filter_key"], row["platform"]): row

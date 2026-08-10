@@ -29,7 +29,7 @@ from models.goal_kpi import (
 from models.autotag import AutotagDB, AutotagConfigureDB
 from models.deploy import DeployRequestDB, DeployRequestRecheckDB
 from models.audit import AuditDB, AuditScheduleDB, AuditLogDB, AuditSessionLogDB
-from models.analytics_presence import AnalyticsPresenceAuditDB, AnalyticsPresenceScenarioDB
+from models.analytics_presence import AnalyticsPresenceAuditDB, AnalyticsPresenceScenarioDB, AuditPageCollectionDB
 from models.heal_interaction import HealInteractionMappingDB
 from models.audit_interaction_filter import AuditInteractionFilterKeyDB, AuditInteractionFilterMappingDB
 from models.interaction_management import InteractionManagementEntryDB, InteractionManagementDomainDB
@@ -228,6 +228,7 @@ __all__ = [
     "AuditSessionLogDB",
     "AnalyticsPresenceAuditDB",
     "AnalyticsPresenceScenarioDB",
+    "AuditPageCollectionDB",
     "HealInteractionMappingDB",
     "AuditInteractionFilterKeyDB",
     "AuditInteractionFilterMappingDB",

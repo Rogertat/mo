@@ -99,7 +99,7 @@ class PythonApiClient {
         const errorData = await response.json().catch(() => ({}));
         
         // Enhanced error message with environment context
-        const errorMessage = errorData.detail || errorData.message || `HTTP error! status: ${response.status}`;
+        const errorMessage = errorData.detail ?? errorData.message ?? `HTTP error! status: ${response.status}`;
         const enhancedMessage = `Python Validation Service Error (${API_CONFIG.ENVIRONMENT}): ${errorMessage}`;
         
         console.error('❌ Python API Error:', {
@@ -215,7 +215,7 @@ export function beginValidateSyncRequest(
 
   // Option A: For GTM, hit the dedicated endpoint so the backend uses GTM services end-to-end.
   const endpoint =
-    (payload.validation_type || "adobe").toLowerCase() === "gtm"
+    (payload.validation_type ?? "adobe").toLowerCase() === "gtm"
       ? "/api/validation/validate-gtm"
       : "/api/validation/validate-sync";
 

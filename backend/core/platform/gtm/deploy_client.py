@@ -21,7 +21,7 @@ class GtmDeployClient:
             return {
                 "status": "configured",
                 "platform": "gtm",
-                "auth": "oauth",
+                "auth_mode": "oauth",
                 "access_token": token,
                 "account_id": creds.get("account_id"),
                 "container_id": creds.get("container_id"),
@@ -31,7 +31,7 @@ class GtmDeployClient:
         return {
             "status": "configured",
             "platform": "gtm",
-            "auth": "client_credentials",
+            "auth_mode": "client_credentials",
             "credentials": {
                 k: creds.get(k)
                 for k in (

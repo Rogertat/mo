@@ -73,6 +73,9 @@ from core.quick_scan.runner import run_quick_scan_in_thread
 logger = logging.getLogger(__name__)
 
 from models.deploy_api_schemas import DeployRequestSubmit, DeployDecision
+
+LABEL_YOU_DO_NOT_HAVE_ACCESS_TO_THIS_REQUEST = "You do not have access to this request"
+
 router = APIRouter(prefix="/api/deploy-requests", tags=["Deploy Request Queue"])
 public_router = APIRouter(prefix="/api/public", tags=["Public"])
 
@@ -512,7 +515,7 @@ def get_deploy_request(
         or is_viewer(current_user)
         or _owns(req, current_user)
     ):
-        raise HTTPException(status_code=403, detail="You do not have access to this request")
+        raise HTTPException(status_code=403, detail=LABEL_YOU_DO_NOT_HAVE_ACCESS_TO_THIS_REQUEST)
     return _serialize_enriched(db, [req])[0]
 
 
@@ -567,7 +570,7 @@ def recheck_deploy_request(
     """
     req = _get_or_404(db, request_id)
     if not (can_approve_deploy(current_user) or _owns(req, current_user)):
-        raise HTTPException(status_code=403, detail="You do not have access to this request")
+        raise HTTPException(status_code=403, detail=LABEL_YOU_DO_NOT_HAVE_ACCESS_TO_THIS_REQUEST)
     if normalize_status(req.status) != APPROVED:
         raise HTTPException(
             status_code=409,
@@ -606,7 +609,7 @@ def list_deploy_request_rechecks(
     """List the re-checks recorded for a deploy request (submitter or approver)."""
     req = _get_or_404(db, request_id)
     if not (can_approve_deploy(current_user) or _owns(req, current_user)):
-        raise HTTPException(status_code=403, detail="You do not have access to this request")
+        raise HTTPException(status_code=403, detail=LABEL_YOU_DO_NOT_HAVE_ACCESS_TO_THIS_REQUEST)
     from db.query.deploy_request_queries import list_rechecks_for_request
 
     rows = list_rechecks_for_request(db, request_id)
@@ -677,7 +680,7 @@ def download_deploy_request_bundle(
     """
     req = _get_or_404(db, request_id)
     if not (can_approve_deploy(current_user) or _owns(req, current_user)):
-        raise HTTPException(status_code=403, detail="You do not have access to this request")
+        raise HTTPException(status_code=403, detail=LABEL_YOU_DO_NOT_HAVE_ACCESS_TO_THIS_REQUEST)
 
     rechecks = db.exec(
         select(DeployRequestRecheckDB)

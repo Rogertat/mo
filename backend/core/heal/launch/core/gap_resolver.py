@@ -653,6 +653,11 @@ def register_rollback_handler(action_type: str, handler: Callable[[HealFixAction
     _ROLLBACK_HANDLERS[action_type] = handler
 
 
+def has_registered_rollback_handlers() -> bool:
+    """True when at least one mid-deploy rollback handler is registered (tests)."""
+    return bool(_ROLLBACK_HANDLERS)
+
+
 def rollback(action: HealFixAction) -> bool:
     """Best-effort rollback. Returns ``True`` if a handler ran successfully."""
     handler = _ROLLBACK_HANDLERS.get(action.action_type)
@@ -708,6 +713,7 @@ __all__ = [
     "resolve_heal_actions",
     "rollback",
     "register_rollback_handler",
+    "has_registered_rollback_handlers",
     "severity_weight",
     "REGRESSION_PENALTY_MULTIPLIER",
     "SEVERITY_WEIGHTS",

@@ -15,6 +15,13 @@ from typing import Any, Dict, List, Optional
 
 from core.platform.aep_websdk.rules import CLICK_NAME_TOKEN, SCROLL_PERCENT_TOKEN, SEARCH_TERM_TOKEN
 
+
+WEB_WEBINTERACTION_FIELDCHANGE = "web.webinteraction.fieldChange"
+THIS_NAME = "%this.name%"
+WEB_WEBINTERACTION_LINKCLICKS_VALUE = "web.webInteraction.linkClicks.value"
+WEB_WEBINTERACTION_LINKCLICKS = "web.webinteraction.linkClicks"
+WEB_WEBINTERACTION_LINKCLICKS_2 = "web.webInteraction.linkClicks"
+
 # Recipe registry: detected scenario id -> the Web SDK fix to deploy.
 #   xdm_path           : the XDM field the data element targets.
 #   event_type         : the XDM eventType the sendEvent sets.
@@ -44,9 +51,9 @@ AEP_HEAL_RECIPES: Dict[str, Dict[str, Any]] = {
     # text → aria-label/title → img alt → href leaf (see rules.click_name_resolver_source).
     "aep_button_click_tracking": {
         "issue": "Button / CTA clicks not sent to AEP",
-        "xdm_path": "web.webInteraction.linkClicks.value",
+        "xdm_path": WEB_WEBINTERACTION_LINKCLICKS_VALUE,
         "xdm_value": 1,
-        "event_type": "web.webinteraction.linkClicks",
+        "event_type": WEB_WEBINTERACTION_LINKCLICKS,
         "web_interaction_name": CLICK_NAME_TOKEN,
         "trigger": "click",
         "data_element_name": "AEP Heal - Link Clicks XDM",
@@ -62,7 +69,7 @@ AEP_HEAL_RECIPES: Dict[str, Dict[str, Any]] = {
     },
     "aep_form_submit_classified": {
         "issue": "Form submits not sent to AEP",
-        "xdm_path": "web.webInteraction.linkClicks",
+        "xdm_path": WEB_WEBINTERACTION_LINKCLICKS_2,
         "event_type": "web.webinteraction.formSubmit",
         "web_interaction_type": "other",
         "web_interaction_name": "Form submit",
@@ -72,7 +79,7 @@ AEP_HEAL_RECIPES: Dict[str, Dict[str, Any]] = {
     },
     "aep_form_start_tracking": {
         "issue": "Form-start interactions not sent to AEP",
-        "xdm_path": "web.webInteraction.linkClicks",
+        "xdm_path": WEB_WEBINTERACTION_LINKCLICKS_2,
         "event_type": "web.webinteraction.formStart",
         "web_interaction_type": "other",
         "web_interaction_name": "Form start",
@@ -93,7 +100,7 @@ AEP_HEAL_RECIPES: Dict[str, Dict[str, Any]] = {
     # data layer / custom code for true abandon detection; flagged for live validation.
     "aep_form_field_error_tracking": {
         "issue": "Form field-validation errors not sent to AEP",
-        "xdm_path": "web.webInteraction.linkClicks",
+        "xdm_path": WEB_WEBINTERACTION_LINKCLICKS_2,
         "event_type": "web.webinteraction.formError",
         "web_interaction_type": "other",
         "web_interaction_name": "Form field error",
@@ -111,7 +118,7 @@ AEP_HEAL_RECIPES: Dict[str, Dict[str, Any]] = {
     },
     "aep_form_load_tracking": {
         "issue": "Form-load / form-view interactions not sent to AEP",
-        "xdm_path": "web.webInteraction.linkClicks",
+        "xdm_path": WEB_WEBINTERACTION_LINKCLICKS_2,
         "event_type": "web.webinteraction.formView",
         "web_interaction_type": "other",
         "web_interaction_name": "Form view",
@@ -121,7 +128,7 @@ AEP_HEAL_RECIPES: Dict[str, Dict[str, Any]] = {
     },
     "aep_form_abandon_tracking": {
         "issue": "Form-abandon interactions not sent to AEP",
-        "xdm_path": "web.webInteraction.linkClicks",
+        "xdm_path": WEB_WEBINTERACTION_LINKCLICKS_2,
         "event_type": "web.webinteraction.formAbandon",
         "web_interaction_type": "other",
         "web_interaction_name": "Form abandon",
@@ -141,7 +148,7 @@ AEP_HEAL_RECIPES: Dict[str, Dict[str, Any]] = {
     # window.__aepHealSearchTerm; %AEP Heal - Search Term% resolves it at send-event time.
     "aep_internal_search_classified": {
         "issue": "Internal site search not sent to AEP",
-        "xdm_path": "web.webInteraction.linkClicks",
+        "xdm_path": WEB_WEBINTERACTION_LINKCLICKS_2,
         "event_type": "web.webinteraction.internalSearch",
         "web_interaction_type": "other",
         "web_interaction_name": SEARCH_TERM_TOKEN,
@@ -151,7 +158,7 @@ AEP_HEAL_RECIPES: Dict[str, Dict[str, Any]] = {
     },
     "aep_scroll_depth": {
         "issue": "Scroll depth not sent to AEP",
-        "xdm_path": "web.webInteraction.linkClicks",
+        "xdm_path": WEB_WEBINTERACTION_LINKCLICKS_2,
         "event_type": "web.webinteraction.scroll",
         "web_interaction_type": "other",
         # Dynamic milestone (25% / 50% / 75% / 100%) from the Scroll Percent DE — matches the
@@ -166,7 +173,7 @@ AEP_HEAL_RECIPES: Dict[str, Dict[str, Any]] = {
     # web.webInteraction.name as H-25% / H-50% / H-75% / H-100%.
     "aep_horizontal_scroll": {
         "issue": "Horizontal scroll engagement not sent to AEP",
-        "xdm_path": "web.webInteraction.linkClicks",
+        "xdm_path": WEB_WEBINTERACTION_LINKCLICKS_2,
         "event_type": "web.webinteraction.scroll",
         "web_interaction_type": "other",
         "web_interaction_name": SCROLL_PERCENT_TOKEN,
@@ -189,7 +196,7 @@ AEP_HEAL_RECIPES: Dict[str, Dict[str, Any]] = {
     # change). A fully separate hover metric/dimension would need a schema field (Tier-3, gated).
     "aep_hover_tracking": {
         "issue": "Hover interactions not sent to AEP",
-        "xdm_path": "web.webInteraction.linkClicks",
+        "xdm_path": WEB_WEBINTERACTION_LINKCLICKS_2,
         "event_type": "web.webinteraction.hover",
         "web_interaction_type": "other",
         "web_interaction_name": "Hover interaction",
@@ -203,9 +210,9 @@ AEP_HEAL_RECIPES: Dict[str, Dict[str, Any]] = {
     # CLICK with control-specific selectors (see websdk_rules.default_event_settings).
     "aep_dropdown_tracking": {
         "issue": "Dropdown / menu interactions not sent to AEP",
-        "xdm_path": "web.webInteraction.linkClicks.value",
+        "xdm_path": WEB_WEBINTERACTION_LINKCLICKS_VALUE,
         "xdm_value": 1,
-        "event_type": "web.webinteraction.linkClicks",
+        "event_type": WEB_WEBINTERACTION_LINKCLICKS,
         # Required by the dropdown contract — see the aep_button_click_tracking comment
         # (missing_field proven live on this exact recipe, 2026-07-12 closure run).
         "web_interaction_name": CLICK_NAME_TOKEN,
@@ -215,9 +222,9 @@ AEP_HEAL_RECIPES: Dict[str, Dict[str, Any]] = {
     },
     "aep_location_tracking": {
         "issue": "Location / branch-finder interactions not sent to AEP",
-        "xdm_path": "web.webInteraction.linkClicks.value",
+        "xdm_path": WEB_WEBINTERACTION_LINKCLICKS_VALUE,
         "xdm_value": 1,
-        "event_type": "web.webinteraction.linkClicks",
+        "event_type": WEB_WEBINTERACTION_LINKCLICKS,
         # Required by the location contract — same live-found gap as dropdown.
         "web_interaction_name": CLICK_NAME_TOKEN,
         "trigger": "location",
@@ -238,9 +245,9 @@ AEP_HEAL_RECIPES: Dict[str, Dict[str, Any]] = {
     # not a recipe-side call.
     "aep_login_tracking": {
         "issue": "Login interactions not sent to AEP",
-        "xdm_path": "web.webInteraction.linkClicks.value",
+        "xdm_path": WEB_WEBINTERACTION_LINKCLICKS_VALUE,
         "xdm_value": 1,
-        "event_type": "web.webinteraction.linkClicks",
+        "event_type": WEB_WEBINTERACTION_LINKCLICKS,
         "web_interaction_name": CLICK_NAME_TOKEN,
         "trigger": "login",
         "data_element_name": "AEP Heal - Login XDM",
@@ -248,9 +255,9 @@ AEP_HEAL_RECIPES: Dict[str, Dict[str, Any]] = {
     },
     "aep_signup_tracking": {
         "issue": "Signup / registration interactions not sent to AEP",
-        "xdm_path": "web.webInteraction.linkClicks.value",
+        "xdm_path": WEB_WEBINTERACTION_LINKCLICKS_VALUE,
         "xdm_value": 1,
-        "event_type": "web.webinteraction.linkClicks",
+        "event_type": WEB_WEBINTERACTION_LINKCLICKS,
         "web_interaction_name": CLICK_NAME_TOKEN,
         "trigger": "signup",
         "data_element_name": "AEP Heal - Signup XDM",
@@ -258,9 +265,9 @@ AEP_HEAL_RECIPES: Dict[str, Dict[str, Any]] = {
     },
     "aep_forgot_password_tracking": {
         "issue": "Forgot-password interactions not sent to AEP",
-        "xdm_path": "web.webInteraction.linkClicks.value",
+        "xdm_path": WEB_WEBINTERACTION_LINKCLICKS_VALUE,
         "xdm_value": 1,
-        "event_type": "web.webinteraction.linkClicks",
+        "event_type": WEB_WEBINTERACTION_LINKCLICKS,
         "web_interaction_name": CLICK_NAME_TOKEN,
         "trigger": "forgotpassword",
         "data_element_name": "AEP Heal - Forgot Password XDM",
@@ -268,9 +275,9 @@ AEP_HEAL_RECIPES: Dict[str, Dict[str, Any]] = {
     },
     "aep_social_login_tracking": {
         "issue": "Social / third-party login interactions not sent to AEP",
-        "xdm_path": "web.webInteraction.linkClicks.value",
+        "xdm_path": WEB_WEBINTERACTION_LINKCLICKS_VALUE,
         "xdm_value": 1,
-        "event_type": "web.webinteraction.linkClicks",
+        "event_type": WEB_WEBINTERACTION_LINKCLICKS,
         "web_interaction_name": CLICK_NAME_TOKEN,
         "trigger": "sociallogin",
         "data_element_name": "AEP Heal - Social Login XDM",
@@ -327,9 +334,9 @@ AEP_HEAL_RECIPES: Dict[str, Dict[str, Any]] = {
     # data elements — deferred exactly like the shipped search recipe defers term capture.
     "aep_filter_tracking": {
         "issue": "Filter selections not sent to AEP",
-        "xdm_path": "web.webInteraction.linkClicks.value",
+        "xdm_path": WEB_WEBINTERACTION_LINKCLICKS_VALUE,
         "xdm_value": 1,
-        "event_type": "web.webinteraction.linkClicks",
+        "event_type": WEB_WEBINTERACTION_LINKCLICKS,
         "web_interaction_name": CLICK_NAME_TOKEN,
         "trigger": "filterselect",
         "data_element_name": "AEP Heal - Filter XDM",
@@ -337,9 +344,9 @@ AEP_HEAL_RECIPES: Dict[str, Dict[str, Any]] = {
     },
     "aep_sort_selection_tracking": {
         "issue": "Sort selections not sent to AEP",
-        "xdm_path": "web.webInteraction.linkClicks.value",
+        "xdm_path": WEB_WEBINTERACTION_LINKCLICKS_VALUE,
         "xdm_value": 1,
-        "event_type": "web.webinteraction.linkClicks",
+        "event_type": WEB_WEBINTERACTION_LINKCLICKS,
         "web_interaction_name": CLICK_NAME_TOKEN,
         "trigger": "sortselect",
         "data_element_name": "AEP Heal - Sort XDM",
@@ -348,10 +355,10 @@ AEP_HEAL_RECIPES: Dict[str, Dict[str, Any]] = {
     "aep_checkbox_tracking": {
         "issue": "Checkbox selections not sent to AEP",
         "xdm_path": "",
-        "event_type": "web.webinteraction.fieldChange",
+        "event_type": WEB_WEBINTERACTION_FIELDCHANGE,
         "web_interaction_type": "other",
         # PII guard: the FIELD's identifier, never its value/label ("codes only").
-        "web_interaction_name": "%this.name%",
+        "web_interaction_name": THIS_NAME,
         "trigger": "checkboxchange",
         "data_element_name": "AEP Heal - Checkbox XDM",
         "rule_name": "AEP Heal - Checkbox sendEvent",
@@ -359,7 +366,7 @@ AEP_HEAL_RECIPES: Dict[str, Dict[str, Any]] = {
     "aep_radio_tracking": {
         "issue": "Radio-button selections not sent to AEP",
         "xdm_path": "",
-        "event_type": "web.webinteraction.fieldChange",
+        "event_type": WEB_WEBINTERACTION_FIELDCHANGE,
         "web_interaction_type": "other",
         # Spec: the VALUE token (e.g. "monthly"), never the human label.
         "web_interaction_name": "%this.value%",
@@ -373,9 +380,9 @@ AEP_HEAL_RECIPES: Dict[str, Dict[str, Any]] = {
     # capture only user intent.
     "aep_modal_tracking": {
         "issue": "Modal / dialog interactions not sent to AEP",
-        "xdm_path": "web.webInteraction.linkClicks.value",
+        "xdm_path": WEB_WEBINTERACTION_LINKCLICKS_VALUE,
         "xdm_value": 1,
-        "event_type": "web.webinteraction.linkClicks",
+        "event_type": WEB_WEBINTERACTION_LINKCLICKS,
         "web_interaction_name": CLICK_NAME_TOKEN,
         "trigger": "modalclick",
         "data_element_name": "AEP Heal - Modal XDM",
@@ -383,9 +390,9 @@ AEP_HEAL_RECIPES: Dict[str, Dict[str, Any]] = {
     },
     "aep_carousel_tracking": {
         "issue": "Carousel / slider interactions not sent to AEP",
-        "xdm_path": "web.webInteraction.linkClicks.value",
+        "xdm_path": WEB_WEBINTERACTION_LINKCLICKS_VALUE,
         "xdm_value": 1,
-        "event_type": "web.webinteraction.linkClicks",
+        "event_type": WEB_WEBINTERACTION_LINKCLICKS,
         "web_interaction_name": CLICK_NAME_TOKEN,
         "trigger": "carouselclick",
         "data_element_name": "AEP Heal - Carousel XDM",
@@ -393,9 +400,9 @@ AEP_HEAL_RECIPES: Dict[str, Dict[str, Any]] = {
     },
     "aep_video_play_tracking": {
         "issue": "Video play interactions not sent to AEP",
-        "xdm_path": "web.webInteraction.linkClicks.value",
+        "xdm_path": WEB_WEBINTERACTION_LINKCLICKS_VALUE,
         "xdm_value": 1,
-        "event_type": "web.webinteraction.linkClicks",
+        "event_type": WEB_WEBINTERACTION_LINKCLICKS,
         # A <video> has no text — name the media element by its identifier.
         "web_interaction_name": "%this.id%",
         "trigger": "mediaplay",
@@ -405,9 +412,9 @@ AEP_HEAL_RECIPES: Dict[str, Dict[str, Any]] = {
     # --- Templated tail (WBS 9.5) — the shared click/change/impression templates.
     "aep_tab_tracking": {
         "issue": "Tab selections not sent to AEP",
-        "xdm_path": "web.webInteraction.linkClicks.value",
+        "xdm_path": WEB_WEBINTERACTION_LINKCLICKS_VALUE,
         "xdm_value": 1,
-        "event_type": "web.webinteraction.linkClicks",
+        "event_type": WEB_WEBINTERACTION_LINKCLICKS,
         "web_interaction_name": CLICK_NAME_TOKEN,
         "trigger": "tabclick",
         "data_element_name": "AEP Heal - Tab XDM",
@@ -415,9 +422,9 @@ AEP_HEAL_RECIPES: Dict[str, Dict[str, Any]] = {
     },
     "aep_multi_select_tracking": {
         "issue": "Multi-select dropdown interactions not sent to AEP",
-        "xdm_path": "web.webInteraction.linkClicks.value",
+        "xdm_path": WEB_WEBINTERACTION_LINKCLICKS_VALUE,
         "xdm_value": 1,
-        "event_type": "web.webinteraction.linkClicks",
+        "event_type": WEB_WEBINTERACTION_LINKCLICKS,
         "web_interaction_name": CLICK_NAME_TOKEN,
         "trigger": "multiselectchange",
         "data_element_name": "AEP Heal - Multi-Select XDM",
@@ -425,9 +432,9 @@ AEP_HEAL_RECIPES: Dict[str, Dict[str, Any]] = {
     },
     "aep_side_drawer_tracking": {
         "issue": "Side-drawer interactions not sent to AEP",
-        "xdm_path": "web.webInteraction.linkClicks.value",
+        "xdm_path": WEB_WEBINTERACTION_LINKCLICKS_VALUE,
         "xdm_value": 1,
-        "event_type": "web.webinteraction.linkClicks",
+        "event_type": WEB_WEBINTERACTION_LINKCLICKS,
         "web_interaction_name": CLICK_NAME_TOKEN,
         "trigger": "drawerclick",
         "data_element_name": "AEP Heal - Side Drawer XDM",
@@ -435,13 +442,117 @@ AEP_HEAL_RECIPES: Dict[str, Dict[str, Any]] = {
     },
     "aep_hamburger_menu_tracking": {
         "issue": "Hamburger-menu interactions not sent to AEP",
-        "xdm_path": "web.webInteraction.linkClicks.value",
+        "xdm_path": WEB_WEBINTERACTION_LINKCLICKS_VALUE,
         "xdm_value": 1,
-        "event_type": "web.webinteraction.linkClicks",
+        "event_type": WEB_WEBINTERACTION_LINKCLICKS,
         "web_interaction_name": CLICK_NAME_TOKEN,
         "trigger": "hamburgerclick",
         "data_element_name": "AEP Heal - Hamburger Menu XDM",
         "rule_name": "AEP Heal - Hamburger Menu sendEvent",
+    },
+    # Navigation family (remaining after hamburger) — linkClicks reuse with nav-scoped
+    # selectors from navigation_probe (same XDM shape as CTA / hamburger heals).
+    "aep_menu_navigation_tracking": {
+        "issue": "Menu navigation interactions not sent to AEP",
+        "xdm_path": WEB_WEBINTERACTION_LINKCLICKS_VALUE,
+        "xdm_value": 1,
+        "event_type": WEB_WEBINTERACTION_LINKCLICKS,
+        "web_interaction_name": CLICK_NAME_TOKEN,
+        "trigger": "menuclick",
+        "data_element_name": "AEP Heal - Menu Navigation XDM",
+        "rule_name": "AEP Heal - Menu Navigation sendEvent",
+    },
+    "aep_breadcrumb_navigation_tracking": {
+        "issue": "Breadcrumb navigation interactions not sent to AEP",
+        "xdm_path": WEB_WEBINTERACTION_LINKCLICKS_VALUE,
+        "xdm_value": 1,
+        "event_type": WEB_WEBINTERACTION_LINKCLICKS,
+        "web_interaction_name": CLICK_NAME_TOKEN,
+        "trigger": "breadcrumbclick",
+        "data_element_name": "AEP Heal - Breadcrumb Navigation XDM",
+        "rule_name": "AEP Heal - Breadcrumb Navigation sendEvent",
+    },
+    "aep_pagination_tracking": {
+        "issue": "Pagination interactions not sent to AEP",
+        "xdm_path": WEB_WEBINTERACTION_LINKCLICKS_VALUE,
+        "xdm_value": 1,
+        "event_type": WEB_WEBINTERACTION_LINKCLICKS,
+        "web_interaction_name": CLICK_NAME_TOKEN,
+        "trigger": "paginationclick",
+        "data_element_name": "AEP Heal - Pagination XDM",
+        "rule_name": "AEP Heal - Pagination sendEvent",
+    },
+    "aep_sidebar_navigation_tracking": {
+        "issue": "Sidebar navigation interactions not sent to AEP",
+        "xdm_path": WEB_WEBINTERACTION_LINKCLICKS_VALUE,
+        "xdm_value": 1,
+        "event_type": WEB_WEBINTERACTION_LINKCLICKS,
+        "web_interaction_name": CLICK_NAME_TOKEN,
+        "trigger": "sidebarclick",
+        "data_element_name": "AEP Heal - Sidebar Navigation XDM",
+        "rule_name": "AEP Heal - Sidebar Navigation sendEvent",
+    },
+    "aep_anchor_link_navigation_tracking": {
+        "issue": "Anchor link navigation interactions not sent to AEP",
+        "xdm_path": WEB_WEBINTERACTION_LINKCLICKS_VALUE,
+        "xdm_value": 1,
+        "event_type": WEB_WEBINTERACTION_LINKCLICKS,
+        "web_interaction_name": CLICK_NAME_TOKEN,
+        "trigger": "anchorclick",
+        "data_element_name": "AEP Heal - Anchor Link Navigation XDM",
+        "rule_name": "AEP Heal - Anchor Link Navigation sendEvent",
+    },
+    # Gesture family — custom eventTypes (no linkClicks metric) so they cannot false-PASS a
+    # click contract. Triggers are Core custom-code events mirroring gesture_probe actions.
+    "aep_swipe_tracking": {
+        "issue": "Swipe gestures not sent to AEP",
+        "xdm_path": "",
+        "event_type": "web.gesture.swipe",
+        "web_interaction_type": "other",
+        "web_interaction_name": "Swipe",
+        "trigger": "gestureswipe",
+        "data_element_name": "AEP Heal - Swipe XDM",
+        "rule_name": "AEP Heal - Swipe sendEvent",
+    },
+    "aep_drag_and_drop_tracking": {
+        "issue": "Drag-and-drop gestures not sent to AEP",
+        "xdm_path": "",
+        "event_type": "web.gesture.dragDrop",
+        "web_interaction_type": "other",
+        "web_interaction_name": "Drag and drop",
+        "trigger": "gesturedrag",
+        "data_element_name": "AEP Heal - Drag and Drop XDM",
+        "rule_name": "AEP Heal - Drag and Drop sendEvent",
+    },
+    "aep_pinch_zoom_tracking": {
+        "issue": "Pinch-zoom gestures not sent to AEP",
+        "xdm_path": "",
+        "event_type": "web.gesture.pinchZoom",
+        "web_interaction_type": "other",
+        "web_interaction_name": "Pinch zoom",
+        "trigger": "gesturepinch",
+        "data_element_name": "AEP Heal - Pinch Zoom XDM",
+        "rule_name": "AEP Heal - Pinch Zoom sendEvent",
+    },
+    "aep_pull_to_refresh_tracking": {
+        "issue": "Pull-to-refresh gestures not sent to AEP",
+        "xdm_path": "",
+        "event_type": "web.gesture.pullToRefresh",
+        "web_interaction_type": "other",
+        "web_interaction_name": "Pull to refresh",
+        "trigger": "gesturepull",
+        "data_element_name": "AEP Heal - Pull to Refresh XDM",
+        "rule_name": "AEP Heal - Pull to Refresh sendEvent",
+    },
+    "aep_long_press_tracking": {
+        "issue": "Long-press gestures not sent to AEP",
+        "xdm_path": "",
+        "event_type": "web.gesture.longPress",
+        "web_interaction_type": "other",
+        "web_interaction_name": "Long press",
+        "trigger": "gesturelongpress",
+        "data_element_name": "AEP Heal - Long Press XDM",
+        "rule_name": "AEP Heal - Long Press sendEvent",
     },
     "aep_file_upload_tracking": {
         "issue": "File-upload interactions not sent to AEP",
@@ -450,7 +561,7 @@ AEP_HEAL_RECIPES: Dict[str, Dict[str, Any]] = {
         "web_interaction_type": "other",
         # PII guard: the FIELD's identifier — never the file name/path (%this.value% would
         # leak C:\\fakepath\\<filename>).
-        "web_interaction_name": "%this.name%",
+        "web_interaction_name": THIS_NAME,
         "trigger": "fileupload",
         "data_element_name": "AEP Heal - File Upload XDM",
         "rule_name": "AEP Heal - File Upload sendEvent",
@@ -492,9 +603,9 @@ AEP_HEAL_RECIPES: Dict[str, Dict[str, Any]] = {
     "aep_text_input_tracking": {
         "issue": "Text-input interactions not sent to AEP",
         "xdm_path": "",
-        "event_type": "web.webinteraction.fieldChange",
+        "event_type": WEB_WEBINTERACTION_FIELDCHANGE,
         "web_interaction_type": "other",
-        "web_interaction_name": "%this.name%",
+        "web_interaction_name": THIS_NAME,
         "trigger": "textinput",
         "data_element_name": "AEP Heal - Text Input XDM",
         "rule_name": "AEP Heal - Text Input sendEvent",
@@ -502,9 +613,9 @@ AEP_HEAL_RECIPES: Dict[str, Dict[str, Any]] = {
     "aep_date_picker_tracking": {
         "issue": "Date-picker interactions not sent to AEP",
         "xdm_path": "",
-        "event_type": "web.webinteraction.fieldChange",
+        "event_type": WEB_WEBINTERACTION_FIELDCHANGE,
         "web_interaction_type": "other",
-        "web_interaction_name": "%this.name%",
+        "web_interaction_name": THIS_NAME,
         "trigger": "datechange",
         "data_element_name": "AEP Heal - Date Picker XDM",
         "rule_name": "AEP Heal - Date Picker sendEvent",
@@ -512,11 +623,11 @@ AEP_HEAL_RECIPES: Dict[str, Dict[str, Any]] = {
     "aep_otp_input_tracking": {
         "issue": "OTP-input interactions not sent to AEP",
         "xdm_path": "",
-        "event_type": "web.webinteraction.fieldChange",
+        "event_type": WEB_WEBINTERACTION_FIELDCHANGE,
         "web_interaction_type": "other",
         # HARD PII rule: the digits are credentials — only the field identifier ever leaves
         # the page. %this.value% must never appear in this recipe.
-        "web_interaction_name": "%this.name%",
+        "web_interaction_name": THIS_NAME,
         "trigger": "otpchange",
         "data_element_name": "AEP Heal - OTP Input XDM",
         "rule_name": "AEP Heal - OTP Input sendEvent",
@@ -524,9 +635,9 @@ AEP_HEAL_RECIPES: Dict[str, Dict[str, Any]] = {
     # linkClicks click family — dedicated click triggers scoped to each control kind.
     "aep_alert_popup_tracking": {
         "issue": "Alert-popup interactions not sent to AEP",
-        "xdm_path": "web.webInteraction.linkClicks.value",
+        "xdm_path": WEB_WEBINTERACTION_LINKCLICKS_VALUE,
         "xdm_value": 1,
-        "event_type": "web.webinteraction.linkClicks",
+        "event_type": WEB_WEBINTERACTION_LINKCLICKS,
         "web_interaction_name": CLICK_NAME_TOKEN,
         "trigger": "alertpopupclick",
         "data_element_name": "AEP Heal - Alert Popup XDM",
@@ -534,9 +645,9 @@ AEP_HEAL_RECIPES: Dict[str, Dict[str, Any]] = {
     },
     "aep_popup_tracking": {
         "issue": "Pop-up opener interactions not sent to AEP",
-        "xdm_path": "web.webInteraction.linkClicks.value",
+        "xdm_path": WEB_WEBINTERACTION_LINKCLICKS_VALUE,
         "xdm_value": 1,
-        "event_type": "web.webinteraction.linkClicks",
+        "event_type": WEB_WEBINTERACTION_LINKCLICKS,
         "web_interaction_name": CLICK_NAME_TOKEN,
         # Opens modals/dialogs (Apply Now, View Profile, Express Interest) — NOT buttons
         # inside an already-open dialog (those belong to modalclick).
@@ -546,9 +657,9 @@ AEP_HEAL_RECIPES: Dict[str, Dict[str, Any]] = {
     },
     "aep_tooltip_tracking": {
         "issue": "Tooltip interactions not sent to AEP",
-        "xdm_path": "web.webInteraction.linkClicks.value",
+        "xdm_path": WEB_WEBINTERACTION_LINKCLICKS_VALUE,
         "xdm_value": 1,
-        "event_type": "web.webinteraction.linkClicks",
+        "event_type": WEB_WEBINTERACTION_LINKCLICKS,
         "web_interaction_name": CLICK_NAME_TOKEN,
         # Click-to-show tooltips (tap/ⓘ icons). The HOVER-shown variant is the separate
         # Hover tooltip key, closed by aep_hover_tracking.
@@ -558,9 +669,9 @@ AEP_HEAL_RECIPES: Dict[str, Dict[str, Any]] = {
     },
     "aep_image_zoom_tracking": {
         "issue": "Image-zoom interactions not sent to AEP",
-        "xdm_path": "web.webInteraction.linkClicks.value",
+        "xdm_path": WEB_WEBINTERACTION_LINKCLICKS_VALUE,
         "xdm_value": 1,
-        "event_type": "web.webinteraction.linkClicks",
+        "event_type": WEB_WEBINTERACTION_LINKCLICKS,
         "web_interaction_name": CLICK_NAME_TOKEN,
         "trigger": "imagezoomclick",
         "data_element_name": "AEP Heal - Image Zoom XDM",
@@ -568,9 +679,9 @@ AEP_HEAL_RECIPES: Dict[str, Dict[str, Any]] = {
     },
     "aep_lightbox_tracking": {
         "issue": "Lightbox interactions not sent to AEP",
-        "xdm_path": "web.webInteraction.linkClicks.value",
+        "xdm_path": WEB_WEBINTERACTION_LINKCLICKS_VALUE,
         "xdm_value": 1,
-        "event_type": "web.webinteraction.linkClicks",
+        "event_type": WEB_WEBINTERACTION_LINKCLICKS,
         "web_interaction_name": CLICK_NAME_TOKEN,
         "trigger": "lightboxclick",
         "data_element_name": "AEP Heal - Lightbox XDM",
@@ -578,9 +689,9 @@ AEP_HEAL_RECIPES: Dict[str, Dict[str, Any]] = {
     },
     "aep_gallery_tracking": {
         "issue": "Gallery interactions not sent to AEP",
-        "xdm_path": "web.webInteraction.linkClicks.value",
+        "xdm_path": WEB_WEBINTERACTION_LINKCLICKS_VALUE,
         "xdm_value": 1,
-        "event_type": "web.webinteraction.linkClicks",
+        "event_type": WEB_WEBINTERACTION_LINKCLICKS,
         "web_interaction_name": CLICK_NAME_TOKEN,
         "trigger": "galleryclick",
         "data_element_name": "AEP Heal - Gallery XDM",
@@ -588,9 +699,9 @@ AEP_HEAL_RECIPES: Dict[str, Dict[str, Any]] = {
     },
     "aep_toast_tracking": {
         "issue": "Toast-notification interactions not sent to AEP",
-        "xdm_path": "web.webInteraction.linkClicks.value",
+        "xdm_path": WEB_WEBINTERACTION_LINKCLICKS_VALUE,
         "xdm_value": 1,
-        "event_type": "web.webinteraction.linkClicks",
+        "event_type": WEB_WEBINTERACTION_LINKCLICKS,
         # The clicked toast's visible copy (resolver text branch). Toast text is UI copy;
         # sites that interpolate account data into toasts are a documented caveat.
         "web_interaction_name": CLICK_NAME_TOKEN,
@@ -600,9 +711,9 @@ AEP_HEAL_RECIPES: Dict[str, Dict[str, Any]] = {
     },
     "aep_password_toggle_tracking": {
         "issue": "Password-toggle interactions not sent to AEP",
-        "xdm_path": "web.webInteraction.linkClicks.value",
+        "xdm_path": WEB_WEBINTERACTION_LINKCLICKS_VALUE,
         "xdm_value": 1,
-        "event_type": "web.webinteraction.linkClicks",
+        "event_type": WEB_WEBINTERACTION_LINKCLICKS,
         # PII-safe by construction: the resolver reads the toggle BUTTON's UI copy
         # (aria-label "Show password"), never the password field or its value.
         "web_interaction_name": CLICK_NAME_TOKEN,
@@ -612,9 +723,9 @@ AEP_HEAL_RECIPES: Dict[str, Dict[str, Any]] = {
     },
     "aep_otp_verification_tracking": {
         "issue": "OTP-verification interactions not sent to AEP",
-        "xdm_path": "web.webInteraction.linkClicks.value",
+        "xdm_path": WEB_WEBINTERACTION_LINKCLICKS_VALUE,
         "xdm_value": 1,
-        "event_type": "web.webinteraction.linkClicks",
+        "event_type": WEB_WEBINTERACTION_LINKCLICKS,
         # The VERIFY button's text ("Verify OTP") — the submit step of the OTP flow.
         # Digits stay in aep_otp_input_tracking territory and NEVER leave the page.
         "web_interaction_name": CLICK_NAME_TOKEN,
@@ -737,6 +848,7 @@ _AEP_KEYWORD_RECIPE = (
     # WBS 9.3–9.5 families. "filter" before the generic matches; "file_upload" before ("form",)
     # (upload widgets usually live inside forms and must not route to the submit recipe).
     (("filter",), "aep_filter_tracking"),
+    (("category_selection", "category_select"), "aep_filter_tracking"),
     (("sort_selection", "sort_select", "sortselect", "sort_by", "sortby"), "aep_sort_selection_tracking"),
     (("checkbox",), "aep_checkbox_tracking"),
     (("radio",), "aep_radio_tracking"),
@@ -748,6 +860,19 @@ _AEP_KEYWORD_RECIPE = (
     (("tab_selection", "tab_switch", "tab_click", "tabs_"), "aep_tab_tracking"),
     (("side_drawer", "sidedrawer", "drawer"), "aep_side_drawer_tracking"),
     (("hamburger",), "aep_hamburger_menu_tracking"),
+    # Navigation remaining keys — before generic ("button"/"click"/"link") so
+    # anchor_link_navigation does not false-route to the CTA recipe.
+    (("menu_navigation", "menu_nav"), "aep_menu_navigation_tracking"),
+    (("breadcrumb",), "aep_breadcrumb_navigation_tracking"),
+    (("pagination", "page_link", "pager"), "aep_pagination_tracking"),
+    (("sidebar_navigation", "sidebar_nav", "sidenav"), "aep_sidebar_navigation_tracking"),
+    (("anchor_link", "anchorlink", "in_page_anchor"), "aep_anchor_link_navigation_tracking"),
+    # Gesture family — custom eventTypes; before generic click/form fallbacks.
+    (("swipe",), "aep_swipe_tracking"),
+    (("drag_and_drop", "draganddrop", "drag_drop"), "aep_drag_and_drop_tracking"),
+    (("pinch_zoom", "pinchzoom", "pinch"), "aep_pinch_zoom_tracking"),
+    (("pull_to_refresh", "pulltorefresh", "pull_refresh"), "aep_pull_to_refresh_tracking"),
+    (("long_press", "longpress", "press_and_hold"), "aep_long_press_tracking"),
     (("fullscreen_overlay", "full_screen_overlay", "overlay_impression", "takeover"), "aep_overlay_impression_tracking"),
     (("popup_tracking", "popup_open"), "aep_popup_tracking"),
     (("popup_impression", "popup_view"), "aep_popup_impression_tracking"),
@@ -838,6 +963,18 @@ _AEP_FILTER_KEY_RECIPE: Dict[str, str] = {
     "multi_select_dropdown": "aep_multi_select_tracking",
     "side_drawer": "aep_side_drawer_tracking",
     "hamburger_menu": "aep_hamburger_menu_tracking",
+    "menu_navigation": "aep_menu_navigation_tracking",
+    "breadcrumb_navigation": "aep_breadcrumb_navigation_tracking",
+    "pagination": "aep_pagination_tracking",
+    "sidebar_navigation": "aep_sidebar_navigation_tracking",
+    "anchor_link_navigation": "aep_anchor_link_navigation_tracking",
+    # UI aliases category_selection → filters; keep a direct recipe map for CDP/legacy rows.
+    "category_selection": "aep_filter_tracking",
+    "swipe": "aep_swipe_tracking",
+    "drag_and_drop": "aep_drag_and_drop_tracking",
+    "pinch_zoom": "aep_pinch_zoom_tracking",
+    "pull_to_refresh": "aep_pull_to_refresh_tracking",
+    "long_press": "aep_long_press_tracking",
     "file_upload": "aep_file_upload_tracking",
     "fullscreen_overlay": "aep_overlay_impression_tracking",
     # Backlog 13 (2026-07-13) — the last recipe-less detection keys.
@@ -950,8 +1087,13 @@ def stamp_heal_supported(scenarios: List[Dict[str, Any]]) -> List[Dict[str, Any]
         )
         meta = scenario.get("element_metadata") if isinstance(scenario.get("element_metadata"), dict) else {}
         if healable and recipe_id == "aep_internal_search_classified":
-            from core.interaction.probes.internal_search_probe import search_metadata_is_heal_ready
+            from core.interaction.probes.internal_search_probe import (
+                enrich_search_metadata_for_heal,
+                search_metadata_is_heal_ready,
+            )
 
+            meta = enrich_search_metadata_for_heal(meta)
+            scenario["element_metadata"] = meta
             healable = search_metadata_is_heal_ready(meta)
         elif healable and recipe_id and str(AEP_HEAL_RECIPES[recipe_id].get("trigger") or "") in _SCOPED_CLICK_METADATA_TRIGGERS:
             # Per-element click rows from audit carry selector + labels; grouped heals
@@ -1057,7 +1199,20 @@ def _recipe_is_link_clicks(recipe: Dict[str, Any]) -> bool:
 
 # Per-element click-family heals need selector + labels so scoped rules can be named and deployed.
 _SCOPED_CLICK_METADATA_TRIGGERS = frozenset(
-    {"click", "dropdown", "location", "mouseover", "tabclick", "popupclick"}
+    {
+        "click",
+        "dropdown",
+        "location",
+        "mouseover",
+        "tabclick",
+        "popupclick",
+        "menuclick",
+        "breadcrumbclick",
+        "paginationclick",
+        "sidebarclick",
+        "anchorclick",
+        "hamburgerclick",
+    }
 )
 
 # Human-readable category labels stamped on heal payloads (UI + scoped rule names).
@@ -1077,15 +1232,34 @@ _INTERACTION_FILTER_CATEGORY = {
     "popup": "Pop up",
     "login": "Authentication",
     "signup": "Authentication",
-    "password_toggle": "Authentication",
+    "password_toggle": "Authentication",  # NOSONAR - interaction filter key, not a credential
     "otp_verification": "Authentication",
-    "forgot_password": "Authentication",
+    "forgot_password": "Authentication",  # NOSONAR - interaction filter key, not a credential
     "social_login": "Authentication",
+    "text_input": "Input",
+    "checkbox_selection": "Input",
+    "radio_button_selection": "Input",
+    "date_picker": "Input",
+    "file_upload": "Input",
+    "otp_input": "Input",
+    "menu_navigation": "Navigation",
+    "breadcrumb_navigation": "Navigation",
+    "pagination": "Navigation",
+    "sidebar_navigation": "Navigation",
+    "anchor_link_navigation": "Navigation",
+    "hamburger_menu": "Navigation",
+    "swipe": "Gesture",
+    "drag_and_drop": "Gesture",
+    "pinch_zoom": "Gesture",
+    "pull_to_refresh": "Gesture",
+    "long_press": "Gesture",
 }
 
 # Image/card/logo clicks often carry the full CTA in control_label (e.g. "Arun Mehta …")
 # without a separate nearest heading — still enough to deploy a scoped rule.
-_SCOPED_CLICK_LABEL_ONLY_KEYS = frozenset({"image_click", "card_click", "logo_home"})
+_SCOPED_CLICK_LABEL_ONLY_KEYS = frozenset(
+    {"image_click", "card_click", "logo_home", "search"}
+)
 
 
 def _selector_hash(selector: str) -> str:
@@ -1105,6 +1279,12 @@ _SCOPED_TRIGGER_KIND = {
     "mouseover": "Hover",
     "tabclick": "Tab",
     "popupclick": "Pop up",
+    "menuclick": "Menu",
+    "breadcrumbclick": "Breadcrumb",
+    "paginationclick": "Pagination",
+    "sidebarclick": "Sidebar",
+    "anchorclick": "Anchor",
+    "hamburgerclick": "Hamburger",
     "submit": "Form Submit",
     "searchsubmit": "Search",
     "focus": "Form Start",
@@ -1137,6 +1317,10 @@ def enrich_scoped_heal_element_metadata(
     label = str(enriched.get("control_label") or enriched.get("text") or "").strip()
     if label:
         enriched["control_label"] = label
+    if key == "search" or str(enriched.get("interaction_kind") or "").strip().lower() == "search":
+        from core.interaction.probes.internal_search_probe import enrich_search_metadata_for_heal
+
+        enriched = enrich_search_metadata_for_heal(enriched)
     return enriched
 
 
@@ -1146,15 +1330,21 @@ def enrich_heal_row_element_metadata(row: Dict[str, Any]) -> Dict[str, Any]:
         return row
     enriched_row = dict(row)
     meta = enriched_row.get("element_metadata") if isinstance(enriched_row.get("element_metadata"), dict) else {}
-    filter_key = str(enriched_row.get("interaction_filter_key") or "").strip().lower()
     sid = str(enriched_row.get("scenario_id") or "").strip()
-    recipe_id = resolve_aep_recipe(sid) if sid else None
+    filter_key = str(enriched_row.get("interaction_filter_key") or "").strip().lower()
+    if not filter_key:
+        filter_key = _filter_key_from_cdp_scenario_id(sid)
+    recipe_id = resolve_aep_recipe(sid, interaction_filter_key=filter_key or None) if sid else None
     trigger = str(AEP_HEAL_RECIPES[recipe_id].get("trigger") or "") if recipe_id else ""
+    if recipe_id == "aep_internal_search_classified" and not filter_key:
+        filter_key = "search"
     enriched_row["element_metadata"] = enrich_scoped_heal_element_metadata(
         meta,
         filter_key=filter_key,
         trigger=trigger,
     )
+    if filter_key and not str(enriched_row.get("interaction_filter_key") or "").strip():
+        enriched_row["interaction_filter_key"] = filter_key
     return enriched_row
 
 
@@ -1291,6 +1481,8 @@ def build_aep_heal_plan(
     seen_selectors = set()
     for sid, row in work_items:
         filter_key = str(row.get("interaction_filter_key") or "").strip().lower()
+        if not filter_key:
+            filter_key = _filter_key_from_cdp_scenario_id(sid)
         recipe_id = resolve_aep_recipe(sid, interaction_filter_key=filter_key or None)
         if recipe_id is None:
             skipped.append(sid)
@@ -1299,15 +1491,25 @@ def build_aep_heal_plan(
 
         meta_raw = row.get("element_metadata") if isinstance(row.get("element_metadata"), dict) else {}
         trigger = str(recipe.get("trigger") or "")
+        if recipe_id == "aep_internal_search_classified" and not filter_key:
+            filter_key = "search"
         meta = enrich_scoped_heal_element_metadata(meta_raw, filter_key=filter_key, trigger=trigger)
         selector = str((meta or {}).get("selector") or "").strip()
 
+        search_ready = False
         if recipe_id == "aep_internal_search_classified":
-            from core.interaction.probes.internal_search_probe import search_metadata_is_heal_ready
+            from core.interaction.probes.internal_search_probe import (
+                enrich_search_metadata_for_heal,
+                search_metadata_is_heal_ready,
+            )
 
-            if not search_metadata_is_heal_ready(meta or {}):
+            meta = enrich_search_metadata_for_heal(meta or {})
+            search_ready = search_metadata_is_heal_ready(meta or {})
+            if not search_ready:
                 skipped.append(sid)
                 continue
+            # Prefer the resolved search input/form selector after enrichment.
+            selector = str((meta or {}).get("selector") or selector).strip()
         elif trigger in _SCOPED_CLICK_METADATA_TRIGGERS and selector:
             if not scoped_click_metadata_is_heal_ready(meta or {}, filter_key=filter_key):
                 skipped.append(sid)
@@ -1321,11 +1523,16 @@ def build_aep_heal_plan(
         )
         if not scoped_kind:
             scoped_kind = _SCOPED_TRIGGER_KIND.get(trigger)
+        allow_scoped = (
+            search_ready
+            if recipe_id == "aep_internal_search_classified"
+            else scoped_click_metadata_is_heal_ready(meta or {}, filter_key=filter_key)
+        )
         if (
             selector
             and scoped_kind
             and recipe.get("fix_type") != "correct_firing"
-            and scoped_click_metadata_is_heal_ready(meta or {}, filter_key=filter_key)
+            and allow_scoped
         ):
             # Dedup per (recipe, element): two rows pointing the SAME recipe at the SAME
             # physical element share one switch. The recipe is part of the key — healing
@@ -1345,7 +1552,7 @@ def build_aep_heal_plan(
                 or ""
             ).strip()
             context = section or product.replace("-", " ").replace("_", " ").title()
-            # Image/card rows without a heading: keep a short unique context from the label
+            # Image/card/search rows without a heading: keep a short unique context from the label
             # so multi-card grids (Arun / Priya / Rajiv / Sunita) do not collide on name.
             if not context and filter_key in _SCOPED_CLICK_LABEL_ONLY_KEYS:
                 context = _clean_rule_label(str(label)).split("|")[0].strip()[:48]
@@ -1378,6 +1585,11 @@ def build_aep_heal_plan(
                     selector,
                 )
             fixes.append(fix_payload)
+            continue
+
+        # Never deploy an unscoped "all forms submit" search rule — require element context.
+        if recipe_id == "aep_internal_search_classified":
+            skipped.append(sid)
             continue
 
         # Grouped fallback: one rule per recipe (pre-Phase-3 behavior).

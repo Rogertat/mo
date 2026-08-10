@@ -1,0 +1,16 @@
+{
+  "id": "button_aria_haspopup",
+  "description": "Action button with aria-haspopup=true only — must not flip to hover without positive hover signal.",
+  "tag": "button",
+  "class": "btn btn-primary apply-cta",
+  "class_name": "btn btn-primary apply-cta",
+  "text": "Get Started",
+  "link_kind": "cta",
+  "href": null,
+  "selector": "button.apply-cta",
+  "placement_id": "body",
+  "parent_container": "hero",
+  "aria_haspopup": "true",
+  "interaction_kind": "",
+  "nav_role": ""
+}

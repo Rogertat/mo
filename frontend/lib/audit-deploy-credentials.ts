@@ -1,3 +1,4 @@
+import { asString } from "@/lib/as-string"
 /** Shared credential / XDR builders for Adobe and AEP Auto Heal deploy (mirrors configure form). */
 
 export const DEFAULT_ADOBE_OAUTH_SCOPES =
@@ -11,15 +12,15 @@ function firstNonEmptyString(
 ): string {
   for (const key of keys) {
     const value = schema[key]
-    if (value != null && String(value).trim()) {
-      return String(value).trim()
+    if (value != null && asString(value)) {
+      return asString(value)
     }
   }
   return ""
 }
 
 function normalizeAdobeImsHost(raw: unknown): string {
-  const value = String(raw || "").trim() || DEFAULT_ADOBE_IMS_HOST
+  const value = asString(raw) || DEFAULT_ADOBE_IMS_HOST
   if (value.startsWith("https://")) {
     return value.replace(/^https:\/\//, "").replace(/\/$/, "")
   }
@@ -53,8 +54,8 @@ export function buildAdobeDeployCredentials(
 export function buildDeployCredentials(schemaDetails: Record<string, unknown>) {
   if (schemaDetails.username || schemaDetails.key) {
     return {
-      username: String(schemaDetails.username || ""),
-      key: String(schemaDetails.key || ""),
+      username: asString(schemaDetails.username),
+      key: asString(schemaDetails.key),
     }
   }
 

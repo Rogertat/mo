@@ -14,6 +14,9 @@ from core.interaction.probes.prescriptive_probe import evaluate_probe_interactio
 from core.interaction.probes.probe_common import build_probe_scenario
 from core.interaction.probes.tracking_wait import AttemptDeadlineExceeded, attempt_deadline
 
+
+LABEL_SITE_SEARCH = "Site search"
+
 logger = logging.getLogger(__name__)
 
 SEARCH_SELECTORS = [
@@ -236,9 +239,9 @@ async def _read_search_control_label(element_handle: Any) -> str:
                 || 'Site search';
             }"""
         )
-        return str(label or "Site search")[:120]
+        return str(label or LABEL_SITE_SEARCH)[:120]
     except Exception:
-        return "Site search"
+        return LABEL_SITE_SEARCH
 
 
 async def _closest_form_handle(element_handle: Any):
@@ -310,6 +313,95 @@ def search_metadata_is_heal_ready(meta: Dict[str, Any]) -> bool:
     if trigger == "searchsubmit" and not input_selector:
         return False
     return True
+
+
+def _looks_like_audit_stamp_selector(selector: str) -> bool:
+    return "data-cdp-audit-btn" in str(selector or "").strip().lower()
+
+
+def _search_selector_from_metadata(meta: Dict[str, Any]) -> str:
+    """Best-effort live-site selector for CDP search rows whose stored selector is audit-only."""
+    if not isinstance(meta, dict):
+        return ""
+    tag = str(meta.get("tag") or "").strip().lower() or "input"
+    input_type = str(meta.get("input_type") or "").strip().lower()
+    element_id = str(meta.get("id") or "").strip()
+    name = str(meta.get("name") or "").strip()
+    placeholder = str(meta.get("placeholder") or "").strip()
+    aria_label = str(meta.get("aria_label") or "").strip()
+    title = str(meta.get("title") or "").strip()
+
+    candidates = []
+    if element_id:
+        candidates.append(f"#{element_id}")
+    if name:
+        candidates.append(f'{tag}[name="{name}"]')
+    if placeholder:
+        candidates.append(f'{tag}[placeholder="{placeholder}"]')
+    if aria_label:
+        candidates.append(f'{tag}[aria-label="{aria_label}"]')
+    if title:
+        candidates.append(f'{tag}[title="{title}"]')
+    if input_type == "search":
+        candidates.append(f'{tag}[type="search"]')
+    elif tag in {"input", "textarea"} and "search" in " ".join(
+        [name.lower(), placeholder.lower(), aria_label.lower(), title.lower()]
+    ):
+        candidates.append(tag)
+    return candidates[0] if candidates else ""
+
+
+def enrich_search_metadata_for_heal(meta: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """Backfill ``search_trigger`` / ``input_selector`` for CDP rows that only stamped a selector.
+
+    Playwright probes capture full search metadata via ``capture_search_control_metadata``.
+    Nodriver CDP search rows typically carry ``selector`` + label only — without this
+    enrichment Auto Heal skips them as "missing element context" even though the control
+    was audited. Prefer Enter-key (``searchsubmit``) on input-like controls; form-shaped
+    selectors keep the dedicated-form ``submit`` path.
+    """
+    enriched: Dict[str, Any] = dict(meta or {})
+    if search_metadata_is_heal_ready(enriched):
+        return enriched
+
+    selector = str(enriched.get("selector") or "").strip()
+    if not selector or selector_looks_like_newsletter(selector):
+        return enriched
+    if _looks_like_audit_stamp_selector(selector):
+        production_selector = _search_selector_from_metadata(enriched)
+        if production_selector:
+            selector = production_selector
+            enriched["selector"] = production_selector
+            enriched["selector_source"] = "production_fallback"
+
+    trigger = str(enriched.get("search_trigger") or "").strip().lower()
+    input_selector = str(enriched.get("input_selector") or "").strip()
+    submit_selector = str(enriched.get("submit_selector") or "").strip()
+    tag = str(enriched.get("tag") or "").strip().lower()
+    selector_low = selector.lower()
+
+    if trigger == "searchsubmit":
+        if not input_selector:
+            enriched["input_selector"] = selector
+        return enriched
+    if trigger == "submit":
+        if not submit_selector:
+            enriched["submit_selector"] = selector
+        return enriched
+
+    # Dedicated search <form> (probe path) → form submit. CDP catalog usually stamps the
+    # input itself → Enter-key custom-code event (searchsubmit).
+    looks_like_form = tag == "form" or (
+        "form" in selector_low and "input" not in selector_low
+    )
+    if looks_like_form:
+        enriched["search_trigger"] = "submit"
+        enriched["submit_selector"] = submit_selector or selector
+    else:
+        enriched["search_trigger"] = "searchsubmit"
+        enriched["input_selector"] = input_selector or selector
+        enriched["selector"] = selector
+    return enriched
 
 
 async def find_and_try_internal_search(
@@ -633,7 +725,7 @@ async def run_internal_search_probe(
             audit_logger.info("Internal search probe: no search control found on page")
         return []
 
-    control_label = str(search_metadata.get("control_label") or "Site search")
+    control_label = str(search_metadata.get("control_label") or LABEL_SITE_SEARCH)
     search_element: Dict[str, Any] = {
         "text": "test",
         "control_label": control_label,
@@ -686,7 +778,7 @@ async def run_internal_search_probe(
             control_label=control_label,
             evidence_lines=evidence,
             audit_logger=audit_logger,
-            log_label="Site search",
+            log_label=LABEL_SITE_SEARCH,
         )
         if search_metadata:
             scenario.setdefault("element_metadata", {})

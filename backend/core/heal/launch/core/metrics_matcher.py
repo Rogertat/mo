@@ -21,6 +21,9 @@ from core.platform.launch.trigger_types import (
     canonicalize_trigger_type,
 )
 
+
+LABEL_AUDIT_PRESCRIPTION = "Audit Prescription"
+
 EVENT_NAME_KEYS = ("datalayer_event_name", "event_datalayer_event_name")
 
 # Path-root hints for infrastructure audit scenarios (instance-agnostic).
@@ -224,12 +227,34 @@ def heal_row_matches_metric(spec: Dict[str, Any], row: Dict[str, Any]) -> bool:
         "forgot_password_tracking",
         "social_login_tracking",
     }
+    input_filter_keys = {
+        "text_input",
+        "checkbox_selection",
+        "radio_button_selection",
+        "date_picker",
+        "file_upload",
+        "otp_input",
+    }
+    input_scenario_ids = {
+        "text_input_tracking",
+        "checkbox_selection_tracking",
+        "radio_button_selection_tracking",
+        "date_picker_tracking",
+        "file_upload_tracking",
+        "otp_input_tracking",
+        "input_tracking",
+    }
     filter_key = _row_filter_key(row)
     category = str(row.get("category") or "").strip().lower()
     is_auth = (
         filter_key in auth_filter_keys
         or scenario_id in auth_scenario_ids
         or "authentication" in category
+    )
+    is_input = (
+        filter_key in input_filter_keys
+        or scenario_id in input_scenario_ids
+        or category in {"input", "input interactions"}
     )
 
     interaction = derive_interaction_type(row)
@@ -246,6 +271,13 @@ def heal_row_matches_metric(spec: Dict[str, Any], row: Dict[str, Any]) -> bool:
                 _path_roots_match_interaction(roots, "Form")
                 or _path_roots_match_interaction(roots, "Click")
             )
+        ):
+            return True
+
+    # Input family: Input→Form rows match Form metrics with change/focus triggers.
+    if is_input and trigger_types.intersection({"change", "focus", "blur", "submit"}):
+        if metric_interaction == "Form" or (
+            roots and _path_roots_match_interaction(roots, "Form")
         ):
             return True
 
@@ -826,7 +858,7 @@ def upsert_metrics_into_goals(
     kpi_name: str,
     metrics: List[Dict[str, Any]],
     dimensions: Optional[List[Dict[str, Any]]] = None,
-    goal_name: str = "Audit Prescription",
+    goal_name: str = LABEL_AUDIT_PRESCRIPTION,
 ) -> List[Dict[str, Any]]:
     """
     Merge metrics into the first goal's category/KPI instead of appending duplicate goals.
@@ -900,7 +932,7 @@ def collapse_goals_for_heal_deploy(
     for goal in goals:
         if not isinstance(goal, dict):
             continue
-        goal_name = str(goal.get("goal_name") or goal.get("name") or "Audit Prescription")
+        goal_name = str(goal.get("goal_name") or goal.get("name") or LABEL_AUDIT_PRESCRIPTION)
         for category in goal.get("kpi_categories") or []:
             if not isinstance(category, dict):
                 continue
@@ -951,7 +983,7 @@ def collapse_goals_for_heal_deploy(
         )
         upsert_metrics_into_goals(
             rebuilt,
-            goal_name=str(best_entry.get("goal_name") or "Audit Prescription"),
+            goal_name=str(best_entry.get("goal_name") or LABEL_AUDIT_PRESCRIPTION),
             category_name=str(best_entry.get("category_name") or "Button / CTA"),
             kpi_name=str(
                 best_entry.get("kpi_name") or str(metric.get("metric_name") or "Interaction")

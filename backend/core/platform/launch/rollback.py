@@ -795,6 +795,8 @@ async def execute_adobe_rollback(
 
     include_base: bool = False,
 
+    full_rollback: Optional[bool] = None,
+
     rolled_back_by_email: Optional[str] = None,
 
     rolled_back_by_user_id: Optional[int] = None,
@@ -837,13 +839,32 @@ async def execute_adobe_rollback(
     )
     partial_requested = bool(requested_scenarios)
 
-    if include_base is False and heal_context.get("deploy_all_goals"):
+    # ``full_rollback=False`` (proof auto-rollback): never expand empty scenario
+    # lists into a full-property undo. ``full_rollback=None`` keeps legacy manual
+    # inference so operator full undo without scenario_ids still works.
+    if full_rollback is True:
         include_base = True
-    # Full implementation rollback must undo Global page-load heal rules
-    # (``01|Global|Page Load|...``). Leaving include_base=False filters them out,
-    # publish skips with no_resources, and Launch keeps the heal library Current.
-    if include_base is False and not partial_requested:
-        include_base = True
+    elif full_rollback is False:
+        if not partial_requested and not include_base:
+            return {
+                "success": False,
+                "skipped": True,
+                "reason": "empty_rollback_scope",
+                "implementation_id": implementation_id,
+                "scenario_ids": requested_scenarios,
+                "disabled": {"rules": [], "data_elements": []},
+                "deleted": {"rules": [], "data_elements": []},
+                "restored": {"rules": [], "data_elements": []},
+                "errors": [],
+            }
+    else:
+        if include_base is False and heal_context.get("deploy_all_goals"):
+            include_base = True
+        # Full implementation rollback must undo Global page-load heal rules
+        # (``01|Global|Page Load|...``). Leaving include_base=False filters them out,
+        # publish skips with no_resources, and Launch keeps the heal library Current.
+        if include_base is False and not partial_requested:
+            include_base = True
 
     scoped = filter_manifest_for_rollback(
         manifest,

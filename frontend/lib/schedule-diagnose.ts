@@ -1,5 +1,6 @@
 import type { AuditType, QuickScanResponse } from "@/lib/audit-api"
 import { ProjectsApi, ReferenceDataApi, type Project } from "@/lib/api/projects-api"
+import { asString } from "@/lib/as-string"
 import {
   duplicateDomainToolExistingProjectId,
   isDuplicateDomainToolConflict,
@@ -20,7 +21,7 @@ import {
 import { ensureScanUrl } from "@/lib/audit-url-normalize"
 
 function isPlaceholderToolLabel(value: unknown): boolean {
-  const raw = String(value || "").trim().toLowerCase()
+  const raw = asString(value).toLowerCase()
   if (!raw) return true
   return (
     raw.includes("no analytics") ||
@@ -54,7 +55,7 @@ export function hostnameOfUrl(url: string): string {
 export function findProjectsForUrl(projects: Project[], url: string): Project[] {
   const host = hostnameOfUrl(url)
   if (!host) return []
-  return projects.filter((p) => hostnameOfUrl(p.project_domain_url || "") === host)
+  return projects.filter((p) => hostnameOfUrl(p.project_domain_url ?? "") === host)
 }
 
 /**
@@ -105,7 +106,7 @@ export async function createOrReuseScheduleProject(input: {
   const industries = await ReferenceDataApi.getIndustries()
   const industryList = Array.isArray(industries) ? industries : []
   const fallback =
-    industryList.find((i: { name?: string }) => String(i?.name || "").toLowerCase() === "other") ||
+    industryList.find((i: { name?: string }) => asString(i?.name).toLowerCase() === "other") ||
     industryList[0]
   if (!fallback?.id || !fallback?.name) {
     throw new Error("No industries available. Please refresh and try again.")

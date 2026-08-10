@@ -1,3 +1,4 @@
+import { asString } from "@/lib/as-string"
 /** Page Scan results helpers — selected-pages coverage (Phase 8 / G-082–G-084). */
 
 export type PageScanAuditLike = {
@@ -87,10 +88,10 @@ function readCoverageNumber(
 
 export function isPageScanAuditData(audit: PageScanAuditLike | null | undefined): boolean {
   if (!audit) return false
-  const evidenceScanType = String(audit.evidence_summary?.scan_type || "")
+  const evidenceScanType = asString(audit.evidence_summary?.scan_type)
     .trim()
     .toLowerCase()
-  const technicalScanType = String(audit.technical_details?.scan_type || "")
+  const technicalScanType = asString(audit.technical_details?.scan_type)
     .trim()
     .toLowerCase()
   return evidenceScanType === "page_scan" || technicalScanType === "page_scan"
@@ -113,12 +114,12 @@ export function readPageScanCoverageSummary(
 export function readPageScanCompletenessStatus(
   audit: PageScanAuditLike | null | undefined
 ): PageScanCompletenessStatus {
-  const raw = String(audit?.evidence_summary?.completeness_status || "")
+  const raw = asString(audit?.evidence_summary?.completeness_status)
     .trim()
     .toLowerCase()
   if (raw === "complete" || raw === "partial" || raw === "failed") return raw
   const coverage = readPageScanCoverageSummary(audit)
-  const fromCoverage = String(coverage?.completeness_status || "")
+  const fromCoverage = asString(coverage?.completeness_status)
     .trim()
     .toLowerCase()
   if (fromCoverage === "complete" || fromCoverage === "partial" || fromCoverage === "failed") {
@@ -131,7 +132,7 @@ export function normalizePageScanValidationStatus(
   value: unknown,
   audit?: PageScanAuditLike | null
 ): PageScanValidationStatus {
-  const normalized = String(value || "").trim().toLowerCase()
+  const normalized = asString(value).toLowerCase()
   if (normalized === "valid" || normalized === "passed") return "no_issues"
   if (normalized === "invalid") return "issues_found"
   if (
@@ -220,17 +221,17 @@ export function pageScanValidationBadgeVariant(
 export function readPageScanPageRows(
   audit: PageScanAuditLike | null | undefined
 ): PageScanPageRow[] {
-  const technical = (audit?.technical_details || {}) as Record<string, unknown>
+  const technical = audit?.technical_details ?? {}
   const requested = Array.isArray(technical.requested_urls)
-    ? (technical.requested_urls as unknown[]).map((u) => String(u || "").trim()).filter(Boolean)
+    ? (technical.requested_urls as unknown[]).map((u) => asString(u)).filter(Boolean)
     : []
   const successful = new Set(
     (Array.isArray(technical.successful_urls) ? technical.successful_urls : []).map((u) =>
-      String(u)
+      asString(u)
     )
   )
   const failed = new Set(
-    (Array.isArray(technical.failed_urls) ? technical.failed_urls : []).map((u) => String(u))
+    (Array.isArray(technical.failed_urls) ? technical.failed_urls : []).map((u) => asString(u))
   )
   const outcomes = Array.isArray(technical.page_scan_outcomes)
     ? (technical.page_scan_outcomes as Array<Record<string, unknown>>)
@@ -238,7 +239,7 @@ export function readPageScanPageRows(
   const outcomeByUrl = new Map(
     outcomes
       .filter((row) => row && typeof row === "object" && row.url)
-      .map((row) => [String(row.url), row])
+      .map((row) => [asString(row.url), row])
   )
   const collections =
     technical.page_collections && typeof technical.page_collections === "object"
@@ -253,7 +254,7 @@ export function readPageScanPageRows(
             ...successful,
             ...failed,
             ...Object.keys(collections),
-            String(audit?.url || "").trim(),
+            asString(audit?.url),
           ].filter(Boolean))
         )
 
@@ -274,7 +275,7 @@ export function readPageScanPageRows(
       url,
       status,
       scenarioCount,
-      mode: outcome?.mode != null ? String(outcome.mode) : null,
+      mode: outcome?.mode != null ? asString(outcome.mode) : null,
     }
   })
 }
@@ -303,8 +304,9 @@ export function readPageScanVerificationSummary(
     audit?.evidence_summary?.exact_validation_run === true
   const passRaw =
     coverage?.exact_validation_pass ?? audit?.evidence_summary?.exact_validation_pass
-  const exactValidationPass =
-    passRaw === true ? true : passRaw === false ? false : null
+  let exactValidationPass: boolean | null = null
+  if (passRaw === true) exactValidationPass = true
+  else if (passRaw === false) exactValidationPass = false
   const pageRows = readPageScanPageRows(audit)
   const declared =
     readCoverageNumber(coverage, "urls_declared") ??
@@ -324,7 +326,7 @@ export function readPageScanVerificationSummary(
     readCoverageNumber(coverage, "journeys_terminal")
   let journeyLine: string | null = null
   if (journeys.length > 0 || journeysCompleted != null) {
-    journeyLine = `Journey — configured: ${journeys.length || 0} · completed: ${
+    journeyLine = `Journey — configured: ${journeys.length ?? 0} · completed: ${
       journeysCompleted ?? "—"
     }`
   }

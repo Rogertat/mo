@@ -1,7 +1,12 @@
 import { test, expect, type Page, type Route } from "@playwright/test"
 import { buildTestJwt, TEST_USER } from "./fixtures/auth"
 import { mockVendorApis } from "./fixtures/vendor-api"
+import {
+  dispatchMockRoutes,
+  type MockRouteHandler,
+} from "./fixtures/mock-route-dispatch"
 import { DEFAULT_HEAL_INTERACTION_MAPPINGS_API } from "../lib/heal-interaction-defaults"
+import { asString } from "@/lib/as-string"
 
 /**
  * Domain 04 — Audit D2 Heal / Rollback (Results).
@@ -280,288 +285,329 @@ async function installHealMocks(page: Page, options: HealMockOptions = {}) {
   }
 
   const apiHandler = async (route: Route) => {
-    const req = route.request()
-    const method = req.method()
-    const url = new URL(req.url())
-    const path = url.pathname
-
-    if (path.includes(".") && !path.includes("/api/")) {
-      return route.continue()
+  const handlers: MockRouteHandler[] = [
+    async ({ route, path, method, url, request }) => {
+      if (!(path.includes(".") && !path.includes("/api/"))) return false
+            await route.continue()
+            return true
+    
+    },
+    async ({ route, path, method, url, request }) => {
+      if (!(path.includes("/public/features") && method === "GET")) return false
+            await fulfill(route, { approval_enabled: approvalEnabled })
+            return true
+    
+    },
+    async ({ route, path, method, url, request }) => {
+      if (!(path.includes("/heal/interaction-mappings"))) return false
+            await fulfill(route, {
+              ...DEFAULT_HEAL_INTERACTION_MAPPINGS_API,
+              launch_infrastructure_scenario_ids: [
+                ...(DEFAULT_HEAL_INTERACTION_MAPPINGS_API.launch_infrastructure_scenario_ids || []),
+                "page_load",
+              ],
+            })
+            return true
+    
+    },
+    async ({ route, path, method, url, request }) => {
+      if (!(path.includes("/configuration/integrations/platform-status") && method === "GET")) return false
+            await fulfill(route, {
+              platforms: {
+                gtm: {
+                  integration: "gtm",
+                  connected: deployConnected && auditType === "gtm",
+                  status: deployConnected && auditType === "gtm" ? "connected" : "disconnected",
+                },
+                adobe_launch: {
+                  integration: "adobe_launch",
+                  connected: deployConnected && auditType === "launch",
+                  status: deployConnected && auditType === "launch" ? "connected" : "disconnected",
+                },
+                adobe_experience_platform: {
+                  integration: "adobe_experience_platform",
+                  connected: false,
+                  status: "disconnected",
+                },
+              },
+            })
+            return true
+    
+    },
+    async ({ route, path, method, url, request }) => {
+      if (!(path.includes("/complete-details") && method === "GET")) return false
+            await fulfill(route, {
+              project_id: PROJECT_ID,
+              details: HEALABLE_GOALS,
+            })
+            return true
+    
+    },
+    async ({ route, path, method, url, request }) => {
+      if (!(path.includes("/complete-details") && method === "POST")) return false
+            await fulfill(route, {
+              message: "saved",
+              project_id: PROJECT_ID,
+              goals_count: 1,
+              metrics_count: 1,
+            })
+            return true
+    
+    },
+    async ({ route, path, method, url, request }) => {
+      if (!(path.includes("/autotag/by-project/") && method === "GET")) return false
+            if (!deployConnected) {
+              await fulfill(route, { detail: "not found" }, 404)
+            return true
+            }
+            await fulfill(route, {
+              project_id: PROJECT_ID,
+              configurations: [
+                {
+                  id: 9,
+                  implementation_id: history?.implementationId ?? null,
+                  auto_tag_schema_details: history?.details ?? {
+                    gtm_account_id: "1",
+                    gtm_container_id: "GTM-E2E",
+                  },
+                },
+              ],
+            })
+            return true
+    
+    },
+    async ({ route, path, method, url, request }) => {
+      if (!(path.endsWith("/deploy-requests") && method === "GET")) return false
+            await fulfill(route, state.pendingRows)
+            return true
+    
+    },
+    async ({ route, path, method, url, request }) => {
+      if (!(path.endsWith("/deploy-requests") && method === "POST")) return false
+            state.deployRequestPosts += 1
+            state.lastDeployRequestBody = request.postDataJSON() as Record<string, unknown>
+            const created = {
+              id: 90 + state.deployRequestPosts,
+              project_id: PROJECT_ID,
+              config_id: 9,
+              deployment_type: auditType === "gtm" ? "gtm" : "adobe",
+              status: "pending",
+              action: asString(state.lastDeployRequestBody?.action) || "heal",
+              payload: state.lastDeployRequestBody?.payload || {},
+              payload_summary: null,
+              runnable: false,
+              run_status: null,
+              run_completed_at: null,
+              run_error: null,
+              requested_by_user_id: 3,
+              requested_by_email: "e2e.editor@example.com",
+              requested_by_role: "editor",
+              reviewed_by_user_id: null,
+              reviewed_by_email: null,
+              review_comment: null,
+              implementation_id: null,
+              available_actions: ["cancel"],
+              created_at: new Date().toISOString(),
+              updated_at: new Date().toISOString(),
+            }
+            state.pendingRows = [created, ...state.pendingRows]
+            await fulfill(route, created)
+            return true
+    
+    },
+    async ({ route, path, method, url, request }) => {
+      if (!(path.includes("/gtm/trigger-implementation") && method === "POST")) return false
+            state.triggerPosts += 1
+            state.lastTriggerBody = request.postDataJSON() as Record<string, unknown>
+            if (options.triggerFail) {
+              await fulfill(route, { detail: "Simulated GTM deploy failure" }, 500)
+            return true
+            }
+            await fulfill(route, {
+              implementation_id: "gtm_impl_heal_run",
+              config_id: 9,
+              status: "started",
+            })
+            return true
+    
+    },
+    async ({ route, path, method, url, request }) => {
+      if (!(path.includes("/adobe/trigger-implementation") && method === "POST")) return false
+            state.triggerPosts += 1
+            state.lastTriggerBody = request.postDataJSON() as Record<string, unknown>
+            if (options.triggerFail) {
+              await fulfill(route, { detail: "Simulated Adobe deploy failure" }, 500)
+            return true
+            }
+            await fulfill(route, {
+              implementation_id: "adobe_impl_heal_run",
+              config_id: 9,
+              status: "started",
+            })
+            return true
+    
+    },
+    async ({ route, path, method, url, request }) => {
+      if (!(path.match(/\/adobe\/rollback\/[^/]+\/cancel$/) && method === "POST")) return false
+            state.adobeCancelPosts += 1
+            await fulfill(route, { status: "cancelling", message: "Cancel requested" })
+            return true
+    
+    },
+    async ({ route, path, method, url, request }) => {
+      if (!(path.includes("/adobe/rollback") && method === "POST")) return false
+            state.adobeRollbackPosts += 1
+            const delay = options.adobeRollbackDelayMs ?? 0
+            if (delay > 0) {
+              await new Promise((r) => setTimeout(r, delay))
+            }
+            await fulfill(route, {
+              status: "completed",
+              adobe_rollback_status: "completed",
+              message: "Rolled back",
+            })
+            return true
+    
+    },
+    async ({ route, path, method, url, request }) => {
+      if (!(path.includes("/gtm/rollback") && method === "POST")) return false
+            await fulfill(route, {
+              status: "completed",
+              gtm_rollback_status: "completed",
+              message: "Rolled back",
+            })
+            return true
+    
+    },
+    async ({ route, path, method, url, request }) => {
+      if (!(path.includes("/analytics-presence-audit/dashboard") && method === "GET")) return false
+            await fulfill(route, {
+              count: 1,
+              total_records: 1,
+              total_pages: 1,
+              page: 1,
+              page_size: 10,
+              projects: [
+                {
+                  id: PROJECT_ID,
+                  title: "Completed Site",
+                  project_name: "Completed Site",
+                  project_domain_url: RESULTS_URL,
+                  project_analytics_tool:
+                    auditType === "gtm" ? "Google Tag Manager" : "Adobe Analytics",
+                  project_detected_tools:
+                    auditType === "gtm" ? "Google Tag Manager" : "Adobe Analytics",
+                  created_date: "2026-07-01T10:00:00+00:00",
+                  audits: [buildAudit(auditType)],
+                },
+              ],
+              summary: {
+                completed: 1,
+                completed_this_month: 1,
+                yet_to_start: 0,
+                cancelled: 0,
+                cancelled_this_quarter: 0,
+                action_needed: 0,
+              },
+            })
+            return true
+    
+    },
+    async ({ route, path, method, url, request }) => {
+      if (!((path === "/api/projects" || path.endsWith("/projects")) && method === "GET")) return false
+            await fulfill(route, {
+              projects: [
+                {
+                  id: PROJECT_ID,
+                  title: "Completed Site",
+                  project_name: "Completed Site",
+                  project_domain_url: RESULTS_URL,
+                  project_analytics_tool:
+                    auditType === "gtm" ? "Google Tag Manager" : "Adobe Analytics",
+                  project_detected_tools:
+                    auditType === "gtm" ? "Google Tag Manager" : "Adobe Analytics",
+                  project_industry_id: 1,
+                  created_date: "2026-07-01T10:00:00+00:00",
+                  audits: [],
+                },
+              ],
+              count: 1,
+            })
+            return true
+    
+    },
+    async ({ route, path, method, url, request }) => {
+      if (!(/\/projects\/\d+$/.test(path) && method === "GET")) return false
+            await fulfill(route, {
+              id: PROJECT_ID,
+              title: "Completed Site",
+              project_domain_url: RESULTS_URL,
+              project_industry_id: 1,
+            })
+            return true
+    
+    },
+    async ({ route, path, method, url, request }) => {
+      if (!(path.includes("/analytics-presence-audit/by-id/") && method === "GET")) return false
+            await fulfill(route, buildAudit(auditType))
+            return true
+    
+    },
+    async ({ route, path, method, url, request }) => {
+      if (!(/\/analytics-presence-audit\/[^/]+\/scenarios$/.test(path) && method === "GET")) return false
+            await fulfill(route, baseScenarios())
+            return true
+    
+    },
+    async ({ route, path, method, url, request }) => {
+      if (!(/\/analytics-presence-audit\/[^/]+\/(status|logs)$/.test(path) && method === "GET")) return false
+            if (path.endsWith("/logs")) {
+              await fulfill(route, { logs: [] })
+            return true
+            }
+            await fulfill(route, {
+              status: "COMPLETED",
+              progress_percentage: 100,
+              current_activity: "Completed",
+            })
+            return true
+    
+    },
+    async ({ route, path, method, url, request }) => {
+      if (!(/\/analytics-presence-audit\/[^/?]+$/.test(path) && method === "GET")) return false
+            await fulfill(route, buildAudit(auditType))
+            return true
+    
+    },
+    async ({ route, path, method, url, request }) => {
+      if (!(path.includes("/audit/interaction-filters") && method === "GET")) return false
+            await fulfill(route, {
+              filter_keys: [
+                {
+                  key: "page_load",
+                  label: "Page Load",
+                  taxonomy_category_key: "navigation",
+                  taxonomy_category_label: "Navigation",
+                  is_active: true,
+                  sort_order: 1,
+                },
+                {
+                  key: "click",
+                  label: "Click",
+                  taxonomy_category_key: "engagement",
+                  taxonomy_category_label: "Engagement",
+                  is_active: true,
+                  sort_order: 1,
+                },
+              ],
+            })
+            return true
+    
     }
-
-    if (path.includes("/public/features") && method === "GET") {
-      return fulfill(route, { approval_enabled: approvalEnabled })
-    }
-
-    if (path.includes("/heal/interaction-mappings")) {
-      return fulfill(route, {
-        ...DEFAULT_HEAL_INTERACTION_MAPPINGS_API,
-        launch_infrastructure_scenario_ids: [
-          ...(DEFAULT_HEAL_INTERACTION_MAPPINGS_API.launch_infrastructure_scenario_ids || []),
-          "page_load",
-        ],
-      })
-    }
-
-    if (path.includes("/configuration/integrations/platform-status") && method === "GET") {
-      return fulfill(route, {
-        platforms: {
-          gtm: {
-            integration: "gtm",
-            connected: deployConnected && auditType === "gtm",
-            status: deployConnected && auditType === "gtm" ? "connected" : "disconnected",
-          },
-          adobe_launch: {
-            integration: "adobe_launch",
-            connected: deployConnected && auditType === "launch",
-            status: deployConnected && auditType === "launch" ? "connected" : "disconnected",
-          },
-          adobe_experience_platform: {
-            integration: "adobe_experience_platform",
-            connected: false,
-            status: "disconnected",
-          },
-        },
-      })
-    }
-
-    if (path.includes("/complete-details") && method === "GET") {
-      return fulfill(route, {
-        project_id: PROJECT_ID,
-        details: HEALABLE_GOALS,
-      })
-    }
-
-    if (path.includes("/complete-details") && method === "POST") {
-      return fulfill(route, {
-        message: "saved",
-        project_id: PROJECT_ID,
-        goals_count: 1,
-        metrics_count: 1,
-      })
-    }
-
-    if (path.includes("/autotag/by-project/") && method === "GET") {
-      if (!deployConnected) {
-        return fulfill(route, { detail: "not found" }, 404)
-      }
-      return fulfill(route, {
-        project_id: PROJECT_ID,
-        configurations: [
-          {
-            id: 9,
-            implementation_id: history?.implementationId ?? null,
-            auto_tag_schema_details: history?.details ?? {
-              gtm_account_id: "1",
-              gtm_container_id: "GTM-E2E",
-            },
-          },
-        ],
-      })
-    }
-
-    if (path.endsWith("/deploy-requests") && method === "GET") {
-      return fulfill(route, state.pendingRows)
-    }
-
-    if (path.endsWith("/deploy-requests") && method === "POST") {
-      state.deployRequestPosts += 1
-      state.lastDeployRequestBody = req.postDataJSON() as Record<string, unknown>
-      const created = {
-        id: 90 + state.deployRequestPosts,
-        project_id: PROJECT_ID,
-        config_id: 9,
-        deployment_type: auditType === "gtm" ? "gtm" : "adobe",
-        status: "pending",
-        action: String(state.lastDeployRequestBody?.action || "heal"),
-        payload: state.lastDeployRequestBody?.payload || {},
-        payload_summary: null,
-        runnable: false,
-        run_status: null,
-        run_completed_at: null,
-        run_error: null,
-        requested_by_user_id: 3,
-        requested_by_email: "e2e.editor@example.com",
-        requested_by_role: "editor",
-        reviewed_by_user_id: null,
-        reviewed_by_email: null,
-        review_comment: null,
-        implementation_id: null,
-        available_actions: ["cancel"],
-        created_at: new Date().toISOString(),
-        updated_at: new Date().toISOString(),
-      }
-      state.pendingRows = [created, ...state.pendingRows]
-      return fulfill(route, created)
-    }
-
-    if (path.includes("/gtm/trigger-implementation") && method === "POST") {
-      state.triggerPosts += 1
-      state.lastTriggerBody = req.postDataJSON() as Record<string, unknown>
-      if (options.triggerFail) {
-        return fulfill(route, { detail: "Simulated GTM deploy failure" }, 500)
-      }
-      return fulfill(route, {
-        implementation_id: "gtm_impl_heal_run",
-        config_id: 9,
-        status: "started",
-      })
-    }
-
-    if (path.includes("/adobe/trigger-implementation") && method === "POST") {
-      state.triggerPosts += 1
-      state.lastTriggerBody = req.postDataJSON() as Record<string, unknown>
-      if (options.triggerFail) {
-        return fulfill(route, { detail: "Simulated Adobe deploy failure" }, 500)
-      }
-      return fulfill(route, {
-        implementation_id: "adobe_impl_heal_run",
-        config_id: 9,
-        status: "started",
-      })
-    }
-
-    if (path.match(/\/adobe\/rollback\/[^/]+\/cancel$/) && method === "POST") {
-      state.adobeCancelPosts += 1
-      return fulfill(route, { status: "cancelling", message: "Cancel requested" })
-    }
-
-    if (path.includes("/adobe/rollback") && method === "POST") {
-      state.adobeRollbackPosts += 1
-      const delay = options.adobeRollbackDelayMs ?? 0
-      if (delay > 0) {
-        await new Promise((r) => setTimeout(r, delay))
-      }
-      return fulfill(route, {
-        status: "completed",
-        adobe_rollback_status: "completed",
-        message: "Rolled back",
-      })
-    }
-
-    if (path.includes("/gtm/rollback") && method === "POST") {
-      return fulfill(route, {
-        status: "completed",
-        gtm_rollback_status: "completed",
-        message: "Rolled back",
-      })
-    }
-
-    if (path.includes("/analytics-presence-audit/dashboard") && method === "GET") {
-      return fulfill(route, {
-        count: 1,
-        total_records: 1,
-        total_pages: 1,
-        page: 1,
-        page_size: 10,
-        projects: [
-          {
-            id: PROJECT_ID,
-            title: "Completed Site",
-            project_name: "Completed Site",
-            project_domain_url: RESULTS_URL,
-            project_analytics_tool:
-              auditType === "gtm" ? "Google Tag Manager" : "Adobe Analytics",
-            project_detected_tools:
-              auditType === "gtm" ? "Google Tag Manager" : "Adobe Analytics",
-            created_date: "2026-07-01T10:00:00+00:00",
-            audits: [buildAudit(auditType)],
-          },
-        ],
-        summary: {
-          completed: 1,
-          completed_this_month: 1,
-          yet_to_start: 0,
-          cancelled: 0,
-          cancelled_this_quarter: 0,
-          action_needed: 0,
-        },
-      })
-    }
-
-    if ((path === "/api/projects" || path.endsWith("/projects")) && method === "GET") {
-      return fulfill(route, {
-        projects: [
-          {
-            id: PROJECT_ID,
-            title: "Completed Site",
-            project_name: "Completed Site",
-            project_domain_url: RESULTS_URL,
-            project_analytics_tool:
-              auditType === "gtm" ? "Google Tag Manager" : "Adobe Analytics",
-            project_detected_tools:
-              auditType === "gtm" ? "Google Tag Manager" : "Adobe Analytics",
-            project_industry_id: 1,
-            created_date: "2026-07-01T10:00:00+00:00",
-            audits: [],
-          },
-        ],
-        count: 1,
-      })
-    }
-
-    if (/\/projects\/\d+$/.test(path) && method === "GET") {
-      return fulfill(route, {
-        id: PROJECT_ID,
-        title: "Completed Site",
-        project_domain_url: RESULTS_URL,
-        project_industry_id: 1,
-      })
-    }
-
-    if (path.includes("/analytics-presence-audit/by-id/") && method === "GET") {
-      return fulfill(route, buildAudit(auditType))
-    }
-
-    if (/\/analytics-presence-audit\/[^/]+\/scenarios$/.test(path) && method === "GET") {
-      return fulfill(route, baseScenarios())
-    }
-
-    if (/\/analytics-presence-audit\/[^/]+\/(status|logs)$/.test(path) && method === "GET") {
-      if (path.endsWith("/logs")) {
-        return fulfill(route, { logs: [] })
-      }
-      return fulfill(route, {
-        status: "COMPLETED",
-        progress_percentage: 100,
-        current_activity: "Completed",
-      })
-    }
-
-    if (/\/analytics-presence-audit\/[^/?]+$/.test(path) && method === "GET") {
-      return fulfill(route, buildAudit(auditType))
-    }
-
-    if (path.includes("/audit/interaction-filters") && method === "GET") {
-      return fulfill(route, {
-        filter_keys: [
-          {
-            key: "page_load",
-            label: "Page Load",
-            taxonomy_category_key: "navigation",
-            taxonomy_category_label: "Navigation",
-            is_active: true,
-            sort_order: 1,
-          },
-          {
-            key: "click",
-            label: "Click",
-            taxonomy_category_key: "engagement",
-            taxonomy_category_label: "Engagement",
-            is_active: true,
-            sort_order: 1,
-          },
-        ],
-      })
-    }
-
-    // Industry KPI stubs (best-effort when goals already cover).
-    if (path.includes("/kpi/") || path.includes("/goals")) {
-      return fulfill(route, [])
-    }
-
-    return fulfill(route, { ok: true })
-  }
+  ]
+  if (await dispatchMockRoutes(route, handlers)) return
+  await fulfill(route, { ok: true })
+}
 
   await page.route("http://localhost:8000/api/**", apiHandler)
   await page.route("http://127.0.0.1:8000/api/**", apiHandler)
@@ -669,7 +715,7 @@ test.describe("Audit D2 — Heal / Rollback", () => {
     ).toBeVisible({ timeout: 15_000 })
     expect(state.deployRequestPosts).toBeGreaterThanOrEqual(1)
     expect(state.triggerPosts).toBe(0)
-    expect(String(state.lastDeployRequestBody?.action || "")).toBe("heal")
+    expect(asString(state.lastDeployRequestBody?.action)).toBe("heal")
   })
 
   test("admin Heal Now opens confirm and can start deploy when connected", async ({ page }) => {
@@ -819,7 +865,7 @@ test.describe("Audit D2 — Heal / Rollback", () => {
       timeout: 15_000,
     })
     expect(state.deployRequestPosts).toBeGreaterThanOrEqual(1)
-    expect(String(state.lastDeployRequestBody?.action || "")).toBe("rollback")
+    expect(asString(state.lastDeployRequestBody?.action)).toBe("rollback")
     expect(state.adobeRollbackPosts).toBe(0)
   })
 })

@@ -8,6 +8,7 @@ import { Target, BarChart3, Plus, Search, Filter, ArrowDownWideNarrow, Play, Che
 import { Link } from "react-router-dom"
 import { useEffect, useState, useMemo, useCallback } from "react"
 import { getProjectsPage, type Project, type ProjectStage, getXdrDashboardCounts } from "@/app/actions"
+import { asString } from "@/lib/as-string"
 import {
   Dialog,
   DialogContent,
@@ -75,7 +76,7 @@ const getStageColor = (stage: ProjectStage) => {
 }
 
 const displayAnalyticsToolLabel = (toolRaw: unknown): string => {
-  const tool = String(toolRaw ?? "").trim()
+  const tool = asString(toolRaw)
   const lower = tool.toLowerCase()
   if (
     lower === "adobe experience platform web sdk" ||
@@ -172,11 +173,11 @@ export default function DesignPage() {
   useEffect(() => {
     setCurrentMainStep("xdr")
     setCurrentSubStep("define-goals")
-    void fetchDashboardCounts()
+    fetchDashboardCounts().catch(() => {})
   }, [fetchDashboardCounts, setCurrentMainStep, setCurrentSubStep])
 
   useEffect(() => {
-    void fetchProjectsPage()
+    fetchProjectsPage().catch(() => {})
   }, [fetchProjectsPage])
 
   const fetchDashboardData = useCallback(async () => {
@@ -191,18 +192,18 @@ export default function DesignPage() {
   useEffect(() => {
     const handleVisibilityChange = () => {
       if (!document.hidden) {
-        void fetchDashboardData()
+        fetchDashboardData().catch(() => {})
       }
     }
 
     const handleFocus = () => {
-      void fetchDashboardData()
+      fetchDashboardData().catch(() => {})
     }
 
     const channel = new BroadcastChannel("project-updates")
     channel.onmessage = (event) => {
       if (event.data.type === "PROJECT_CREATED" || event.data.type === "PROJECT_STATUS_UPDATED") {
-        void fetchDashboardData()
+        fetchDashboardData().catch(() => {})
       }
     }
 
@@ -460,19 +461,22 @@ export default function DesignPage() {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {isProjectsLoading ? (
+              {isProjectsLoading && (
                 <TableRow>
                   <TableCell colSpan={6} className="text-center py-8 text-muted-foreground">
                     Loading projects...
                   </TableCell>
                 </TableRow>
-              ) : projects.length === 0 ? (
+              )}
+              {!isProjectsLoading && projects.length === 0 && (
                 <TableRow>
                   <TableCell colSpan={6} className="text-center py-8 text-muted-foreground">
                     No projects found
                   </TableCell>
                 </TableRow>
-              ) : (
+              )}
+              {!isProjectsLoading &&
+                projects.length > 0 &&
                 projects.map((project) => (
                   <TableRow key={project.id}>
                     <TableCell className="font-medium pl-7">{project.name}</TableCell>
@@ -494,8 +498,7 @@ export default function DesignPage() {
                       </div>
                     </TableCell>
                   </TableRow>
-                ))
-              )}
+                ))}
             </TableBody>
           </Table>
         </div>

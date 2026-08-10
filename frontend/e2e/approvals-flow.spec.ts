@@ -15,7 +15,11 @@ async function seedAuth(
     id: userId,
     role,
     email,
-    name: role === "admin" ? "E2E Admin" : role === "editor" ? "E2E Editor" : "E2E Viewer",
+    name: (() => {
+      if (role === "admin") return "E2E Admin"
+      if (role === "editor") return "E2E Editor"
+      return "E2E Viewer"
+    })(),
   }
   await page.addInitScript(
     ({ authToken, userData }) => {

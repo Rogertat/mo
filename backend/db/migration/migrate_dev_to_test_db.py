@@ -11,8 +11,16 @@ Usage:
 """
 from __future__ import annotations
 
-import argparse
+from pathlib import Path
 import sys
+
+_BACKEND_DIR = Path(__file__).resolve().parents[2]
+if str(_BACKEND_DIR) not in sys.path:
+    sys.path.insert(0, str(_BACKEND_DIR))
+
+from db.migration.db_targets import require_db_password, source_db, target_db  # noqa: E402
+
+import argparse
 from typing import Any
 
 import pymysql
@@ -20,23 +28,8 @@ from pymysql.cursors import DictCursor
 
 BATCH_SIZE = 500
 
-# Dev DB — backend/.env lines 1-5
-SOURCE_DB: dict[str, Any] = {
-    "host": "10.100.21.222",
-    "port": 3306,
-    "user": "karthickvel",
-    "password": "Kar#do@2506",
-    "database": "acc_xdr",
-}
-
-# Test DB — backend/.env lines 6-11
-TARGET_DB: dict[str, Any] = {
-    "host": "10.100.21.234",
-    "port": 3306,
-    "user": "jothi",
-    "password": "Xera$531",
-    "database": "acc_xdr",
-}
+SOURCE_DB = source_db()
+TARGET_DB = target_db()
 
 
 def _connect(config: dict[str, Any]) -> pymysql.connections.Connection:
@@ -196,6 +189,9 @@ def parse_args() -> argparse.Namespace:
 
 
 def main() -> int:
+    require_db_password(SOURCE_DB, label="SOURCE (dev)", env_var="DEV_DB_PASSWORD")
+    require_db_password(TARGET_DB, label="TARGET (test)", env_var="TEST_DB_PASSWORD")
+
     args = parse_args()
 
     source = verify_connection("SOURCE (dev)", SOURCE_DB)

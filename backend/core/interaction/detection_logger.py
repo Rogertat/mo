@@ -35,8 +35,12 @@ import re
 import threading
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
+from core.interaction.metadata_log import (
+    format_metadata_log_lines,
+    metadata_one_liner,
+)
 from monitoring.logging_config import (
     get_crawl_logs_dir,
     is_detail_file_logging_enabled,
@@ -76,6 +80,348 @@ def _short_session_id(audit_session_id) -> str:
 
 def _squash(text, limit: int) -> str:
     return " ".join(str(text or "").split())[:limit]
+
+
+def _meta_dict(row: Dict[str, Any]) -> Dict[str, Any]:
+    meta = row.get("element_metadata")
+    return meta if isinstance(meta, dict) else {}
+
+
+def _interaction_label(row: Dict[str, Any]) -> str:
+    meta = _meta_dict(row)
+    element = row.get("element") if isinstance(row.get("element"), dict) else {}
+    return str(
+        meta.get("control_label")
+        or row.get("title")
+        or element.get("text")
+        or element.get("aria_label")
+        or row.get("scenario_title")
+        or row.get("interaction_filter_key")
+        or "unknown"
+    ).strip()
+
+
+def _interaction_selector(row: Dict[str, Any]) -> str:
+    meta = _meta_dict(row)
+    locator = row.get("locator") if isinstance(row.get("locator"), dict) else {}
+    element = row.get("element") if isinstance(row.get("element"), dict) else {}
+    return str(
+        meta.get("selector")
+        or locator.get("selector")
+        or element.get("selector")
+        or ""
+    ).strip()
+
+
+def _filter_key(row: Dict[str, Any]) -> str:
+    meta = _meta_dict(row)
+    return str(
+        row.get("interaction_filter_key")
+        or meta.get("final_interaction_filter_key")
+        or meta.get("runtime_interaction_filter_key")
+        or meta.get("detected_interaction_filter_key")
+        or ""
+    ).strip().lower()
+
+
+def _mapping_fields(row: Dict[str, Any]) -> Tuple[str, str, str]:
+    """Return (discovered_or_catalog_key, final_supported_key, source)."""
+    meta = _meta_dict(row)
+    catalog = str(
+        meta.get("detected_interaction_filter_key")
+        or row.get("interaction_filter_key")
+        or ""
+    ).strip().lower()
+    final = str(
+        meta.get("final_interaction_filter_key")
+        or meta.get("runtime_interaction_filter_key")
+        or row.get("interaction_filter_key")
+        or catalog
+    ).strip().lower()
+    source = str(meta.get("classification_source") or "").strip()
+    if not source:
+        signals = row.get("classification_signals")
+        if isinstance(signals, dict):
+            source = str(signals.get("rule") or "").strip()
+    if not source:
+        source = str(row.get("discovery_source") or "catalog").strip() or "catalog"
+    return catalog or final, final or catalog, source
+
+
+def _beacon_status(scenario: Dict[str, Any]) -> Tuple[str, str]:
+    """Return (YES|NO|N/A, reason)."""
+    window = scenario.get("evidence_window")
+    if isinstance(window, dict) and window:
+        matched = bool(window.get("matched"))
+        reason = str(
+            window.get("observed_reason")
+            if matched
+            else window.get("not_observed_reason")
+            or ""
+        ).strip()
+        return ("YES" if matched else "NO"), reason
+    evidence = scenario.get("evidence")
+    if isinstance(evidence, list) and any(str(x or "").strip() for x in evidence):
+        return "YES", "evidence_present"
+    status = str(scenario.get("status") or "").upper()
+    if status == "PASS":
+        return "YES", "status_pass"
+    if status == "INFO":
+        return "N/A", "not_exercised"
+    return "NO", str(scenario.get("gap_code") or scenario.get("blocked_reason") or "no_beacon")
+
+
+def _outcome_bucket(scenario: Dict[str, Any]) -> Tuple[str, str]:
+    """Return (MAPPED|SKIPPED|FAILED|WARNED, reason)."""
+    status = str(scenario.get("status") or "").upper()
+    details = _squash(scenario.get("ui_details") or scenario.get("details") or "", 220)
+    gap = str(scenario.get("gap_code") or "").strip()
+    blocked = str(scenario.get("blocked_reason") or "").strip()
+    reason_parts = [p for p in (gap, blocked, details) if p]
+    reason = " | ".join(reason_parts) if reason_parts else "n/a"
+    if status == "PASS":
+        return "MAPPED", reason if gap or blocked else "ok"
+    if status == "INFO":
+        return "SKIPPED", reason
+    if status == "WARN":
+        return "WARNED", reason
+    if status in {"FAIL", "ERROR"}:
+        return "FAILED", reason
+    return status or "UNKNOWN", reason
+
+
+def _platform_from_row(row: Dict[str, Any], fallback: str = "") -> str:
+    meta = _meta_dict(row)
+    return str(
+        row.get("platform")
+        or row.get("platform_id")
+        or meta.get("platform")
+        or meta.get("platform_id")
+        or fallback
+        or ""
+    ).strip().lower()
+
+
+def _append_metadata_block(
+    lines: List[str],
+    row: Dict[str, Any],
+    *,
+    stamp: str,
+    platform: str = "",
+) -> None:
+    """Append a consistent METADATA block beside one interaction."""
+    try:
+        plat = _platform_from_row(row, platform)
+        payload = dict(row)
+        meta = payload.get("element_metadata")
+        if isinstance(meta, dict):
+            meta = dict(meta)
+            if plat:
+                meta.setdefault("platform", plat)
+                meta.setdefault("platform_id", plat)
+            payload["element_metadata"] = meta
+        elif plat:
+            payload["element_metadata"] = {"platform": plat, "platform_id": plat}
+        lines.extend(
+            format_metadata_log_lines(
+                payload,
+                stamp=stamp,
+                indent="            ",
+                platform=plat,
+                include_header=True,
+            )
+        )
+    except Exception:
+        lines.append(f"[{stamp}]             --- METADATA --- (unavailable)")
+
+
+def build_page_interaction_rollup_lines(
+    url: Optional[str],
+    *,
+    inventory: Optional[list] = None,
+    scenarios: Optional[list] = None,
+    stamp: Optional[str] = None,
+    platform: str = "",
+) -> Tuple[list, list]:
+    """Build (summary_lines, detail_lines) for one URL's interaction rollup."""
+    ts = stamp or datetime.now().strftime("%H:%M:%S")
+    inv = [i for i in (inventory or []) if isinstance(i, dict)]
+    scens = [s for s in (scenarios or []) if isinstance(s, dict)]
+    page = str(url or "").strip() or "?"
+    plat = str(platform or "").strip().lower()
+
+    mapped = skipped = failed = warned = 0
+    for s in scens:
+        bucket, _ = _outcome_bucket(s)
+        if bucket == "MAPPED":
+            mapped += 1
+        elif bucket == "SKIPPED":
+            skipped += 1
+        elif bucket == "FAILED":
+            failed += 1
+        elif bucket == "WARNED":
+            warned += 1
+
+    beacon_yes = 0
+    beacon_no = 0
+    for s in scens:
+        flag, _ = _beacon_status(s)
+        if flag == "YES":
+            beacon_yes += 1
+        elif flag == "NO":
+            beacon_no += 1
+
+    header = [
+        "",
+        f"[{ts}] INTERACTION ROLLUP | {page}",
+        f"[{ts}]   discovered={len(inv)}  ui_scenarios={len(scens)}  "
+        f"mapped_ok={mapped}  skipped={skipped}  failed={failed}  warned={warned}  "
+        f"beacon_yes={beacon_yes}  beacon_no={beacon_no}",
+        f"[{ts}]   collectors: DOM+Event+Tracking+Network "
+        f"(detail sections EVENT_TIMELINE / TRACKING_CALLS / NETWORK_BEACONS when present)",
+        f"[{ts}]   metadata: canonical block beside each discovered + scored interaction "
+        f"(key/category/platform/label/tag/selector/href)",
+    ]
+    if plat:
+        header.insert(2, f"[{ts}]   platform={plat}")
+
+    # --- discovered (detail) ---
+    detail: list = list(header)
+    detail.append(f"[{ts}]   --- DISCOVERED INTERACTIONS ({len(inv)}) ---")
+    if not inv:
+        detail.append(f"[{ts}]     (none — catalog keys may be scenario-only, e.g. page_load)")
+    else:
+        for idx, item in enumerate(inv, start=1):
+            key = _filter_key(item)
+            label = _interaction_label(item)
+            selector = _interaction_selector(item)
+            source = str(item.get("discovery_source") or "cdp").strip()
+            line = (
+                f"[{ts}]     {idx}. [{key or '?'}] \"{_squash(label, 80)}\" "
+                f"source={source}"
+            )
+            if selector:
+                line += f" selector={_squash(selector, 120)}"
+            limitations = item.get("limitations") or []
+            if limitations:
+                line += f" limits={','.join(str(x) for x in limitations)}"
+            detail.append(line)
+            _append_metadata_block(detail, item, stamp=ts, platform=plat)
+
+    # --- mapping ---
+    detail.append(f"[{ts}]   --- MAPPING TO SUPPORTED INTERACTIONS ---")
+    mapping_rows: list = []
+    if inv:
+        for item in inv:
+            catalog, final, source = _mapping_fields(item)
+            label = _interaction_label(item)
+            if catalog and final and catalog != final:
+                verdict = f"REMAPPED {catalog} -> {final}"
+            elif final:
+                verdict = f"MAPPED -> {final}"
+            else:
+                verdict = "UNMAPPED"
+            mapping_rows.append((label, catalog, final, source, verdict))
+            detail.append(
+                f"[{ts}]     \"{_squash(label, 80)}\" "
+                f"discovered_as={catalog or '?'} supported={final or '?'} "
+                f"({verdict}; via {source})"
+            )
+    # Scenario-only keys (e.g. page_load) not in inventory
+    inv_keys = {_filter_key(i) for i in inv}
+    for s in scens:
+        key = _filter_key(s)
+        if key and key not in inv_keys:
+            catalog, final, source = _mapping_fields(s)
+            label = _interaction_label(s)
+            verdict = "MAPPED -> " + (final or key) if final or key else "UNMAPPED"
+            mapping_rows.append((label, catalog or key, final or key, source, verdict))
+            detail.append(
+                f"[{ts}]     \"{_squash(label, 80)}\" "
+                f"discovered_as={catalog or key or '?'} supported={final or key or '?'} "
+                f"({verdict}; via {source}; scenario-only)"
+            )
+    if not mapping_rows:
+        detail.append(f"[{ts}]     (no mapping rows)")
+
+    # --- beacon + outcome ---
+    detail.append(f"[{ts}]   --- BEACON + OUTCOME (per interaction) ---")
+    if not scens:
+        detail.append(f"[{ts}]     (no scenarios)")
+    for s in scens:
+        key = _filter_key(s)
+        label = _interaction_label(s)
+        bucket, reason = _outcome_bucket(s)
+        beacon, beacon_reason = _beacon_status(s)
+        status = str(s.get("status") or "?").upper()
+        detail.append(
+            f"[{ts}]     [{bucket}] status={status} key={key or '?'} "
+            f"\"{_squash(label, 70)}\" beacon={beacon}"
+            + (f" ({_squash(beacon_reason, 120)})" if beacon_reason else "")
+        )
+        detail.append(f"[{ts}]             reason: {_squash(reason, 300)}")
+        _append_metadata_block(detail, s, stamp=ts, platform=plat)
+        try:
+            from core.audit.collectors.evidence_correlate import (
+                correlate_from_evidence_window,
+                format_correlation_log_lines,
+            )
+
+            window = s.get("evidence_window") if isinstance(s.get("evidence_window"), dict) else {}
+            corr = s.get("collector_correlation")
+            if not isinstance(corr, dict) or not corr:
+                corr = correlate_from_evidence_window(window, filter_key=key)
+            # Only emit sections when at least one collector reported data or hints.
+            layers = (corr or {}).get("layers") if isinstance(corr, dict) else {}
+            has_signal = False
+            if isinstance(layers, dict):
+                for layer in layers.values():
+                    if isinstance(layer, dict) and (
+                        layer.get("present") or layer.get("matched") or layer.get("miss_reason")
+                    ):
+                        has_signal = True
+                        break
+            if has_signal or (isinstance(corr, dict) and corr.get("hints")):
+                detail.extend(
+                    format_correlation_log_lines(corr, stamp=ts, indent="            ")
+                )
+        except Exception:
+            pass
+
+    # --- UI list (both files) ---
+    ui_block = [f"[{ts}]   --- UI INTERACTIONS (sent to / displayed in UI) ---"]
+    if not scens:
+        ui_block.append(f"[{ts}]     (none)")
+    else:
+        for idx, s in enumerate(scens, start=1):
+            key = _filter_key(s)
+            title = _squash(s.get("scenario_title") or _interaction_label(s), 100)
+            status = str(s.get("status") or "?").upper()
+            status_label = str(s.get("status_label") or status).strip()
+            bucket, _ = _outcome_bucket(s)
+            beacon, _ = _beacon_status(s)
+            sid = str(s.get("scenario_id") or "").strip()
+            ui_block.append(
+                f"[{ts}]     {idx}. [{status_label}/{bucket}] {key or '?'} | {title} "
+                f"| beacon={beacon}"
+                + (f" | id={sid}" if sid else "")
+            )
+            try:
+                ui_block.append(
+                    f"[{ts}]        meta: "
+                    f"{metadata_one_liner(s, platform=_platform_from_row(s, plat))}"
+                )
+            except Exception:
+                pass
+    detail.extend(ui_block)
+
+    summary = list(header)
+    summary.append(
+        f"[{ts}]   outcomes: MAPPED={mapped} SKIPPED={skipped} "
+        f"FAILED={failed} WARNED={warned}"
+    )
+    summary.extend(ui_block)
+    return summary, detail
 
 
 class InteractionDetectionRunLogger:
@@ -438,6 +784,31 @@ class InteractionDetectionRunLogger:
             else:
                 trimmed = _squash(json.dumps(payload, default=str), 400)
                 self._append_detail([f"[{ts}] EVENT {event or 'unknown'}: {trimmed}"])
+        except Exception:
+            pass
+
+    def page_interaction_rollup(
+        self,
+        url: Optional[str],
+        *,
+        inventory: Optional[list] = None,
+        scenarios: Optional[list] = None,
+    ) -> None:
+        """Write per-URL discovery / mapping / beacon / UI outcome sections.
+
+        Summary file gets the short counts + UI list. Detail file gets the full
+        discovered list, mapping table, and per-interaction beacon/outcome lines.
+        """
+        try:
+            summary_lines, detail_lines = build_page_interaction_rollup_lines(
+                url,
+                inventory=inventory,
+                scenarios=scenarios,
+                stamp=self._stamp(),
+                platform=self.audit_type,
+            )
+            self._append(summary_lines)
+            self._append_detail(detail_lines)
         except Exception:
             pass
 

@@ -7,7 +7,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { SidebarTrigger } from "@/components/ui/sidebar"
 import { Separator } from "@/components/ui/separator"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
-import { Shield, Pencil, Trash2, Check, Search, Users, Settings, Save, ChevronLeft, ChevronDown, ChevronUp, ScrollText, Network, KeyRound, GitBranch, Palette } from "lucide-react"
+import { Shield, Pencil, Trash2, Check, Search, Users, Settings, Save, ChevronLeft, ChevronDown, ChevronUp, ScrollText, Network, KeyRound, GitBranch, Palette, MousePointerClick } from "lucide-react"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { Checkbox } from "@/components/ui/checkbox"
 import { useState, useEffect, useCallback } from "react"
@@ -30,6 +30,7 @@ import { toast } from "@/components/ui/use-toast"
 import { Badge } from "@/components/ui/badge"
 import { SettingsActivityLog } from "@/components/settings-activity-log"
 import { HealInteractionMappingsSettings } from "@/components/heal-interaction-mappings-settings"
+import { InteractionManagementPage } from "@/components/interaction-management/interaction-management-page"
 import { WhiteLabelingSettings } from "@/components/white-label/white-labeling"
 import { ProjectPagination } from "@/components/project-pagination"
 
@@ -40,6 +41,7 @@ type SettingsTab =
   | "password"
   | "heal_mappings"
   | "white_labeling"
+  | "interactions"
 
 const SETTINGS_TABS = new Set<SettingsTab>([
   "users",
@@ -48,6 +50,7 @@ const SETTINGS_TABS = new Set<SettingsTab>([
   "password",
   "heal_mappings",
   "white_labeling",
+  "interactions",
 ])
 
 function parseSettingsTab(value: string | null): SettingsTab | null {
@@ -119,11 +122,11 @@ export default function SettingsPage() {
   const [isChangingPassword, setIsChangingPassword] = useState(false)
 
   useEffect(() => {
-    const rawUser = sessionStorage.getItem("user") || localStorage.getItem("user")
+    const rawUser = sessionStorage.getItem("user") ?? localStorage.getItem("user")
     if (!rawUser) return
     try {
       const parsed = JSON.parse(rawUser)
-      setCurrentUserRole(String(parsed?.role || "").toLowerCase())
+      setCurrentUserRole(String(parsed?.role ?? "").toLowerCase())
       setCurrentUserId(parsed?.id != null ? parsed.id : null)
     } catch {
       setCurrentUserRole("")
@@ -154,7 +157,13 @@ export default function SettingsPage() {
   useEffect(() => {
     // Wait until role is known so we don't bounce admin deep-links during initial load.
     if (!currentUserRole) return
-    if (!isAdmin && (settingsTab === "users" || settingsTab === "heal_mappings" || settingsTab === "white_labeling")) {
+    if (
+      !isAdmin &&
+      (settingsTab === "users" ||
+        settingsTab === "heal_mappings" ||
+        settingsTab === "white_labeling" ||
+        settingsTab === "interactions")
+    ) {
       setSettingsTab("integrations")
       setSearchParams(
         (prev) => {
@@ -195,7 +204,7 @@ export default function SettingsPage() {
     setEditName(u.name ?? "")
     setEditEmail(u.email ?? "")
     setEditStatus(u.status ?? "active")
-    setEditRole((u.role as UserRole) ?? "admin")
+    setEditRole(u.role ?? "admin")
     setEditPassword("")
     setEditPasswordConfirm("")
     setEditOpen(true)
@@ -218,7 +227,7 @@ export default function SettingsPage() {
   const loadUsersPage = useCallback(async () => {
     if (!isAdmin) return
     const result = await getUsers({
-      q: debouncedUserSearch || undefined,
+      q: debouncedUserSearch ?? undefined,
       role: roleFilter,
       status: statusFilter,
       page: usersCurrentPage,
@@ -230,7 +239,7 @@ export default function SettingsPage() {
   }, [isAdmin, debouncedUserSearch, roleFilter, statusFilter, usersCurrentPage, usersPageSize])
 
   useEffect(() => {
-    void loadUsersPage()
+    loadUsersPage().catch(() => {})
   }, [loadUsersPage])
 
   useEffect(() => {
@@ -247,7 +256,7 @@ export default function SettingsPage() {
       setNewUserStatus("active") // Reset status
       setNewUserPassword("")
       setNewUserPasswordConfirm("")
-      void loadUsersPage()
+      loadUsersPage().catch(() => {})
     } else if (addUserState?.message && !addUserState.success) {
       toast({
         title: "Error",
@@ -264,13 +273,13 @@ export default function SettingsPage() {
     if (!result.success || !result.data) {
       toast({
         title: "Error",
-        description: result.message || "Failed to load Web Proxy settings.",
+        description: result.message ?? "Failed to load Web Proxy settings.",
         variant: "destructive",
       })
       return
     }
     setWebProxyEnabled(!!result.data.enabled)
-    setWebProxyEntries(String(result.data.proxy_entries || ""))
+    setWebProxyEntries(String(result.data.proxy_entries ?? ""))
     setWebProxySource(result.data.source ?? null)
     setWebProxyUpdatedAt(result.data.updated_at ?? null)
     setWebProxyUpdatedBy(result.data.updated_by_email ?? null)
@@ -283,13 +292,13 @@ export default function SettingsPage() {
     if (!result.success || !result.data) {
       toast({
         title: "Error",
-        description: result.message || "Failed to save Web Proxy settings.",
+        description: result.message ?? "Failed to save Web Proxy settings.",
         variant: "destructive",
       })
       return false
     }
     setWebProxyEnabled(!!result.data.enabled)
-    setWebProxyEntries(String(result.data.proxy_entries || ""))
+    setWebProxyEntries(String(result.data.proxy_entries ?? ""))
     setWebProxySource(result.data.source ?? null)
     setWebProxyUpdatedAt(result.data.updated_at ?? null)
     setWebProxyUpdatedBy(result.data.updated_by_email ?? null)
@@ -308,7 +317,7 @@ export default function SettingsPage() {
     if (!result.success || !result.data) {
       toast({
         title: "Error",
-        description: result.message || "Failed to load Inactive Pixel Archive settings.",
+        description: result.message ?? "Failed to load Inactive Pixel Archive settings.",
         variant: "destructive",
       })
       return
@@ -328,7 +337,7 @@ export default function SettingsPage() {
     if (!result.success || !result.data) {
       toast({
         title: "Error",
-        description: result.message || "Failed to save Inactive Pixel Archive settings.",
+        description: result.message ?? "Failed to save Inactive Pixel Archive settings.",
         variant: "destructive",
       })
       return false
@@ -364,13 +373,13 @@ export default function SettingsPage() {
     const result = await changeOwnPassword(currentPasswordInput, newPasswordInput)
     setIsChangingPassword(false)
     if (!result.success) {
-      toast({ title: "Unable to change password", description: result.message || "Please try again.", variant: "destructive" })
+      toast({ title: "Unable to change password", description: result.message ?? "Please try again.", variant: "destructive" })
       return
     }
     setCurrentPasswordInput("")
     setNewPasswordInput("")
     setConfirmNewPasswordInput("")
-    toast({ title: "Password changed", description: result.message || "Password changed successfully.", variant: "default" })
+    toast({ title: "Password changed", description: result.message ?? "Password changed successfully.", variant: "default" })
   }
 
   const normalizeId = (id: User["id"]) => String(id)
@@ -489,6 +498,22 @@ export default function SettingsPage() {
               >
                 <Palette className="h-4 w-4" />
                 White Labeling
+              </button>
+            )}
+
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() => selectSettingsTab("interactions")}
+                className={[
+                  "inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-md transition-colors whitespace-nowrap shrink-0",
+                  settingsTab === "interactions"
+                    ? "bg-green-600 text-white shadow"
+                    : "text-muted-foreground hover:text-foreground",
+                ].join(" ")}
+              >
+                <MousePointerClick className="h-4 w-4" />
+                Interaction Management
               </button>
             )}
 
@@ -898,7 +923,7 @@ export default function SettingsPage() {
                     setIsEditingUser(false)
                     toast({
                       title: "Error",
-                      description: res.message || "Failed to update user",
+                      description: res.message ?? "Failed to update user",
                       variant: "destructive",
                     })
                     return
@@ -911,7 +936,7 @@ export default function SettingsPage() {
                       setIsEditingUser(false)
                       toast({
                         title: "Error",
-                        description: statusRes.message || "Failed to update user status",
+                        description: statusRes.message ?? "Failed to update user status",
                         variant: "destructive",
                       })
                       return
@@ -1050,7 +1075,7 @@ export default function SettingsPage() {
                       setIsDeletingUser(false)
                       toast({
                         title: "Error",
-                        description: res.message || "Failed to delete user",
+                        description: res.message ?? "Failed to delete user",
                         variant: "destructive",
                       })
                       return
@@ -1122,7 +1147,7 @@ export default function SettingsPage() {
                         if (!res.success) {
                           toast({
                             title: "Error",
-                            description: res.message || `Failed to delete user ${idStr}`,
+                            description: res.message ?? `Failed to delete user ${idStr}`,
                             variant: "destructive",
                           })
                           setIsBulkDeleting(false)
@@ -1165,6 +1190,10 @@ export default function SettingsPage() {
 
       {isAdmin && settingsTab === "white_labeling" && (
         <WhiteLabelingSettings embedded />
+      )}
+
+      {isAdmin && settingsTab === "interactions" && (
+        <InteractionManagementPage />
       )}
 
       {settingsTab === "integrations" && (

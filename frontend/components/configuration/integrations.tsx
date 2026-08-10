@@ -41,7 +41,7 @@ type CardItem = IntegrationCatalogItem & {
   groupLabel: string
 }
 
-function IntegrationLogo({ item }: { item: { name: string; logoBg: string } }) {
+function IntegrationLogo({ item }: Readonly<{ item: { name: string; logoBg: string } }>) {
   return (
     <div
       className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-[10px] font-bold text-white"
@@ -61,10 +61,10 @@ function errMessage(e: unknown, fallback: string) {
 export function Integrations({
   embedded = false,
   hideHeader = false,
-}: {
+}: Readonly<{
   embedded?: boolean
   hideHeader?: boolean
-} = {}) {
+}> = {}) {
   const { toast } = useToast()
   const queryClient = useQueryClient()
   const [view, setView] = useState<"all" | "connected">("all")
@@ -187,7 +187,7 @@ export function Integrations({
     for (const k of keys) {
       const d = MARKETING_INTEGRATION_DEFS[k]
       if (!d) continue
-      const status = connectedByIntegration.get(k) || "connected"
+      const status = connectedByIntegration.get(k) ?? "connected"
       const lastUpdated = connectionsMetaByIntegration.get(k)?.lastUpdated ?? null
       rows.push({
         key: k,
@@ -197,8 +197,11 @@ export function Integrations({
           ? String(lastUpdated).replace("T", " ").slice(0, 19)
           : "—",
         records: "—",
-        health:
-          status === "connected" ? "Healthy" : status === "disabled" ? "Disabled" : "Pending",
+        health: (() => {
+          if (status === "connected") return "Healthy"
+          if (status === "disabled") return "Disabled"
+          return "Pending"
+        })(),
         status,
       })
     }
@@ -222,7 +225,7 @@ export function Integrations({
 
   useEffect(() => {
     if (view === "connected") {
-      void refreshConnectionState()
+      refreshConnectionState().catch(() => {})
     }
   }, [view, refreshConnectionState])
 
@@ -562,7 +565,7 @@ export function Integrations({
         </>
       )}
 
-      {marketingDialog.integrationId === "adobe_experience_platform" ? (
+      {marketingDialog.integrationId === "adobe_experience_platform" && (
         <AepIntegrationConnectDialog
           open={marketingDialog.open}
           onOpenChange={(open) => setMarketingDialog((prev) => ({ ...prev, open }))}
@@ -574,7 +577,8 @@ export function Integrations({
           onConnect={onConnectMarketing}
           onDisconnect={onDisconnectMarketing}
         />
-      ) : marketingDialog.integrationId === "gtm" ? (
+      )}
+      {marketingDialog.integrationId === "gtm" && (
         <GtmIntegrationConnectDialog
           open={marketingDialog.open}
           onOpenChange={(open) => setMarketingDialog((prev) => ({ ...prev, open }))}
@@ -586,7 +590,8 @@ export function Integrations({
           onConnect={onConnectMarketing}
           onDisconnect={onDisconnectMarketing}
         />
-      ) : marketingDialog.integrationId === "adobe_launch" ? (
+      )}
+      {marketingDialog.integrationId === "adobe_launch" && (
         <LaunchIntegrationConnectDialog
           open={marketingDialog.open}
           onOpenChange={(open) => setMarketingDialog((prev) => ({ ...prev, open }))}
@@ -598,7 +603,10 @@ export function Integrations({
           onConnect={onConnectMarketing}
           onDisconnect={onDisconnectMarketing}
         />
-      ) : (
+      )}
+      {marketingDialog.integrationId !== "adobe_experience_platform" &&
+        marketingDialog.integrationId !== "gtm" &&
+        marketingDialog.integrationId !== "adobe_launch" && (
         <IntegrationConnectDialog
           open={marketingDialog.open}
           onOpenChange={(open) => setMarketingDialog((prev) => ({ ...prev, open }))}

@@ -62,11 +62,11 @@ export function MultiPlatformAuditResults({
         if (!sessionId) continue
         try {
           const status = await AuditApiService.getAuditStatus(sessionId)
-          next[platform] = String(status?.status || "").toUpperCase()
+          next[platform] = String(status?.status ?? "").toUpperCase()
         } catch {
           try {
             const audit = await AuditApiService.getAuditBySessionId(sessionId)
-            next[platform] = String(audit?.overall_status || audit?.status || "").toUpperCase()
+            next[platform] = String(audit?.overall_status ?? audit?.status ?? "").toUpperCase()
           } catch {
             next[platform] = "RUNNING"
           }
@@ -136,7 +136,7 @@ export function MultiPlatformAuditResults({
               variant="outline"
               size="sm"
               disabled={isCancellingGroup}
-              onClick={() => void handleCancelGroup()}
+              onClick={() => handleCancelGroup().catch(() => {})}
               className="text-red-600 hover:text-red-700"
             >
               {isCancellingGroup ? "Cancelling…" : "Cancel all"}

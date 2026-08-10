@@ -23,6 +23,9 @@ from core.validate.common import ValidationCancelledError
 from core.validate.contract_checker import ContractChecker, log_capture
 from core.validate.datalayer_checker import DataLayerChecker
 
+
+LABEL_VALIDATION_CANCELLED_BY_USER = "Validation cancelled by user"
+
 # Keep in sync with core.platform.gtm.data_layer (avoid circular import at load time).
 GTM_PROBE_AGGREGATE_KEY = "__gtm_probe_aggregate__"
 
@@ -709,7 +712,7 @@ class ValidateOrchestrator:
             except ValidationCancelledError:
                 logger.info("validate-sync: extraction cancelled by user")
                 log_capture.add_log("INFO: Validation stopped by user (abort).")
-                raise HTTPException(status_code=400, detail="Validation cancelled by user")
+                raise HTTPException(status_code=400, detail=LABEL_VALIDATION_CANCELLED_BY_USER)
             except Exception as extraction_error:
                 logger.error(f"Data layer extraction failed: {str(extraction_error)}")
                 raise HTTPException(status_code=500, detail=f"Data extraction failed: {str(extraction_error)}")
@@ -816,12 +819,12 @@ class ValidateOrchestrator:
                             "project_id": project_id,
                             "website_url": url,
                             "validation_type": validation_type,
-                            "error": "Validation cancelled by user",
+                            "error": LABEL_VALIDATION_CANCELLED_BY_USER,
                         },
                     )
                 except Exception:
                     pass
-            raise HTTPException(status_code=400, detail="Validation cancelled by user")
+            raise HTTPException(status_code=400, detail=LABEL_VALIDATION_CANCELLED_BY_USER)
         except Exception as e:
             logging.error(f"Validation failed: {str(e)}")
             if validation_started and self.actor is not None:

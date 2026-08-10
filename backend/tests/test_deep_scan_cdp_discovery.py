@@ -45,6 +45,7 @@ def test_cdp_deep_discovery_enabled_flag(monkeypatch):
 async def test_deep_scan_default_uses_legacy_when_nodriver_off(monkeypatch):
     """Feature-flagged CDP default still requires nodriver; else legacy crawler."""
     monkeypatch.delenv("AUDIT_DEEP_CDP_DISCOVERY", raising=False)
+    monkeypatch.setenv("AUDIT_DEEP_DURABLE_ORCHESTRATION", "false")
     service = DeepScanService()
     request = _request()
 
@@ -63,13 +64,17 @@ async def test_deep_scan_default_uses_legacy_when_nodriver_off(monkeypatch):
                 with patch(
                     "core.audit.deep_scan.service.RuntimeScanSession"
                 ):
-                    with patch.object(service, "_stamp_discovery_source") as mock_src:
-                        await service.run_deep_scan(
-                            request,
-                            "audit_deep",
-                            99,
-                            interaction_scope=["page_load"],
-                        )
+                    with patch(
+                        "core.audit.coverage.stamp.stamp_live_progress_counters",
+                        return_value=True,
+                    ):
+                        with patch.object(service, "_stamp_discovery_source") as mock_src:
+                            await service.run_deep_scan(
+                                request,
+                                "audit_deep",
+                                99,
+                                interaction_scope=["page_load"],
+                            )
 
     kwargs = mock_audit.await_args.kwargs
     assert kwargs["urls"] is None
@@ -81,6 +86,7 @@ async def test_deep_scan_default_uses_legacy_when_nodriver_off(monkeypatch):
 @pytest.mark.asyncio
 async def test_deep_scan_explicit_false_forces_legacy(monkeypatch):
     monkeypatch.setenv("AUDIT_DEEP_CDP_DISCOVERY", "false")
+    monkeypatch.setenv("AUDIT_DEEP_DURABLE_ORCHESTRATION", "false")
     service = DeepScanService()
     request = _request()
 
@@ -112,6 +118,7 @@ async def test_deep_scan_explicit_false_forces_legacy(monkeypatch):
 @pytest.mark.asyncio
 async def test_deep_scan_uses_cdp_urls_when_flagged(monkeypatch):
     monkeypatch.setenv("AUDIT_DEEP_CDP_DISCOVERY", "true")
+    monkeypatch.setenv("AUDIT_DEEP_DURABLE_ORCHESTRATION", "false")
     service = DeepScanService()
     request = _request()
     discovered = DiscoveryResult(
@@ -163,6 +170,7 @@ async def test_deep_scan_uses_cdp_urls_when_flagged(monkeypatch):
 @pytest.mark.asyncio
 async def test_deep_scan_passes_reconciled_seed_sources_to_cdp_discovery(monkeypatch):
     monkeypatch.setenv("AUDIT_DEEP_CDP_DISCOVERY", "true")
+    monkeypatch.setenv("AUDIT_DEEP_DURABLE_ORCHESTRATION", "false")
     service = DeepScanService()
     request = _request(inventory_seeds=["https://example.com/promo"])
 
@@ -222,6 +230,7 @@ async def test_deep_scan_passes_reconciled_seed_sources_to_cdp_discovery(monkeyp
 @pytest.mark.asyncio
 async def test_deep_scan_persists_orphan_seeds_in_inventory(monkeypatch):
     monkeypatch.setenv("AUDIT_DEEP_CDP_DISCOVERY", "true")
+    monkeypatch.setenv("AUDIT_DEEP_DURABLE_ORCHESTRATION", "false")
     service = DeepScanService()
     request = _request(inventory_seeds=["https://example.com/orphan"])
 

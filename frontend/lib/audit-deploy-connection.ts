@@ -1,5 +1,6 @@
 import type { AuditType } from "@/lib/audit-api"
 import { normalizeAuditTypeValue } from "@/lib/audit-reaudit-dialog-types"
+import { asString, firstString } from "@/lib/as-string"
 import {
   adobeLaunchCredentialsComplete,
   selectAdobeHealAutotagConfiguration,
@@ -72,23 +73,34 @@ export function collectHealHistoryEntries(
   const seenImplementationIds = new Set<string>()
 
   for (const config of autotagConfigurations(res)) {
-    const schema = parseAutotagSchemaRecord(config.auto_tag_schema_details)
-    if (!schema) continue
-    const history = schema[historyKey]
-    if (!Array.isArray(history)) continue
-
-    for (const item of history) {
-      if (!item || typeof item !== "object") continue
-      const implementationId = String(
-        (item as { implementation_id?: string }).implementation_id || ""
-      ).trim()
-      if (implementationId && seenImplementationIds.has(implementationId)) continue
-      if (implementationId) seenImplementationIds.add(implementationId)
-      merged.push(item)
-    }
+    appendUniqueHealHistoryItems(
+      merged,
+      seenImplementationIds,
+      parseAutotagSchemaRecord(config.auto_tag_schema_details),
+      historyKey
+    )
   }
 
   return merged
+}
+
+function appendUniqueHealHistoryItems(
+  merged: unknown[],
+  seenImplementationIds: Set<string>,
+  schema: Record<string, unknown> | null,
+  historyKey: HealHistorySchemaKey
+): void {
+  if (!schema) return
+  const history = schema[historyKey]
+  if (!Array.isArray(history)) return
+
+  for (const item of history) {
+    if (!item || typeof item !== "object") continue
+    const implementationId = asString((item as { implementation_id?: string }).implementation_id)
+    if (implementationId && seenImplementationIds.has(implementationId)) continue
+    if (implementationId) seenImplementationIds.add(implementationId)
+    merged.push(item)
+  }
 }
 
 export function isAdobeLaunchConfigurationSaved(res: unknown): boolean {
@@ -100,7 +112,7 @@ export function isAdobeLaunchConfigurationSaved(res: unknown): boolean {
   logHealConnection("adobe_launch", ok ? "project schema healable" : "project schema incomplete", {
     hasHealableConfig: Boolean(healable),
     propertyId: healable?.propertyId
-      ? `${String(healable.propertyId).slice(0, 8)}…`
+      ? `${asString(healable.propertyId).slice(0, 8)}…`
       : null,
     credentialsComplete: healable
       ? adobeLaunchCredentialsComplete(healable.schema)
@@ -117,24 +129,24 @@ export function isAepWebSdkConfigurationSaved(res: unknown): boolean {
   }
 
   const hasProperty = Boolean(
-    String(schema.property_id || schema.selected_existing_property || "").trim() ||
-      String(schema.property_name || "").trim()
+    firstString(schema.property_id, schema.selected_existing_property) ||
+      asString(schema.property_name)
   )
 
   const ok = !!(
-    String(schema.client_id || "").trim() &&
-    String(schema.client_secret || "").trim() &&
-    String(schema.organization_id || "").trim() &&
-    String(schema.company_id || "").trim() &&
+    asString(schema.client_id) &&
+    asString(schema.client_secret) &&
+    asString(schema.organization_id) &&
+    asString(schema.company_id) &&
     hasProperty &&
-    String(schema.x_sandbox_name || schema.sandbox_name || "").trim()
+    firstString(schema.x_sandbox_name, schema.sandbox_name)
   )
   logHealConnection("aep_websdk", ok ? "project schema healable" : "project schema incomplete", {
     hasProperty,
     hasSandbox: Boolean(
-      String(schema.x_sandbox_name || schema.sandbox_name || "").trim()
+      firstString(schema.x_sandbox_name, schema.sandbox_name)
     ),
-    propertyName: String(schema.property_name || "").trim() || null,
+    propertyName: asString(schema.property_name) || null,
   })
   return ok
 }

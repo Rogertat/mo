@@ -1,0 +1,16 @@
+{
+  "id": "cta_inside_dropdown_container",
+  "description": "Plain CTA whose parent_container/selector mention dropdown/menu — context must not flip to hover alone.",
+  "tag": "a",
+  "class": "btn btn-secondary",
+  "class_name": "btn btn-secondary",
+  "text": "View Plans",
+  "link_kind": "cta",
+  "href": "https://example.com/plans",
+  "selector": "#products-dropdown-menu a.btn.btn-secondary",
+  "placement_id": "body",
+  "parent_container": "dropdown-menu products-menu",
+  "aria_haspopup": "",
+  "interaction_kind": "",
+  "nav_role": ""
+}

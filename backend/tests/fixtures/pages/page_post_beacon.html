@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Fixture — Launch POST beacon</title>
+  <meta name="fixture-id" content="page_post_beacon" />
+</head>
+<body>
+  <h1>POST Launch beacon fixture</h1>
+  <p>Click fires a large AppMeasurement-style POST to /b/ss/ with pe=lnk_o in the body.</p>
+  <button id="cta-post" type="button" class="btn btn-primary">Fire POST Click Beacon</button>
+  <pre id="status">idle</pre>
+  <script>
+    (function () {
+      var BEACON_URL = "https://example.com/b/ss/examplersid/1/JS-2.22.0";
+      // Mirrors fixtures/beacons/launch_post_click.json body
+      var BODY =
+        "AQB=1&ndh=1&pe=lnk_o&pev2=ClickAction&events=event12&pageName=home%3Aindex&g=https%3A%2F%2Fexample.com%2F&c1=cta&v1=hero&AQE=1";
+
+      window.__fixtureBeaconSpec = {
+        method: "POST",
+        url: BEACON_URL,
+        body: BODY,
+        platform: "launch",
+        kind: "click"
+      };
+
+      function setStatus(msg) {
+        var el = document.getElementById("status");
+        if (el) el.textContent = msg;
+      }
+
+      function firePostBeacon() {
+        setStatus("firing");
+        try {
+          if (navigator.sendBeacon) {
+            var blob = new Blob([BODY], { type: "application/x-www-form-urlencoded" });
+            var ok = navigator.sendBeacon(BEACON_URL, blob);
+            setStatus(ok ? "sent-sendBeacon" : "sendBeacon-false");
+            return;
+          }
+        } catch (e) {
+          setStatus("sendBeacon-error:" + e);
+        }
+        fetch(BEACON_URL, {
+          method: "POST",
+          headers: { "content-type": "application/x-www-form-urlencoded" },
+          body: BODY,
+          mode: "no-cors",
+          keepalive: true
+        }).then(function () {
+          setStatus("sent-fetch");
+        }).catch(function (err) {
+          setStatus("fetch-error:" + err);
+        });
+      }
+
+      document.getElementById("cta-post").addEventListener("click", firePostBeacon);
+      // Auto-fire once so passive collection smoke tests can observe without a click probe.
+      window.addEventListener("load", function () {
+        setTimeout(firePostBeacon, 50);
+      });
+    })();
+  </script>
+</body>
+</html>

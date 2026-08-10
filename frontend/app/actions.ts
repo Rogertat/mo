@@ -197,10 +197,10 @@ export async function getProjects(owner?: string): Promise<Project[]> {
     let resolvedOwner = owner
     if (!resolvedOwner && typeof window !== "undefined") {
       try {
-        const rawUser = sessionStorage.getItem("user") || localStorage.getItem("user")
+        const rawUser = sessionStorage.getItem("user") ?? localStorage.getItem("user")
         if (rawUser) {
           const parsed = JSON.parse(rawUser) as { role?: string; email?: string }
-          const role = String(parsed?.role || "").toLowerCase()
+          const role = String(parsed?.role ?? "").toLowerCase()
           // Approval gate: viewers observe EVERY project (read-only) — only
           // editors (and other non-admin roles) are owner-scoped.
           if (role !== "admin" && role !== "viewer" && parsed?.email) {
@@ -248,10 +248,10 @@ export async function getProjectsPage(params: GetProjectsPageParams = {}): Promi
     let resolvedOwner = params.owner
     if (!resolvedOwner && typeof window !== "undefined") {
       try {
-        const rawUser = sessionStorage.getItem("user") || localStorage.getItem("user")
+        const rawUser = sessionStorage.getItem("user") ?? localStorage.getItem("user")
         if (rawUser) {
           const parsed = JSON.parse(rawUser) as { role?: string; email?: string }
-          const role = String(parsed?.role || "").toLowerCase()
+          const role = String(parsed?.role ?? "").toLowerCase()
           if (role !== "admin" && role !== "viewer" && parsed?.email) {
             resolvedOwner = parsed.email
           }
@@ -263,15 +263,15 @@ export async function getProjectsPage(params: GetProjectsPageParams = {}): Promi
 
     const result = await ProjectsApi.getProjectsPaginated({
       owner: resolvedOwner,
-      q: params.q || undefined,
-      industry: params.industry || undefined,
-      platform: params.platform || undefined,
-      analytics_tool: params.analyticsTool || undefined,
-      stage: params.stage || undefined,
-      exclude_stages: params.excludeStages || undefined,
-      include_stages: params.includeStages || undefined,
-      xdr_goal_status: params.xdrGoalStatus || undefined,
-      sort: params.sort || "newest",
+      q: params.q ?? undefined,
+      industry: params.industry ?? undefined,
+      platform: params.platform ?? undefined,
+      analytics_tool: params.analyticsTool ?? undefined,
+      stage: params.stage ?? undefined,
+      exclude_stages: params.excludeStages ?? undefined,
+      include_stages: params.includeStages ?? undefined,
+      xdr_goal_status: params.xdrGoalStatus ?? undefined,
+      sort: params.sort ?? "newest",
       page: params.page ?? 1,
       page_size: params.pageSize ?? 10,
     })
@@ -371,7 +371,7 @@ export async function addUser(userData: {
         email: userData.email.trim().toLowerCase(),
         // Honor the dialog's Role select (admin | editor | viewer) — the
         // backend validates and no longer forces admin.
-        role: String(userData.role || "admin").trim().toLowerCase(),
+        role: String(userData.role ?? "admin").trim().toLowerCase(),
         password,
       }),
     });
@@ -380,7 +380,7 @@ export async function addUser(userData: {
       const err = await res.json().catch(() => ({}));
       return {
         success: false,
-        message: err?.detail || err?.message || `Failed to create user (HTTP ${res.status})`,
+        message: err?.detail ?? err?.message ?? `Failed to create user (HTTP ${res.status})`,
         error: "API_ERROR",
       };
     }
@@ -551,7 +551,7 @@ export async function updateUser(
       const err = await res.json().catch(() => ({}));
       return {
         success: false,
-        message: err?.detail || err?.message || `Failed to update user (HTTP ${res.status})`,
+        message: err?.detail ?? err?.message ?? `Failed to update user (HTTP ${res.status})`,
       };
     }
 
@@ -585,7 +585,7 @@ export async function setUserStatus(
       const err = await res.json().catch(() => ({}));
       return {
         success: false,
-        message: err?.detail || err?.message || `Failed to update status (HTTP ${res.status})`,
+        message: err?.detail ?? err?.message ?? `Failed to update status (HTTP ${res.status})`,
       };
     }
 
@@ -616,7 +616,7 @@ export async function deleteUser(
       const err = await res.json().catch(() => ({}));
       return {
         success: false,
-        message: err?.detail || err?.message || `Failed to delete user (HTTP ${res.status})`,
+        message: err?.detail ?? err?.message ?? `Failed to delete user (HTTP ${res.status})`,
       };
     }
 
@@ -656,12 +656,12 @@ export async function changeOwnPassword(
       const err = await res.json().catch(() => ({}));
       return {
         success: false,
-        message: err?.detail || err?.message || `Failed to change password (HTTP ${res.status})`,
+        message: err?.detail ?? err?.message ?? `Failed to change password (HTTP ${res.status})`,
       };
     }
 
     const data = await res.json().catch(() => ({}));
-    return { success: true, message: data?.message || "Password changed successfully" };
+    return { success: true, message: data?.message ?? "Password changed successfully" };
   } catch (error) {
     console.error("[actions] Error changing own password:", error);
     return { success: false, message: "Failed to change password due to server error" };
@@ -707,7 +707,7 @@ export async function getWebProxyIntegrationSettings(): Promise<{
       const err = await res.json().catch(() => ({}));
       return {
         success: false,
-        message: err?.detail || err?.message || `Failed to fetch web proxy settings (HTTP ${res.status})`,
+        message: err?.detail ?? err?.message ?? `Failed to fetch web proxy settings (HTTP ${res.status})`,
       };
     }
     const data = (await res.json()) as WebProxyIntegrationSettings;
@@ -739,7 +739,7 @@ export async function updateWebProxyIntegrationSettings(
       const err = await res.json().catch(() => ({}));
       return {
         success: false,
-        message: err?.detail || err?.message || `Failed to update web proxy settings (HTTP ${res.status})`,
+        message: err?.detail ?? err?.message ?? `Failed to update web proxy settings (HTTP ${res.status})`,
       };
     }
     const data = (await res.json()) as WebProxyIntegrationSettings;

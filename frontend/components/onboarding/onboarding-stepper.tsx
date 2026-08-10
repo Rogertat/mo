@@ -3,9 +3,9 @@
 import { cn } from "@/lib/utils"
 import { ONBOARDING_STEPS, type OnboardingStepId } from "@/lib/onboarding/constants"
 
-type OnboardingStepperProps = {
+type OnboardingStepperProps = Readonly<{
   currentStep: OnboardingStepId
-}
+}>
 
 export function OnboardingStepper({ currentStep }: OnboardingStepperProps) {
   return (
@@ -52,7 +52,11 @@ export function OnboardingStepper({ currentStep }: OnboardingStepperProps) {
                       !done && !active && "text-gray-400",
                     )}
                   >
-                    {done ? "Completed" : active ? "In Progress" : "Pending"}
+                    {(() => {
+                      if (done) return "Completed"
+                      if (active) return "In Progress"
+                      return "Pending"
+                    })()}
                   </div>
                 </div>
               </div>
@@ -60,7 +64,11 @@ export function OnboardingStepper({ currentStep }: OnboardingStepperProps) {
               {/* Connector line — grows to fill remaining space, vertically centered on circle */}
               {!isLast && (
                 <div className="mt-[18px] h-[2px] flex-1 mx-2" style={{
-                  background: done ? "#059669" : active ? "#3b82f6" : "#e5e7eb",
+                  background: (() => {
+                    if (done) return "#059669"
+                    if (active) return "#3b82f6"
+                    return "#e5e7eb"
+                  })(),
                 }} />
               )}
             </div>

@@ -43,7 +43,7 @@ export function OnboardingReviewStep() {
   const connectedByIntegration = useMemo(() => {
     const next = new Map<string, string>()
     for (const r of connections) {
-      next.set(String(r.integration || "").toLowerCase(), String(r.status || "").toLowerCase())
+      next.set(String(r.integration ?? "").toLowerCase(), String(r.status ?? "").toLowerCase())
     }
     return next
   }, [connections])
@@ -74,23 +74,23 @@ export function OnboardingReviewStep() {
               <TableBody>
                 <TableRow>
                   <TableHead className="w-[40%]">Organization</TableHead>
-                  <TableCell>{account.organizationName || "—"}</TableCell>
+                  <TableCell>{account.organizationName ?? "—"}</TableCell>
                 </TableRow>
                 <TableRow>
                   <TableHead>Name</TableHead>
-                  <TableCell>{user?.name || account.name || "—"}</TableCell>
+                  <TableCell>{user?.name ?? account.name ?? "—"}</TableCell>
                 </TableRow>
                 <TableRow>
                   <TableHead>Work email</TableHead>
-                  <TableCell>{user?.email || account.email || "—"}</TableCell>
+                  <TableCell>{user?.email ?? account.email ?? "—"}</TableCell>
                 </TableRow>
                 <TableRow>
                   <TableHead>Email verified</TableHead>
-                  <TableCell>{account.otpSent || user ? "Yes (OTP)" : "Pending"}</TableCell>
+                  <TableCell>{account.otpSent ?? user ? "Yes (OTP)" : "Pending"}</TableCell>
                 </TableRow>
                 <TableRow>
                   <TableHead>Role</TableHead>
-                  <TableCell className="capitalize">{user?.role || "viewer"}</TableCell>
+                  <TableCell className="capitalize">{user?.role ?? "viewer"}</TableCell>
                 </TableRow>
               </TableBody>
             </Table>
@@ -126,13 +126,11 @@ export function OnboardingReviewStep() {
                         <TableCell>
                           <Badge
                             variant="secondary"
-                            className={
-                              status.tone === "ok"
-                                ? "bg-emerald-50 text-emerald-700"
-                                : status.tone === "pending"
-                                  ? "bg-amber-50 text-amber-800"
-                                  : "bg-slate-100 text-slate-600"
-                            }
+                            className={(() => {
+                              if (status.tone === "ok") return "bg-emerald-50 text-emerald-700"
+                              if (status.tone === "pending") return "bg-amber-50 text-amber-800"
+                              return "bg-slate-100 text-slate-600"
+                            })()}
                           >
                             {status.label}
                           </Badge>

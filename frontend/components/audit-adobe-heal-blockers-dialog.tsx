@@ -18,17 +18,17 @@ import type {
   AdobeHealValidationResult,
 } from "@/lib/audit-adobe-heal-validation"
 
-type AuditAdobeHealBlockersDialogProps = {
+type AuditAdobeHealBlockersDialogProps = Readonly<{
   open: boolean
   validation: AdobeHealValidationResult | null
   onOpenChange: (open: boolean) => void
   onProceed: (defineGoalsContractConfirmed: boolean) => void
   /** Used for platform-specific copy (Launch / GTM / AEP). */
   deployPlatform?: string
-}
+}>
 
 function platformHealLabel(platform?: string): string {
-  const normalized = String(platform || "").trim().toLowerCase()
+  const normalized = String(platform ?? "").trim().toLowerCase()
   if (normalized === "gtm") return "GTM"
   if (normalized === "aep_websdk") return "AEP Web SDK"
   return "Adobe Launch"
@@ -39,12 +39,12 @@ function BlockerSection({
   description,
   checks,
   emptyMessage,
-}: {
+}: Readonly<{
   title: string
   description: string
   checks: AdobeHealValidationCheck[]
   emptyMessage?: string
-}) {
+}>) {
   if (checks.length === 0) {
     if (!emptyMessage) return null
     return (
@@ -94,8 +94,8 @@ export function AuditAdobeHealBlockersDialog({
 }: AuditAdobeHealBlockersDialogProps) {
   const [contractConfirmed, setContractConfirmed] = React.useState(false)
   const platformLabel = platformHealLabel(deployPlatform)
-  const siteBlockers = validation?.siteBlockers || []
-  const launchBlockers = validation?.launchBlockers || []
+  const siteBlockers = validation?.siteBlockers ?? []
+  const launchBlockers = validation?.launchBlockers ?? []
   const failedSite = siteBlockers.filter((check) => !check.passed)
   const failedLaunch = launchBlockers.filter((check) => !check.passed)
   const healScope = validation?.healScope

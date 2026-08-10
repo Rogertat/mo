@@ -4,15 +4,20 @@
 > **Related code:** `backend/core/audit/scheduler.py`, `backend/core/jobs/audit_tasks.py`, `backend/core/jobs/audit_celery_app.py`  
 > **Related plans:** [`CDP_SCAN_IMPLEMENTATION_PLAN.md`](./CDP_SCAN_IMPLEMENTATION_PLAN.md), [`THREE_SCAN_SYSTEM_COMPREHENSIVE.md`](./THREE_SCAN_SYSTEM_COMPREHENSIVE.md)
 
+> **FastAPI-only (no Celery/Beat/Redis queue):** operators who only need in-process
+> `tag_scan` / `page_scan` / `deep_scan` should use
+> [`OPERATOR_FASTAPI_ONLY_AUDITS.md`](../../OPERATOR_FASTAPI_ONLY_AUDITS.md) and
+> `run-backend-fastapi-only.bat`. This document is the durable always-on Celery path.
+
 ---
 
 ## 1. Design rule
 
 | Concern | Owns it | Mechanism |
 |---------|---------|-----------|
-| **When** a scheduled audit fires | **Celery Beat** (preferred) | `audit.sweep_due_schedules` every N seconds |
-| **When** (optional backup) | FastAPI API loop | `scheduler_loop` if `AUDIT_SCHEDULE_API_LOOP_ENABLED=1` |
-| **How** Deep/Page work runs when durable | Celery workers | Redis queues + page ledger / progress |
+| **When** a scheduled audit fires | **Celery Beat** (sole production timer) | `audit.sweep_due_schedules` every N seconds |
+| **When** (FastAPI-only backup) | FastAPI API loop | `scheduler_loop` if `AUDIT_SCHEDULE_API_LOOP_ENABLED=1` |
+| **How** Tag/Page/Deep work runs when durable | Celery workers | `enqueue_scan_work` → Redis queues |
 | **Progress to UI** | API + Redis | Workers publish → `AuditProgressBridge` → WebSocket |
 
 **Definitions stay in** `AuditScheduleDB` (UI/API CRUD).  
@@ -68,24 +73,23 @@ AUDIT_DEEP_FRONTIER_REDIS=true
 AUDIT_DEEP_PAGE_LEDGER_REDIS=true
 AUDIT_BROWSER_ENGINE=nodriver
 
-# Schedule timer (Beat)
+# Schedule timer — Beat only (API loop off)
 AUDIT_SCHEDULE_BEAT_ENABLED=1
 AUDIT_SCHEDULE_BEAT_SECONDS=30
-
-# Optional: turn off API poller when Beat is the sole timer (recommended)
 AUDIT_SCHEDULE_API_LOOP_ENABLED=0
+AUDIT_SCHEDULE_USE_INPROCESS_EXECUTOR=0
 ```
 
 Celery worker/beat **auto-load** `backend/.env` via `load_backend_dotenv()` (no need to
 `set REDIS_URL=...` in the shell). Health output prints `broker_url` so you can confirm
-it is not `localhost:6379/1`.
+it matches your Redis instance (code default is `redis://localhost:6379/0`).
 
 | Flag | Default | Effect |
 |------|---------|--------|
 | `AUDIT_SCHEDULE_BEAT_ENABLED` | `1` | Beat registers / runs `audit.sweep_due_schedules` |
 | `AUDIT_SCHEDULE_BEAT_SECONDS` | `30` | Sweep interval |
-| `AUDIT_SCHEDULE_API_LOOP_ENABLED` | `1` | FastAPI `scheduler_loop` (set `0` if Beat-only) |
-| `AUDIT_DEEP_DURABLE_ORCHESTRATION` | off | Page/Deep enqueue to Celery from sweep |
+| `AUDIT_SCHEDULE_API_LOOP_ENABLED` | `0` | FastAPI `scheduler_loop` (set `1` only for FastAPI-only) |
+| `AUDIT_DEEP_DURABLE_ORCHESTRATION` | off | Tag/Page/Deep enqueue to Celery when on |
 
 ---
 
@@ -195,9 +199,11 @@ celery -A core.jobs.audit_celery_app.audit_celery_app beat -l info
 - [ ] Redis + worker + Beat running; API stopped; a due schedule still triggers.
 - [ ] Durable Deep schedule enqueues `orchestrate_deep_scan` (check worker logs / `technical_details.celery_task_id`).
 - [ ] Durable Page schedule enqueues `orchestrate_page_scan` (no discovery task).
+- [ ] After durable start: `technical_details.durable_orchestration=true`, `celery_task_id`, and `mode=celery_beat_or_worker_page|celery_beat_or_worker_deep` (manual durable Deep uses `mode=celery_cutover`). See comparison table in `OPERATOR_FASTAPI_ONLY_AUDITS.md`.
 - [ ] With API loop and Beat both on, only one audit per due slot (claim works).
 - [ ] `AUDIT_SCHEDULE_BEAT_ENABLED=0` → sweep task no-ops.
 - [ ] Tag Scan schedule still starts via background thread when durable does not apply.
+- [ ] Manual `tag_scan` / `page_scan` and non-durable Deep have **no** durable markers.
 - [ ] Cancel still uses Redis cancel key (not Celery revoke alone).
 
 ---
@@ -206,7 +212,8 @@ celery -A core.jobs.audit_celery_app.audit_celery_app beat -l info
 
 | Avoid | Why |
 |-------|-----|
-| Relying only on FastAPI loop | Schedules die when API is down |
+| Both timers off (`API_LOOP=0` and `BEAT=0`) | Schedules never fire — health fails loud (`no_schedule_timer`) |
+| Relying only on FastAPI loop for always-on durable schedules | Schedules die when API is down; use Beat+worker for that topology (FastAPI-only local recipe is intentional — see `OPERATOR_FASTAPI_ONLY_AUDITS.md`) |
 | Calling Celery from the browser | Timer must be server-side |
 | Sharing deploy-recheck Beat app | Different broker/config |
 | Skipping DB claim with dual timers | Double audits |

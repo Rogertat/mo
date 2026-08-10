@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
+import { asString, firstString } from "@/lib/as-string"
 import {
   Select,
   SelectContent,
@@ -68,7 +69,7 @@ function normalizeInitialSchema(raw: Record<string, unknown> | null | undefined)
   const pick = (...keys: string[]) => {
     for (const key of keys) {
       const value = raw[key];
-      if (value != null && String(value).trim()) return String(value);
+      if (value != null && asString(value)) return asString(value);
     }
     return "";
   };
@@ -114,6 +115,86 @@ function resolveInitialStep(restored: ReturnType<typeof normalizeInitialSchema>)
   return 1;
 }
 
+async function saveLaunchIntegrationConfig(input: {
+  onIntegrationConnect?: (credentials: Record<string, string>) => Promise<void>;
+  clientId: string;
+  clientSecret: string;
+  organizationId: string;
+  companyId: string;
+  propertyMode: "existing" | "new";
+  selectedPropertyId: string;
+  propertyName: string;
+  domain: string;
+  reportSuiteDev: string;
+  reportSuiteStaging: string;
+  reportSuiteProd: string;
+  embedEnvironment: AdobeLaunchEmbedEnvironment;
+  scope: string;
+  setConfigSaved: (saved: boolean) => void;
+}): Promise<void> {
+  if (!input.onIntegrationConnect) {
+    throw new Error("Integration connect handler is not configured.");
+  }
+  await input.onIntegrationConnect({
+    clientId: input.clientId.trim(),
+    clientSecret: input.clientSecret.trim(),
+    organizationId: input.organizationId.trim(),
+    companyId: input.companyId.trim(),
+    propertyId: input.propertyMode === "existing" ? input.selectedPropertyId.trim() : "",
+    propertyName: input.propertyName.trim(),
+    propertyMode: input.propertyMode,
+    domain: input.domain.trim(),
+    reportSuiteDev: input.reportSuiteDev.trim(),
+    reportSuiteStaging: input.reportSuiteStaging.trim(),
+    reportSuiteProd: input.reportSuiteProd.trim(),
+    launchEmbedEnvironment: input.embedEnvironment,
+    scope: input.scope.trim(),
+  });
+  input.setConfigSaved(true);
+  toast({
+    title: "Adobe Launch connected",
+    description:
+      "Launch configuration saved to App Integrations. Auto Heal will reuse this connection.",
+  });
+}
+
+async function saveLaunchProjectConfig(input: {
+  projectId: number;
+  projectName: string;
+  schemaPayload: Record<string, unknown>;
+  setConfigSaved: (saved: boolean) => void;
+  onConfigurationSaved?: () => void;
+}): Promise<void> {
+  const projectDetailsStr = sessionStorage.getItem("project_complete_details");
+  const projectDetails = projectDetailsStr ? JSON.parse(projectDetailsStr) : {};
+  const response = await fetch(`${API_CONFIG.AUTOTAG_API_BASE}/configure`, {
+    method: "POST",
+    headers: getAuthRequestHeaders(),
+    body: JSON.stringify({
+      project_id: input.projectId,
+      auto_tag_schema_details: {
+        project_id: input.projectId,
+        project_name: input.projectName,
+        created_at: new Date().toISOString(),
+        ...input.schemaPayload,
+      },
+      auto_tag_project_details: projectDetails,
+    }),
+  });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const detail = (result as { detail?: unknown })?.detail;
+    throw new Error(typeof detail === "string" ? detail : "Failed to save configuration");
+  }
+  input.setConfigSaved(true);
+  input.onConfigurationSaved?.();
+  toast({
+    title: "Configuration saved",
+    description:
+      "Adobe Launch configuration verified and stored. Auto Heal will reuse this setup.",
+  });
+}
+
 export type LaunchConfigureWizardProps = {
   readonly projectId?: number;
   readonly project?: Project | null;
@@ -144,35 +225,35 @@ export function LaunchConfigureWizard({
   const [isBusy, setIsBusy] = useState(false);
   const [configSaved, setConfigSaved] = useState(false);
 
-  const [clientId, setClientId] = useState(String(restored.client_id || ""));
-  const [clientSecret, setClientSecret] = useState(String(restored.client_secret || ""));
-  const [scope, setScope] = useState(String(restored.scope || DEFAULT_SCOPE));
+  const [clientId, setClientId] = useState(asString(restored.client_id));
+  const [clientSecret, setClientSecret] = useState(asString(restored.client_secret));
+  const [scope, setScope] = useState(String(restored.scope ?? DEFAULT_SCOPE));
   const [token, setToken] = useState<string | null>(
-    restored.access_token ? String(restored.access_token) : null
+    restored.access_token ? asString(restored.access_token) : null
   );
 
-  const [organizationId, setOrganizationId] = useState(String(restored.organization_id || ""));
-  const [companyId, setCompanyId] = useState(String(restored.company_id || ""));
+  const [organizationId, setOrganizationId] = useState(asString(restored.organization_id));
+  const [companyId, setCompanyId] = useState(asString(restored.company_id));
   const [companyOptions, setCompanyOptions] = useState<ReactorCompanyOption[]>([]);
 
   const [propertyMode, setPropertyMode] = useState<"existing" | "new">(
     restored.property_mode === "new" ? "new" : "existing"
   );
   const [selectedPropertyId, setSelectedPropertyId] = useState(
-    String(restored.property_id || restored.selected_existing_property || "")
+    firstString(restored.property_id, restored.selected_existing_property)
   );
-  const [propertyName, setPropertyName] = useState(String(restored.property_name || ""));
-  const [domain, setDomain] = useState(String(restored.domain || project?.domain || ""));
+  const [propertyName, setPropertyName] = useState(asString(restored.property_name));
+  const [domain, setDomain] = useState(firstString(restored.domain, project?.domain));
   const [properties, setProperties] = useState<LaunchPropertyOption[]>([]);
   const [propertiesLoading, setPropertiesLoading] = useState(false);
 
-  const [reportSuiteDev, setReportSuiteDev] = useState(String(restored.report_suite_dev || ""));
+  const [reportSuiteDev, setReportSuiteDev] = useState(asString(restored.report_suite_dev));
   const [reportSuiteStaging, setReportSuiteStaging] = useState(
-    String(restored.report_suite_staging || "")
+    asString(restored.report_suite_staging)
   );
-  const [reportSuiteProd, setReportSuiteProd] = useState(String(restored.report_suite_prod || ""));
+  const [reportSuiteProd, setReportSuiteProd] = useState(asString(restored.report_suite_prod));
   const [embedEnvironment, setEmbedEnvironment] = useState<AdobeLaunchEmbedEnvironment>(
-    (restored.launch_embed_environment as AdobeLaunchEmbedEnvironment) || "staging"
+    (restored.launch_embed_environment as AdobeLaunchEmbedEnvironment) ?? "staging"
   );
 
   useEffect(() => {
@@ -183,7 +264,7 @@ export function LaunchConfigureWizard({
 
   useEffect(() => {
     if (propertyMode !== "new" || !project) return;
-    const projectDomain = project.domain || "";
+    const projectDomain = project.domain ?? "";
     setDomain(projectDomain);
     if (projectDomain && project.platform) {
       setPropertyName(generateLaunchPropertyName(projectDomain, project.platform));
@@ -225,11 +306,11 @@ export function LaunchConfigureWizard({
   }, [token, clientId, organizationId, companyId]);
 
   useEffect(() => {
-    if (step === 2) void loadCompanies();
+    if (step === 2) loadCompanies().catch(() => {});
   }, [step, loadCompanies]);
 
   useEffect(() => {
-    if (step === 2 && propertyMode === "existing") void loadProperties();
+    if (step === 2 && propertyMode === "existing") loadProperties().catch(() => {});
   }, [step, propertyMode, loadProperties]);
 
   const handlePropertySelect = useCallback(
@@ -280,15 +361,15 @@ export function LaunchConfigureWizard({
       });
       const companies = companiesResponse.companies ?? [];
       setCompanyOptions(companies);
-      let resolvedOrgId = (companiesResponse.organization_id || "").trim();
-      let resolvedCompanyId = (companiesResponse.company_id || "").trim();
+      let resolvedOrgId = (companiesResponse.organization_id ?? "").trim();
+      let resolvedCompanyId = (companiesResponse.company_id ?? "").trim();
       if (!resolvedCompanyId && companies.length === 1) {
         resolvedCompanyId = companies[0].id;
-        resolvedOrgId = resolvedOrgId || companies[0].org_id || "";
+        resolvedOrgId = resolvedOrgId ?? companies[0].org_id ?? "";
       }
       if (!resolvedOrgId && resolvedCompanyId) {
         const match = companies.find((c) => c.id === resolvedCompanyId);
-        resolvedOrgId = match?.org_id || "";
+        resolvedOrgId = match?.org_id ?? "";
       }
       if (resolvedOrgId) setOrganizationId(resolvedOrgId);
       if (resolvedCompanyId) setCompanyId(resolvedCompanyId);
@@ -403,29 +484,22 @@ export function LaunchConfigureWizard({
     setIsBusy(true);
     try {
       if (saveMode === "integration") {
-        if (!onIntegrationConnect) {
-          throw new Error("Integration connect handler is not configured.");
-        }
-        await onIntegrationConnect({
-          clientId: clientId.trim(),
-          clientSecret: clientSecret.trim(),
-          organizationId: organizationId.trim(),
-          companyId: companyId.trim(),
-          propertyId: propertyMode === "existing" ? selectedPropertyId.trim() : "",
-          propertyName: propertyName.trim(),
+        await saveLaunchIntegrationConfig({
+          onIntegrationConnect,
+          clientId,
+          clientSecret,
+          organizationId,
+          companyId,
           propertyMode,
-          domain: domain.trim(),
-          reportSuiteDev: reportSuiteDev.trim(),
-          reportSuiteStaging: reportSuiteStaging.trim(),
-          reportSuiteProd: reportSuiteProd.trim(),
-          launchEmbedEnvironment: embedEnvironment,
-          scope: scope.trim(),
-        });
-        setConfigSaved(true);
-        toast({
-          title: "Adobe Launch connected",
-          description:
-            "Launch configuration saved to App Integrations. Auto Heal will reuse this connection.",
+          selectedPropertyId,
+          propertyName,
+          domain,
+          reportSuiteDev,
+          reportSuiteStaging,
+          reportSuiteProd,
+          embedEnvironment,
+          scope,
+          setConfigSaved,
         });
         return;
       }
@@ -433,37 +507,12 @@ export function LaunchConfigureWizard({
       if (!projectId) {
         throw new Error("Project ID is required to save configuration.");
       }
-      const projectDetailsStr = sessionStorage.getItem("project_complete_details");
-      const projectDetails = projectDetailsStr ? JSON.parse(projectDetailsStr) : {};
-      const payload = {
-        project_id: projectId,
-        auto_tag_schema_details: {
-          project_id: projectId,
-          project_name: project?.name || `Project ${projectId}`,
-          created_at: new Date().toISOString(),
-          ...buildSchemaPayload,
-        },
-        auto_tag_project_details: projectDetails,
-      };
-
-      const response = await fetch(`${API_CONFIG.AUTOTAG_API_BASE}/configure`, {
-        method: "POST",
-        headers: getAuthRequestHeaders(),
-        body: JSON.stringify(payload),
-      });
-      const result = await response.json().catch(() => ({}));
-      if (!response.ok) {
-        throw new Error(
-          typeof result?.detail === "string" ? result.detail : "Failed to save configuration"
-        );
-      }
-
-      setConfigSaved(true);
-      onConfigurationSaved?.();
-      toast({
-        title: "Configuration saved",
-        description:
-          "Adobe Launch configuration verified and stored. Auto Heal will reuse this setup.",
+      await saveLaunchProjectConfig({
+        projectId,
+        projectName: project?.name ?? `Project ${projectId}`,
+        schemaPayload: buildSchemaPayload,
+        setConfigSaved,
+        onConfigurationSaved,
       });
     } catch (error) {
       // Parent integrations/onboarding handler already toasts on connect failure.
@@ -567,7 +616,7 @@ export function LaunchConfigureWizard({
                   Company ID *
                 </Label>
                 {companyOptions.length > 0 ? (
-                  <Select value={companyId || undefined} onValueChange={setCompanyId}>
+                  <Select value={companyId ?? undefined} onValueChange={setCompanyId}>
                     <SelectTrigger id="launchCompanyId" className={FIELD_SELECT_CLASS}>
                       <SelectValue placeholder="Select company" />
                     </SelectTrigger>
@@ -615,10 +664,10 @@ export function LaunchConfigureWizard({
                     Launch property *
                   </Label>
                   <Select
-                    value={selectedPropertyId || undefined}
+                    value={selectedPropertyId ?? undefined}
                     onValueChange={handlePropertySelect}
                     onOpenChange={(open) => {
-                      if (open) void loadProperties();
+                      if (open) loadProperties().catch(() => {});
                     }}
                     disabled={propertiesLoading}
                   >
@@ -801,7 +850,7 @@ export function LaunchConfigureWizard({
                 Disconnect
               </Button>
             ) : null}
-            {step === 1 ? (
+            {step === 1 && (
               <Button
                 type="button"
                 className="text-sm font-semibold"
@@ -813,7 +862,8 @@ export function LaunchConfigureWizard({
                 {isBusy ? "Connecting…" : "Connect"}
                 <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
-            ) : step === 2 ? (
+            )}
+            {step === 2 && (
               <Button
                 type="button"
                 className="text-sm font-semibold"
@@ -823,7 +873,8 @@ export function LaunchConfigureWizard({
                 Next
                 <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
-            ) : step === 3 ? (
+            )}
+            {step === 3 && (
               <Button
                 type="button"
                 className="text-sm font-semibold"
@@ -833,22 +884,21 @@ export function LaunchConfigureWizard({
                 Next
                 <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
-            ) : (
+            )}
+            {step !== 1 && step !== 2 && step !== 3 && (
               <Button
                 type="button"
                 className="text-sm font-semibold"
                 onClick={() => void handleSave()}
                 disabled={isBusy || (configSaved && !connectOnly)}
               >
-                {isBusy
-                  ? "Saving…"
-                  : saveMode === "integration"
-                    ? configSaved
-                      ? "Connected"
-                      : "Connect & Save"
-                    : configSaved
-                      ? "Saved"
-                      : "Save Configuration"}
+                {(() => {
+                  if (isBusy) return "Saving…"
+                  if (saveMode === "integration") {
+                    return configSaved ? "Connected" : "Connect & Save"
+                  }
+                  return configSaved ? "Saved" : "Save Configuration"
+                })()}
                 <Database className="ml-2 h-4 w-4" />
               </Button>
             )}

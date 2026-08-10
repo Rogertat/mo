@@ -2,7 +2,16 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useNavigate } from "react-router-dom"
-import { CalendarDays, Eye, Loader2, Plus, ScanSearch, StopCircle } from "lucide-react"
+import {
+  CalendarDays,
+  ChevronLeft,
+  ChevronRight,
+  Eye,
+  Loader2,
+  Plus,
+  ScanSearch,
+  StopCircle,
+} from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
@@ -24,7 +33,13 @@ import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { SmartScanStep } from "@/components/smart-scan-step"
 import { AuditApiService, type AuditSchedule, type QuickScanResponse } from "@/lib/audit-api"
 import { ProjectsApi, type Project } from "@/lib/api/projects-api"
-import { buildAuditResultsPageUrl } from "@/lib/audit-multi-platform"
+import {
+  AUDIT_PLATFORM_LABELS,
+  backendTypeToFrontend,
+  buildAuditResultsPageUrl,
+  toBackendAuditType,
+} from "@/lib/audit-multi-platform"
+import { normalizeAuditTypeValue } from "@/lib/audit-reaudit-dialog-types"
 import { ensureAuditInteractionFiltersLoaded } from "@/lib/audit-interaction-filter-config"
 import { getActiveFilterKeysSync } from "@/lib/audit-interaction-filter-taxonomy"
 import { ensureScanUrl, validateScanUrlInput } from "@/lib/audit-url-normalize"
@@ -45,16 +60,26 @@ import {
   type PageScanMode,
   type ScanType,
 } from "@/lib/scan-types"
+import {
+  SCHEDULE_PAGE_SCAN_MAX_URLS,
+  isScheduleRunning,
+  scheduleStatusBadgeClass,
+  scheduleStatusDetailText,
+  scheduleStatusLabel,
+} from "@/lib/schedule-ui"
 import { getStoredUserRole, isViewerRole } from "@/lib/user-roles"
 import { scheduleAuditTypeSelectOptions } from "@/lib/audit-reaudit-dialog-types"
 import { cn } from "@/lib/utils"
 
 type DiagnoseStatus = "idle" | "preparing" | "scanning" | "ready" | "failed" | "no_tools"
 
-const PAGE_SCAN_MAX_URLS = 5
+/** Post-diagnose create wizard — one step visible at a time (left/right nav). */
+type CreateWizardStep = "tool" | "scan" | "interactions" | "timing"
+
+const PAGE_SCAN_MAX_URLS = SCHEDULE_PAGE_SCAN_MAX_URLS
 
 function withUrlScheme(value: string): string {
-  const trimmed = String(value || "").trim()
+  const trimmed = String(value ?? "").trim()
   if (!trimmed) return ""
   return trimmed.startsWith("http://") || trimmed.startsWith("https://")
     ? trimmed
@@ -94,48 +119,6 @@ function isPastDateTimeInput(value: string): boolean {
   return new Date(value).getTime() < Date.now()
 }
 
-function statusLabel(schedule: AuditSchedule): string {
-  const normalized = String(schedule.last_status || "scheduled").trim().toLowerCase()
-  if (!schedule.is_active && !schedule.last_run_at && normalized === "scheduled") {
-    return "Cancelled"
-  }
-  if (["running", "triggered", "manual_triggered"].includes(normalized)) return "Running"
-  // Finished scan (including audits that found tracking issues) → Completed.
-  if (normalized === "completed" || normalized === "issues_found") return "Completed"
-  // Scheduler/engine crash only.
-  if (normalized === "error" || normalized === "failed") return "Failed"
-  if (normalized === "cancelled" || normalized === "canceled") return "Cancelled"
-  if (!normalized) return "Scheduled"
-  return normalized.charAt(0).toUpperCase() + normalized.slice(1)
-}
-
-function statusBadgeClass(schedule: AuditSchedule): string {
-  const normalized = String(schedule.last_status || "scheduled").trim().toLowerCase()
-  if (["running", "triggered", "manual_triggered"].includes(normalized)) {
-    return "bg-sky-100 text-sky-800 border-sky-200"
-  }
-  if (normalized === "completed" || normalized === "issues_found") {
-    return "bg-emerald-100 text-emerald-800 border-emerald-200"
-  }
-  if (normalized === "error" || normalized === "failed") {
-    return "bg-red-100 text-red-800 border-red-200"
-  }
-  if (normalized === "cancelled" || normalized === "canceled") {
-    return "bg-slate-100 text-slate-700 border-slate-200"
-  }
-  return ""
-}
-
-function statusDetailText(schedule: AuditSchedule): string | null {
-  const normalized = String(schedule.last_status || "").trim().toLowerCase()
-  // Only show extra detail for real scheduler/engine failures.
-  if (normalized === "error" || normalized === "failed") {
-    const detail = String(schedule.last_status_detail || "").trim()
-    return detail || "Scheduler/engine crash — no usable audit result"
-  }
-  return null
-}
-
 function resolveAllInteractionKeys(): string[] {
   return getActiveFilterKeysSync().map((item) => item.key)
 }
@@ -143,6 +126,13 @@ function resolveAllInteractionKeys(): string[] {
 function showsInteractionPicker(scanType: ScanType): boolean {
   // Deep Scan always includes all interactions — no picker in Schedule.
   return scanType === SCAN_TYPE_PAGE
+}
+
+function getCreateWizardSteps(scanType: ScanType): CreateWizardStep[] {
+  if (showsInteractionPicker(scanType)) {
+    return ["tool", "scan", "interactions", "timing"]
+  }
+  return ["tool", "scan", "timing"]
 }
 
 export default function SchedulePage() {
@@ -154,6 +144,8 @@ export default function SchedulePage() {
   const [projects, setProjects] = useState<Project[]>([])
   const [isLoading, setIsLoading] = useState(true)
   const [isSaving, setIsSaving] = useState(false)
+  const [stoppingScheduleId, setStoppingScheduleId] = useState<number | null>(null)
+  const [runningNowScheduleId, setRunningNowScheduleId] = useState<number | null>(null)
   const [showCreate, setShowCreate] = useState(false)
 
   const [targetUrl, setTargetUrl] = useState("")
@@ -172,8 +164,21 @@ export default function SchedulePage() {
   const [diagnoseStatus, setDiagnoseStatus] = useState<DiagnoseStatus>("idle")
   const [diagnosedProject, setDiagnosedProject] = useState<Project | null>(null)
   const [scanKey, setScanKey] = useState(0)
+  const [createStep, setCreateStep] = useState<CreateWizardStep>("tool")
 
   const canConfigureSchedule = diagnoseStatus === "ready" && !!diagnosedProject
+
+  const wizardSteps = useMemo(() => getCreateWizardSteps(scanType), [scanType])
+  const wizardStepIndex = Math.max(0, wizardSteps.indexOf(createStep))
+  const isFirstWizardStep = wizardStepIndex <= 0
+  const isLastWizardStep = wizardStepIndex >= wizardSteps.length - 1
+
+  useEffect(() => {
+    if (!canConfigureSchedule) return
+    if (!wizardSteps.includes(createStep)) {
+      setCreateStep(wizardSteps[0] ?? "tool")
+    }
+  }, [canConfigureSchedule, createStep, wizardSteps])
 
   const applyProjectTools = useCallback((project: Project) => {
     const resolved = resolveScheduleToolOptions(project)
@@ -186,6 +191,7 @@ export default function SchedulePage() {
         resolved.options.find((o) => o.value === preferredValue) || resolved.options[0]
       setAuditType(preferred.value)
       setDiagnoseStatus("ready")
+      setCreateStep("tool")
     } else {
       setDiagnoseStatus("no_tools")
     }
@@ -221,6 +227,52 @@ export default function SchedulePage() {
     setInteractionScope([])
   }
 
+  const validateWizardStep = (step: CreateWizardStep): string | null => {
+    if (step === "tool") {
+      if (!auditType) return "Select a platform before continuing."
+      return null
+    }
+    if (step === "scan") {
+      if (scanType === SCAN_TYPE_PAGE && pageScanMode === "manual_entry") {
+        const result = normalizeManualUrlList(manualUrls, {
+          maxUrls: PAGE_SCAN_MAX_URLS,
+          baseUrl: withUrlScheme(targetUrl),
+          allowAnyDomain: false,
+        })
+        if ("error" in result) {
+          setManualUrlError(result.error)
+          return result.error
+        }
+        setManualUrlError("")
+      }
+      return null
+    }
+    if (step === "interactions") {
+      if (showsInteractionPicker(scanType) && interactionScope.length === 0) {
+        return "Select at least one interaction to continue."
+      }
+      return null
+    }
+    return null
+  }
+
+  const goWizardBack = () => {
+    const idx = wizardSteps.indexOf(createStep)
+    if (idx <= 0) return
+    setCreateStep(wizardSteps[idx - 1]!)
+  }
+
+  const goWizardNext = () => {
+    const error = validateWizardStep(createStep)
+    if (error) {
+      toast({ title: "Almost there", description: error, variant: "destructive" })
+      return
+    }
+    const idx = wizardSteps.indexOf(createStep)
+    if (idx < 0 || idx >= wizardSteps.length - 1) return
+    setCreateStep(wizardSteps[idx + 1]!)
+  }
+
   useEffect(() => {
     if (!showCreate || !scanTypeAutoSelectsInteractions(scanType) || !canConfigureSchedule) return
     let cancelled = false
@@ -240,7 +292,7 @@ export default function SchedulePage() {
         AuditApiService.getAllAuditSchedules(true, 1, 100, "all"),
         ProjectsApi.getProjects(),
       ])
-      setSchedules(scheduleResp.schedules || [])
+      setSchedules(scheduleResp.schedules ?? [])
       setProjects(Array.isArray(projectList) ? projectList : [])
     } catch (error) {
       console.error("Failed to load schedules:", error)
@@ -260,10 +312,7 @@ export default function SchedulePage() {
   }, [])
 
   useEffect(() => {
-    const hasRunning = schedules.some((s) => {
-      const st = String(s.last_status || "").toLowerCase()
-      return ["running", "triggered", "manual_triggered"].includes(st)
-    })
+    const hasRunning = schedules.some((s) => isScheduleRunning(s))
     if (!hasRunning) return
     const timer = window.setInterval(() => {
       void loadData()
@@ -282,6 +331,7 @@ export default function SchedulePage() {
     setManualUrlError("")
     setInteractionScope([])
     setIntervalDays(7)
+    setCreateStep("tool")
     resetDiagnoseState()
   }
 
@@ -338,7 +388,7 @@ export default function SchedulePage() {
       setDiagnoseStatus("failed")
       toast({
         title: "Diagnose failed",
-        description: error?.message || "Unable to diagnose this URL. Please try again.",
+        description: error?.message ?? "Unable to diagnose this URL. Please try again.",
         variant: "destructive",
       })
     }
@@ -356,7 +406,7 @@ export default function SchedulePage() {
           ...diagnosedProject,
           project_detected_tools: persisted.detectedToolsString,
           project_analytics_tool:
-            persisted.analyticsTool || diagnosedProject.project_analytics_tool || "",
+            persisted.analyticsTool ?? diagnosedProject.project_analytics_tool ?? "",
         }
         setDiagnosedProject(updatedProject)
         setProjects((prev) =>
@@ -384,7 +434,7 @@ export default function SchedulePage() {
         setDiagnoseStatus("failed")
         toast({
           title: "Diagnose failed",
-          description: error?.message || "Could not save detected platforms.",
+          description: error?.message ?? "Could not save detected platforms.",
           variant: "destructive",
         })
       }
@@ -497,17 +547,17 @@ export default function SchedulePage() {
         project_id: Number(diagnosedProject.id),
         target_url: targetUrls[0] || url,
         target_urls: targetUrls,
-        audit_type: auditType,
+        // Canonical backend id (gtm | launch | aep_websdk) — never UI adobe_launch.
+        audit_type: toBackendAuditType(auditType),
         audit_depth: auditDepth,
         scan_type: scanType,
         interaction_scope: scopeToSend?.length ? scopeToSend : undefined,
         schedule_type: scheduleType,
-        run_at:
-          scheduleType === "once"
-            ? new Date(runAt).toISOString()
-            : runAt
-              ? new Date(runAt).toISOString()
-              : undefined,
+          run_at: (() => {
+            if (scheduleType === "once") return new Date(runAt).toISOString()
+            if (runAt) return new Date(runAt).toISOString()
+            return undefined
+          })(),
         interval_days: scheduleType === "interval_days" ? intervalDays : undefined,
       })
       toast({
@@ -530,18 +580,51 @@ export default function SchedulePage() {
   }
 
   const handleStop = async (schedule: AuditSchedule) => {
+    if (stoppingScheduleId === schedule.id) return
+    const wasRunning = isScheduleRunning(schedule)
+    setStoppingScheduleId(schedule.id)
     try {
+      // Deactivate schedule and cancel any in-flight audit (backend uses last_audit_session_id).
       await AuditApiService.updateAuditSchedule(schedule.id, { is_active: false })
-      toast({ title: "Schedule stopped" })
+      toast({
+        title: wasRunning ? "Scan stopped" : "Schedule stopped",
+        description: wasRunning
+          ? "The running scan was cancelled."
+          : "Future runs for this schedule are disabled.",
+      })
       await loadData()
     } catch (error) {
       console.error("Failed to stop schedule:", error)
       toast({ title: "Failed to stop schedule", variant: "destructive" })
+    } finally {
+      setStoppingScheduleId(null)
+    }
+  }
+
+  const handleRunNow = async (schedule: AuditSchedule) => {
+    if (runningNowScheduleId === schedule.id) return
+    setRunningNowScheduleId(schedule.id)
+    try {
+      await AuditApiService.runAuditScheduleNow(schedule.id)
+      toast({
+        title: "Audit started",
+        description: "Scheduled audit triggered successfully.",
+      })
+      await loadData()
+    } catch (error) {
+      console.error("Failed to run schedule now:", error)
+      toast({
+        title: "Failed to trigger scheduled audit",
+        description: "Please try again.",
+        variant: "destructive",
+      })
+    } finally {
+      setRunningNowScheduleId(null)
     }
   }
 
   const handleViewResult = (schedule: AuditSchedule) => {
-    const sessionId = String(schedule.last_audit_session_id || "").trim()
+    const sessionId = String(schedule.last_audit_session_id ?? "").trim()
     if (!sessionId) {
       toast({
         title: "No result yet",
@@ -549,11 +632,16 @@ export default function SchedulePage() {
       })
       return
     }
+    // Same frontend names as Manual Diagnose Result URLs:
+    // launch → adobe_launch, gtm → gtm, aep_websdk → aep_websdk
+    const auditType =
+      normalizeAuditTypeValue(schedule.audit_type) ??
+      backendTypeToFrontend(schedule.audit_type)
     navigate(
       buildAuditResultsPageUrl({
         projectId: schedule.project_id,
         auditSessionId: sessionId,
-        auditType: schedule.audit_type,
+        auditType,
         skipLoading: true,
       })
     )
@@ -666,108 +754,15 @@ export default function SchedulePage() {
             ) : null}
 
             {canConfigureSchedule ? (
-              <>
-                <ScanTypePicker value={scanType} onChange={applyScanTypeChange} required />
-
-                {scanType === SCAN_TYPE_PAGE ? (
-                  <div className="space-y-2 rounded-lg border border-gray-200 bg-gray-50 p-3">
-                    <p className="text-xs font-semibold text-gray-900">Pages to include</p>
-                    <RadioGroup
-                      value={pageScanMode}
-                      onValueChange={(v) => {
-                        setPageScanMode(v as PageScanMode)
-                        setManualUrlError("")
-                      }}
-                      className="space-y-1.5"
-                    >
-                      <label
-                        htmlFor="schedule-page-scan-single"
-                        className={cn(
-                          "flex cursor-pointer items-start gap-2 rounded-md border px-2.5 py-2",
-                          pageScanMode === "single"
-                            ? "border-[#249E5E] bg-white"
-                            : "border-transparent bg-white/60 hover:border-gray-200"
-                        )}
-                      >
-                        <RadioGroupItem
-                          value="single"
-                          id="schedule-page-scan-single"
-                          className="mt-0.5 h-3.5 w-3.5 border-gray-300 text-[#249E5E]"
-                        />
-                        <div>
-                          <div className="text-xs font-medium text-gray-900">Current page</div>
-                          <p className="text-[11px] text-gray-500">
-                            Audit only the diagnosed entry URL
-                          </p>
-                        </div>
-                      </label>
-                      <label
-                        htmlFor="schedule-page-scan-manual"
-                        className={cn(
-                          "flex cursor-pointer items-start gap-2 rounded-md border px-2.5 py-2",
-                          pageScanMode === "manual_entry"
-                            ? "border-[#249E5E] bg-white"
-                            : "border-transparent bg-white/60 hover:border-gray-200"
-                        )}
-                      >
-                        <RadioGroupItem
-                          value="manual_entry"
-                          id="schedule-page-scan-manual"
-                          className="mt-0.5 h-3.5 w-3.5 border-gray-300 text-[#249E5E]"
-                        />
-                        <div>
-                          <div className="text-xs font-medium text-gray-900">
-                            Select pages (up to {PAGE_SCAN_MAX_URLS})
-                          </div>
-                          <p className="text-[11px] text-gray-500">
-                            Upload or paste specific URLs for this scheduled Page Scan
-                          </p>
-                        </div>
-                      </label>
-                    </RadioGroup>
-                    <div className="rounded-md border border-blue-200 bg-blue-50 p-2.5 text-[11px] text-blue-900">
-                      Scheduled Page Scan checks selected pages only. It does not crawl the rest of
-                      the site.
-                    </div>
-                    {pageScanMode === "manual_entry" ? (
-                      <ManualUrlEntryPanel
-                        baseUrl={withUrlScheme(targetUrl)}
-                        maxUrls={PAGE_SCAN_MAX_URLS}
-                        allowAnyDomain={false}
-                        urls={manualUrls}
-                        onUrlsChange={setManualUrls}
-                        errorMessage={manualUrlError}
-                        onErrorMessageChange={setManualUrlError}
-                        uploadInputId="schedule-page-scan-url-upload"
-                        uploadSectionRef={manualEntryUploadRef}
-                      />
-                    ) : null}
-                  </div>
-                ) : null}
-
-                {showsInteractionPicker(scanType) && (
+              <div className="space-y-4">
+                {createStep === "tool" ? (
                   <div className="space-y-2">
-                    <div>
-                      <label className="text-sm font-medium">
-                        Interactions <span className="text-red-500">*</span>
-                      </label>
-                      <p className="text-xs text-muted-foreground">
-                        Choose which interactions to validate on the scheduled run.
-                      </p>
-                    </div>
-                    <AuditWizardInteractionPicker
-                      value={interactionScope}
-                      onChange={handleInteractionScopeChange}
-                      auditType={auditType}
-                    />
-                  </div>
-                )}
-
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                  <div className="space-y-1">
                     <label className="text-sm font-medium">
                       Selected tool <span className="text-red-500">*</span>
                     </label>
+                    <p className="text-xs text-muted-foreground">
+                      Choose which detected platform this schedule should audit.
+                    </p>
                     <select
                       className="w-full h-9 rounded-md border border-input bg-background px-3 text-sm"
                       value={auditType}
@@ -780,60 +775,205 @@ export default function SchedulePage() {
                       ))}
                     </select>
                   </div>
-                  <div className="space-y-1">
-                    <label className="text-sm font-medium">
-                      Schedule type <span className="text-red-500">*</span>
-                    </label>
-                    <select
-                      className="w-full h-9 rounded-md border border-input bg-background px-3 text-sm"
-                      value={scheduleType}
-                      onChange={(e) => setScheduleType(e.target.value as "once" | "interval_days")}
-                    >
-                      <option value="once">One-time schedule</option>
-                      <option value="interval_days">Recurring schedule</option>
-                    </select>
-                  </div>
-                  <div className="space-y-1">
-                    <label className="text-sm font-medium">
-                      {scheduleType === "once" ? (
-                        <>
-                          Date & time <span className="text-red-500">*</span>
-                        </>
-                      ) : (
-                        "First run (optional)"
-                      )}
-                    </label>
-                    <Input
-                      type="datetime-local"
-                      value={runAt}
-                      min={nowLocalDateTimeInput()}
-                      onChange={(e) => setRunAt(e.target.value)}
+                ) : null}
+
+                {createStep === "scan" ? (
+                  <div className="space-y-3">
+                    <ScanTypePicker
+                      value={scanType}
+                      onChange={applyScanTypeChange}
+                      required
                     />
+
+                    {scanType === SCAN_TYPE_PAGE ? (
+                      <div className="space-y-2 rounded-lg border border-gray-200 bg-gray-50 p-3">
+                        <p className="text-xs font-semibold text-gray-900">Pages to include</p>
+                        <RadioGroup
+                          value={pageScanMode}
+                          onValueChange={(v) => {
+                            setPageScanMode(v as PageScanMode)
+                            setManualUrlError("")
+                          }}
+                          className="space-y-1.5"
+                        >
+                          <label
+                            htmlFor="schedule-page-scan-single"
+                            className={cn(
+                              "flex cursor-pointer items-start gap-2 rounded-md border px-2.5 py-2",
+                              pageScanMode === "single"
+                                ? "border-[#249E5E] bg-white"
+                                : "border-transparent bg-white/60 hover:border-gray-200"
+                            )}
+                          >
+                            <RadioGroupItem
+                              value="single"
+                              id="schedule-page-scan-single"
+                              className="mt-0.5 h-3.5 w-3.5 border-gray-300 text-[#249E5E]"
+                            />
+                            <div>
+                              <div className="text-xs font-medium text-gray-900">Current page</div>
+                              <p className="text-[11px] text-gray-500">
+                                Audit only the diagnosed entry URL
+                              </p>
+                            </div>
+                          </label>
+                          <label
+                            htmlFor="schedule-page-scan-manual"
+                            className={cn(
+                              "flex cursor-pointer items-start gap-2 rounded-md border px-2.5 py-2",
+                              pageScanMode === "manual_entry"
+                                ? "border-[#249E5E] bg-white"
+                                : "border-transparent bg-white/60 hover:border-gray-200"
+                            )}
+                          >
+                            <RadioGroupItem
+                              value="manual_entry"
+                              id="schedule-page-scan-manual"
+                              className="mt-0.5 h-3.5 w-3.5 border-gray-300 text-[#249E5E]"
+                            />
+                            <div>
+                              <div className="text-xs font-medium text-gray-900">
+                                Select pages (up to {PAGE_SCAN_MAX_URLS})
+                              </div>
+                              <p className="text-[11px] text-gray-500">
+                                Upload or paste specific URLs for this scheduled Page Scan
+                              </p>
+                            </div>
+                          </label>
+                        </RadioGroup>
+                        <div className="rounded-md border border-blue-200 bg-blue-50 p-2.5 text-[11px] text-blue-900">
+                          Scheduled Page Scan checks selected pages only. It does not crawl the rest
+                          of the site.
+                        </div>
+                        {pageScanMode === "manual_entry" ? (
+                          <ManualUrlEntryPanel
+                            baseUrl={withUrlScheme(targetUrl)}
+                            maxUrls={PAGE_SCAN_MAX_URLS}
+                            allowAnyDomain={false}
+                            urls={manualUrls}
+                            onUrlsChange={setManualUrls}
+                            errorMessage={manualUrlError}
+                            onErrorMessageChange={setManualUrlError}
+                            uploadInputId="schedule-page-scan-url-upload"
+                            uploadSectionRef={manualEntryUploadRef}
+                          />
+                        ) : null}
+                      </div>
+                    ) : null}
                   </div>
-                  <div className="space-y-1">
-                    <label className="text-sm font-medium">
-                      Interval (days)
-                      {scheduleType === "interval_days" ? (
-                        <span className="text-red-500"> *</span>
-                      ) : null}
-                    </label>
-                    <Input
-                      type="number"
-                      min={1}
-                      value={intervalDays}
-                      disabled={scheduleType !== "interval_days"}
-                      onChange={(e) => setIntervalDays(Number(e.target.value))}
-                    />
+                ) : null}
+
+                {createStep === "interactions" ? (
+                  <AuditWizardInteractionPicker
+                    value={interactionScope}
+                    onChange={handleInteractionScopeChange}
+                    auditType={auditType}
+                  />
+                ) : null}
+
+                {createStep === "timing" ? (
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    <div className="space-y-1 md:col-span-2">
+                      <p className="text-xs text-muted-foreground">
+                        Tool:{" "}
+                        <span className="font-medium text-gray-900">
+                          {toolOptions.find((o) => o.value === auditType)?.label ?? auditType}
+                        </span>
+                        {" · "}
+                        Scan:{" "}
+                        <span className="font-medium text-gray-900">{scanTypeLabel(scanType)}</span>
+                        {showsInteractionPicker(scanType) ? (
+                          <>
+                            {" · "}
+                            Interactions:{" "}
+                            <span className="font-medium text-gray-900">
+                              {interactionScope.length}
+                            </span>
+                          </>
+                        ) : null}
+                      </p>
+                    </div>
+                    <div className="space-y-1">
+                      <label className="text-sm font-medium">
+                        Schedule type <span className="text-red-500">*</span>
+                      </label>
+                      <select
+                        className="w-full h-9 rounded-md border border-input bg-background px-3 text-sm"
+                        value={scheduleType}
+                        onChange={(e) =>
+                          setScheduleType(e.target.value as "once" | "interval_days")
+                        }
+                      >
+                        <option value="once">One-time schedule</option>
+                        <option value="interval_days">Recurring schedule</option>
+                      </select>
+                    </div>
+                    <div className="space-y-1">
+                      <label className="text-sm font-medium">
+                        {scheduleType === "once" ? (
+                          <>
+                            Date & time <span className="text-red-500">*</span>
+                          </>
+                        ) : (
+                          "First run (optional)"
+                        )}
+                      </label>
+                      <Input
+                        type="datetime-local"
+                        value={runAt}
+                        min={nowLocalDateTimeInput()}
+                        onChange={(e) => setRunAt(e.target.value)}
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label className="text-sm font-medium">
+                        Interval (days)
+                        {scheduleType === "interval_days" ? (
+                          <span className="text-red-500"> *</span>
+                        ) : null}
+                      </label>
+                      <Input
+                        type="number"
+                        min={1}
+                        value={intervalDays}
+                        disabled={scheduleType !== "interval_days"}
+                        onChange={(e) => setIntervalDays(Number(e.target.value))}
+                      />
+                    </div>
                   </div>
+                ) : null}
+
+                <div className="flex items-center justify-between gap-2 pt-1">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={goWizardBack}
+                    disabled={isFirstWizardStep}
+                  >
+                    <ChevronLeft className="mr-1 h-4 w-4" />
+                    Back
+                  </Button>
+                  {isLastWizardStep ? (
+                    <Button onClick={handleCreate} disabled={isSaving}>
+                      {isSaving ? "Saving..." : "Create Schedule"}
+                    </Button>
+                  ) : (
+                    <Button type="button" onClick={goWizardNext}>
+                      Next
+                      <ChevronRight className="ml-1 h-4 w-4" />
+                    </Button>
+                  )}
                 </div>
-              </>
+              </div>
             ) : null}
 
-            <div className="flex justify-end gap-2">
-              <Button onClick={handleCreate} disabled={isSaving || !canConfigureSchedule}>
-                {isSaving ? "Saving..." : "Create Schedule"}
-              </Button>
-            </div>
+            {!canConfigureSchedule ? (
+              <div className="flex justify-end gap-2">
+                <Button onClick={handleCreate} disabled>
+                  Create Schedule
+                </Button>
+              </div>
+            ) : null}
           </CardContent>
         </Card>
       )}
@@ -849,11 +989,13 @@ export default function SchedulePage() {
         <CardContent>
           {isLoading ? (
             <p className="text-sm text-muted-foreground py-8 text-center">Loading schedules...</p>
-          ) : schedules.length === 0 ? (
+          ) : null}
+          {!isLoading && schedules.length === 0 ? (
             <p className="text-sm text-muted-foreground py-8 text-center">
               No schedules yet. Create one to run audits automatically.
             </p>
-          ) : (
+          ) : null}
+          {!isLoading && schedules.length > 0 && (
             <div className="rounded-md border overflow-x-auto">
               <Table>
                 <TableHeader>
@@ -870,7 +1012,7 @@ export default function SchedulePage() {
                     <TableRow key={schedule.id}>
                       <TableCell>
                         <div className="font-medium truncate max-w-[280px]">
-                          {schedule.project_name || `Project ${schedule.project_id}`}
+                          {schedule.project_name ?? `Project ${schedule.project_id}`}
                         </div>
                         <div className="text-xs text-muted-foreground truncate max-w-[280px]">
                           {schedule.target_url}
@@ -878,16 +1020,21 @@ export default function SchedulePage() {
                       </TableCell>
                       <TableCell>
                         <div className="text-sm">
-                          {scanTypeLabel(schedule.scan_type || "page_scan")}
+                          {scanTypeLabel(schedule.scan_type ?? "page_scan")}
                         </div>
-                        <div className="text-xs text-muted-foreground uppercase">
-                          {schedule.audit_type}
+                        <div className="text-xs text-muted-foreground">
+                          {(() => {
+                            const platform =
+                              normalizeAuditTypeValue(schedule.audit_type) ??
+                              backendTypeToFrontend(schedule.audit_type)
+                            return AUDIT_PLATFORM_LABELS[platform] ?? schedule.audit_type
+                          })()}
                         </div>
                       </TableCell>
                       <TableCell>
                         {schedule.schedule_type === "interval_days" ? (
                           <div className="text-sm">
-                            Every {schedule.interval_days || "—"} day(s)
+                            Every {schedule.interval_days ?? "—"} day(s)
                             <div className="text-xs text-muted-foreground">
                               Next: {formatDateTime(schedule.next_run_at || schedule.run_at)}
                             </div>
@@ -903,15 +1050,15 @@ export default function SchedulePage() {
                       </TableCell>
                       <TableCell>
                         {(() => {
-                          const detail = statusDetailText(schedule)
+                          const detail = scheduleStatusDetailText(schedule)
                           return (
                             <>
                               <Badge
                                 variant="outline"
-                                className={cn(statusBadgeClass(schedule))}
-                                title={detail || undefined}
+                                className={cn(scheduleStatusBadgeClass(schedule))}
+                                title={detail ?? undefined}
                               >
-                                {statusLabel(schedule)}
+                                {scheduleStatusLabel(schedule)}
                               </Badge>
                               {detail && (
                                 <div className="text-[11px] text-muted-foreground mt-1 max-w-[220px]">
@@ -943,13 +1090,40 @@ export default function SchedulePage() {
                             <Eye className="h-4 w-4 mr-1" />
                             Result
                           </Button>
-                          {!isViewerUser && schedule.is_active && (
+                          {!isViewerUser &&
+                            !isScheduleRunning(schedule) &&
+                            schedule.is_active && (
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                disabled={runningNowScheduleId === schedule.id}
+                                onClick={() => handleRunNow(schedule)}
+                                title="Run this schedule now"
+                              >
+                                {runningNowScheduleId === schedule.id ? (
+                                  <Loader2 className="h-4 w-4 mr-1 animate-spin" />
+                                ) : null}
+                                Run now
+                              </Button>
+                            )}
+                          {!isViewerUser &&
+                            (isScheduleRunning(schedule) || schedule.is_active) && (
                             <Button
                               size="sm"
                               variant="destructive"
+                              disabled={stoppingScheduleId === schedule.id}
                               onClick={() => handleStop(schedule)}
+                              title={
+                                isScheduleRunning(schedule)
+                                  ? "Stop the running scan"
+                                  : "Deactivate this schedule"
+                              }
                             >
-                              <StopCircle className="h-4 w-4 mr-1" />
+                              {stoppingScheduleId === schedule.id ? (
+                                <Loader2 className="h-4 w-4 mr-1 animate-spin" />
+                              ) : (
+                                <StopCircle className="h-4 w-4 mr-1" />
+                              )}
                               Stop
                             </Button>
                           )}

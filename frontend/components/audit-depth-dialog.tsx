@@ -1,7 +1,7 @@
 "use client"
 
 import { useState, useEffect, useMemo, useRef } from "react"
-import { Dialog, DialogContent } from "@/components/ui/dialog"
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
 import { AuditConfigWizardHeader } from "@/components/ui/audit-config-wizard-header"
 import { AuditConfigWizardFooter } from "@/components/ui/audit-config-wizard-footer"
 import type { AuditConfigWizardPhase } from "@/components/ui/audit-config-wizard-stepper"
@@ -94,6 +94,11 @@ interface AuditDepthDialogProps {
   readonly onDuplicateToolConflict?: () => void
   /** Fired when tools are persisted successfully (clears duplicate rollback). */
   readonly onToolPersistSuccess?: () => void
+  /**
+   * `dialog` — modal popup (default, e.g. Audit dashboard re-audit).
+   * `inline` — step-by-step panel in-page (Diagnose / create-project flows).
+   */
+  readonly variant?: "dialog" | "inline"
 }
 
 type AuditWizardStep = 1 | 2 | 3 | 4 | 5
@@ -152,10 +157,11 @@ export function AuditDepthDialog({
   initialDepth,
   onDuplicateToolConflict,
   onToolPersistSuccess,
+  variant = "dialog",
 }: AuditDepthDialogProps) {
   const [step, setStep] = useState<AuditWizardStep>(startStep)
   const [selectedScanType, setSelectedScanType] = useState<ScanType>(
-    initialScanType || SCAN_TYPE_PAGE
+    initialScanType ?? SCAN_TYPE_PAGE
   )
   const [pageScanMode, setPageScanMode] = useState<PageScanMode>("single")
   const [selectedToolIds, setSelectedToolIds] = useState<AuditWizardToolId[]>([])
@@ -192,7 +198,7 @@ export function AuditDepthDialog({
         selectedToolIds,
         defaultAuditType && resolvedAllowedAuditTypes.includes(defaultAuditType)
           ? defaultAuditType
-          : resolvedAllowedAuditTypes[0] || "adobe_launch"
+          : resolvedAllowedAuditTypes[0] ?? "adobe_launch"
       ),
     [selectedToolIds, defaultAuditType, resolvedAllowedAuditTypes]
   )
@@ -206,18 +212,16 @@ export function AuditDepthDialog({
 
   // Dynamic step count: Tool → Scan → [Interactions?] → [Review?]
   const interactionStepNumber = needsInteractionStep ? 3 : null
-  const reviewStepNumber = skipReviewStep
-    ? null
-    : needsInteractionStep
-      ? 4
-      : 3
-  const totalSteps = skipReviewStep
-    ? needsInteractionStep
-      ? 3
-      : 2
-    : needsInteractionStep
-      ? 4
-      : 3
+  let reviewStepNumber: number | null = null
+  if (!skipReviewStep) {
+    reviewStepNumber = needsInteractionStep ? 4 : 3
+  }
+  let totalSteps: number
+  if (skipReviewStep) {
+    totalSteps = needsInteractionStep ? 3 : 2
+  } else {
+    totalSteps = needsInteractionStep ? 4 : 3
+  }
 
   const isReviewStep = reviewStepNumber !== null && step === reviewStepNumber
   const isInteractionStep =
@@ -239,12 +243,12 @@ export function AuditDepthDialog({
     setStep(startStep)
     setInteractionScope(initialInteractionScope?.length ? [...initialInteractionScope] : [])
     const seededUrls = (initialManualUrls ?? [])
-      .map((u) => String(u || "").trim())
+      .map((u) => String(u ?? "").trim())
       .filter(Boolean)
       .slice(0, pageUrlLimit)
     setManualUrls(seededUrls.length > 0 ? seededUrls : [""])
 
-    let scanType: ScanType = initialScanType || SCAN_TYPE_PAGE
+    let scanType: ScanType = initialScanType ?? SCAN_TYPE_PAGE
     if (!initialScanType && initialDepth === "manual_entry") {
       scanType = SCAN_TYPE_PAGE
     } else if (!initialScanType && (initialDepth === "all" || initialDepth === "100")) {
@@ -272,7 +276,7 @@ export function AuditDepthDialog({
     const fallbackType =
       defaultAuditType && resolvedAllowedAuditTypes.includes(defaultAuditType)
         ? defaultAuditType
-        : resolvedAllowedAuditTypes[0] || "adobe_launch"
+        : resolvedAllowedAuditTypes[0] ?? "adobe_launch"
     const baseDetected = resolveAuditWizardDetectedToolIds({
       allowedAuditTypes: resolvedAllowedAuditTypes,
       detectedToolsRaw,
@@ -464,265 +468,314 @@ export function AuditDepthDialog({
     [auditType, interactionScope, selectedScanType]
   )
 
-  const confirmDisabled =
-    selectedScanType === SCAN_TYPE_TAG
-      ? false
-      : selectedScanType === SCAN_TYPE_DEEP
-        ? false
-        : interactionScope.length === 0
+  let confirmDisabled = false
+  if (
+    selectedScanType !== SCAN_TYPE_TAG &&
+    selectedScanType !== SCAN_TYPE_DEEP
+  ) {
+    confirmDisabled = interactionScope.length === 0
+  }
 
-  return (
-    <>
-    <Dialog
-      open={open}
-      onOpenChange={(nextOpen) => {
-        if (!nextOpen) onClose()
-      }}
+  if (!open) {
+    return <>{duplicateProjectDialog}</>
+  }
+
+  const wizardBody = (
+    <div
+      className={cn(
+        "flex flex-1 flex-col",
+        variant === "inline" ? "space-y-4" : "overflow-hidden px-6 pb-6 pt-6"
+      )}
     >
-      <DialogContent
+      {variant === "dialog" ? (
+        <AuditConfigWizardHeader
+          diagnosingDomain={diagnosingDomain}
+          activePhase={stepperPhase}
+        />
+      ) : (
+        <div className="space-y-1">
+          <h2 className="text-base font-semibold text-gray-900">Configure audit</h2>
+          {diagnosingDomain ? (
+            <p className="text-sm text-muted-foreground">Diagnosing {diagnosingDomain}</p>
+          ) : null}
+          <p className="text-xs text-muted-foreground">
+            Step {step} of {totalSteps} — tool → scan
+            {needsInteractionStep ? " → interactions" : ""}
+            {!skipReviewStep ? " → review" : ""}
+          </p>
+        </div>
+      )}
+
+      <div
         className={cn(
-          "flex max-h-[95vh] flex-col gap-0 overflow-hidden p-0 [&>button]:right-5 [&>button]:top-5 [&>button]:rounded-lg [&>button]:border [&>button]:border-gray-200 [&>button]:bg-white [&>button]:p-2 [&>button]:opacity-100",
-          isInteractionStep ? "sm:max-w-[860px]" : "sm:max-w-[720px]"
+          "space-y-3",
+          variant === "dialog" ? "min-h-0 flex-1 overflow-y-auto py-5" : "py-1"
         )}
       >
-        <div className="flex flex-1 flex-col overflow-hidden px-6 pb-6 pt-6">
-          <AuditConfigWizardHeader
-            diagnosingDomain={diagnosingDomain}
-            activePhase={stepperPhase}
+        {step === 1 ? (
+          <AuditWizardToolPicker
+            selectedToolIds={selectedToolIds}
+            detectedToolIds={detectedToolIds}
+            onChange={setSelectedToolIds}
+            maxSelections={3}
           />
+        ) : null}
 
-          <div className="min-h-0 flex-1 space-y-3 overflow-y-auto py-5">
-            {step === 1 ? (
-              <AuditWizardToolPicker
-                selectedToolIds={selectedToolIds}
-                detectedToolIds={detectedToolIds}
-                onChange={setSelectedToolIds}
-                maxSelections={3}
-              />
-            ) : null}
+        {step === 2 ? (
+          <div className="space-y-4">
+            <ScanTypePicker value={selectedScanType} onChange={applyScanTypeChange} />
 
-            {step === 2 ? (
-              <div className="space-y-4">
-                <ScanTypePicker value={selectedScanType} onChange={applyScanTypeChange} />
-
-                {selectedScanType === SCAN_TYPE_PAGE ? (
-                  <div className="space-y-2 rounded-lg border border-gray-200 bg-gray-50 p-3">
-                    <p className="text-xs font-semibold text-gray-900">Pages to include</p>
-                    <RadioGroup
-                      value={pageScanMode}
-                      onValueChange={(v) => setPageScanMode(v as PageScanMode)}
-                      className="space-y-1.5"
-                    >
-                      <label
-                        htmlFor="page-scan-single"
-                        className={cn(
-                          "flex cursor-pointer items-start gap-2 rounded-md border px-2.5 py-2",
-                          pageScanMode === "single"
-                            ? "border-[#249E5E] bg-white"
-                            : "border-transparent bg-white/60 hover:border-gray-200"
-                        )}
-                      >
-                        <RadioGroupItem
-                          value="single"
-                          id="page-scan-single"
-                          className="mt-0.5 h-3.5 w-3.5 border-gray-300 text-[#249E5E]"
-                        />
-                        <div>
-                          <div className="text-xs font-medium text-gray-900">Current page</div>
-                          <p className="text-[11px] text-gray-500">
-                            Audit only the project entry URL
-                          </p>
-                        </div>
-                      </label>
-                      <label
-                        htmlFor="page-scan-manual"
-                        className={cn(
-                          "flex cursor-pointer items-start gap-2 rounded-md border px-2.5 py-2",
-                          pageScanMode === "manual_entry"
-                            ? "border-[#249E5E] bg-white"
-                            : "border-transparent bg-white/60 hover:border-gray-200"
-                        )}
-                      >
-                        <RadioGroupItem
-                          value="manual_entry"
-                          id="page-scan-manual"
-                          className="mt-0.5 h-3.5 w-3.5 border-gray-300 text-[#249E5E]"
-                        />
-                        <div>
-                          <div className="text-xs font-medium text-gray-900">
-                            Select pages (up to {pageUrlLimit})
-                          </div>
-                          <p className="text-[11px] text-gray-500">
-                            Upload or paste specific URLs for this Page Scan
-                          </p>
-                        </div>
-                      </label>
-                    </RadioGroup>
-                    {isPageManualEntry ? (
-                      <ManualUrlEntryPanel
-                        baseUrl={baseUrl}
-                        maxUrls={pageUrlLimit}
-                        allowAnyDomain={allowAnyDomain}
-                        urls={manualUrls}
-                        onUrlsChange={setManualUrls}
-                        errorMessage={manualUrlError}
-                        onErrorMessageChange={setManualUrlError}
-                        uploadInputId="configure-audit-url-upload"
-                        uploadSectionRef={manualEntryUploadRef}
-                      />
-                    ) : null}
-                    <div className="rounded-md border border-blue-200 bg-blue-50 p-2.5 text-[11px] text-blue-900">
-                      Page Scan checks selected pages only. It does not crawl the rest of the site.
+            {selectedScanType === SCAN_TYPE_PAGE ? (
+              <div className="space-y-2 rounded-lg border border-gray-200 bg-gray-50 p-3">
+                <p className="text-xs font-semibold text-gray-900">Pages to include</p>
+                <RadioGroup
+                  value={pageScanMode}
+                  onValueChange={(v) => setPageScanMode(v as PageScanMode)}
+                  className="space-y-1.5"
+                >
+                  <label
+                    htmlFor={`${variant}-page-scan-single`}
+                    className={cn(
+                      "flex cursor-pointer items-start gap-2 rounded-md border px-2.5 py-2",
+                      pageScanMode === "single"
+                        ? "border-[#249E5E] bg-white"
+                        : "border-transparent bg-white/60 hover:border-gray-200"
+                    )}
+                  >
+                    <RadioGroupItem
+                      value="single"
+                      id={`${variant}-page-scan-single`}
+                      className="mt-0.5 h-3.5 w-3.5 border-gray-300 text-[#249E5E]"
+                    />
+                    <div>
+                      <div className="text-xs font-medium text-gray-900">Current page</div>
+                      <p className="text-[11px] text-gray-500">
+                        Audit only the project entry URL
+                      </p>
                     </div>
-                  </div>
+                  </label>
+                  <label
+                    htmlFor={`${variant}-page-scan-manual`}
+                    className={cn(
+                      "flex cursor-pointer items-start gap-2 rounded-md border px-2.5 py-2",
+                      pageScanMode === "manual_entry"
+                        ? "border-[#249E5E] bg-white"
+                        : "border-transparent bg-white/60 hover:border-gray-200"
+                    )}
+                  >
+                    <RadioGroupItem
+                      value="manual_entry"
+                      id={`${variant}-page-scan-manual`}
+                      className="mt-0.5 h-3.5 w-3.5 border-gray-300 text-[#249E5E]"
+                    />
+                    <div>
+                      <div className="text-xs font-medium text-gray-900">
+                        Select pages (up to {pageUrlLimit})
+                      </div>
+                      <p className="text-[11px] text-gray-500">
+                        Upload or paste specific URLs for this Page Scan
+                      </p>
+                    </div>
+                  </label>
+                </RadioGroup>
+                {isPageManualEntry ? (
+                  <ManualUrlEntryPanel
+                    baseUrl={baseUrl}
+                    maxUrls={pageUrlLimit}
+                    allowAnyDomain={allowAnyDomain}
+                    urls={manualUrls}
+                    onUrlsChange={setManualUrls}
+                    errorMessage={manualUrlError}
+                    onErrorMessageChange={setManualUrlError}
+                    uploadInputId={`configure-audit-url-upload-${variant}`}
+                    uploadSectionRef={manualEntryUploadRef}
+                  />
                 ) : null}
-
-                {selectedScanType === SCAN_TYPE_TAG ? (
-                  <div className="rounded-md border border-blue-200 bg-blue-50 p-2.5 text-xs text-blue-900">
-                    Tag Scan inspects deployed tag containers automatically. You will not be asked
-                    to select interactions.
-                  </div>
-                ) : null}
-
-                {selectedScanType === SCAN_TYPE_DEEP ? (
-                  <div className="rounded-md border border-blue-200 bg-blue-50 p-2.5 text-xs text-blue-900">
-                    Deep Scan includes every supported interaction by default. No manual interaction
-                    selection is required.
-                  </div>
-                ) : null}
+                <div className="rounded-md border border-blue-200 bg-blue-50 p-2.5 text-[11px] text-blue-900">
+                  Page Scan checks selected pages only. It does not crawl the rest of the site.
+                </div>
               </div>
             ) : null}
 
-            {isInteractionStep ? (
-              <AuditWizardInteractionPicker
-                value={interactionScope}
-                onChange={setInteractionScope}
-                auditType={auditType}
-              />
+            {selectedScanType === SCAN_TYPE_TAG ? (
+              <div className="rounded-md border border-blue-200 bg-blue-50 p-2.5 text-xs text-blue-900">
+                Tag Scan inspects deployed tag containers automatically. You will not be asked to
+                select interactions.
+              </div>
             ) : null}
 
-            {isReviewStep ? (
-              <div className="space-y-3 rounded-xl border border-gray-200 bg-gray-50 p-4 text-sm">
-                <p className="text-xs font-medium uppercase tracking-wide text-gray-700">
-                  Review your selections
-                </p>
-                <div className="flex items-start justify-between gap-3">
-                  <div>
-                    <span className="font-medium text-gray-900">Platform:</span>{" "}
-                    {validationSummary.platformLabel}
-                    <p className="mt-0.5 text-xs text-gray-600">
-                      Validates tracking for the selected platform.
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setStep(1)}
-                    className="shrink-0 text-xs font-medium text-[#249E5E] hover:underline"
-                  >
-                    Edit
-                  </button>
-                </div>
-                <div className="flex items-start justify-between gap-3">
-                  <div>
-                    <span className="font-medium text-gray-900">Scan type:</span>{" "}
-                    {scanTypeLabel(selectedScanType)}
-                    <p className="mt-0.5 text-xs text-gray-600">
-                      {selectedScanType === SCAN_TYPE_TAG
-                        ? "Configuration assessment of deployed tag artifacts."
-                        : selectedScanType === SCAN_TYPE_DEEP
-                          ? "Site-wide runtime audit with all interactions."
-                          : "Runtime audit of selected page(s) with chosen interactions."}
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setStep(2)}
-                    className="shrink-0 text-xs font-medium text-[#249E5E] hover:underline"
-                  >
-                    Edit
-                  </button>
-                </div>
-                {selectedScanType !== SCAN_TYPE_TAG ? (
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="flex-1">
-                      <span className="font-medium text-gray-900">Interactions:</span>{" "}
-                      {selectedScanType === SCAN_TYPE_DEEP
-                        ? `All supported (${interactionScope.length})`
-                        : scopeSummary}
-                      {selectedScanType === SCAN_TYPE_PAGE ? (
-                        <ul className="mt-1.5 list-disc space-y-1 pl-4 text-xs text-gray-600">
-                          {validationSummary.interactionLabels.map((label) => (
-                            <li key={label}>
-                              <span className="font-medium text-gray-800">{label}</span> — interaction
-                              checks on each selected page
-                            </li>
-                          ))}
-                        </ul>
-                      ) : (
-                        <p className="mt-1 text-xs text-gray-600">
-                          Every supported interaction is included automatically.
-                        </p>
-                      )}
-                    </div>
-                    {needsInteractionStep ? (
-                      <button
-                        type="button"
-                        onClick={() => setStep(3)}
-                        className="shrink-0 text-xs font-medium text-[#249E5E] hover:underline"
-                      >
-                        Edit
-                      </button>
-                    ) : null}
-                  </div>
-                ) : (
-                  <div className="rounded-md border border-gray-200 bg-white p-2 text-xs text-gray-600">
-                    Interaction selection is not used for Tag Scan.
-                  </div>
-                )}
-                {selectedScanType === SCAN_TYPE_PAGE && isPageManualEntry ? (
-                  <div>
-                    <span className="font-medium text-gray-900">URLs:</span>{" "}
-                    {manualUrls.filter((u) => u.trim()).length} page
-                    {manualUrls.filter((u) => u.trim()).length !== 1 ? "s" : ""} selected
-                  </div>
-                ) : null}
-                {selectedScanType === SCAN_TYPE_PAGE && pageScanMode === "single" ? (
-                  <div>
-                    <span className="font-medium text-gray-900">Pages:</span> Current page only
-                  </div>
-                ) : null}
-                {selectedScanType !== SCAN_TYPE_PAGE || !isPageManualEntry ? (
-                  <>
-                    <div>
-                      <span className="font-medium text-gray-900">Estimated checks:</span> ~
-                      {estimatedChecks}
-                    </div>
-                    <div>
-                      <span className="font-medium text-gray-900">Estimated duration:</span>{" "}
-                      {estimatedDuration}
-                    </div>
-                  </>
-                ) : null}
+            {selectedScanType === SCAN_TYPE_DEEP ? (
+              <div className="rounded-md border border-blue-200 bg-blue-50 p-2.5 text-xs text-blue-900">
+                Deep Scan includes every supported interaction by default. No manual interaction
+                selection is required.
               </div>
             ) : null}
           </div>
+        ) : null}
 
-          <AuditConfigWizardFooter
-            variant={isInteractionLastStep ? "interaction" : "default"}
-            showSkip={step === 1}
-            showBack={step > 1 && !isInteractionLastStep}
-            isLastStep={step >= totalSteps && !isInteractionLastStep}
-            continueDisabled={!canAdvanceFromStep(step)}
-            confirmDisabled={confirmDisabled}
-            onSkip={onClose}
-            onBack={() => setStep((s) => (s - 1) as AuditWizardStep)}
-            onContinue={handleNext}
-            onConfirm={handleConfirm}
+        {isInteractionStep ? (
+          <AuditWizardInteractionPicker
+            value={interactionScope}
+            onChange={setInteractionScope}
+            auditType={auditType}
           />
+        ) : null}
+
+        {isReviewStep ? (
+          <div className="space-y-3 rounded-xl border border-gray-200 bg-gray-50 p-4 text-sm">
+            <p className="text-xs font-medium uppercase tracking-wide text-gray-700">
+              Review your selections
+            </p>
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <span className="font-medium text-gray-900">Platform:</span>{" "}
+                {validationSummary.platformLabel}
+                <p className="mt-0.5 text-xs text-gray-600">
+                  Validates tracking for the selected platform.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setStep(1)}
+                className="shrink-0 text-xs font-medium text-[#249E5E] hover:underline"
+              >
+                Edit
+              </button>
+            </div>
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <span className="font-medium text-gray-900">Scan type:</span>{" "}
+                {scanTypeLabel(selectedScanType)}
+                <p className="mt-0.5 text-xs text-gray-600">
+                  {(() => {
+                    if (selectedScanType === SCAN_TYPE_TAG) {
+                      return "Configuration assessment of deployed tag artifacts."
+                    }
+                    if (selectedScanType === SCAN_TYPE_DEEP) {
+                      return "Site-wide runtime audit with all interactions."
+                    }
+                    return "Runtime audit of selected page(s) with chosen interactions."
+                  })()}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setStep(2)}
+                className="shrink-0 text-xs font-medium text-[#249E5E] hover:underline"
+              >
+                Edit
+              </button>
+            </div>
+            {selectedScanType !== SCAN_TYPE_TAG ? (
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex-1">
+                  <span className="font-medium text-gray-900">Interactions:</span>{" "}
+                  {selectedScanType === SCAN_TYPE_DEEP
+                    ? `All supported (${interactionScope.length})`
+                    : scopeSummary}
+                  {selectedScanType === SCAN_TYPE_PAGE ? (
+                    <ul className="mt-1.5 list-disc space-y-1 pl-4 text-xs text-gray-600">
+                      {validationSummary.interactionLabels.map((label) => (
+                        <li key={label}>
+                          <span className="font-medium text-gray-800">{label}</span> — interaction
+                          checks on each selected page
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p className="mt-1 text-xs text-gray-600">
+                      Every supported interaction is included automatically.
+                    </p>
+                  )}
+                </div>
+                {needsInteractionStep ? (
+                  <button
+                    type="button"
+                    onClick={() => setStep(3)}
+                    className="shrink-0 text-xs font-medium text-[#249E5E] hover:underline"
+                  >
+                    Edit
+                  </button>
+                ) : null}
+              </div>
+            ) : (
+              <div className="rounded-md border border-gray-200 bg-white p-2 text-xs text-gray-600">
+                Interaction selection is not used for Tag Scan.
+              </div>
+            )}
+            {selectedScanType === SCAN_TYPE_PAGE && isPageManualEntry ? (
+              <div>
+                <span className="font-medium text-gray-900">URLs:</span>{" "}
+                {manualUrls.filter((u) => u.trim()).length} page
+                {manualUrls.filter((u) => u.trim()).length !== 1 ? "s" : ""} selected
+              </div>
+            ) : null}
+            {selectedScanType === SCAN_TYPE_PAGE && pageScanMode === "single" ? (
+              <div>
+                <span className="font-medium text-gray-900">Pages:</span> Current page only
+              </div>
+            ) : null}
+            {selectedScanType !== SCAN_TYPE_PAGE || !isPageManualEntry ? (
+              <>
+                <div>
+                  <span className="font-medium text-gray-900">Estimated checks:</span> ~
+                  {estimatedChecks}
+                </div>
+                <div>
+                  <span className="font-medium text-gray-900">Estimated duration:</span>{" "}
+                  {estimatedDuration}
+                </div>
+              </>
+            ) : null}
+          </div>
+        ) : null}
+      </div>
+
+      <AuditConfigWizardFooter
+        variant={isInteractionLastStep ? "interaction" : "default"}
+        showSkip={step === 1}
+        showBack={step > 1 && !isInteractionLastStep}
+        isLastStep={step >= totalSteps && !isInteractionLastStep}
+        continueDisabled={!canAdvanceFromStep(step)}
+        confirmDisabled={confirmDisabled}
+        onSkip={onClose}
+        onBack={() => setStep((s) => (s - 1) as AuditWizardStep)}
+        onContinue={handleNext}
+        onConfirm={handleConfirm}
+      />
+    </div>
+  )
+
+  if (variant === "inline") {
+    return (
+      <>
+        <div className="rounded-lg border border-gray-200 bg-white p-5 shadow-md space-y-1">
+          {wizardBody}
         </div>
-      </DialogContent>
-    </Dialog>
-    {duplicateProjectDialog}
-  </>
+        {duplicateProjectDialog}
+      </>
+    )
+  }
+
+  return (
+    <>
+      <Dialog
+        open={open}
+        onOpenChange={(nextOpen) => {
+          if (!nextOpen) onClose()
+        }}
+      >
+        <DialogContent
+          className={cn(
+            "flex max-h-[95vh] flex-col gap-0 overflow-hidden p-0 [&>button]:right-5 [&>button]:top-5 [&>button]:rounded-lg [&>button]:border [&>button]:border-gray-200 [&>button]:bg-white [&>button]:p-2 [&>button]:opacity-100",
+            isInteractionStep ? "sm:max-w-[860px]" : "sm:max-w-[720px]"
+          )}
+        >
+          <DialogTitle className="sr-only">Configure audit</DialogTitle>
+          {wizardBody}
+        </DialogContent>
+      </Dialog>
+      {duplicateProjectDialog}
+    </>
   )
 }

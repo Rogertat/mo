@@ -7,10 +7,13 @@ not replace rendered discovery.
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass, field
 from typing import Dict, Iterable, List, Optional, Sequence, Set
 
 from core.audit.deep_scan.url_policy import DEFAULT_URL_POLICY, UrlPolicy
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -52,15 +55,19 @@ async def _discover_sitemap_seed_urls(
     )
 
 
-def _resolve_sitemap_seed_limit(sitemap_limit: Optional[int]) -> int:
-    if sitemap_limit is not None:
-        return max(1, int(sitemap_limit))
-    try:
-        from env_defaults import env_audit_deep_sitemap_seed_limit
+def _resolve_sitemap_seed_limit(
+    sitemap_limit: Optional[int],
+    *,
+    requested_page_target: Optional[int] = None,
+) -> int:
+    from core.audit.depth_limits import effective_sitemap_seed_limit
 
-        return int(env_audit_deep_sitemap_seed_limit())
-    except Exception:
-        return 200
+    return int(
+        effective_sitemap_seed_limit(
+            requested_page_target=requested_page_target,
+            sitemap_limit=sitemap_limit,
+        )
+    )
 
 
 async def collect_seed_inventory(
@@ -70,6 +77,7 @@ async def collect_seed_inventory(
     inventory_seeds: Optional[Sequence[str]] = None,
     policy: Optional[UrlPolicy] = None,
     sitemap_limit: Optional[int] = None,
+    requested_page_target: Optional[int] = None,
     audit_logger=None,
 ) -> Dict[str, List[str]]:
     """Collect seed sources for reconciliation/frontier seeding."""
@@ -81,9 +89,13 @@ async def collect_seed_inventory(
             "inventory_seeds": [],
             "sitemap": [],
             "historical": [],
+            "seed_cap": 0,
+            "sitemap_truncated": False,
         }
 
-    limit = _resolve_sitemap_seed_limit(sitemap_limit)
+    limit = _resolve_sitemap_seed_limit(
+        sitemap_limit, requested_page_target=requested_page_target
+    )
 
     sitemap_urls: List[str] = []
     try:
@@ -113,26 +125,67 @@ async def collect_seed_inventory(
         except Exception:
             historical_urls = []
 
+    raw_sitemap_count = len(sitemap_urls)
+    raw_inventory_count = len(
+        [s for s in (inventory_seeds or []) if str(s or "").strip()]
+    )
+    kept_inventory = _normalize_list(
+        inventory_seeds,
+        entry_url=seed,
+        policy=url_policy,
+        limit=limit,
+    )
+    kept_sitemap = _normalize_list(
+        sitemap_urls,
+        entry_url=seed,
+        policy=url_policy,
+        limit=limit,
+    )
+    kept_historical = _normalize_list(
+        historical_urls,
+        entry_url=seed,
+        policy=url_policy,
+        limit=limit,
+    )
+    sitemap_truncated = raw_sitemap_count >= limit or len(kept_sitemap) >= limit
+    logger.info(
+        "Deep Scan seed inventory cap=%s sitemap_kept=%s/%s inventory_kept=%s/%s "
+        "historical_kept=%s truncated=%s",
+        limit,
+        len(kept_sitemap),
+        raw_sitemap_count,
+        len(kept_inventory),
+        raw_inventory_count,
+        len(kept_historical),
+        sitemap_truncated,
+    )
+    if audit_logger is not None:
+        try:
+            audit_logger.info(
+                f"Seed inventory capped at {limit}: "
+                f"sitemap {len(kept_sitemap)}/{raw_sitemap_count}, "
+                f"inventory {len(kept_inventory)}/{raw_inventory_count}"
+                + (" (truncated)" if sitemap_truncated else ""),
+                data={
+                    "phase": "seed_cap",
+                    "seed_cap": limit,
+                    "sitemap_kept": len(kept_sitemap),
+                    "sitemap_raw": raw_sitemap_count,
+                    "inventory_kept": len(kept_inventory),
+                    "inventory_raw": raw_inventory_count,
+                    "truncated": sitemap_truncated,
+                },
+            )
+        except Exception:
+            pass
+
     return {
         "entry": [seed],
-        "inventory_seeds": _normalize_list(
-            inventory_seeds,
-            entry_url=seed,
-            policy=url_policy,
-            limit=limit,
-        ),
-        "sitemap": _normalize_list(
-            sitemap_urls,
-            entry_url=seed,
-            policy=url_policy,
-            limit=limit,
-        ),
-        "historical": _normalize_list(
-            historical_urls,
-            entry_url=seed,
-            policy=url_policy,
-            limit=limit,
-        ),
+        "inventory_seeds": kept_inventory,
+        "sitemap": kept_sitemap,
+        "historical": kept_historical,
+        "seed_cap": limit,
+        "sitemap_truncated": sitemap_truncated,
     }
 
 

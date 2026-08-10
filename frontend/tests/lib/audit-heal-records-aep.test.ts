@@ -1,4 +1,8 @@
-import { mergeAepHealRecordsFromBackend, readHealRecords } from "@/lib/audit-heal-records"
+import {
+  isHealRecordReadyForRollback,
+  mergeAepHealRecordsFromBackend,
+  readHealRecords,
+} from "@/lib/audit-heal-records"
 
 const PROJECT_ID = 321
 const URL = "https://xerabankaep.xerago.com/"
@@ -166,6 +170,7 @@ describe("mergeAepHealRecordsFromBackend", () => {
           platform: "aep_websdk",
           implementationId: "aep_impl_ghost_1",
           healedAt: "2026-07-01T00:00:00+00:00",
+          verificationStatus: "verified",
           history: [],
         },
         "https://other.example/::cat::scn::0": {
@@ -183,6 +188,34 @@ describe("mergeAepHealRecordsFromBackend", () => {
     const merged = mergeAepHealRecordsFromBackend(PROJECT_ID, backendResponse([]))
     expect(merged[KEY_PAGE_VIEW]).toBeUndefined() // ghost pruned
     expect(merged["https://other.example/::cat::scn::0"]).toBeDefined() // GTM record untouched
+  })
+
+  it("preserves verifying AEP local records while manifesto still lags", () => {
+    localStorage.setItem(
+      `audit_heal_records_${PROJECT_ID}`,
+      JSON.stringify({
+        [KEY_PAGE_VIEW]: {
+          rowKey: "Interaction Tracking Audit::aep_page_view::0",
+          url: URL,
+          issueTypes: ["FAIL"],
+          categories: [],
+          platform: "aep_websdk",
+          implementationId: "aep_impl_just_healed",
+          healedAt: "2026-07-01T00:00:00+00:00",
+          verificationStatus: "verifying",
+          history: [
+            {
+              action: "healed",
+              at: "2026-07-01T00:00:00+00:00",
+              implementationId: "aep_impl_just_healed",
+            },
+          ],
+        },
+      })
+    )
+    const merged = mergeAepHealRecordsFromBackend(PROJECT_ID, backendResponse([]))
+    expect(merged[KEY_PAGE_VIEW]?.implementationId).toBe("aep_impl_just_healed")
+    expect(isHealRecordReadyForRollback(merged[KEY_PAGE_VIEW], "aep_websdk")).toBe(true)
   })
 })
 

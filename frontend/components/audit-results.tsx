@@ -20,7 +20,7 @@ import {
   ChevronDown
 } from "lucide-react"
 import React, { useState, useEffect, useMemo, useCallback } from "react"
-import { Dialog, DialogContent } from "@/components/ui/dialog"
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
 import { Progress } from "@/components/ui/progress"
 import { 
   AuditApiService, 
@@ -101,10 +101,10 @@ function transformToRenderableContent(content: any): RenderableContent {
 function DetailsRenderer({
   title,
   renderContent,
-}: {
+}: Readonly<{
   readonly title: string;
   renderContent: () => RenderableContent;
-}): React.ReactElement | null {
+}>): React.ReactElement | null {
   const content = useMemo(() => {
     const rawContent = renderContent();
     return transformToRenderableContent(rawContent);
@@ -201,11 +201,11 @@ interface IssueCategory {
   issues: Issue[];
 }
 
-interface AuditResultsProps {
-  readonly onBack: () => void
-  readonly auditId?: number
-  readonly projectId?: number
-}
+type AuditResultsProps = Readonly<{
+  onBack: () => void
+  auditId?: number
+  projectId?: number
+}>
 
 // Comprehensive Audit Data Transformation Utility
 const transformAuditData = (
@@ -1603,6 +1603,7 @@ export function AuditResults({ onBack, auditId, projectId }: AuditResultsProps) 
 
         <Dialog open={isModalOpen} onOpenChange={setIsModalOpen}>
           <DialogContent>
+            <DialogTitle className="sr-only">Issue details</DialogTitle>
             {selectedIssue ? (
               <div>
                 {selectedIssue?.details && (

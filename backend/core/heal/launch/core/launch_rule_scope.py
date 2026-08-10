@@ -17,7 +17,7 @@ WEAK_SELECTOR_WARNING = (
     "targets only that interaction."
 )
 
-# Phone / WhatsApp / back-to-top / auth always use family CSS patterns (not one audit stamp).
+# Phone / WhatsApp / back-to-top / auth / input always use family CSS patterns (not one audit stamp).
 _AUTH_FAMILY_FILTER_KEYS = frozenset(
     {
         "login",
@@ -28,9 +28,75 @@ _AUTH_FAMILY_FILTER_KEYS = frozenset(
         "social_login",
     }
 )
+_INPUT_FAMILY_FILTER_KEYS = frozenset(
+    {
+        "text_input",
+        "checkbox_selection",
+        "radio_button_selection",
+        "date_picker",
+        "file_upload",
+        "otp_input",
+    }
+)
+# Selection: tabs/filters click; sort / multi-select change (AEP-aligned CSS).
+_SELECTION_CLICK_FAMILY_FILTER_KEYS = frozenset(
+    {"tabs", "filters", "category_selection"}
+)
+_SELECTION_CHANGE_FAMILY_FILTER_KEYS = frozenset(
+    {"sort_selection", "multi_select_dropdown"}
+)
+_SELECTION_FAMILY_FILTER_KEYS = (
+    _SELECTION_CLICK_FAMILY_FILTER_KEYS | _SELECTION_CHANGE_FAMILY_FILTER_KEYS
+)
+# Navigation: all Core Click inject (AEP menuclick / breadcrumbclick / …).
+_NAVIGATION_FAMILY_FILTER_KEYS = frozenset(
+    {
+        "menu_navigation",
+        "hamburger_menu",
+        "breadcrumb_navigation",
+        "pagination",
+        "sidebar_navigation",
+        "anchor_link_navigation",
+    }
+)
+# Popup & Overlay: click inject (tooltip / drawer); fullscreen uses overlay CSS click scope.
+_POPUP_FAMILY_FILTER_KEYS = frozenset(
+    {"tooltip", "side_drawer", "fullscreen_overlay"}
+)
+# Media: carousel / zoom / lightbox / gallery click; video click-scopes play controls.
+_MEDIA_FAMILY_FILTER_KEYS = frozenset(
+    {
+        "carousel_slider",
+        "video_play_pause",
+        "image_zoom",
+        "lightbox_interaction",
+        "gallery_interaction",
+    }
+)
+# Feedback: toast/confirm click; loading/progress/success/error scoped to status CSS.
+_FEEDBACK_FAMILY_FILTER_KEYS = frozenset(
+    {
+        "loading_indicators",
+        "progress_bars",
+        "success_messages",
+        "error_messages",
+        "toast_notifications",
+        "confirmation_dialogs",
+    }
+)
+# Gesture: click-scoped inject on gesture surfaces (AEP uses custom-code events).
+_GESTURE_FAMILY_FILTER_KEYS = frozenset(
+    {
+        "swipe",
+        "drag_and_drop",
+        "pinch_zoom",
+        "pull_to_refresh",
+        "long_press",
+    }
+)
 _FAMILY_FILTER_KEYS = frozenset(
     {"click_phone", "click_whatsapp", "click_to_top"}
-) | _AUTH_FAMILY_FILTER_KEYS
+) | _AUTH_FAMILY_FILTER_KEYS | _INPUT_FAMILY_FILTER_KEYS | _SELECTION_FAMILY_FILTER_KEYS | _NAVIGATION_FAMILY_FILTER_KEYS | _POPUP_FAMILY_FILTER_KEYS | _MEDIA_FAMILY_FILTER_KEYS | _FEEDBACK_FAMILY_FILTER_KEYS | _GESTURE_FAMILY_FILTER_KEYS
 
 # Launch/AEP-aligned auth selectors (valid CSS only — no Playwright :has-text()).
 _AUTH_FAMILY_SELECTORS: Dict[str, str] = {
@@ -63,6 +129,174 @@ _AUTH_FAMILY_SELECTORS: Dict[str, str] = {
     ),
 }
 
+# Input Interactions — AEP / input_probe aligned (pairwise disjoint where possible).
+_INPUT_FAMILY_SELECTORS: Dict[str, str] = {
+    "text_input": (
+        'input[type="text"]:not([role="searchbox"])'
+        ':not([name*="otp" i]):not([id*="otp" i])'
+        ':not([inputmode="numeric"][maxlength="1"]), '
+        "textarea"
+    ),
+    "checkbox_selection": 'input[type="checkbox"]',
+    "radio_button_selection": 'input[type="radio"]',
+    "date_picker": (
+        'input[type="date"], input[type="datetime-local"], '
+        '.datepicker, [class*="datepicker" i]'
+    ),
+    "file_upload": 'input[type="file"]',
+    "otp_input": (
+        'input[autocomplete="one-time-code"], '
+        'input[inputmode="numeric"][maxlength="1"], '
+        'input[name*="otp" i], input[id*="otp" i], '
+        'input[aria-label*="otp" i]'
+    ),
+}
+
+# Selection — aligned with AEP Core Click/Change selectors (tabclick, filterselect, …).
+_SELECTION_FAMILY_SELECTORS: Dict[str, str] = {
+    "tabs": '[role="tab"]',
+    "filters": (
+        '[data-filter], [class*="filter" i] button[aria-pressed], '
+        '[class*="filter" i] input[type="checkbox"], '
+        '[aria-label*="filter" i] button'
+    ),
+    "category_selection": (
+        '[data-filter], [class*="filter" i] button[aria-pressed], '
+        '[class*="filter" i] input[type="checkbox"], '
+        '[aria-label*="filter" i] button'
+    ),
+    "sort_selection": (
+        'select[id*="sort" i], select[name*="sort" i], '
+        'select[class*="sort" i], [data-sort]'
+    ),
+    "multi_select_dropdown": "select[multiple]",
+}
+
+# Navigation — aligned with AEP Core Click selectors (menuclick, breadcrumbclick, …).
+_NAVIGATION_FAMILY_SELECTORS: Dict[str, str] = {
+    "hamburger_menu": (
+        'button[class*="hamburger" i], [data-menu-toggle], '
+        'button[class*="menu-toggle" i], '
+        'button[aria-label*="menu" i][aria-expanded]'
+    ),
+    "menu_navigation": (
+        "nav:not([role='banner']) a[href], "
+        "[role='navigation']:not([aria-label*='breadcrumb' i]) a[href]"
+    ),
+    "breadcrumb_navigation": (
+        "[aria-label='breadcrumb'] a[href], .breadcrumb a[href], "
+        "ol.breadcrumb a[href], nav[aria-label*='breadcrumb' i] a[href]"
+    ),
+    "pagination": (
+        "a[aria-label*='next' i], a[aria-label*='previous' i], "
+        "[role='navigation'][aria-label*='pagin' i] a[href], "
+        ".pagination a[href], .page-link, button[aria-label='Next'], "
+        "button[aria-label='Previous']"
+    ),
+    "sidebar_navigation": (
+        "aside a[href], [role='complementary'] a[href], "
+        ".sidebar-nav a[href], .sidebar a[href]"
+    ),
+    "anchor_link_navigation": "a[href^='#']",
+}
+
+# Popup & Overlay — aligned with AEP tooltipclick / drawerclick / overlayimpression CSS.
+_POPUP_FAMILY_SELECTORS: Dict[str, str] = {
+    "tooltip": (
+        '[data-tooltip], [data-bs-toggle="tooltip"], '
+        '[role="tooltip"], [class*="tooltip-trigger" i]'
+    ),
+    "side_drawer": (
+        '[data-drawer], button[class*="drawer" i], '
+        '[aria-controls][aria-expanded][class*="drawer" i], '
+        'button[aria-label*="drawer" i]'
+    ),
+    # Impression is the AEP product; Launch/GTM inject scopes clicks on overlay surfaces.
+    "fullscreen_overlay": (
+        '[class*="overlay" i], [class*="takeover" i], '
+        '[class*="interstitial" i], [class*="fullscreen" i]'
+    ),
+}
+
+# Media — aligned with AEP carouselclick / mediaplay / imagezoom / lightbox / gallery.
+_MEDIA_FAMILY_SELECTORS: Dict[str, str] = {
+    "carousel_slider": (
+        '[class*="carousel" i] button, [class*="slider" i] button, '
+        ".slick-arrow, .slick-dots button, "
+        ".swiper-button-next, .swiper-button-prev, "
+        '[class*="carousel" i] [class*="dot" i]'
+    ),
+    # AEP uses Core media-play; Launch/GTM inject scopes click-to-play controls + video.
+    "video_play_pause": (
+        "video, button[aria-label*='play' i], button[aria-label*='pause' i], "
+        ".vjs-big-play-button, .vjs-play-control, [class*='play-button' i]"
+    ),
+    "image_zoom": (
+        '.zoom-trigger, [data-zoom], button[aria-label*="zoom" i], '
+        '[class*="zoom" i]:not([class*="zoom-on-hover" i])'
+    ),
+    "lightbox_interaction": (
+        '[data-lightbox], .lightbox, a[rel="lightbox"], '
+        '[class*="photoswipe" i], [class*="featherlight" i]'
+    ),
+    "gallery_interaction": (
+        "[data-gallery] a, [data-gallery] img, [data-gallery] button, "
+        '.gallery a, .gallery img, [class*="masonry" i] a'
+    ),
+}
+
+# Feedback — toast/confirm click; status surfaces use AEP impression CSS via Core Click.
+_FEEDBACK_FAMILY_SELECTORS: Dict[str, str] = {
+    "toast_notifications": (
+        '.toast, [class*="toast" i], [class*="snackbar" i], '
+        '[role="status"][aria-live]'
+    ),
+    "confirmation_dialogs": (
+        'dialog button, [role="dialog"] button, '
+        '[role="alertdialog"] button, [aria-modal="true"] button, '
+        '.modal button, [class*="modal" i] button'
+    ),
+    "loading_indicators": (
+        '.spinner, .loading, [class*="spinner" i], [aria-busy="true"]'
+    ),
+    "progress_bars": (
+        'progress, [role="progressbar"], .progress-bar, '
+        '[class*="progress-bar" i]'
+    ),
+    "error_messages": (
+        '[role="alert"], .error-message, .alert-danger, .alert-error, '
+        ".message-error, .form-error"
+    ),
+    "success_messages": (
+        '[role="status"], .success, .alert-success, .success-message, '
+        ".message-success"
+    ),
+}
+
+# Gesture — AEP gesture_probe / rules.py selectors via Core Click inject.
+_GESTURE_FAMILY_SELECTORS: Dict[str, str] = {
+    "swipe": (
+        ".swiper, .slick-slider, [class*='carousel'], "
+        "[class*='gallery'][class*='swipe'], [data-swipe]"
+    ),
+    "drag_and_drop": (
+        "[draggable='true'], [class*='sortable'] [class*='handle'], "
+        "[class*='drag-handle'], [data-draggable]"
+    ),
+    "pinch_zoom": (
+        "[class*='pinch'], [class*='map'] canvas, .leaflet-container, "
+        "[class*='image-viewer'], [data-pinch-zoom]"
+    ),
+    "pull_to_refresh": (
+        "[class*='pull-to-refresh'], [data-pull-refresh], "
+        "[class*='ptr'], main[class*='scroll']"
+    ),
+    "long_press": (
+        "[data-long-press], [class*='long-press'], "
+        "[class*='context-menu'], [oncontextmenu]"
+    ),
+}
+
 
 def is_family_scoped_filter_key(interaction_filter_key: str) -> bool:
     """True when heal intentionally uses a multi-element family CSS pattern."""
@@ -74,8 +308,11 @@ def element_selector_is_weak(element: Optional[Dict[str, Any]] = None) -> bool:
 
     ``selector_source="landmark"`` (e.g. ``footer a.logo-link``) is intentionally
     not weak: it is uniqueness-verified and stable enough for inject heal.
+    An HTML ``id`` is unique in the document, so id-backed scopes are never weak.
     """
     element = element or {}
+    if element_id_selector(element):
+        return False
     if element.get("selector_unique") is False:
         return True
     source = str(element.get("selector_source") or "").strip().lower()
@@ -133,6 +370,27 @@ def _css_attr_value(value: str) -> str:
     return str(value or "").replace("\\", "\\\\").replace('"', '\\"')
 
 
+def _is_safe_css_id(value: str) -> bool:
+    """True when ``value`` can be used unescaped as a CSS ``#id`` selector."""
+    text = str(value or "").strip()
+    if not text or any(ch.isspace() for ch in text):
+        return False
+    # Keep to common HTML id / CSS ident shapes used on production sites.
+    first = text[0]
+    if not (first.isalpha() or first in {"_", "-"}):
+        return False
+    return all(ch.isalnum() or ch in {"_", "-", ":"} for ch in text)
+
+
+def element_id_selector(element: Optional[Dict[str, Any]] = None) -> str:
+    """Return ``#id`` when element metadata carries a safe HTML id."""
+    element = element or {}
+    element_id = str(element.get("id") or "").strip()
+    if element_id and _is_safe_css_id(element_id):
+        return f"#{element_id}"
+    return ""
+
+
 def _stable_class_tokens(element: Dict[str, Any]) -> List[str]:
     raw = str(element.get("class_name") or element.get("class") or "").strip()
     if not raw:
@@ -158,6 +416,13 @@ def resolve_production_selectors_from_element(
     Used when the stored selector is an audit-only ``data-cdp-audit-btn`` stamp.
     """
     element = element or {}
+    # Prefer HTML id exclusively — it is unique in the document and avoids weak
+    # aria-label/title fallbacks (observed: contact forms blocked as selector_not_approved
+    # while ``id="contactForm"`` was present on the row).
+    id_sel = element_id_selector(element)
+    if id_sel:
+        return [id_sel]
+
     selectors: List[str] = []
     tag = str(element.get("tag") or element.get("tag_name") or "a").strip().lower()
     if not tag:
@@ -249,6 +514,40 @@ def resolve_element_selector_for_heal(
     auth_selector = _AUTH_FAMILY_SELECTORS.get(key)
     if auth_selector:
         return auth_selector
+
+    input_selector = _INPUT_FAMILY_SELECTORS.get(key)
+    if input_selector:
+        return input_selector
+
+    selection_selector = _SELECTION_FAMILY_SELECTORS.get(key)
+    if selection_selector:
+        return selection_selector
+
+    navigation_selector = _NAVIGATION_FAMILY_SELECTORS.get(key)
+    if navigation_selector:
+        return navigation_selector
+
+    popup_selector = _POPUP_FAMILY_SELECTORS.get(key)
+    if popup_selector:
+        return popup_selector
+
+    media_selector = _MEDIA_FAMILY_SELECTORS.get(key)
+    if media_selector:
+        return media_selector
+
+    feedback_selector = _FEEDBACK_FAMILY_SELECTORS.get(key)
+    if feedback_selector:
+        return feedback_selector
+
+    gesture_selector = _GESTURE_FAMILY_SELECTORS.get(key)
+    if gesture_selector:
+        return gesture_selector
+
+    # Stable HTML id wins over weak aria-label/title production fallbacks and over
+    # selector_unique=False stamps that would otherwise block inject entirely.
+    id_sel = element_id_selector(element)
+    if id_sel:
+        return id_sel
 
     if not should_stamp_scoped_element_selector(key, element):
         return ""
@@ -488,6 +787,53 @@ def build_heal_click_push_source(
     )
 
 
+def build_heal_form_push_source(contract: TrackingContract) -> str:
+    """
+    JavaScript for Core Custom Code that pushes form/fieldChange on focus/change.
+
+    Field **name/id only** — never typed values, OTP digits, or filenames (PII).
+    """
+    raw_event = str(contract.datalayer_event_name or "").strip()
+    root = str(contract.datalayer_root or "").strip() or "form"
+    if not raw_event:
+        return ""
+
+    provenance = contract.provenance if isinstance(contract.provenance, dict) else {}
+    from core.contract.data_layer_globals import inject_push_js, resolve_namespace
+
+    namespace = resolve_namespace(
+        observed=provenance.get("data_layer_namespace"),
+        platform=getattr(contract, "platform", None),
+    )
+
+    filter_key = str(contract.interaction_filter_key or "").strip().lower()
+    category = "Input" if filter_key in _INPUT_FAMILY_FILTER_KEYS else "Form"
+    event_name = json.dumps(raw_event)
+    root_json = json.dumps(root)
+    category_json = json.dumps(category)
+    correlation_line = ""
+    if not contract_prohibits_extra_payload_fields(contract):
+        correlation_line = (
+            f"payload.{HEAL_CORRELATION_FIELD} = 'xdrh-' + "
+            "Date.now().toString(36) + '-' + "
+            "Math.random().toString(36).slice(2, 8);\n"
+        )
+    return (
+        "var el = event && event.element;\n"
+        "var name = '';\n"
+        "if (el) {\n"
+        "  name = String(\n"
+        "    el.getAttribute('name') || el.id || el.getAttribute('aria-label') || ''\n"
+        "  ).trim();\n"
+        "}\n"
+        "if (!name) name = 'field';\n"
+        f"var payload = {{ event: {event_name}, {root_json}: "
+        f"{{ name: name, category: {category_json} }} }};\n"
+        f"{correlation_line}"
+        f"{inject_push_js('payload', namespace=namespace)}"
+    )
+
+
 def build_heal_scroll_push_source(contract: TrackingContract) -> str:
     """
     JavaScript for a Core Custom Code *action* that pushes scrollDepth when a
@@ -573,6 +919,13 @@ def stamp_heal_rule_scope_on_metric(
             meta["heal_selector_candidate"] = candidate
 
     scroll_interaction = is_scroll_interaction(filter_key, contract)
+    form_like = (
+        filter_key in _INPUT_FAMILY_FILTER_KEYS
+        or filter_key in _SELECTION_CHANGE_FAMILY_FILTER_KEYS
+        or str(contract.datalayer_root or "").strip().lower() == "form"
+        or str(contract.event_trigger_type or "").strip().lower()
+        in {"focus", "change", "blur", "submit"}
+    )
     if selector and not scroll_interaction:
         meta["element_selector"] = selector
     elif "element_selector" in meta and (
@@ -589,6 +942,16 @@ def stamp_heal_rule_scope_on_metric(
         meta.pop("heal_condition_source", None)
     if scroll_interaction:
         push_source = build_heal_scroll_push_source(contract)
+    elif form_like and filter_key not in (
+        _AUTH_FAMILY_FILTER_KEYS
+        | _SELECTION_CLICK_FAMILY_FILTER_KEYS
+        | _NAVIGATION_FAMILY_FILTER_KEYS
+        | _POPUP_FAMILY_FILTER_KEYS
+        | _MEDIA_FAMILY_FILTER_KEYS
+        | _FEEDBACK_FAMILY_FILTER_KEYS
+        | _GESTURE_FAMILY_FILTER_KEYS
+    ):
+        push_source = build_heal_form_push_source(contract)
     else:
         push_source = build_heal_click_push_source(contract, element)
     if decision["trigger_mode"] == "inject" and push_source and (
@@ -655,9 +1018,11 @@ __all__ = [
     "WEAK_SELECTOR_WARNING",
     "build_datalayer_push_condition_source",
     "build_heal_click_push_source",
+    "build_heal_form_push_source",
     "build_heal_scroll_push_source",
     "contract_prohibits_extra_payload_fields",
     "collect_heal_selector_warnings",
+    "element_id_selector",
     "element_selector_is_weak",
     "is_audit_stamp_selector",
     "is_family_scoped_filter_key",

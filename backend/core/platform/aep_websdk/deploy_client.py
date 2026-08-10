@@ -17,7 +17,7 @@ class AepDeployClient:
             return {
                 "status": "configured",
                 "platform": "aep_websdk",
-                "auth": "bearer",
+                "auth_mode": "bearer",
                 "access_token": token,
                 "property_id": creds.get("property_id") or creds.get("existing_property_id"),
                 "ims_org": creds.get("ims_org"),
@@ -27,7 +27,7 @@ class AepDeployClient:
         return {
             "status": "configured",
             "platform": "aep_websdk",
-            "auth": "client_credentials",
+            "auth_mode": "client_credentials",
             "credentials": {
                 k: creds.get(k)
                 for k in (

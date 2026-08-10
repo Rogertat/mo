@@ -204,13 +204,18 @@ export function UrlListAuditDialog({
         <DialogHeader>
           <DialogTitle>{dialogTitle}</DialogTitle>
           <DialogDescription>
-            {manualEntryOnly && hideInteractionPicker
-              ? `Add or upload up to ${maxUrls} URLs (Excel, CSV, or TXT).`
-              : readOnlyList && listContext === "initial"
-              ? `Using your production URL from ${normalizedBaseHost || "the detected domain"}.`
-              : readOnlyList
-                ? `Using previously audited URLs from ${normalizedBaseHost || "the detected domain"}.`
-                : `Add or upload up to ${maxUrls} URLs from ${normalizedBaseHost || "the detected domain"}.`}
+            {(() => {
+              if (manualEntryOnly && hideInteractionPicker) {
+                return `Add or upload up to ${maxUrls} URLs (Excel, CSV, or TXT).`
+              }
+              if (readOnlyList && listContext === "initial") {
+                return `Using your production URL from ${normalizedBaseHost || "the detected domain"}.`
+              }
+              if (readOnlyList) {
+                return `Using previously audited URLs from ${normalizedBaseHost || "the detected domain"}.`
+              }
+              return `Add or upload up to ${maxUrls} URLs from ${normalizedBaseHost || "the detected domain"}.`
+            })()}
           </DialogDescription>
           {auditTypeLabel ? (
             <p className="text-xs text-muted-foreground pt-1">
@@ -342,7 +347,11 @@ export function UrlListAuditDialog({
             disabled={interactionScope.length === 0 || selectedAuditTypes.length === 0}
             className="bg-green-600 hover:bg-green-700 disabled:opacity-50"
           >
-            {manualEntryOnly ? "Start audit" : readOnlyList ? "Run Audit" : "Upload URLs & Audit"}
+            {(() => {
+              if (manualEntryOnly) return "Start audit"
+              if (readOnlyList) return "Run Audit"
+              return "Upload URLs & Audit"
+            })()}
           </Button>
         </DialogFooter>
       </DialogContent>

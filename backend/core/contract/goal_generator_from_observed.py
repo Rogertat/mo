@@ -169,23 +169,6 @@ _CLICK_FAMILY_EVENTS = frozenset(
     {"clickinteraction", "internalcampaignclick", "cta_click", "click"}
 )
 
-# Scenario id prefixes → interaction_filter_key when row lacks one.
-_SCENARIO_FILTER_HINTS: Tuple[Tuple[str, str], ...] = (
-    ("adobe_page_view", "page_load"),
-    ("aep_page_view", "page_load"),
-    ("ga4_page_view_coverage", "page_load"),
-    ("form_tracking_", "form"),
-    ("scroll_depth", "scroll"),
-    ("click_to_phone", "click_phone"),
-    ("click_to_whatsapp", "click_whatsapp"),
-    ("click_to_top", "click_to_top"),
-    ("button_tracking", "cta"),
-    ("button_click", "cta"),
-    ("internal_search", "search"),
-    ("site_search", "search"),
-    ("hover_", "hover"),
-)
-
 
 def _read_observed_pushes(row: Dict[str, Any]) -> List[Dict[str, Any]]:
     """Read datalayer_pushes from row observed_contract or element_metadata."""
@@ -231,29 +214,24 @@ def _read_observed_candidates(row: Dict[str, Any]) -> List[Dict[str, Any]]:
 
 
 def _infer_interaction_filter_key(row: Dict[str, Any]) -> str:
+    from core.interaction.derivation import (
+        coarse_to_filter_key,
+        derive_coarse_interaction,
+        scenario_hint_filter_key,
+    )
+
     explicit = str(row.get("interaction_filter_key") or "").strip()
     if explicit:
         return explicit
 
     scenario_id = str(row.get("scenario_id") or "").strip().lower()
-    for prefix, filter_key in _SCENARIO_FILTER_HINTS:
-        if scenario_id.startswith(prefix) or prefix.rstrip("_") in scenario_id:
-            return filter_key
+    hint = scenario_hint_filter_key(scenario_id)
+    if hint:
+        return hint
 
     category = str(row.get("category") or "").strip().lower()
-    if "form" in category:
-        return "form"
-    if "scroll" in category:
-        return "scroll"
-    if "search" in category:
-        return "search"
-    if "hover" in category:
-        return "hover"
-    if "button" in category or "cta" in category or "click" in category:
-        return "cta"
-    if "page load" in category or "pageload" in category:
-        return "page_load"
-    return "cta"
+    coarse = derive_coarse_interaction(category=category, scenario_id=scenario_id)
+    return coarse_to_filter_key(coarse)
 
 
 def _build_row_provenance(

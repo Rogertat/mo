@@ -84,6 +84,26 @@ def test_deep_scan_gate_complete_when_issues_found_but_validation_ran():
     assert result["status"] == "complete"
 
 
+def test_deep_scan_gate_partial_when_inventory_truncated():
+    result = evaluate_deep_scan_gate(
+        {
+            "urls_checked": 200,
+            "urls_failed": 0,
+            "interactions_discovered": 4,
+            "interactions_terminal": 4,
+            "validation_status": "issues_found",
+            "exact_validation_run": True,
+            "mandatory_work_non_terminal": False,
+            "frontier_empty": False,
+            "inventory_truncated": True,
+            "discovery_max_pages": 200,
+        }
+    )
+    assert result["status"] == "partial"
+    assert result["reason_code"] == "inventory_truncated"
+    assert "whole site" in result["user_message"].lower()
+
+
 def test_page_scan_gate_fails_when_more_than_half_urls_fail():
     result = evaluate_page_scan_gate(
         {

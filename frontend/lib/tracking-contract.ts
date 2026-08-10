@@ -5,6 +5,7 @@
 import { API_CONFIG, joinApiPath } from "@/lib/api-config"
 import { ensureAuditInteractionFiltersLoaded } from "@/lib/audit-interaction-filter-config"
 import { resolveInteractionFilterKeySync } from "@/lib/audit-interaction-filter-taxonomy"
+import { asString, firstString } from "@/lib/as-string"
 import {
   findMatchingGoalMetricForHeal,
   isFormTrackingScenarioId,
@@ -43,12 +44,12 @@ export function resolveAuditDeployPlatform(
   auditType: string,
   contract?: TrackingContract | null
 ): AuditDeployPlatform {
-  const fromContract = String(contract?.platform || "").trim().toLowerCase()
+  const fromContract = asString(contract?.platform).toLowerCase()
   if (fromContract === "gtm") return "gtm"
   if (fromContract === "aep_websdk" || fromContract === "aep") return "aep_websdk"
   if (fromContract === "adobe_launch" || fromContract === "launch") return "adobe_launch"
 
-  const normalized = String(auditType || "")
+  const normalized = asString(auditType)
     .trim()
     .toLowerCase()
     .replace(/^adobe_/, "")
@@ -89,8 +90,8 @@ export function contractPushToAepXdm(contract: TrackingContract): Record<string,
     !Array.isArray(contract.expected_datalayer_push)
       ? { ...contract.expected_datalayer_push }
       : {}
-  const eventType = String(contract.datalayer_event_name || push.event || "").trim()
-  const root = String(contract.datalayer_root || "").trim()
+  const eventType = firstString(contract.datalayer_event_name, push.event)
+  const root = asString(contract.datalayer_root)
   const xdm: Record<string, unknown> = {}
   if (eventType) {
     xdm.eventType = eventType
@@ -132,8 +133,8 @@ export function readExpectedContract(
     return null
   }
   const contract = raw as TrackingContract
-  const key = String(contract.interaction_filter_key || "").trim()
-  const eventName = String(contract.datalayer_event_name || "").trim()
+  const key = asString(contract.interaction_filter_key)
+  const eventName = asString(contract.datalayer_event_name)
   if (!key || !eventName) {
     return null
   }
@@ -151,7 +152,7 @@ export function extractContractsFromHealRows(
     const dedupeKey = [
       contract.interaction_filter_key,
       contract.datalayer_event_name,
-      ...(contract.required_field_paths || []),
+      ...(contract.required_field_paths ?? []),
     ].join("|")
     if (seen.has(dedupeKey)) continue
     seen.add(dedupeKey)
@@ -219,6 +220,16 @@ export const GTM_AUTH_FILTER_KEYS = new Set([
   "social_login",
 ])
 
+/** GTM / Launch input field inject keys — change listener (name/id only, never value). */
+export const GTM_INPUT_FILTER_KEYS = new Set([
+  "text_input",
+  "checkbox_selection",
+  "radio_button_selection",
+  "date_picker",
+  "file_upload",
+  "otp_input",
+])
+
 const LAUNCH_CLICK_CATEGORY: Record<string, string> = {
   button_click: "Internal Campaign",
   text_link: "Text Link",
@@ -235,7 +246,7 @@ const LAUNCH_CLICK_CATEGORY: Record<string, string> = {
 }
 
 function detectFormEventName(scenarioId: string | undefined, isGtm: boolean): string {
-  const id = String(scenarioId || "").toLowerCase()
+  const id = asString(scenarioId).toLowerCase()
   if (isGtm) {
     if (id.includes("validation")) return "formValidationError"
     if (id.includes("complete")) return "formComplete"
@@ -263,7 +274,7 @@ export function buildFallbackDataLayerFromFilterKey(
     pageUrl?: string
   }
 ): Record<string, unknown> | null {
-  const key = String(filterKey || "").trim()
+  const key = asString(filterKey)
   if (!key) return null
   const label = options.label
   const href = options.href
@@ -275,7 +286,7 @@ export function buildFallbackDataLayerFromFilterKey(
     return {
       event: "internalcampaignClick",
       internalCampaign: {
-        category: LAUNCH_CLICK_CATEGORY[key] || "<Internal Campaign Category>",
+        category: LAUNCH_CLICK_CATEGORY[key] ?? "<Internal Campaign Category>",
         title: label,
         ctatext: label,
         slot: "<Internal Campaign Slot>",
@@ -301,6 +312,21 @@ export function buildFallbackDataLayerFromFilterKey(
         category: "Authentication",
         subtype: "Authentication",
       },
+    }
+  }
+
+  if (GTM_INPUT_FILTER_KEYS.has(key)) {
+    if (isGtm) {
+      return {
+        event: key,
+        form_id: "<Field Name>",
+        form_name: "<Field Name>",
+        field_name: "<Field Name>",
+      }
+    }
+    return {
+      event: "fieldChange",
+      form: { name: "<Field Name>", category: "Input" },
     }
   }
 
@@ -334,20 +360,20 @@ export function buildFallbackDataLayerFromFilterKey(
         internalCampaign: { title: label, ctatext: label },
       }
     case "page_load": {
-      const sid = String(options.scenarioId || "").toLowerCase()
+      const sid = asString(options.scenarioId).toLowerCase()
       const isErrorPage =
         sid.includes("404") || sid.includes("page404") || sid.includes("soft_404")
       if (isGtm) {
         if (isErrorPage) {
           return {
             event: "page_view",
-            page_location: options.pageUrl || "<Error Page URL>",
+            page_location: options.pageUrl ?? "<Error Page URL>",
             page_type: "error",
           }
         }
         return {
           event: "page_view",
-          page_location: options.pageUrl || "<Page URL>",
+          page_location: options.pageUrl ?? "<Page URL>",
           page_title: "<Page Title>",
         }
       }
@@ -387,7 +413,7 @@ export async function generateBlueprintGoalsFromContracts(
   if (!response.ok) {
     const detail = await response.text().catch(() => "")
     throw new Error(
-      detail || `Goal generation failed (${response.status})`
+      detail ?? `Goal generation failed (${response.status})`
     )
   }
 
@@ -415,7 +441,7 @@ export async function generateInfrastructureBlueprintGoalsForHeal(
 }> {
   const infrastructure = getLaunchInfrastructureScenarioIds()
   const hasInfrastructure = scenarioIds.some((scenarioId) =>
-    infrastructure.has(String(scenarioId || "").trim().toLowerCase())
+    infrastructure.has(asString(scenarioId).toLowerCase())
   )
   if (!hasInfrastructure) {
     return { metrics: [], goals: [], metricCount: 0 }
@@ -437,7 +463,7 @@ export async function generateInfrastructureBlueprintGoalsForHeal(
   if (!previewResponse.ok) {
     const detail = await previewResponse.text().catch(() => "")
     throw new Error(
-      detail || `Infrastructure blueprint preview failed (${previewResponse.status})`
+      detail ?? `Infrastructure blueprint preview failed (${previewResponse.status})`
     )
   }
 
@@ -459,7 +485,7 @@ export const ERROR_PAGE_HEAL_SCENARIO_IDS = new Set([
 
 export function healSelectionIncludesErrorPage(scenarioIds: string[]): boolean {
   return scenarioIds.some((scenarioId) =>
-    ERROR_PAGE_HEAL_SCENARIO_IDS.has(String(scenarioId || "").trim().toLowerCase())
+    ERROR_PAGE_HEAL_SCENARIO_IDS.has(asString(scenarioId).toLowerCase())
   )
 }
 
@@ -492,7 +518,7 @@ export async function generateErrorPageBlueprintGoalsForHeal(
 
   if (!previewResponse.ok) {
     const detail = await previewResponse.text().catch(() => "")
-    throw new Error(detail || `Error page blueprint preview failed (${previewResponse.status})`)
+    throw new Error(detail ?? `Error page blueprint preview failed (${previewResponse.status})`)
   }
 
   const previewPayload = (await previewResponse.json()) as {
@@ -540,10 +566,17 @@ const SCENARIO_BLUEPRINT_FILTER_KEY: Readonly<Record<string, string>> = {
   click_to_top_tracking: "click_to_top",
   login_tracking: "login",
   signup_tracking: "signup",
-  password_toggle_tracking: "password_toggle",
+  password_toggle_tracking: "password_toggle", // NOSONAR - interaction filter key, not a credential
   otp_verification_tracking: "otp_verification",
-  forgot_password_tracking: "forgot_password",
+  forgot_password_tracking: "forgot_password", // NOSONAR - interaction filter key, not a credential
   social_login_tracking: "social_login",
+  text_input_tracking: "text_input",
+  checkbox_selection_tracking: "checkbox_selection",
+  radio_button_selection_tracking: "radio_button_selection",
+  date_picker_tracking: "date_picker",
+  file_upload_tracking: "file_upload",
+  otp_input_tracking: "otp_input",
+  input_tracking: "text_input",
   dropdown_menu_tracking: "dropdown",
   image_click_tracking: "image_click",
   menu_navigation_tracking: "menu_navigation",
@@ -561,10 +594,11 @@ const SCENARIO_BLUEPRINT_FILTER_KEY: Readonly<Record<string, string>> = {
 }
 
 function inferSyntheticEventTriggerType(filterKey: string): string {
-  const key = String(filterKey || "").trim().toLowerCase()
+  const key = asString(filterKey).toLowerCase()
   if (key === "page_load") return "pageload"
   if (key.includes("scroll")) return "scroll"
   if (GTM_AUTH_FILTER_KEYS.has(key) || CLICK_FILTER_KEYS.has(key)) return "click"
+  if (GTM_INPUT_FILTER_KEYS.has(key)) return "change"
   if (key === "form") return "focus"
   if (key.includes("hover")) return "mouseover"
   if (key === "search") return "submit"
@@ -579,12 +613,10 @@ function rowContextForSyntheticContract(row?: HealScenarioRow): {
 } {
   const elementContext =
     row?.element_context && typeof row.element_context === "object" && !Array.isArray(row.element_context)
-      ? (row.element_context as Record<string, unknown>)
+      ? row.element_context
       : {}
-  const label =
-    String(elementContext.link_text || row?.scenario_title || "<Label>").trim() || "<Label>"
-  const href =
-    String(elementContext.href || row?.source_url || "<URL>").trim() || "<URL>"
+  const label = firstString(elementContext.link_text, row?.scenario_title) || "<Label>"
+  const href = firstString(elementContext.href, row?.source_url) || "<URL>"
   return {
     label,
     href,
@@ -599,12 +631,12 @@ export function buildSyntheticTrackingContractFromFilterKey(
   platform: "adobe_launch" | "gtm",
   row?: HealScenarioRow
 ): TrackingContract | null {
-  const key = String(filterKey || "").trim()
+  const key = asString(filterKey)
   if (!key) return null
   const isGtm = platform === "gtm"
   const push = buildFallbackDataLayerFromFilterKey(key, isGtm, rowContextForSyntheticContract(row))
   if (!push) return null
-  const eventName = String(push.event || "").trim()
+  const eventName = asString(push.event)
   if (!eventName) return null
 
   const paths = Object.keys(push).filter((path) => path !== "event")
@@ -624,10 +656,10 @@ export function buildSyntheticTrackingContractFromFilterKey(
 }
 
 export function resolveBlueprintFilterKeyForRow(row: HealScenarioRow): string | null {
-  const fromRow = String(row.interaction_filter_key || "").trim()
+  const fromRow = asString(row.interaction_filter_key)
   if (fromRow) return fromRow
 
-  const scenarioId = String(row.scenario_id || "").trim().toLowerCase()
+  const scenarioId = asString(row.scenario_id).toLowerCase()
   if (!scenarioId) return null
   if (getLaunchInfrastructureScenarioIds().has(scenarioId)) return "page_load"
   if (ERROR_PAGE_HEAL_SCENARIO_IDS.has(scenarioId)) return "page_load"
@@ -777,7 +809,7 @@ export function enrichHealRowsWithExpectedContracts(
     if (!contract) return row
     return {
       ...row,
-      interaction_filter_key: String(row.interaction_filter_key || filterKey),
+      interaction_filter_key: firstString(row.interaction_filter_key, filterKey),
       expected_contract: contract,
     }
   })
@@ -856,7 +888,7 @@ export async function generateObservedGoalsFromHealRows(
 
   if (!response.ok) {
     const detail = await response.text().catch(() => "")
-    throw new Error(detail || `Observed goal generation failed (${response.status})`)
+    throw new Error(detail ?? `Observed goal generation failed (${response.status})`)
   }
 
   const payload = (await response.json()) as {

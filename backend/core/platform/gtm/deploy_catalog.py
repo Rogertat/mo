@@ -3,8 +3,21 @@ from __future__ import annotations
 import re
 from typing import Any, Dict, List, Optional
 
-from core.platform.gtm.ga4_collect_utils import GTM_AUTH_INTERACTION_FILTER_KEYS
+from core.platform.gtm.ga4_collect_utils import (
+    GTM_AUTH_INTERACTION_FILTER_KEYS,
+    GTM_FEEDBACK_INTERACTION_FILTER_KEYS,
+    GTM_GESTURE_INTERACTION_FILTER_KEYS,
+    GTM_INPUT_INTERACTION_FILTER_KEYS,
+    GTM_MEDIA_INTERACTION_FILTER_KEYS,
+    GTM_NAVIGATION_INTERACTION_FILTER_KEYS,
+    GTM_POPUP_INTERACTION_FILTER_KEYS,
+    GTM_SELECTION_CHANGE_INTERACTION_FILTER_KEYS,
+    GTM_SELECTION_CLICK_INTERACTION_FILTER_KEYS,
+)
 
+
+
+SEARCH_KEYWORD = "search.keyword"
 
 def to_ga4_param_name(value: str) -> str:
     """
@@ -61,7 +74,7 @@ def _normalize_datalayer_path(raw_path: Optional[str], *, dimension_name: str = 
         if "validation error" in dim_lower:
             return "form.validationError"
         if dim_lower in ("keyword", "search keyword"):
-            return "search.keyword"
+            return SEARCH_KEYWORD
         if dim_lower in ("page name", "pagename"):
             return "pageInfo.name"
         return None
@@ -69,9 +82,9 @@ def _normalize_datalayer_path(raw_path: Optional[str], *, dimension_name: str = 
     # Normalize old "searches.*" payloads to canonical search.keyword
     pl = p.lower()
     if pl.startswith("searches."):
-        return "search.keyword"
+        return SEARCH_KEYWORD
     if pl in ("searches.withresult", "searches.withoutresult", "searches.resultclick"):
-        return "search.keyword"
+        return SEARCH_KEYWORD
 
     if dim_lower in ("page name", "pagename") and pl in {
         "page.pagename",
@@ -217,6 +230,22 @@ def build_gtm_event_definitions_from_heal_rows(heal_rows: List[Dict[str, Any]]) 
             if trigger == "scroll" or "scroll" in filter_key:
                 event_name = "scroll"
             elif filter_key in GTM_AUTH_INTERACTION_FILTER_KEYS:
+                event_name = filter_key
+            elif filter_key in GTM_INPUT_INTERACTION_FILTER_KEYS:
+                event_name = filter_key
+            elif filter_key in GTM_SELECTION_CLICK_INTERACTION_FILTER_KEYS:
+                event_name = filter_key
+            elif filter_key in GTM_SELECTION_CHANGE_INTERACTION_FILTER_KEYS:
+                event_name = filter_key
+            elif filter_key in GTM_NAVIGATION_INTERACTION_FILTER_KEYS:
+                event_name = filter_key
+            elif filter_key in GTM_POPUP_INTERACTION_FILTER_KEYS:
+                event_name = filter_key
+            elif filter_key in GTM_MEDIA_INTERACTION_FILTER_KEYS:
+                event_name = filter_key
+            elif filter_key in GTM_FEEDBACK_INTERACTION_FILTER_KEYS:
+                event_name = filter_key
+            elif filter_key in GTM_GESTURE_INTERACTION_FILTER_KEYS:
                 event_name = filter_key
             else:
                 continue

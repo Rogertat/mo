@@ -1,6 +1,6 @@
 "use client"
 
-import { Settings, Home, Menu, FileSearch, ClipboardCheck, Blocks, CalendarDays, MousePointerClick } from "lucide-react"
+import { Settings, Home, Menu, FileSearch, ClipboardCheck, Blocks, CalendarDays } from "lucide-react"
 import { Link, useLocation } from "react-router-dom"
 import { useState, useEffect, useCallback } from "react"
 
@@ -65,7 +65,7 @@ export function AppSidebar() {
   }
 
   useEffect(() => {
-    const userData = sessionStorage.getItem("user") || localStorage.getItem("user")
+    const userData = sessionStorage.getItem("user") ?? localStorage.getItem("user")
     if (userData) {
       try {
         const parsedUser = JSON.parse(userData)
@@ -76,12 +76,12 @@ export function AppSidebar() {
     }
   }, [pathname])
 
-  const normalizedRole = String(user?.role || "").trim().toLowerCase()
+  const normalizedRole = String(user?.role ?? "").trim().toLowerCase()
   const roleDisplayName = (() => {
     if (normalizedRole === "admin") return "Admin"
     if (normalizedRole === "editor") return "Editor"
     if (normalizedRole === "viewer") return "Viewer"
-    return user?.role || "User"
+    return user?.role ?? "User"
   })()
 
   const isAdmin = normalizedRole === "admin"
@@ -141,16 +141,6 @@ export function AppSidebar() {
       icon: Blocks,
       matchPaths: ["/configuration"],
     },
-    ...(isAdmin
-      ? [
-          {
-            title: "Interaction Management",
-            url: "/settings/interactions",
-            icon: MousePointerClick,
-            matchPaths: ["/settings/interactions"],
-          },
-        ]
-      : []),
     {
       title: "Settings",
       url: "/settings",
@@ -252,14 +242,14 @@ export function AppSidebar() {
               } rounded-full bg-primary/10 flex items-center justify-center flex-shrink-0 border border-primary/20`}
             >
               <span className={`text-primary font-semibold ${collapsed ? "text-xs" : "text-sm"}`}>
-                {(user?.name || user?.email || "U").charAt(0).toUpperCase()}
+                {(user?.name ?? user?.email ?? "U").charAt(0).toUpperCase()}
               </span>
             </div>
             {!collapsed && (
               <>
                 <div className="flex-1 min-w-0">
                   <div className="text-sm font-medium text-foreground truncate">
-                    {user?.name || user?.email || "User"}
+                    {user?.name ?? user?.email ?? "User"}
                   </div>
                   <div className="text-xs text-muted-foreground truncate">{roleDisplayName}</div>
                 </div>

@@ -1,0 +1,16 @@
+{
+  "id": "cms_wp_menu_cta",
+  "description": "WordPress menu CTA with dropdown parent — must stay click, not hover_dropdown.",
+  "tag": "a",
+  "class": "wp-block-button__link elementor-button menu-item",
+  "class_name": "wp-block-button__link elementor-button menu-item",
+  "text": "Get Started",
+  "link_kind": "cta",
+  "href": "https://example.com/pricing",
+  "selector": "ul.primary-menu.dropdown-menu a.wp-block-button__link",
+  "placement_id": "header_nav",
+  "parent_container": "menu dropdown-menu primary-menu",
+  "aria_haspopup": "",
+  "interaction_kind": "",
+  "nav_role": ""
+}

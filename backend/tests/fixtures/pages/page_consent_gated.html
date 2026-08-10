@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Fixture — Consent gated analytics</title>
+  <meta name="fixture-id" content="page_consent_gated" />
+  <style>
+    #cmp-banner {
+      position: fixed; inset: auto 0 0 0; padding: 16px; background: #111; color: #fff;
+      display: flex; gap: 12px; align-items: center; justify-content: space-between;
+    }
+    #cmp-banner[hidden] { display: none; }
+  </style>
+</head>
+<body>
+  <h1>Consent-gated analytics</h1>
+  <p>Launch page-view fires only after Accept. Top-document CMP + iframe variant below.</p>
+
+  <div id="cmp-banner" role="dialog" aria-label="Cookie consent">
+    <span>We use cookies for analytics.</span>
+    <button id="cmp-accept" type="button">Accept</button>
+  </div>
+
+  <iframe id="cmp-frame" title="Consent iframe variant" src="/page_consent_gated_iframe.html" width="100%" height="120"></iframe>
+
+  <pre id="status">waiting-consent</pre>
+
+  <script>
+    (function () {
+      // Simulated OneTrust-like global for detect_cmp probes.
+      window.OneTrust = {
+        OnConsentChanged: function () {},
+        AllowAll: function () { acceptConsent("onetrust"); }
+      };
+
+      var BASE = "https://example.com/b/ss/examplersid/1/JS-2.22.0";
+      var accepted = false;
+      window.__fixtureConsent = { cmp_detected: true, vendor: "OneTrust", accepted: false };
+
+      function setStatus(msg) {
+        var el = document.getElementById("status");
+        if (el) el.textContent = msg;
+      }
+
+      function fireAnalytics() {
+        var url =
+          BASE +
+          "?AQB=1&ndh=1&pageName=consent%3Ahome&g=https%3A%2F%2Fexample.com%2F&AQE=1&_ts=" +
+          Date.now();
+        var img = new Image();
+        img.src = url;
+        setStatus("analytics-fired");
+      }
+
+      function acceptConsent(source) {
+        if (accepted) return;
+        accepted = true;
+        window.__fixtureConsent.accepted = true;
+        window.__fixtureConsent.accepted_via = source || "button";
+        var banner = document.getElementById("cmp-banner");
+        if (banner) banner.hidden = true;
+        setStatus("accepted");
+        fireAnalytics();
+      }
+
+      document.getElementById("cmp-accept").addEventListener("click", function () {
+        acceptConsent("top-document");
+      });
+
+      // Expose for automated tests that call accept programmatically.
+      window.__fixtureAcceptConsent = acceptConsent;
+    })();
+  </script>
+</body>
+</html>

@@ -492,7 +492,7 @@ export function SmartScanStep({ projectId, url, onComplete, onCancelled }: Smart
               size="sm"
               className="mt-4 gap-1.5"
               disabled={isStopping}
-              onClick={() => void handleStopScan()}
+              onClick={() => handleStopScan().catch(() => {})}
             >
               <Square className="h-3.5 w-3.5 fill-current" />
               {isStopping ? "Stopping..." : "Stop Scan"}

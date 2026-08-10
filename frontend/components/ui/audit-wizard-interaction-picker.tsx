@@ -1,7 +1,8 @@
 "use client"
 
 import { useEffect, useMemo, useState } from "react"
-import { Minus, Search, X } from "lucide-react"
+import { ChevronLeft, ChevronRight, Minus, Search, X } from "lucide-react"
+import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Input } from "@/components/ui/input"
 import { cn } from "@/lib/utils"
@@ -21,6 +22,12 @@ type AuditWizardInteractionPickerProps = {
   readonly onChange: (scope: string[]) => void
   readonly auditType?: string
   readonly className?: string
+  /**
+   * `default` — scrollable category list + detail pane.
+   * `split` — one category at a time with left/right navigation (no nested scroll box).
+   */
+  readonly layout?: "default" | "split"
+  readonly hideHeading?: boolean
 }
 
 function getCategorySelectionState(
@@ -45,6 +52,8 @@ export function AuditWizardInteractionPicker({
   onChange,
   auditType,
   className,
+  layout = "default",
+  hideHeading = false,
 }: AuditWizardInteractionPickerProps) {
   const normalizeScopeKeys = (scope: string[]): string[] => {
     const mapped = scope.map((key) => {
@@ -208,18 +217,97 @@ export function AuditWizardInteractionPicker({
     supportedFilterOptions.every((item) => selectedSet.has(item.key))
   const someSelected = value.length > 0 && !allSelected
 
+  const activeCategoryIndex = Math.max(
+    0,
+    filteredGroups.findIndex((g) => g.categoryKey === activeGroup?.categoryKey)
+  )
+  const canGoPrevCategory = activeCategoryIndex > 0
+  const canGoNextCategory = activeCategoryIndex < filteredGroups.length - 1
+
+  const goPrevCategory = () => {
+    if (!canGoPrevCategory) return
+    const prev = filteredGroups[activeCategoryIndex - 1]
+    if (prev) setActiveCategoryKey(prev.categoryKey)
+  }
+
+  const goNextCategory = () => {
+    if (!canGoNextCategory) return
+    const next = filteredGroups[activeCategoryIndex + 1]
+    if (next) setActiveCategoryKey(next.categoryKey)
+  }
+
   if (filtersLoading) {
     return <p className="text-sm text-gray-500">Loading interaction types…</p>
   }
 
+  const renderInteractionGrid = (group: InteractionTaxonomyGroup | null | undefined) => {
+    if (!group) {
+      return <p className="text-sm text-gray-500">No interactions match your search.</p>
+    }
+    return (
+      <>
+        <div className="mb-3 flex items-center gap-2">
+          <h4 className="text-sm font-semibold text-gray-900">{group.categoryLabel}</h4>
+          <span className="rounded-md bg-[#E8F5EE] px-1.5 py-0.5 text-xs font-semibold text-[#1B7A49]">
+            {group.interactions.filter((item) => isKeySupported(item.key)).length}
+          </span>
+        </div>
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+          {group.interactions.map((option) => {
+            const selected = selectedSet.has(option.key)
+            const supported = isKeySupported(option.key)
+            const notes = capabilityByKey.get(option.key)?.notes
+            const disabledTitle = supported
+              ? undefined
+              : notes ||
+                `Not supported on ${capabilities?.audit_type ?? auditType ?? "this platform"}`
+            return (
+              <label
+                key={option.key}
+                title={disabledTitle}
+                className={cn(
+                  "flex items-center gap-2.5 rounded-xl border px-3 py-2.5 transition-all",
+                  supported ? "cursor-pointer" : "cursor-not-allowed opacity-60",
+                  (() => {
+                    if (selected) {
+                      return "border-[#249E5E] bg-[#F7FBF9] ring-1 ring-[#249E5E]/15"
+                    }
+                    if (supported) {
+                      return "border-gray-200 bg-white hover:border-gray-300"
+                    }
+                    return "border-gray-200 bg-gray-50"
+                  })()
+                )}
+              >
+                <Checkbox
+                  checked={selected}
+                  disabled={!supported}
+                  onCheckedChange={() => toggleInteraction(option.key)}
+                  className="border-gray-300 data-[state=checked]:border-[#249E5E] data-[state=checked]:bg-[#249E5E]"
+                />
+                <span className="text-sm font-medium text-gray-800">{option.label}</span>
+              </label>
+            )
+          })}
+        </div>
+      </>
+    )
+  }
+
   return (
     <div className={cn("space-y-4", className)}>
-      <div>
-        <h3 className="text-base font-semibold text-gray-900">Choose interactions to validate</h3>
-        <p className="mt-1 text-sm text-gray-500">
+      {!hideHeading ? (
+        <div>
+          <h3 className="text-base font-semibold text-gray-900">Choose interactions to validate</h3>
+          <p className="mt-1 text-sm text-gray-500">
+            Select the user interactions you want included in this audit.
+          </p>
+        </div>
+      ) : (
+        <p className="text-sm text-gray-500">
           Select the user interactions you want included in this audit.
         </p>
-      </div>
+      )}
 
       <div className="relative">
         <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
@@ -234,7 +322,11 @@ export function AuditWizardInteractionPicker({
       <div className="flex items-center justify-between rounded-xl border border-gray-200 bg-gray-50 px-4 py-2.5">
         <label className="flex cursor-pointer items-center gap-2.5">
           <Checkbox
-            checked={allSelected ? true : someSelected ? "indeterminate" : false}
+            checked={(() => {
+              if (allSelected) return true
+              if (someSelected) return "indeterminate"
+              return false
+            })()}
             onCheckedChange={toggleSelectAll}
             className="border-gray-300 data-[state=checked]:border-[#249E5E] data-[state=checked]:bg-[#249E5E]"
           />
@@ -245,130 +337,140 @@ export function AuditWizardInteractionPicker({
         </span>
       </div>
 
-      <div className="overflow-hidden rounded-xl border border-gray-200">
-        <div className="flex min-h-[320px] max-h-[360px]">
-          <div className="w-[220px] flex-shrink-0 overflow-y-auto border-r border-gray-200 bg-white">
-            {filteredGroups.map((group) => {
-              const supportedInteractions = group.interactions.filter((item) =>
-                isKeySupported(item.key)
-              )
-              const state = getCategorySelectionState(
-                { ...group, interactions: supportedInteractions },
-                selectedSet
-              )
-              const selectedInGroup = supportedInteractions.filter((item) =>
-                selectedSet.has(item.key)
-              ).length
-              const isActive = activeGroup?.categoryKey === group.categoryKey
-
-              return (
-                <button
-                  key={group.categoryKey}
-                  type="button"
-                  onClick={() => setActiveCategoryKey(group.categoryKey)}
-                  className={cn(
-                    "flex w-full items-center gap-2.5 border-b border-gray-100 px-3 py-3 text-left transition-colors",
-                    isActive ? "bg-[#EEF8F3]" : "hover:bg-gray-50"
-                  )}
-                >
-                  <span
-                    className="flex-shrink-0"
-                    onClick={(e) => {
-                      e.stopPropagation()
-                      toggleCategory(group)
-                    }}
-                    onKeyDown={(e) => e.stopPropagation()}
-                    role="presentation"
-                  >
-                    {state === "partial" ? (
-                      <span className="flex h-4 w-4 items-center justify-center rounded border-2 border-[#249E5E] bg-[#249E5E] text-white">
-                        <Minus className="h-3 w-3" strokeWidth={3} />
-                      </span>
-                    ) : (
-                      <Checkbox
-                        checked={state === "all"}
-                        onCheckedChange={() => toggleCategory(group)}
-                        className="border-gray-300 data-[state=checked]:border-[#249E5E] data-[state=checked]:bg-[#249E5E]"
-                        onClick={(e) => e.stopPropagation()}
-                      />
-                    )}
-                  </span>
-                  <span
-                    className={cn(
-                      "min-w-0 flex-1 text-sm font-medium leading-tight",
-                      isActive ? "text-gray-900" : "text-gray-700"
-                    )}
-                  >
-                    {group.categoryLabel}
-                  </span>
-                  <span
-                    className={cn(
-                      "flex-shrink-0 text-xs font-semibold",
-                      state === "all" ? "text-[#1B7A49]" : "text-gray-400"
-                    )}
-                  >
-                    {formatCategoryCount(
-                      state,
-                      selectedInGroup,
-                      supportedInteractions.length
-                    )}
-                  </span>
-                </button>
-              )
-            })}
+      {layout === "split" ? (
+        <div className="rounded-xl border border-gray-200 bg-white p-4 space-y-4">
+          <div className="flex items-center justify-between gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={goPrevCategory}
+              disabled={!canGoPrevCategory}
+            >
+              <ChevronLeft className="mr-1 h-4 w-4" />
+              Previous
+            </Button>
+            <p className="text-xs text-muted-foreground text-center">
+              Category {filteredGroups.length ? activeCategoryIndex + 1 : 0} of{" "}
+              {filteredGroups.length}
+            </p>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={goNextCategory}
+              disabled={!canGoNextCategory}
+            >
+              Next
+              <ChevronRight className="ml-1 h-4 w-4" />
+            </Button>
           </div>
-
-          <div className="min-w-0 flex-1 overflow-y-auto bg-white p-4">
-            {activeGroup ? (
-              <>
-                <div className="mb-3 flex items-center gap-2">
-                  <h4 className="text-sm font-semibold text-gray-900">{activeGroup.categoryLabel}</h4>
-                  <span className="rounded-md bg-[#E8F5EE] px-1.5 py-0.5 text-xs font-semibold text-[#1B7A49]">
-                    {activeGroup.interactions.filter((item) => isKeySupported(item.key)).length}
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                  {activeGroup.interactions.map((option) => {
-                    const selected = selectedSet.has(option.key)
-                    const supported = isKeySupported(option.key)
-                    const notes = capabilityByKey.get(option.key)?.notes
-                    const disabledTitle = supported
-                      ? undefined
-                      : notes ||
-                        `Not supported on ${capabilities?.audit_type ?? auditType ?? "this platform"}`
-                    return (
-                      <label
-                        key={option.key}
-                        title={disabledTitle}
-                        className={cn(
-                          "flex items-center gap-2.5 rounded-xl border px-3 py-2.5 transition-all",
-                          supported ? "cursor-pointer" : "cursor-not-allowed opacity-60",
-                          selected
-                            ? "border-[#249E5E] bg-[#F7FBF9] ring-1 ring-[#249E5E]/15"
-                            : supported
-                              ? "border-gray-200 bg-white hover:border-gray-300"
-                              : "border-gray-200 bg-gray-50"
-                        )}
-                      >
-                        <Checkbox
-                          checked={selected}
-                          disabled={!supported}
-                          onCheckedChange={() => toggleInteraction(option.key)}
-                          className="border-gray-300 data-[state=checked]:border-[#249E5E] data-[state=checked]:bg-[#249E5E]"
-                        />
-                        <span className="text-sm font-medium text-gray-800">{option.label}</span>
-                      </label>
+          {activeGroup ? (
+            <div className="flex items-center justify-between gap-2 rounded-lg border border-gray-100 bg-gray-50 px-3 py-2">
+              <span className="text-sm font-medium text-gray-900">{activeGroup.categoryLabel}</span>
+              <label className="flex cursor-pointer items-center gap-2">
+                <Checkbox
+                  checked={(() => {
+                    const supported = activeGroup.interactions.filter((item) =>
+                      isKeySupported(item.key)
                     )
-                  })}
-                </div>
-              </>
-            ) : (
-              <p className="text-sm text-gray-500">No interactions match your search.</p>
-            )}
+                    const state = getCategorySelectionState(
+                      { ...activeGroup, interactions: supported },
+                      selectedSet
+                    )
+                    if (state === "all") return true
+                    if (state === "partial") return "indeterminate"
+                    return false
+                  })()}
+                  onCheckedChange={() => toggleCategory(activeGroup)}
+                  className="border-gray-300 data-[state=checked]:border-[#249E5E] data-[state=checked]:bg-[#249E5E]"
+                />
+                <span className="text-xs text-gray-600">Select category</span>
+              </label>
+            </div>
+          ) : null}
+          {renderInteractionGrid(activeGroup)}
+        </div>
+      ) : (
+        <div className="overflow-hidden rounded-xl border border-gray-200">
+          <div className="flex min-h-[320px] max-h-[360px]">
+            <div className="w-[220px] flex-shrink-0 overflow-y-auto border-r border-gray-200 bg-white">
+              {filteredGroups.map((group) => {
+                const supportedInteractions = group.interactions.filter((item) =>
+                  isKeySupported(item.key)
+                )
+                const state = getCategorySelectionState(
+                  { ...group, interactions: supportedInteractions },
+                  selectedSet
+                )
+                const selectedInGroup = supportedInteractions.filter((item) =>
+                  selectedSet.has(item.key)
+                ).length
+                const isActive = activeGroup?.categoryKey === group.categoryKey
+
+                return (
+                  <button
+                    key={group.categoryKey}
+                    type="button"
+                    onClick={() => setActiveCategoryKey(group.categoryKey)}
+                    className={cn(
+                      "flex w-full items-center gap-2.5 border-b border-gray-100 px-3 py-3 text-left transition-colors",
+                      isActive ? "bg-[#EEF8F3]" : "hover:bg-gray-50"
+                    )}
+                  >
+                    <span
+                      className="flex-shrink-0"
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        toggleCategory(group)
+                      }}
+                      onKeyDown={(e) => e.stopPropagation()}
+                      role="presentation"
+                    >
+                      {state === "partial" ? (
+                        <span className="flex h-4 w-4 items-center justify-center rounded border-2 border-[#249E5E] bg-[#249E5E] text-white">
+                          <Minus className="h-3 w-3" strokeWidth={3} />
+                        </span>
+                      ) : (
+                        <Checkbox
+                          checked={state === "all"}
+                          onCheckedChange={() => toggleCategory(group)}
+                          className="border-gray-300 data-[state=checked]:border-[#249E5E] data-[state=checked]:bg-[#249E5E]"
+                          onClick={(e) => e.stopPropagation()}
+                        />
+                      )}
+                    </span>
+                    <span
+                      className={cn(
+                        "min-w-0 flex-1 text-sm font-medium leading-tight",
+                        isActive ? "text-gray-900" : "text-gray-700"
+                      )}
+                    >
+                      {group.categoryLabel}
+                    </span>
+                    <span
+                      className={cn(
+                        "flex-shrink-0 text-xs font-semibold",
+                        state === "all" ? "text-[#1B7A49]" : "text-gray-400"
+                      )}
+                    >
+                      {formatCategoryCount(
+                        state,
+                        selectedInGroup,
+                        supportedInteractions.length
+                      )}
+                    </span>
+                  </button>
+                )
+              })}
+            </div>
+
+            <div className="min-w-0 flex-1 overflow-y-auto bg-white p-4">
+              {renderInteractionGrid(activeGroup)}
+            </div>
           </div>
         </div>
-      </div>
+      )}
 
       {value.length > 0 ? (
         <div className="flex flex-wrap gap-2">

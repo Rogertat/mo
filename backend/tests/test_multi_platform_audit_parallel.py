@@ -100,7 +100,7 @@ def test_parallel_launch_and_gtm_threads_both_complete(isolated_audit_pool, monk
     Reproduce multi-platform scheduling: Launch finishes first while GTM is still
     running; GTM must still complete (regression for global pool forced shutdown).
     """
-    from controllers import base_controller as base_routes
+    from core.audit.audit_thread_runner import run_audit_in_thread
 
     outcomes: Dict[str, str] = {}
     errors: Dict[str, BaseException] = {}
@@ -131,14 +131,19 @@ def test_parallel_launch_and_gtm_threads_both_complete(isolated_audit_pool, monk
         "core.audit.orchestrator.ComprehensiveAuditService.create_comprehensive_audit",
         mock_create_comprehensive_audit,
     )
-    monkeypatch.setattr("database.get_db_session", _noop_db_session)
-    monkeypatch.setattr("core.governance.activity_log.log_activity_for_actor", lambda *a, **k: None)
+    monkeypatch.setattr(
+        "core.audit.audit_thread_runner.get_db_session", _noop_db_session
+    )
+    monkeypatch.setattr(
+        "core.audit.audit_thread_runner.log_activity_for_actor",
+        lambda *a, **k: None,
+    )
 
     launch_session = "audit_launch_parallel_test"
     gtm_session = "audit_gtm_parallel_test"
 
     launch_thread = threading.Thread(
-        target=base_routes._run_audit_in_thread,
+        target=run_audit_in_thread,
         args=(
             _make_request("launch"),
             launch_session,
@@ -147,7 +152,7 @@ def test_parallel_launch_and_gtm_threads_both_complete(isolated_audit_pool, monk
         name="launch-audit-thread",
     )
     gtm_thread = threading.Thread(
-        target=base_routes._run_audit_in_thread,
+        target=run_audit_in_thread,
         args=(
             _make_request("gtm"),
             gtm_session,

@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, WebSocket
 from fastapi.responses import Response
 from sqlmodel import Session, select, desc, delete, SQLModel
 from datetime import datetime, timezone, timedelta
-from typing import List, Optional, Dict, Any, Union
+from typing import List, Optional, Dict, Any, Union, Tuple
 from sqlalchemy import func
 from db.engine import get_db, get_db_readonly, engine
 import asyncio
@@ -44,6 +44,7 @@ from core.governance.deploy_authz import (
     require_admin,
 )
 from core.audit.orchestrator import AuditOrchestrator, ComprehensiveAuditService
+from core.audit.audit_thread_runner import run_audit_in_thread
 import json
 import traceback
 import logging
@@ -83,6 +84,19 @@ from core.governance.project import (
     update_project_fields,
 )
 
+
+STATUS_YET_TO_START = "Yet to start"
+STATUS_IN_PROGRESS = "In Progress"
+STATUS_IN_PROGRESS_UPPER = "IN PROGRESS"
+MSG_VALID_EMAIL_IS_REQUIRED = "Valid email is required"
+MSG_USER_NOT_FOUND = "User not found"
+MSG_USER_IS_INACTIVE = "User is inactive"
+MSG_SIGNUP_REQUEST_ADMIN_FLOW_HAS_BEEN_DECOMMISSIONED = "Signup request admin flow has been decommissioned"
+MSG_EMAIL_ALREADY_REGISTERED = "Email already registered"
+MSG_AUDIT_NOT_FOUND = "Audit not found"
+MSG_PROJECT_NOT_FOUND = "Project not found"
+MSG_AUDIT_LOG_NOT_FOUND = "Audit log not found"
+
 def _purge_deploy_requests_for_project(db: Session, project_id: int) -> None:
     """Remove deploy approval rows before deleting autotag_configure (FK deploy_requests.config_id)."""
     # FK is on config_id -> autotag_configure.id; join covers mismatched deploy_requests.project_id.
@@ -106,7 +120,7 @@ def _purge_deploy_requests_for_project(db: Session, project_id: int) -> None:
 _RUNNING_PRESENCE_AUDIT_STATUSES = (
     "RUNNING",
     "IN_PROGRESS",
-    "IN PROGRESS",
+    STATUS_IN_PROGRESS_UPPER,
     "QUEUED",
     "STARTED",
     "PENDING",
@@ -383,7 +397,7 @@ def _normalize_schedule_audit_status(
     status_value = str(overall_status or "").strip().upper()
     if not status_value:
         return None
-    if status_value in {"RUNNING", "IN_PROGRESS", "IN PROGRESS", "QUEUED", "STARTED", "PENDING"}:
+    if status_value in {"RUNNING", "IN_PROGRESS", STATUS_IN_PROGRESS_UPPER, "QUEUED", "STARTED", "PENDING"}:
         return "running"
     if status_value in {"FAILED", "FAIL", "ERROR"}:
         # Audit ran and produced a result (including findings) → completed.
@@ -409,6 +423,47 @@ def _normalize_schedule_audit_status(
     return None
 
 
+_AUDIT_STATUS_CANCELLED = frozenset({"CANCELLED", "CANCELED"})
+_AUDIT_STATUS_BUSINESS_DONE = frozenset(
+    {
+        "PASS",
+        "WARN",
+        "FAIL",
+        "FAILED",
+        "POOR",
+        "EXCELLENT",
+        "GOOD",
+        "FAIR",
+        "CRITICAL",
+        "COMPLETED",
+        "UNKNOWN",
+    }
+)
+
+
+def apply_realtime_overall_status(
+    real_time_status: Dict[str, Any], overall_status: Optional[str]
+) -> str:
+    """Map DB overall_status onto the pollable /status payload.
+
+    Returns the normalized realtime ``status`` value applied.
+    CANCELLED must not fall through to RUNNING — the UI polls for terminal.
+    """
+    status_value = str(overall_status or "").strip().upper()
+    if status_value in _AUDIT_STATUS_CANCELLED:
+        real_time_status["status"] = "CANCELLED"
+        real_time_status["progress_percentage"] = 100
+        real_time_status["current_activity"] = "Audit cancelled"
+        return "CANCELLED"
+    if status_value in _AUDIT_STATUS_BUSINESS_DONE:
+        real_time_status["status"] = "COMPLETED"
+        real_time_status["progress_percentage"] = 100
+        real_time_status["current_activity"] = "Audit completed"
+        return "COMPLETED"
+    real_time_status["status"] = "RUNNING"
+    return "RUNNING"
+
+
 def _schedule_status_detail(status: str, audit: Any = None) -> Optional[str]:
     """Short UI-facing explanation for schedule status badges."""
     normalized = str(status or "").strip().lower()
@@ -427,98 +482,172 @@ def _schedule_status_detail(status: str, audit: Any = None) -> Optional[str]:
     return None
 
 
+_SCHEDULE_RUNNING_LIKE = frozenset({"triggered", "manual_triggered", "running"})
+
+
+def _resolve_schedule_active_flag(
+    include_inactive: bool,
+    status: str,
+) -> Optional[bool]:
+    """Map list query params to ``is_active`` filter (None = no filter)."""
+    status_filter = (status or "all").lower()
+    if status_filter == "active":
+        return True
+    if status_filter == "inactive":
+        return False
+    if not include_inactive:
+        return True
+    return None
+
+
+def _schedule_list_role(user: UserDB) -> str:
+    if _is_admin(user):
+        return "admin"
+    if _is_viewer(user):
+        return "viewer"
+    return "editor"
+
+
+def _schedule_owner_email_filter(current_user: UserDB) -> Optional[str]:
+    """Editors are scoped to their email; admin/viewer see all schedules."""
+    role = _schedule_list_role(current_user)
+    if role in {"admin", "viewer"}:
+        return None
+    return str(getattr(current_user, "email", "") or "").strip().lower() or None
+
+
+def _project_names_for_schedule_ids(
+    db: Session,
+    project_ids: List[int],
+) -> Dict[int, str]:
+    from db.query.project_queries import list_projects_by_ids
+
+    names: Dict[int, str] = {}
+    for project in list_projects_by_ids(db, project_ids):
+        names[int(project.id)] = str(
+            getattr(project, "title", None)
+            or getattr(project, "project_name", None)
+            or f"Project {project.id}"
+        )
+    return names
+
+
+def _empty_schedule_status(status: str) -> Dict[str, Any]:
+    return {
+        "status": status,
+        "detail": _schedule_status_detail(status, None),
+        "total_scenarios": None,
+        "failed_scenarios": None,
+    }
+
+
+def _audit_scenario_counts(audit: Any) -> Dict[str, Optional[int]]:
+    if audit is None:
+        return {"total_scenarios": None, "failed_scenarios": None}
+    return {
+        "total_scenarios": int(getattr(audit, "total_scenarios", 0) or 0),
+        "failed_scenarios": int(getattr(audit, "failed_scenarios", 0) or 0),
+    }
+
+
 def _reconcile_schedule_statuses(
     db: Session,
     schedules: List[Any],
 ) -> Dict[int, Dict[str, Any]]:
-    """Resolve Running/triggered schedules against the latest audit outcome and persist.
+    """Resolve in-flight schedules via batched session-id lookup (list-path).
+
+    Only ``triggered`` / ``manual_triggered`` / ``running`` rows are reconciled.
+    Terminal statuses trust stored ``last_status`` (no N+1 audit queries).
 
     Returns ``{schedule_id: {status, detail, total_scenarios, failed_scenarios}}``.
     """
-    running_like = {"triggered", "manual_triggered", "running"}
-    # Reclassify older plain "failed" / "issues_found" / "error" rows from the linked audit.
-    reclassify_like = {"failed", "error", "issues_found", "completed"}
+    from db.query.audit_queries import list_audits_by_session_ids
+
     resolved: Dict[int, Dict[str, Any]] = {}
-    schedules_updated = False
+    candidates: List[Tuple[Any, str, str]] = []
 
     for schedule in schedules:
-        current_status = str(getattr(schedule, "last_status", None) or "scheduled").strip().lower()
-        resolved_status = current_status or "scheduled"
+        current_status = str(
+            getattr(schedule, "last_status", None) or "scheduled"
+        ).strip().lower() or "scheduled"
         session_id = str(getattr(schedule, "last_audit_session_id", None) or "").strip()
-        latest_audit = None
-        detail: Optional[str] = None
+        if current_status in _SCHEDULE_RUNNING_LIKE and session_id:
+            candidates.append((schedule, current_status, session_id))
+        else:
+            resolved[int(schedule.id)] = _empty_schedule_status(current_status)
 
-        should_check = (
-            current_status in running_like
-            or current_status in reclassify_like
-            or bool(session_id)
-        )
-        if should_check:
-            if session_id:
-                latest_audit = db.exec(
-                    select(AnalyticsPresenceAuditDB)
-                    .where(AnalyticsPresenceAuditDB.audit_session_id == session_id)
-                    .limit(1)
-                ).first()
+    audits_by_sid = list_audits_by_session_ids(
+        db, [sid for _, _, sid in candidates]
+    )
+    schedules_updated = False
 
-            if latest_audit is None:
-                latest_audit = db.exec(
-                    select(AnalyticsPresenceAuditDB)
-                    .where(
-                        AnalyticsPresenceAuditDB.project_id == schedule.project_id,
-                        AnalyticsPresenceAuditDB.url == schedule.target_url,
-                    )
-                    .order_by(desc(AnalyticsPresenceAuditDB.created_date))
-                    .limit(1)
-                ).first()
-
-            if latest_audit is None and schedule.last_run_at is not None:
-                near_run_start = schedule.last_run_at - timedelta(minutes=15)
-                latest_audit = db.exec(
-                    select(AnalyticsPresenceAuditDB)
-                    .where(
-                        AnalyticsPresenceAuditDB.project_id == schedule.project_id,
-                        AnalyticsPresenceAuditDB.created_date >= near_run_start,
-                    )
-                    .order_by(desc(AnalyticsPresenceAuditDB.created_date))
-                    .limit(1)
-                ).first()
-
-            if latest_audit is not None:
-                if not session_id and getattr(latest_audit, "audit_session_id", None):
-                    schedule.last_audit_session_id = latest_audit.audit_session_id
+    for schedule, current_status, session_id in candidates:
+        latest_audit = audits_by_sid.get(session_id)
+        resolved_status = current_status
+        if latest_audit is not None:
+            normalized = _normalize_schedule_audit_status(
+                latest_audit.overall_status,
+                latest_audit,
+            )
+            if normalized:
+                resolved_status = normalized
+                if current_status != normalized:
+                    schedule.last_status = normalized
+                    schedule.updated_date = utc_now()
+                    db.add(schedule)
                     schedules_updated = True
-                normalized = _normalize_schedule_audit_status(
-                    latest_audit.overall_status,
-                    latest_audit,
-                )
-                if normalized:
-                    resolved_status = normalized
-                    if current_status != normalized:
-                        schedule.last_status = normalized
-                        schedule.updated_date = utc_now()
-                        db.add(schedule)
-                        schedules_updated = True
 
-        detail = _schedule_status_detail(resolved_status, latest_audit)
-        resolved[int(schedule.id)] = {
-            "status": resolved_status,
-            "detail": detail,
-            "total_scenarios": (
-                int(getattr(latest_audit, "total_scenarios", 0) or 0)
-                if latest_audit is not None
-                else None
-            ),
-            "failed_scenarios": (
-                int(getattr(latest_audit, "failed_scenarios", 0) or 0)
-                if latest_audit is not None
-                else None
-            ),
-        }
+        entry = _empty_schedule_status(resolved_status)
+        entry["detail"] = _schedule_status_detail(resolved_status, latest_audit)
+        entry.update(_audit_scenario_counts(latest_audit))
+        resolved[int(schedule.id)] = entry
 
     if schedules_updated:
         db.commit()
+
+    if candidates:
+        logger.info(
+            "AUDIT_SCHEDULES_RECONCILE candidates=%s session_hits=%s updated=%s",
+            len(candidates),
+            sum(1 for _, _, sid in candidates if sid in audits_by_sid),
+            int(schedules_updated),
+        )
     return resolved
+
+
+def _serialize_schedule_list_item(
+    schedule: Any,
+    *,
+    resolved: Dict[int, Dict[str, Any]],
+    project_name: Optional[str] = None,
+) -> Dict[str, Any]:
+    meta = resolved.get(int(schedule.id), {})
+    row: Dict[str, Any] = {
+        "id": schedule.id,
+        "project_id": schedule.project_id,
+        "target_url": schedule.target_url,
+        "target_urls": schedule.target_urls_json or [],
+        "audit_type": schedule.audit_type,
+        "audit_depth": schedule.audit_depth,
+        "scan_type": getattr(schedule, "scan_type", None),
+        "interaction_scope": getattr(schedule, "interaction_scope", None) or [],
+        "schedule_type": schedule.schedule_type,
+        "run_at": schedule.run_at.isoformat() if schedule.run_at else None,
+        "interval_days": schedule.interval_days,
+        "next_run_at": schedule.next_run_at.isoformat() if schedule.next_run_at else None,
+        "last_run_at": schedule.last_run_at.isoformat() if schedule.last_run_at else None,
+        "last_status": meta.get("status") or schedule.last_status,
+        "last_status_detail": meta.get("detail"),
+        "last_total_scenarios": meta.get("total_scenarios"),
+        "last_failed_scenarios": meta.get("failed_scenarios"),
+        "last_audit_session_id": getattr(schedule, "last_audit_session_id", None),
+        "is_active": schedule.is_active,
+        "created_date": schedule.created_date.isoformat(),
+        "updated_date": schedule.updated_date.isoformat() if schedule.updated_date else None,
+    }
+    if project_name is not None:
+        row["project_name"] = project_name
+    return row
 
 
 def _ensure_signup_request_schema(db: Session, *, force: bool = False) -> None:
@@ -588,10 +717,20 @@ def _ensure_analytics_presence_indexes(db: Session, *, force: bool = False) -> N
     """
     Best-effort index check for dashboard audit listing performance.
     Prevents MySQL sort-buffer errors on large analytics_presence_audits tables.
+    Also ensures Phase 12 ``audit_page_collections`` exists (additive).
     """
     global _analytics_presence_index_checked
     if _analytics_presence_index_checked and not force:
         return
+    try:
+        from core.audit.page_collections import ensure_audit_page_collections_table
+
+        ensure_audit_page_collections_table(engine=db.get_bind())
+    except Exception as ensure_err:
+        logger.warning(
+            "[analytics-presence] audit_page_collections ensure failed: %s",
+            ensure_err,
+        )
     try:
         from sqlalchemy import inspect
 
@@ -660,6 +799,7 @@ def _serialize_analytics_presence_audit_summary(
 ) -> Dict[str, Any]:
     """Serialize audit list rows returned by dashboard and per-project endpoints."""
     from core.audit.scoring import audit_interaction_scope, build_weighted_audit_snapshot
+    from core.platform.ids import ensure_platform_fields_on_technical_details
 
     created = audit.created_date
     interaction_scope = audit_interaction_scope(audit)
@@ -696,7 +836,9 @@ def _serialize_analytics_presence_audit_summary(
         "warning_scenarios": audit.warning_scenarios,
         "created_date": created.isoformat() if created else None,
         "recommendations": audit.recommendations or [],
-        "technical_details": audit.technical_details or {},
+        "technical_details": ensure_platform_fields_on_technical_details(
+            audit.technical_details or {}
+        ),
         "interaction_scope": interaction_scope,
     }
 
@@ -1818,11 +1960,18 @@ def delete_project(
         db.exec(delete(AuditLogDB).where(AuditLogDB.project_id == project_id))
         db.exec(delete(AuditSessionLogDB).where(AuditSessionLogDB.project_id == project_id))
 
-        # Remove analytics presence scenarios before deleting parent audits
+        # Remove analytics presence children before deleting parent audits
         analytics_audit_ids = db.exec(
             select(AnalyticsPresenceAuditDB.id).where(AnalyticsPresenceAuditDB.project_id == project_id)
         ).all()
         if analytics_audit_ids:
+            from models.analytics_presence import AuditPageCollectionDB
+
+            db.exec(
+                delete(AuditPageCollectionDB).where(
+                    AuditPageCollectionDB.audit_id.in_(analytics_audit_ids)
+                )
+            )
             db.exec(
                 delete(AnalyticsPresenceScenarioDB).where(
                     AnalyticsPresenceScenarioDB.audit_id.in_(analytics_audit_ids)
@@ -2026,7 +2175,7 @@ def send_signup_otp(payload: Dict[str, Any] = Body(...)):
     email = str((payload or {}).get("email") or "").strip().lower()
     name = str((payload or {}).get("name") or "").strip()
     if not email or not re.match(EMAIL_REGEX, email):
-        raise HTTPException(status_code=400, detail="Valid email is required")
+        raise HTTPException(status_code=400, detail=MSG_VALID_EMAIL_IS_REQUIRED)
     if not _is_allowed_organization_email(email):
         raise HTTPException(
             status_code=400,
@@ -2054,7 +2203,7 @@ def submit_signup_form(payload: Dict[str, Any] = Body(...), db: Session = Depend
     if not domain_name or not re.match(DOMAIN_REGEX, domain_name):
         raise HTTPException(status_code=400, detail="Valid domain name is required")
     if not email or not re.match(EMAIL_REGEX, email):
-        raise HTTPException(status_code=400, detail="Valid email is required")
+        raise HTTPException(status_code=400, detail=MSG_VALID_EMAIL_IS_REQUIRED)
     if not _is_allowed_organization_email(email):
         raise HTTPException(
             status_code=400,
@@ -2133,13 +2282,13 @@ def submit_signup_form(payload: Dict[str, Any] = Body(...), db: Session = Depend
 def send_login_otp(payload: Dict[str, Any] = Body(...), db: Session = Depends(get_db)):
     email = str((payload or {}).get("email") or "").strip().lower()
     if not email or not re.match(EMAIL_REGEX, email):
-        raise HTTPException(status_code=400, detail="Valid email is required")
+        raise HTTPException(status_code=400, detail=MSG_VALID_EMAIL_IS_REQUIRED)
 
     user = db.exec(select(UserDB).where(func.lower(UserDB.email) == email)).first()
     if not user:
-        raise HTTPException(status_code=404, detail="User not found")
+        raise HTTPException(status_code=404, detail=MSG_USER_NOT_FOUND)
     if getattr(user, "is_active", True) is not True:
-        raise HTTPException(status_code=401, detail="User is inactive")
+        raise HTTPException(status_code=401, detail=MSG_USER_IS_INACTIVE)
     if str(getattr(user, "role", "")).strip().lower() == "admin":
         raise HTTPException(status_code=403, detail="Admin users must login with password")
 
@@ -2155,7 +2304,7 @@ def verify_login_otp(payload: Dict[str, Any] = Body(...), db: Session = Depends(
     email = str((payload or {}).get("email") or "").strip().lower()
     otp = str((payload or {}).get("otp") or "").strip()
     if not email or not re.match(EMAIL_REGEX, email):
-        raise HTTPException(status_code=400, detail="Valid email is required")
+        raise HTTPException(status_code=400, detail=MSG_VALID_EMAIL_IS_REQUIRED)
     if not otp or not re.match(r"^\d{6}$", otp):
         raise HTTPException(status_code=400, detail="Valid 6-digit OTP is required")
 
@@ -2171,10 +2320,10 @@ def verify_login_otp(payload: Dict[str, Any] = Body(...), db: Session = Depends(
     user = db.exec(select(UserDB).where(func.lower(UserDB.email) == email)).first()
     if not user:
         _login_otp_store.pop(email, None)
-        raise HTTPException(status_code=404, detail="User not found")
+        raise HTTPException(status_code=404, detail=MSG_USER_NOT_FOUND)
     if getattr(user, "is_active", True) is not True:
         _login_otp_store.pop(email, None)
-        raise HTTPException(status_code=401, detail="User is inactive")
+        raise HTTPException(status_code=401, detail=MSG_USER_IS_INACTIVE)
     if str(getattr(user, "role", "")).strip().lower() == "admin":
         _login_otp_store.pop(email, None)
         raise HTTPException(status_code=403, detail="Admin users must login with password")
@@ -2198,7 +2347,7 @@ def list_signup_requests(
     db: Session = Depends(get_db),
     current_user: UserDB = Depends(get_current_user),
 ):
-    raise HTTPException(status_code=410, detail="Signup request admin flow has been decommissioned")
+    raise HTTPException(status_code=410, detail=MSG_SIGNUP_REQUEST_ADMIN_FLOW_HAS_BEEN_DECOMMISSIONED)
 
 
 @router.post("/api/signup/requests/{request_id}/approve", tags=["Signup"])
@@ -2208,7 +2357,7 @@ def approve_signup_request(
     db: Session = Depends(get_db),
     current_user: UserDB = Depends(get_current_user),
 ):
-    raise HTTPException(status_code=410, detail="Signup request admin flow has been decommissioned")
+    raise HTTPException(status_code=410, detail=MSG_SIGNUP_REQUEST_ADMIN_FLOW_HAS_BEEN_DECOMMISSIONED)
 
 
 @router.post("/api/signup/requests/{request_id}/reject", tags=["Signup"])
@@ -2217,7 +2366,7 @@ def reject_signup_request(
     db: Session = Depends(get_db),
     current_user: UserDB = Depends(get_current_user),
 ):
-    raise HTTPException(status_code=410, detail="Signup request admin flow has been decommissioned")
+    raise HTTPException(status_code=410, detail=MSG_SIGNUP_REQUEST_ADMIN_FLOW_HAS_BEEN_DECOMMISSIONED)
 
 
 _ASSIGNABLE_USER_ROLES = {"admin", "editor", "viewer"}
@@ -2260,7 +2409,7 @@ def register_user(
             db.commit()
             db.refresh(db_user)
             return db_user
-        raise HTTPException(status_code=400, detail="Email already registered")
+        raise HTTPException(status_code=400, detail=MSG_EMAIL_ALREADY_REGISTERED)
     
     # Create new user
     created = create_user(db, user)
@@ -2285,7 +2434,7 @@ def login(user_login: UserLogin, db: Session = Depends(get_db)):
 
     # Enforce active users only (admin-only system)
     if getattr(user, "is_active", True) is not True:
-        raise HTTPException(status_code=401, detail="User is inactive")
+        raise HTTPException(status_code=401, detail=MSG_USER_IS_INACTIVE)
     
     token = create_access_token(sub=str(user.id))
     # Log successful login
@@ -2717,7 +2866,7 @@ def create_user_admin_only(
                 details={"target_user_id": existing.id, "target_email": existing.email, "role": existing.role, "is_active": existing.is_active},
             )
             return existing
-        raise HTTPException(status_code=400, detail="Email already registered")
+        raise HTTPException(status_code=400, detail=MSG_EMAIL_ALREADY_REGISTERED)
 
     new_user = create_user(db, payload)
     new_user.is_active = True
@@ -2746,7 +2895,7 @@ def update_user_admin_only(
     require_admin(current_user)
     user = db.get(UserDB, user_id)
     if not user:
-        raise HTTPException(status_code=404, detail="User not found")
+        raise HTTPException(status_code=404, detail=MSG_USER_NOT_FOUND)
 
     if payload.email is not None:
         normalized_email = str(payload.email).strip().lower()
@@ -2754,7 +2903,7 @@ def update_user_admin_only(
             select(UserDB).where(func.lower(UserDB.email) == normalized_email, UserDB.id != user_id)
         ).first()
         if collision:
-            raise HTTPException(status_code=400, detail="Email already registered")
+            raise HTTPException(status_code=400, detail=MSG_EMAIL_ALREADY_REGISTERED)
         user.email = normalized_email
 
     if payload.name is not None:
@@ -2806,7 +2955,7 @@ def set_user_status_admin_only(
 
     user = db.get(UserDB, user_id)
     if not user:
-        raise HTTPException(status_code=404, detail="User not found")
+        raise HTTPException(status_code=404, detail=MSG_USER_NOT_FOUND)
 
     if payload.is_active is False:
         all_users = db.exec(select(UserDB)).all()
@@ -2842,7 +2991,7 @@ def delete_user_admin_only(
 
     user = db.get(UserDB, user_id)
     if not user:
-        raise HTTPException(status_code=404, detail="User not found")
+        raise HTTPException(status_code=404, detail=MSG_USER_NOT_FOUND)
 
     all_users = db.exec(select(UserDB)).all()
     remaining_active = [u for u in all_users if getattr(u, "is_active", True) and u.id != user_id]
@@ -3539,7 +3688,7 @@ def get_audit(audit_id: int, db: Session = Depends(get_db)):
     """Get a specific audit by ID"""
     audit = db.get(AuditDB, audit_id)
     if audit is None:
-        raise HTTPException(status_code=404, detail="Audit not found")
+        raise HTTPException(status_code=404, detail=MSG_AUDIT_NOT_FOUND)
     
     return {
         "id": audit.id,
@@ -3565,7 +3714,7 @@ def create_audit(
     # Verify project exists
     project = db.get(ProjectDB, audit.project_id)
     if project is None:
-        raise HTTPException(status_code=404, detail="Project not found")
+        raise HTTPException(status_code=404, detail=MSG_PROJECT_NOT_FOUND)
     
     # Set project_name from project if not provided
     project_name = audit.project_name or project.title
@@ -3608,14 +3757,14 @@ def update_audit(
     deny_viewer_write(current_user)
     db_audit = db.get(AuditDB, audit_id)
     if db_audit is None:
-        raise HTTPException(status_code=404, detail="Audit not found")
+        raise HTTPException(status_code=404, detail=MSG_AUDIT_NOT_FOUND)
     
     # Update fields if provided
     if audit_update.project_id is not None:
         # Verify new project exists
         project = db.get(ProjectDB, audit_update.project_id)
         if project is None:
-            raise HTTPException(status_code=404, detail="Project not found")
+            raise HTTPException(status_code=404, detail=MSG_PROJECT_NOT_FOUND)
         db_audit.project_id = audit_update.project_id
     
     if audit_update.project_name is not None:
@@ -3661,7 +3810,7 @@ def delete_audit(
     deny_viewer_write(current_user)
     db_audit = db.get(AuditDB, audit_id)
     if db_audit is None:
-        raise HTTPException(status_code=404, detail="Audit not found")
+        raise HTTPException(status_code=404, detail=MSG_AUDIT_NOT_FOUND)
     
     db.delete(db_audit)
     db.commit()
@@ -3678,7 +3827,7 @@ def get_project_audits(
     # Verify project exists
     project = db.get(ProjectDB, project_id)
     if project is None:
-        raise HTTPException(status_code=404, detail="Project not found")
+        raise HTTPException(status_code=404, detail=MSG_PROJECT_NOT_FOUND)
 
     assert_project_read_access(project, current_user)
 
@@ -3729,6 +3878,16 @@ def create_audit_schedule(
     if payload.schedule_type == "interval_days" and (not payload.interval_days or payload.interval_days < 1):
         raise HTTPException(status_code=400, detail="interval_days must be >= 1 for interval_days schedule")
 
+    from core.audit.depth_limits import (
+        normalize_audit_depth,
+        normalize_target_url_list,
+        validate_audit_depth_value,
+    )
+
+    depth_error = validate_audit_depth_value(payload.audit_depth)
+    if depth_error:
+        raise HTTPException(status_code=422, detail=depth_error)
+
     now_utc = utc_now()
     if payload.run_at is not None:
         run_at_utc = payload.run_at.astimezone(timezone.utc) if payload.run_at.tzinfo else payload.run_at.replace(tzinfo=timezone.utc)
@@ -3740,22 +3899,29 @@ def create_audit_schedule(
         # Start recurring schedule from explicit run_at (if provided) else immediately.
         next_run_at = payload.run_at or utc_now()
 
-    normalized_target_urls = None
-    if payload.target_urls:
-        cleaned = [
-            str(u).strip()
-            for u in payload.target_urls
-            if isinstance(u, str) and str(u).strip()
-        ]
-        if cleaned:
-            normalized_target_urls = list(dict.fromkeys(cleaned))[:25]
+    normalized_target_urls = normalize_target_url_list(payload.target_urls)
+    audit_depth_value = normalize_audit_depth(payload.audit_depth or "single")
+    if normalized_target_urls and audit_depth_value not in {"single", "all"} and not str(
+        audit_depth_value
+    ).isdigit():
+        # Explicit list + tier depth is ambiguous: list is authoritative; depth only
+        # sizes crawl expansion when the list is smaller than the tier.
+        logger.warning(
+            "Schedule create: explicit target_urls (%s) with tier audit_depth=%s; "
+            "explicit list is authoritative (depth sizes expansion only)",
+            len(normalized_target_urls),
+            audit_depth_value,
+        )
+
+    from core.audit.scheduler import _normalize_schedule_audit_type
 
     schedule = AuditScheduleDB(
         project_id=payload.project_id,
         target_url=payload.target_url.strip(),
         target_urls_json=normalized_target_urls,
-        audit_type=payload.audit_type or "launch",
-        audit_depth=payload.audit_depth or "single",
+        # Same ids as Manual Diagnose: launch | gtm | aep_websdk
+        audit_type=_normalize_schedule_audit_type(payload.audit_type),
+        audit_depth=audit_depth_value,
         scan_type=(str(payload.scan_type).strip().lower() if payload.scan_type else None),
         interaction_scope=(
             [str(k).strip() for k in (payload.interaction_scope or []) if str(k).strip()]
@@ -3812,94 +3978,125 @@ def list_all_audit_schedules(
     current_user: UserDB = Depends(get_current_user),
 ):
     """List schedules across projects the current user can access."""
-    _ensure_audit_schedule_schema(db)
+    import time
 
-    if page < 1:
-        page = 1
-    if page_size < 1:
-        page_size = 50
-    if page_size > 200:
-        page_size = 200
+    started = time.perf_counter()
+    role = _schedule_list_role(current_user)
+    try:
+        t0 = time.perf_counter()
+        _ensure_audit_schedule_schema(db)
+        ms_schema = (time.perf_counter() - t0) * 1000
 
-    projects = db.exec(select(ProjectDB).where(ProjectDB.is_active == True)).all()  # noqa: E712
-    accessible_ids: List[int] = []
-    project_name_by_id: Dict[int, str] = {}
-    for project in projects:
-        try:
-            assert_project_read_access(project, current_user)
-        except Exception:
-            continue
-        accessible_ids.append(int(project.id))
-        project_name_by_id[int(project.id)] = str(
-            getattr(project, "title", None)
-            or getattr(project, "project_name", None)
-            or f"Project {project.id}"
+        if page < 1:
+            page = 1
+        if page_size < 1:
+            page_size = 50
+        if page_size > 200:
+            page_size = 200
+
+        active_flag = _resolve_schedule_active_flag(include_inactive, status)
+        owner_email = _schedule_owner_email_filter(current_user)
+        if role == "editor" and not owner_email:
+            duration_ms = (time.perf_counter() - started) * 1000
+            logger.info(
+                "AUDIT_SCHEDULES_OK role=%s page=%s page_size=%s count=0 returned=0 "
+                "reconcile_candidates=0 ms_schema=%.1f ms_query=0.0 ms_names=0.0 "
+                "ms_reconcile=0.0 duration_ms=%.1f",
+                role,
+                page,
+                page_size,
+                ms_schema,
+                duration_ms,
+            )
+            return {
+                "count": 0,
+                "page": page,
+                "page_size": page_size,
+                "total_pages": 1,
+                "schedules": [],
+            }
+
+        from db.query.audit_queries import (
+            count_audit_schedules,
+            list_audit_schedules_page,
         )
 
-    status_filter = (status or "all").lower()
-    if status_filter == "active":
-        active_flag: Optional[bool] = True
-    elif status_filter == "inactive":
-        active_flag = False
-    elif not include_inactive:
-        active_flag = True
-    else:
-        active_flag = None
+        t1 = time.perf_counter()
+        total_count = count_audit_schedules(
+            db,
+            owner_email=owner_email,
+            is_active=active_flag,
+        )
+        offset = (page - 1) * page_size
+        schedules = list_audit_schedules_page(
+            db,
+            owner_email=owner_email,
+            is_active=active_flag,
+            offset=offset,
+            limit=page_size,
+        )
+        ms_query = (time.perf_counter() - t1) * 1000
 
-    from db.query.audit_queries import list_audit_schedules
+        t2 = time.perf_counter()
+        page_project_ids = list(
+            dict.fromkeys(int(s.project_id) for s in schedules if s.project_id is not None)
+        )
+        project_name_by_id = _project_names_for_schedule_ids(db, page_project_ids)
+        ms_names = (time.perf_counter() - t2) * 1000
 
-    all_schedules = list_audit_schedules(
-        db,
-        project_ids=accessible_ids,
-        is_active=active_flag,
-        limit=500,
-    )
-    total_count = len(all_schedules)
-    total_pages = max(1, (total_count + page_size - 1) // page_size)
-    offset = (page - 1) * page_size
-    schedules = all_schedules[offset: offset + page_size]
-    resolved_schedule_status = _reconcile_schedule_statuses(db, schedules)
-
-    return {
-        "count": total_count,
-        "page": page,
-        "page_size": page_size,
-        "total_pages": total_pages,
-        "schedules": [
-            {
-                "id": s.id,
-                "project_id": s.project_id,
-                "project_name": project_name_by_id.get(int(s.project_id), f"Project {s.project_id}"),
-                "target_url": s.target_url,
-                "target_urls": s.target_urls_json or [],
-                "audit_type": s.audit_type,
-                "audit_depth": s.audit_depth,
-                "scan_type": getattr(s, "scan_type", None),
-                "interaction_scope": getattr(s, "interaction_scope", None) or [],
-                "schedule_type": s.schedule_type,
-                "run_at": s.run_at.isoformat() if s.run_at else None,
-                "interval_days": s.interval_days,
-                "next_run_at": s.next_run_at.isoformat() if s.next_run_at else None,
-                "last_run_at": s.last_run_at.isoformat() if s.last_run_at else None,
-                "last_status": (
-                    resolved_schedule_status.get(s.id, {}).get("status")
-                    or s.last_status
-                ),
-                "last_status_detail": resolved_schedule_status.get(s.id, {}).get("detail"),
-                "last_total_scenarios": resolved_schedule_status.get(s.id, {}).get(
-                    "total_scenarios"
-                ),
-                "last_failed_scenarios": resolved_schedule_status.get(s.id, {}).get(
-                    "failed_scenarios"
-                ),
-                "last_audit_session_id": getattr(s, "last_audit_session_id", None),
-                "is_active": s.is_active,
-                "created_date": s.created_date.isoformat(),
-                "updated_date": s.updated_date.isoformat() if s.updated_date else None,
-            }
+        reconcile_candidates = sum(
+            1
             for s in schedules
-        ],
-    }
+            if str(getattr(s, "last_status", "") or "").strip().lower()
+            in _SCHEDULE_RUNNING_LIKE
+            and str(getattr(s, "last_audit_session_id", "") or "").strip()
+        )
+        t3 = time.perf_counter()
+        resolved_schedule_status = _reconcile_schedule_statuses(db, schedules)
+        ms_reconcile = (time.perf_counter() - t3) * 1000
+        total_pages = max(1, (total_count + page_size - 1) // page_size)
+        duration_ms = (time.perf_counter() - started) * 1000
+        logger.info(
+            "AUDIT_SCHEDULES_OK role=%s page=%s page_size=%s count=%s returned=%s "
+            "reconcile_candidates=%s ms_schema=%.1f ms_query=%.1f ms_names=%.1f "
+            "ms_reconcile=%.1f duration_ms=%.1f",
+            role,
+            page,
+            page_size,
+            total_count,
+            len(schedules),
+            reconcile_candidates,
+            ms_schema,
+            ms_query,
+            ms_names,
+            ms_reconcile,
+            duration_ms,
+        )
+        return {
+            "count": total_count,
+            "page": page,
+            "page_size": page_size,
+            "total_pages": total_pages,
+            "schedules": [
+                _serialize_schedule_list_item(
+                    s,
+                    resolved=resolved_schedule_status,
+                    project_name=project_name_by_id.get(
+                        int(s.project_id), f"Project {s.project_id}"
+                    ),
+                )
+                for s in schedules
+            ],
+        }
+    except Exception as exc:
+        duration_ms = (time.perf_counter() - started) * 1000
+        logger.warning(
+            "AUDIT_SCHEDULES_FAIL role=%s duration_ms=%.1f error=%s",
+            role,
+            duration_ms,
+            exc,
+        )
+        raise
 
 
 @router.get("/api/projects/{project_id}/audit-schedules", response_model=Dict, tags=["AuditSchedules"])
@@ -3912,81 +4109,76 @@ def list_project_audit_schedules(
     db: Session = Depends(get_db),
     current_user: UserDB = Depends(get_current_user),
 ):
-    _ensure_audit_schedule_schema(db)
+    import time
 
-    project = db.get(ProjectDB, project_id)
-    if project is None:
-        raise HTTPException(status_code=404, detail="Project not found")
-    assert_project_read_access(project, current_user)
+    started = time.perf_counter()
+    try:
+        _ensure_audit_schedule_schema(db)
 
-    if page < 1:
-        page = 1
-    if page_size < 1:
-        page_size = 10
-    if page_size > 100:
-        page_size = 100
+        project = db.get(ProjectDB, project_id)
+        if project is None:
+            raise HTTPException(status_code=404, detail=MSG_PROJECT_NOT_FOUND)
+        assert_project_read_access(project, current_user)
 
-    from db.query.audit_queries import list_audit_schedules_for_project
+        if page < 1:
+            page = 1
+        if page_size < 1:
+            page_size = 10
+        if page_size > 100:
+            page_size = 100
 
-    status_filter = (status or "all").lower()
-    if status_filter == "active":
-        active_flag: Optional[bool] = True
-    elif status_filter == "inactive":
-        active_flag = False
-    elif not include_inactive:
-        active_flag = True
-    else:
-        active_flag = None
+        from db.query.audit_queries import (
+            count_audit_schedules,
+            list_audit_schedules_page,
+        )
 
-    all_schedules = list_audit_schedules_for_project(
-        db, project_id, is_active=active_flag
-    )
-    total_count = len(all_schedules)
-    total_pages = max(1, (total_count + page_size - 1) // page_size)
-    offset = (page - 1) * page_size
-    schedules = all_schedules[offset: offset + page_size]
-    resolved_schedule_status = _reconcile_schedule_statuses(db, schedules)
-
-    return {
-        "project_id": project_id,
-        "count": total_count,
-        "page": page,
-        "page_size": page_size,
-        "total_pages": total_pages,
-        "schedules": [
-            {
-                "id": s.id,
-                "project_id": s.project_id,
-                "target_url": s.target_url,
-                "target_urls": s.target_urls_json or [],
-                "audit_type": s.audit_type,
-                "audit_depth": s.audit_depth,
-                "scan_type": getattr(s, "scan_type", None),
-                "interaction_scope": getattr(s, "interaction_scope", None) or [],
-                "schedule_type": s.schedule_type,
-                "run_at": s.run_at.isoformat() if s.run_at else None,
-                "interval_days": s.interval_days,
-                "next_run_at": s.next_run_at.isoformat() if s.next_run_at else None,
-                "last_run_at": s.last_run_at.isoformat() if s.last_run_at else None,
-                "last_status": (
-                    resolved_schedule_status.get(s.id, {}).get("status")
-                    or s.last_status
-                ),
-                "last_status_detail": resolved_schedule_status.get(s.id, {}).get("detail"),
-                "last_total_scenarios": resolved_schedule_status.get(s.id, {}).get(
-                    "total_scenarios"
-                ),
-                "last_failed_scenarios": resolved_schedule_status.get(s.id, {}).get(
-                    "failed_scenarios"
-                ),
-                "last_audit_session_id": getattr(s, "last_audit_session_id", None),
-                "is_active": s.is_active,
-                "created_date": s.created_date.isoformat(),
-                "updated_date": s.updated_date.isoformat() if s.updated_date else None,
-            }
-            for s in schedules
-        ],
-    }
+        active_flag = _resolve_schedule_active_flag(include_inactive, status)
+        total_count = count_audit_schedules(
+            db, project_id=project_id, is_active=active_flag
+        )
+        offset = (page - 1) * page_size
+        schedules = list_audit_schedules_page(
+            db,
+            project_id=project_id,
+            is_active=active_flag,
+            offset=offset,
+            limit=page_size,
+        )
+        resolved_schedule_status = _reconcile_schedule_statuses(db, schedules)
+        total_pages = max(1, (total_count + page_size - 1) // page_size)
+        duration_ms = (time.perf_counter() - started) * 1000
+        logger.info(
+            "AUDIT_SCHEDULES_PROJECT_OK project_id=%s page=%s page_size=%s "
+            "count=%s returned=%s duration_ms=%.1f",
+            project_id,
+            page,
+            page_size,
+            total_count,
+            len(schedules),
+            duration_ms,
+        )
+        return {
+            "project_id": project_id,
+            "count": total_count,
+            "page": page,
+            "page_size": page_size,
+            "total_pages": total_pages,
+            "schedules": [
+                _serialize_schedule_list_item(s, resolved=resolved_schedule_status)
+                for s in schedules
+            ],
+        }
+    except HTTPException:
+        raise
+    except Exception as exc:
+        duration_ms = (time.perf_counter() - started) * 1000
+        logger.warning(
+            "AUDIT_SCHEDULES_PROJECT_FAIL project_id=%s duration_ms=%.1f error=%s",
+            project_id,
+            duration_ms,
+            exc,
+        )
+        raise
 
 
 @router.put("/api/audit-schedules/{schedule_id}", response_model=Dict, tags=["AuditSchedules"])
@@ -4008,16 +4200,34 @@ def update_audit_schedule(
     if payload.target_url is not None:
         schedule.target_url = payload.target_url.strip()
     if payload.target_urls is not None:
-        cleaned = [
-            str(u).strip()
-            for u in payload.target_urls
-            if isinstance(u, str) and str(u).strip()
-        ]
-        schedule.target_urls_json = list(dict.fromkeys(cleaned))[:25] if cleaned else []
+        from core.audit.depth_limits import normalize_target_url_list
+
+        schedule.target_urls_json = normalize_target_url_list(payload.target_urls) or []
     if payload.audit_type is not None:
-        schedule.audit_type = payload.audit_type
+        from core.audit.scheduler import _normalize_schedule_audit_type
+
+        schedule.audit_type = _normalize_schedule_audit_type(payload.audit_type)
     if payload.audit_depth is not None:
-        schedule.audit_depth = payload.audit_depth
+        from core.audit.depth_limits import (
+            normalize_audit_depth,
+            validate_audit_depth_value,
+        )
+
+        depth_error = validate_audit_depth_value(payload.audit_depth)
+        if depth_error:
+            raise HTTPException(status_code=422, detail=depth_error)
+        schedule.audit_depth = normalize_audit_depth(payload.audit_depth)
+        effective_urls = schedule.target_urls_json or []
+        if effective_urls and schedule.audit_depth not in {"single", "all"} and not str(
+            schedule.audit_depth
+        ).isdigit():
+            logger.warning(
+                "Schedule update id=%s: explicit target_urls (%s) with tier audit_depth=%s; "
+                "explicit list is authoritative",
+                schedule_id,
+                len(effective_urls),
+                schedule.audit_depth,
+            )
     if payload.scan_type is not None:
         schedule.scan_type = str(payload.scan_type).strip().lower() or None
     if payload.interaction_scope is not None:
@@ -4052,17 +4262,41 @@ def update_audit_schedule(
         schedule.next_run_at = schedule.run_at or schedule.next_run_at or utc_now()
 
     if stopping_schedule:
-        running_audit_statuses = ["RUNNING", "IN_PROGRESS", "IN PROGRESS", "QUEUED", "STARTED", "PENDING"]
-        running_audit = db.exec(
-            select(AnalyticsPresenceAuditDB)
-            .where(
-                AnalyticsPresenceAuditDB.project_id == schedule.project_id,
-                AnalyticsPresenceAuditDB.url == schedule.target_url,
-                AnalyticsPresenceAuditDB.overall_status.in_(running_audit_statuses),
-            )
-            .order_by(desc(AnalyticsPresenceAuditDB.created_date))
-            .limit(1)
-        ).first()
+        running_audit_statuses = [
+            "RUNNING",
+            "IN_PROGRESS",
+            STATUS_IN_PROGRESS_UPPER,
+            "QUEUED",
+            "STARTED",
+            "PENDING",
+        ]
+        running_audit = None
+
+        # Prefer the session this schedule actually launched (one-time runs
+        # deactivate is_active on claim, so Stop must still find that run).
+        linked_session_id = str(getattr(schedule, "last_audit_session_id", None) or "").strip()
+        if linked_session_id:
+            linked_audit = db.exec(
+                select(AnalyticsPresenceAuditDB).where(
+                    AnalyticsPresenceAuditDB.audit_session_id == linked_session_id
+                )
+            ).first()
+            if linked_audit is not None:
+                linked_status = str(linked_audit.overall_status or "").strip().upper()
+                if linked_status in {s.upper() for s in running_audit_statuses}:
+                    running_audit = linked_audit
+
+        if running_audit is None:
+            running_audit = db.exec(
+                select(AnalyticsPresenceAuditDB)
+                .where(
+                    AnalyticsPresenceAuditDB.project_id == schedule.project_id,
+                    AnalyticsPresenceAuditDB.url == schedule.target_url,
+                    AnalyticsPresenceAuditDB.overall_status.in_(running_audit_statuses),
+                )
+                .order_by(desc(AnalyticsPresenceAuditDB.created_date))
+                .limit(1)
+            ).first()
 
         # Fallback when URL normalization differs between schedule target and audit url.
         if running_audit is None:
@@ -4231,7 +4465,7 @@ def get_audit_log(audit_log_id: int, db: Session = Depends(get_db)):
     """Get a specific audit log by ID"""
     audit_log = db.get(AuditLogDB, audit_log_id)
     if audit_log is None:
-        raise HTTPException(status_code=404, detail="Audit log not found")
+        raise HTTPException(status_code=404, detail=MSG_AUDIT_LOG_NOT_FOUND)
     
     return {
         "id": audit_log.id,
@@ -4256,7 +4490,7 @@ def create_audit_log(
     # Verify project exists
     project = db.get(ProjectDB, audit_log.project_id)
     if project is None:
-        raise HTTPException(status_code=404, detail="Project not found")
+        raise HTTPException(status_code=404, detail=MSG_PROJECT_NOT_FOUND)
     
     # Set project_name from project if not provided
     project_name = audit_log.project_name or project.title
@@ -4291,14 +4525,14 @@ def update_audit_log(audit_log_id: int, audit_log_update: AuditLogUpdate, db: Se
     """Update an existing audit log"""
     db_audit_log = db.get(AuditLogDB, audit_log_id)
     if db_audit_log is None:
-        raise HTTPException(status_code=404, detail="Audit log not found")
+        raise HTTPException(status_code=404, detail=MSG_AUDIT_LOG_NOT_FOUND)
     
     # Update fields if provided
     if audit_log_update.project_id is not None:
         # Verify new project exists
         project = db.get(ProjectDB, audit_log_update.project_id)
         if project is None:
-            raise HTTPException(status_code=404, detail="Project not found")
+            raise HTTPException(status_code=404, detail=MSG_PROJECT_NOT_FOUND)
         db_audit_log.project_id = audit_log_update.project_id
     
     if audit_log_update.project_name is not None:
@@ -4341,7 +4575,7 @@ def delete_audit_log(
     deny_viewer_write(current_user)
     db_audit_log = db.get(AuditLogDB, audit_log_id)
     if db_audit_log is None:
-        raise HTTPException(status_code=404, detail="Audit log not found")
+        raise HTTPException(status_code=404, detail=MSG_AUDIT_LOG_NOT_FOUND)
     
     db.delete(db_audit_log)
     db.commit()
@@ -4358,7 +4592,7 @@ def get_project_audit_logs(
     # Verify project exists
     project = db.get(ProjectDB, project_id)
     if project is None:
-        raise HTTPException(status_code=404, detail="Project not found")
+        raise HTTPException(status_code=404, detail=MSG_PROJECT_NOT_FOUND)
 
     assert_project_read_access(project, current_user)
 
@@ -4453,6 +4687,12 @@ async def run_analytics_presence_audit(
     project = db.get(ProjectDB, request.project_id)
     if not project:
         raise HTTPException(status_code=404, detail=f"Project with ID {request.project_id} not found")
+
+    from core.audit.depth_limits import validate_audit_depth_value
+
+    depth_error = validate_audit_depth_value(getattr(request, "audit_depth", None))
+    if depth_error:
+        raise HTTPException(status_code=422, detail=depth_error)
 
     from core.audit.issue_counting import normalize_audit_url
     from core.audit.scan_types import (
@@ -4615,10 +4855,92 @@ async def run_analytics_presence_audit(
             audit_record_id: int,
         ) -> None:
             from core.audit.scan_router import ScanRouter
+            from core.audit.scan_types import SCAN_TYPE_PAGE
+            from core.jobs.audit_task_config import durable_orchestration_enabled
+            from core.jobs.enqueue_scan import TRIGGER_MANUAL, enqueue_scan_work
 
             req_with_normalized = request.model_copy(
                 update={"url": normalized_url, "audit_type": platform}
             )
+            platform_scan_type = resolve_scan_type(req_with_normalized)
+            durable_on = durable_orchestration_enabled()
+            # Durable path: enqueue Celery (Tag/Page/Deep) — do not run in API thread.
+            if durable_on and ScanRouter.should_route(req_with_normalized):
+                try:
+                    enqueued = enqueue_scan_work(
+                        req_with_normalized,
+                        audit_session_id,
+                        audit_record_id,
+                        trigger=TRIGGER_MANUAL,
+                    )
+                    if enqueued and enqueued.get("ok"):
+                        logger.info(
+                            "Manual Diagnose durable enqueue session=%s "
+                            "scan_type=%s task_id=%s platform=%s",
+                            audit_session_id,
+                            enqueued.get("scan_type"),
+                            enqueued.get("celery_task_id"),
+                            platform,
+                        )
+                        return
+                    if enqueued and enqueued.get("blocked"):
+                        logger.error(
+                            "Manual Diagnose Celery enqueue blocked session=%s "
+                            "reason=%s (audit marked FAILED)",
+                            audit_session_id,
+                            enqueued.get("reason"),
+                        )
+                        return
+                    if enqueued and enqueued.get("skip_celery"):
+                        # Page Scan must stay on the durable Celery crawl path —
+                        # in-process PageScanService yields different results.
+                        if platform_scan_type == SCAN_TYPE_PAGE:
+                            logger.error(
+                                "Manual Diagnose Page Scan Celery enqueue skipped "
+                                "session=%s reason=%s (not falling back to in-process)",
+                                audit_session_id,
+                                enqueued.get("reason"),
+                            )
+                            return
+                        logger.warning(
+                            "Manual Diagnose skipping Celery (unsafe broker) "
+                            "session=%s reason=%s; falling back to in-process",
+                            audit_session_id,
+                            enqueued.get("reason"),
+                        )
+                    else:
+                        if platform_scan_type == SCAN_TYPE_PAGE:
+                            logger.error(
+                                "Manual Diagnose Page Scan durable enqueue empty "
+                                "session=%s (not falling back to in-process)",
+                                audit_session_id,
+                            )
+                            return
+                        logger.warning(
+                            "Manual Diagnose durable enqueue returned empty; "
+                            "falling back to in-process session=%s",
+                            audit_session_id,
+                        )
+                except Exception as enqueue_exc:
+                    if platform_scan_type == SCAN_TYPE_PAGE:
+                        logger.error(
+                            "Manual Diagnose Page Scan durable enqueue failed "
+                            "session=%s: %s (not falling back to in-process)",
+                            audit_session_id,
+                            enqueue_exc,
+                        )
+                        return
+                    logger.warning(
+                        "Manual Diagnose durable enqueue failed session=%s: %s; "
+                        "falling back to in-process",
+                        audit_session_id,
+                        enqueue_exc,
+                    )
+
+            # Page Scan + durable: never take ScanRouter in-process fallback.
+            if durable_on and platform_scan_type == SCAN_TYPE_PAGE:
+                return
+
             if ScanRouter.should_route(req_with_normalized):
                 ScanRouter.schedule_in_executor(
                     loop,
@@ -4634,7 +4956,7 @@ async def run_analytics_presence_audit(
 
             loop.run_in_executor(
                 None,
-                _run_audit_in_thread,
+                run_audit_in_thread,
                 req_with_normalized,
                 audit_session_id,
                 audit_record_id,
@@ -4800,10 +5122,12 @@ async def run_analytics_presence_audit(
 def read_discovered_interactions(
     audit_session_id: str,
     url: Optional[str] = None,
+    offset: int = Query(0, ge=0),
+    limit: Optional[int] = Query(None, ge=1, le=5000),
     db: Session = Depends(get_db),
     current_user: UserDB = Depends(get_current_user),
 ) -> Dict[str, Any]:
-    """Return interaction discovery inventory stored on the audit technical_details."""
+    """Return interaction discovery inventory (page-collection rows, legacy fallback)."""
     from sqlmodel import select
 
     from models import AnalyticsPresenceAuditDB
@@ -4818,16 +5142,38 @@ def read_discovered_interactions(
         raise HTTPException(status_code=404, detail=f"Audit session {audit_session_id} not found")
 
     technical_details = audit.technical_details if isinstance(audit.technical_details, dict) else {}
-    items = list(technical_details.get("discovered_interactions") or [])
+    items: List[Any] = []
+    storage = "legacy_technical_details"
+    try:
+        from core.audit.page_collections import load_discovered_interactions_for_audit
 
-    if url:
-        normalized = url.strip().rstrip("/")
-        filtered = []
-        for item in items:
-            item_url = str(item.get("page_url") or "").strip().rstrip("/")
-            if item_url == normalized:
-                filtered.append(item)
-        items = filtered
+        items, _page_count = load_discovered_interactions_for_audit(
+            db,
+            audit_id=audit.id,
+            audit_session_id=audit_session_id,
+            page_url=url,
+            offset=offset,
+            limit=limit,
+        )
+        if items or technical_details.get("page_collections_storage") == "audit_page_collections":
+            storage = "audit_page_collections"
+    except Exception as exc:
+        logger.debug("discovered-interactions page-collection read failed: %s", exc)
+        items = []
+
+    if not items and storage == "legacy_technical_details":
+        items = list(technical_details.get("discovered_interactions") or [])
+        if url:
+            normalized = url.strip().rstrip("/")
+            filtered = []
+            for item in items:
+                item_url = str(item.get("page_url") or "").strip().rstrip("/")
+                if item_url == normalized:
+                    filtered.append(item)
+            items = filtered
+        if offset or limit is not None:
+            end = None if limit is None else offset + int(limit)
+            items = items[offset:end]
 
     from core.interaction.discovery.discovery_engine import (
         DEFAULT_DISCOVERY_MODE,
@@ -4846,213 +5192,10 @@ def read_discovered_interactions(
         ),
         "items": items,
         "summary": summary,
+        "storage": storage,
+        "offset": offset,
+        "limit": limit,
     }
-
-
-def _shutdown_audit_event_loop(loop: asyncio.AbstractEventLoop) -> None:
-    """Close a per-audit event loop after Playwright resources are released."""
-    try:
-        from core.audit.orchestrator import shutdown_audit_playwright_resources
-
-        loop.run_until_complete(shutdown_audit_playwright_resources())
-    except Exception as exc:
-        logger.debug("Post-audit Playwright shutdown: %s", exc)
-    try:
-        loop.run_until_complete(loop.shutdown_asyncgens())
-    except Exception:
-        pass
-    loop.close()
-
-
-def _run_audit_in_thread(
-    request: AnalyticsPresenceAuditRequest,
-    audit_session_id: str,
-    audit_id: int,
-    actor_user_id: Optional[int] = None,
-    actor_email: Optional[str] = None,
-    interaction_scope: Optional[List[str]] = None,
-    show_infrastructure_issues: bool = False,
-):
-    """
-    Run the full audit in a dedicated thread with its own event loop.
-    On Windows, uses ProactorEventLoop so Playwright's create_subprocess_exec works.
-    """
-    if platform.system() == "Windows" and sys.version_info >= (3, 8):
-        policy = asyncio.WindowsProactorEventLoopPolicy()
-        loop = policy.new_event_loop()
-    else:
-        loop = asyncio.new_event_loop()
-    asyncio.set_event_loop(loop)
-    try:
-        loop.run_until_complete(
-            run_audit_background(
-                request,
-                audit_session_id,
-                audit_id,
-                actor_user_id=actor_user_id,
-                actor_email=actor_email,
-                interaction_scope=interaction_scope,
-                show_infrastructure_issues=show_infrastructure_issues,
-            )
-        )
-    finally:
-        _shutdown_audit_event_loop(loop)
-
-
-async def run_audit_background(
-    request: AnalyticsPresenceAuditRequest,
-    audit_session_id: str,
-    audit_id: int,
-    *,
-    actor_user_id: Optional[int] = None,
-    actor_email: Optional[str] = None,
-    interaction_scope: Optional[List[str]] = None,
-    show_infrastructure_issues: bool = False,
-):
-    """Run the actual audit in the background"""
-    try:
-        # Check for cancellation before starting
-        from core.audit.orchestrator import AuditOrchestrator
-        if AuditOrchestrator.is_audit_cancelled(audit_session_id):
-            logger.info(f"Background audit cancelled before starting: {audit_session_id}")
-            return
-        
-        from database import get_db_session
-        from core.interaction.discovery.discovery_engine import DEFAULT_DISCOVERY_MODE
-
-        # Log audit depth for debugging
-        audit_depth_value = request.audit_depth or "single"  # Ensure we have a value
-        logger.info(f"Starting background audit with depth: '{audit_depth_value}' (type: {type(audit_depth_value)})")
-        logger.info(f"Multi-URL audit: {'Yes' if audit_depth_value != 'single' else 'No (single page)'}")
-        logger.info(f"Full request audit_depth field: '{request.audit_depth}'")
-
-        # Do not hold a DB session open for the full audit (Playwright can run many minutes).
-        # create_comprehensive_audit opens short-lived sessions only for writes.
-        if AuditOrchestrator.is_audit_cancelled(audit_session_id):
-            logger.info(f"Background audit cancelled before service creation: {audit_session_id}")
-            return
-
-        service = AuditOrchestrator()
-        passed_depth = audit_depth_value if audit_depth_value else "single"
-        logger.info(f"Passing audit_depth to service: '{passed_depth}'")
-        audit_type_val = getattr(request, "audit_type", None) or "launch"
-        urls_val = getattr(request, "urls", None)
-        result = await service.create_comprehensive_audit(
-            project_id=request.project_id,
-            url=request.url,
-            urls=urls_val,
-            audit_depth=passed_depth,
-            audit_session_id=audit_session_id,
-            audit_id=audit_id,
-            audit_type=audit_type_val,
-            interaction_scope=interaction_scope,
-            show_infrastructure_issues=show_infrastructure_issues,
-            discovery_mode=getattr(request, "discovery_mode", DEFAULT_DISCOVERY_MODE)
-            or DEFAULT_DISCOVERY_MODE,
-        )
-
-        logger.info(f"Background audit completed successfully for session: {audit_session_id}")
-        with get_db_session() as complete_db:
-            log_activity_for_actor(
-                complete_db,
-                actor_user_id=actor_user_id,
-                actor_email=actor_email,
-                category="audit",
-                action="AUDIT_RUN_COMPLETE",
-                description=f"Completed analytics audit for project {request.project_id}",
-                details={
-                    "project_id": request.project_id,
-                    "url": request.url,
-                    "audit_session_id": audit_session_id,
-                    "audit_id": audit_id,
-                    "audit_type": getattr(request, "audit_type", None) or "launch",
-                },
-            )
-        return result
-            
-    except Exception as e:
-        logger.error(f"Background audit failed: {e}")
-        try:
-            import traceback
-
-            from core.audit.logger import AuditLogger
-            from database import get_db_session
-            from sqlmodel import select
-            from models import AnalyticsPresenceAuditDB
-
-            failure_message = f"Background audit failed: {str(e)}"
-            failure_trace = traceback.format_exc()
-            AuditLogger(
-                audit_session_id=audit_session_id,
-                project_id=request.project_id,
-            ).error(
-                failure_message,
-                data={
-                    "audit_id": audit_id,
-                    "audit_session_id": audit_session_id,
-                    "project_id": request.project_id,
-                    "url": request.url,
-                    "audit_type": getattr(request, "audit_type", None) or "launch",
-                    "interaction_scope": interaction_scope,
-                    "show_infrastructure_issues": show_infrastructure_issues,
-                    "exception_type": type(e).__name__,
-                    "exception": str(e),
-                    "traceback": failure_trace,
-                    "failure_stage": "run_audit_background",
-                },
-                url=request.url,
-            )
-
-            with get_db_session() as fail_db:
-                row = fail_db.exec(
-                    select(AnalyticsPresenceAuditDB).where(
-                        AnalyticsPresenceAuditDB.audit_session_id == audit_session_id
-                    )
-                ).first()
-                if row is not None and str(row.overall_status or "").upper() in {
-                    "RUNNING",
-                    "PENDING",
-                    "",
-                }:
-                    row.overall_status = "FAILED"
-                    row.recommendations = [
-                        f"Audit failed: {str(e)[:500]}",
-                    ]
-                    technical = dict(row.technical_details or {})
-                    technical["background_failure"] = {
-                        "stage": "run_audit_background",
-                        "exception_type": type(e).__name__,
-                        "message": str(e)[:1000],
-                        "traceback": failure_trace[-4000:],
-                    }
-                    row.technical_details = technical
-                    fail_db.add(row)
-                    fail_db.commit()
-
-                log_activity_for_actor(
-                    fail_db,
-                    actor_user_id=actor_user_id,
-                    actor_email=actor_email,
-                    category="audit",
-                    action="AUDIT_RUN_FAILED",
-                    description=f"Analytics audit failed for project {request.project_id}",
-                    details={
-                        "project_id": request.project_id,
-                        "url": request.url,
-                        "audit_session_id": audit_session_id,
-                        "audit_id": audit_id,
-                        "error": str(e),
-                    },
-                )
-        except Exception:
-            pass
-    finally:
-        try:
-            from core.audit.orchestrator import shutdown_audit_playwright_resources
-
-            await shutdown_audit_playwright_resources()
-        except Exception as shutdown_exc:
-            logger.debug("Post-audit Playwright shutdown in background task: %s", shutdown_exc)
 
 
 
@@ -5170,7 +5313,7 @@ def _expand_dashboard_audit_runs(
                 "project": project,
                 "audits": [],
                 "run_timestamp": getattr(project, "created_date", None) or datetime.min,
-                "latest_status": "Yet to start",
+                "latest_status": STATUS_YET_TO_START,
                 "latest_health_score": None,
             }
         ]
@@ -5188,9 +5331,9 @@ def _expand_dashboard_audit_runs(
 
     for audit in ungrouped:
         status = _clean_audit_dashboard_status(audit.overall_status)
-        if status == "Yet to start" and audit.audit_session_id:
+        if status == STATUS_YET_TO_START and audit.audit_session_id:
             raw = str(audit.overall_status or "").strip()
-            if raw and _clean_audit_dashboard_status(raw) == "Yet to start":
+            if raw and _clean_audit_dashboard_status(raw) == STATUS_YET_TO_START:
                 status = "Completed"
         runs.append(
             {
@@ -5205,8 +5348,8 @@ def _expand_dashboard_audit_runs(
     for _group_id, group_audits in groups.items():
         sorted_group = sorted(group_audits, key=_audit_run_timestamp, reverse=True)
         statuses = [_clean_audit_dashboard_status(a.overall_status) for a in sorted_group]
-        if any(s == "In Progress" for s in statuses):
-            status = "In Progress"
+        if any(s == STATUS_IN_PROGRESS for s in statuses):
+            status = STATUS_IN_PROGRESS
         elif any(s == "Cancelled" for s in statuses):
             status = "Cancelled"
         elif statuses and all(s == "Failed" for s in statuses):
@@ -5214,7 +5357,7 @@ def _expand_dashboard_audit_runs(
         elif statuses and all(s == "Completed" for s in statuses):
             status = "Completed"
         else:
-            status = "In Progress"
+            status = STATUS_IN_PROGRESS
         scores = [a.health_score for a in sorted_group if isinstance(a.health_score, (int, float))]
         health = min(scores) if scores else None
         runs.append(
@@ -5310,11 +5453,11 @@ def get_analytics_presence_audit_dashboard(
         clean_status = (
             _clean_audit_dashboard_status(latest.overall_status if latest else None)
             if latest
-            else "Yet to start"
+            else STATUS_YET_TO_START
         )
-        if latest and clean_status == "Yet to start" and latest.audit_session_id:
+        if latest and clean_status == STATUS_YET_TO_START and latest.audit_session_id:
             raw = str(latest.overall_status or "").strip()
-            if raw and _clean_audit_dashboard_status(raw) == "Yet to start":
+            if raw and _clean_audit_dashboard_status(raw) == STATUS_YET_TO_START:
                 clean_status = "Completed"
         health_score = latest.health_score if latest else None
         run_ts = (
@@ -5343,15 +5486,15 @@ def get_analytics_presence_audit_dashboard(
             return True
         wanted = {
             "completed": "Completed",
-            "yet-to-start": "Yet to start",
-            "in-progress": "In Progress",
+            "yet-to-start": STATUS_YET_TO_START,
+            "in-progress": STATUS_IN_PROGRESS,
             "cancelled": "Cancelled",
             "failed": "Failed",
         }.get(status_norm)
         return not wanted or clean_status == wanted
 
     def _health_key(item: Dict[str, Any]):
-        has_audit = item["latest_status"] and item["latest_status"] != "Yet to start"
+        has_audit = item["latest_status"] and item["latest_status"] != STATUS_YET_TO_START
         if not has_audit:
             return (1, -1)
         score = item["latest_health_score"]
@@ -5377,7 +5520,7 @@ def get_analytics_presence_audit_dashboard(
         quarter_month = ((now.month - 1) // 3) * 3 + 1
         quarter_start = datetime(now.year, quarter_month, 1)
         completed_rows = [r for r in rows if r["latest_status"] == "Completed"]
-        yet_to_start_rows = [r for r in rows if r["latest_status"] == "Yet to start"]
+        yet_to_start_rows = [r for r in rows if r["latest_status"] == STATUS_YET_TO_START]
         cancelled_rows = [r for r in rows if r["latest_status"] == "Cancelled"]
         action_needed_rows = [
             r
@@ -5580,7 +5723,7 @@ def get_analytics_presence_audit(audit_session_id: str, db: Session = Depends(ge
     audit = service.get_audit_by_session_id(audit_session_id)
     
     if audit is None:
-        raise HTTPException(status_code=404, detail="Audit not found")
+        raise HTTPException(status_code=404, detail=MSG_AUDIT_NOT_FOUND)
     
     return _analytics_presence_audit_response(db, audit)
 
@@ -5627,8 +5770,14 @@ def _analytics_presence_audit_response(
 
 
 def _audit_type_from_record(audit: AnalyticsPresenceAuditDB) -> str:
-    technical_details = audit.technical_details if isinstance(audit.technical_details, dict) else {}
-    return str(technical_details.get("audit_type") or "launch").strip().lower()
+    from core.platform.ids import infer_platform_from_technical_details
+
+    technical_details = (
+        audit.technical_details if isinstance(audit.technical_details, dict) else {}
+    )
+    return infer_platform_from_technical_details(
+        technical_details, default="launch"
+    ) or "launch"
 
 
 @router.get(
@@ -5700,7 +5849,7 @@ def get_analytics_presence_audit_by_id(audit_id: int, db: Session = Depends(get_
     audit = db.exec(statement).first()
     
     if audit is None:
-        raise HTTPException(status_code=404, detail="Audit not found")
+        raise HTTPException(status_code=404, detail=MSG_AUDIT_NOT_FOUND)
     
     return _analytics_presence_audit_response(db, audit)
 
@@ -5735,7 +5884,7 @@ def get_project_analytics_presence_audits(
     # Verify project exists
     project = db.get(ProjectDB, project_id)
     if project is None:
-        raise HTTPException(status_code=404, detail="Project not found")
+        raise HTTPException(status_code=404, detail=MSG_PROJECT_NOT_FOUND)
     
     audits = db.exec(
         _analytics_presence_audit_list_statement(
@@ -5766,31 +5915,18 @@ def get_analytics_presence_audit_scenarios(audit_id: int, db: Session = Depends(
     # Verify audit exists
     audit = db.get(AnalyticsPresenceAuditDB, audit_id)
     if audit is None:
-        raise HTTPException(status_code=404, detail="Audit not found")
+        raise HTTPException(status_code=404, detail=MSG_AUDIT_NOT_FOUND)
     
     # Order by id to preserve the same order as at save time. Ordering by scenario_id
     # groups duplicate IDs (one row per URL in multi-URL AEP) and breaks URL mapping.
     statement = select(AnalyticsPresenceScenarioDB).where(AnalyticsPresenceScenarioDB.audit_id == audit_id).order_by(AnalyticsPresenceScenarioDB.id)
     scenarios = db.exec(statement).all()
 
-    from core.contract.goals import get_goals_manager
-
-    filters = get_goals_manager().get_interaction_scope(db)
+    # Write-time only: do not soft-fill interaction_filter_key on read.
     from core.audit.prescriptive_audit_fields import enrich_scenario_api_dict
 
     enriched: List[AnalyticsPresenceScenario] = []
     for scenario in scenarios:
-        if scenario.interaction_filter_key:
-            pass
-        else:
-            element_metadata = scenario.element_metadata if isinstance(scenario.element_metadata, dict) else {}
-            resolved = filters.resolve_filter_key(
-                scenario_id=str(scenario.scenario_id or ""),
-                element_metadata=element_metadata,
-            )
-            if resolved:
-                scenario.interaction_filter_key = resolved
-
         payload = enrich_scenario_api_dict(scenario.model_dump())
         enriched.append(AnalyticsPresenceScenario.model_validate(payload))
 
@@ -5815,7 +5951,7 @@ def export_audit_excel_by_session(audit_session_id: str, db: Session = Depends(g
     )
     audit = db.exec(statement).first()
     if audit is None:
-        raise HTTPException(status_code=404, detail="Audit not found")
+        raise HTTPException(status_code=404, detail=MSG_AUDIT_NOT_FOUND)
     try:
         buffer, filename = generate_audit_excel(audit.id, db)
         content = buffer.getvalue()
@@ -5849,7 +5985,7 @@ def delete_analytics_presence_audit(
     success = service.delete_audit(audit_id)
     
     if not success:
-        raise HTTPException(status_code=404, detail="Audit not found")
+        raise HTTPException(status_code=404, detail=MSG_AUDIT_NOT_FOUND)
     
     return {"message": "Analytics presence audit deleted successfully"}
 
@@ -6051,6 +6187,22 @@ def get_audit_status(audit_session_id: str, db: Session = Depends(get_db_readonl
                     es_total = int(evidence.get("total_urls")) if evidence.get("total_urls") is not None else None
                 except (TypeError, ValueError):
                     es_total = None
+                if es_total is None or es_total <= 0:
+                    for alias in (
+                        "urls_discovered",
+                        "discovered_urls",
+                        "requested_pages",
+                        "total_pages_scanned",
+                    ):
+                        if evidence.get(alias) is None:
+                            continue
+                        try:
+                            alias_v = int(evidence.get(alias))
+                        except (TypeError, ValueError):
+                            continue
+                        if alias_v > 0:
+                            es_total = alias_v
+                            break
                 try:
                     es_completed = (
                         int(evidence.get("completed_urls"))
@@ -6068,6 +6220,93 @@ def get_audit_status(audit_session_id: str, db: Session = Depends(get_db_readonl
                         if prev_completed is not None
                         else es_completed
                     )
+                activity = evidence.get("current_activity")
+                if activity and real_time_status.get("current_activity") in (
+                    None,
+                    "",
+                    "Initializing...",
+                ):
+                    real_time_status["current_activity"] = str(activity)
+
+            # Also map discovery-shaped structured log fields when evidence is still empty.
+            if real_time_status.get("total_urls") is None:
+                for log in logs or []:
+                    data = log.get("data") if isinstance(log, dict) else None
+                    if not isinstance(data, dict):
+                        continue
+                    for key in ("total_urls", "unique_urls", "discovered_urls", "urls_discovered"):
+                        if data.get(key) is None:
+                            continue
+                        try:
+                            v = int(data[key])
+                        except (TypeError, ValueError):
+                            continue
+                        if v > 0:
+                            real_time_status["total_urls"] = v
+                    if real_time_status.get("completed_urls") is None and data.get("completed_urls") is not None:
+                        try:
+                            real_time_status["completed_urls"] = int(data["completed_urls"])
+                        except (TypeError, ValueError):
+                            pass
+
+            if real_time_status.get("completed_urls") is None and real_time_status.get("total_urls"):
+                # Discovery phase: pages found but none diagnosed yet.
+                real_time_status["completed_urls"] = 0
+
+            # Durable page ledger: surface inflight/queued so large caps don't look stuck.
+            try:
+                from core.jobs.audit_task_config import (
+                    durable_orchestration_enabled,
+                    load_audit_task_limits,
+                )
+
+                if durable_orchestration_enabled():
+                    from core.audit.deep_scan.durable_status import (
+                        apply_ledger_to_realtime_status,
+                    )
+                    from core.audit.deep_scan.page_ledger import get_page_ledger
+
+                    limits = load_audit_task_limits()
+                    apply_ledger_to_realtime_status(
+                        real_time_status,
+                        get_page_ledger(audit_session_id).snapshot(),
+                        max_inflight=int(limits.max_inflight_pages_per_audit),
+                    )
+                    # Fail fast when the orchestrate Celery task already FAILED
+                    # (foreign/stale worker) instead of waiting for Beat watchdog.
+                    try:
+                        from core.jobs.audit_watchdog import (
+                            check_orchestrate_task_failure,
+                        )
+
+                        abort_info = check_orchestrate_task_failure(audit=audit)
+                        if abort_info.get("aborted"):
+                            real_time_status["status"] = "FAILED"
+                            real_time_status["progress_percentage"] = 100
+                            real_time_status["current_activity"] = (
+                                "Audit aborted: orchestrate Celery task failed"
+                            )
+                            real_time_status["error_message"] = str(
+                                abort_info.get("reason") or "orchestrate_task_failed"
+                            )
+                            logger.warning(
+                                "Audit %s aborted on status poll: %s",
+                                audit_session_id,
+                                abort_info.get("reason"),
+                            )
+                            return real_time_status
+                    except Exception as orch_exc:
+                        logger.debug(
+                            "orchestrate failure check skipped for %s: %s",
+                            audit_session_id,
+                            orch_exc,
+                        )
+            except Exception as ledger_exc:
+                logger.debug(
+                    "durable ledger status overlay skipped for %s: %s",
+                    audit_session_id,
+                    ledger_exc,
+                )
 
         total_for_progress = real_time_status.get("total_urls")
         completed_for_progress = real_time_status.get("completed_urls")
@@ -6108,34 +6347,86 @@ def get_audit_status(audit_session_id: str, db: Session = Depends(get_db_readonl
                 # Check for completion - if audit has any business result, it's completed
                 # Business results (PASS, WARN, FAIL, etc.) indicate the audit is finished
                 # UNKNOWN is terminal for legacy / earlier tag-scan complete rows.
-                if audit.overall_status in [
-                    "PASS",
-                    "WARN",
-                    "FAIL",
-                    "FAILED",
-                    "POOR",
-                    "EXCELLENT",
-                    "GOOD",
-                    "FAIR",
-                    "CRITICAL",
-                    "COMPLETED",
-                    "UNKNOWN",
-                ]:
-                    # Audit is completed - set status to COMPLETED regardless of business result
-                    real_time_status["status"] = "COMPLETED"
-                    real_time_status["progress_percentage"] = 100
-                    real_time_status["current_activity"] = "Audit completed"
-                    logger.info(f"Audit {audit_session_id} completed with business result: {audit.overall_status}")
+                mapped = apply_realtime_overall_status(
+                    real_time_status, audit.overall_status
+                )
+                if mapped == "COMPLETED":
+                    logger.info(
+                        "Audit %s completed with business result: %s",
+                        audit_session_id,
+                        audit.overall_status,
+                    )
+                elif mapped == "CANCELLED":
+                    logger.info("Audit %s cancelled", audit_session_id)
                 else:
-                    # Still running - keep current progress
-                    real_time_status["status"] = "RUNNING"
-                    logger.info(f"Audit {audit_session_id} still running with status: {audit.overall_status}")
-        
+                    # Still running - keep current progress / activity from evidence
+                    evidence = getattr(audit, "evidence_summary", None) or {}
+                    if isinstance(evidence, dict):
+                        activity = evidence.get("current_activity")
+                        if activity:
+                            real_time_status["current_activity"] = str(activity)
+                    logger.info(
+                        "Audit %s still running with status: %s",
+                        audit_session_id,
+                        audit.overall_status,
+                    )        
         return real_time_status
         
     except Exception as e:
         logger.error(f"Error retrieving audit status: {e}")
         raise HTTPException(status_code=500, detail="Failed to retrieve audit status")
+
+
+@router.get(
+    "/api/analytics-presence-audit/{audit_session_id}/pages",
+    tags=["AnalyticsPresenceAudit"],
+)
+def get_audit_pages(
+    audit_session_id: str,
+    db: Session = Depends(get_db_readonly),
+):
+    """Get durable Deep Scan page ledger details for UI inspection."""
+    try:
+        from sqlmodel import select
+
+        from core.audit.deep_scan.page_ledger import get_page_ledger
+        from core.jobs.audit_task_config import durable_orchestration_enabled
+
+        statement = select(AnalyticsPresenceAuditDB).where(
+            AnalyticsPresenceAuditDB.audit_session_id == audit_session_id
+        )
+        audit = db.exec(statement).first()
+        if not audit:
+            raise HTTPException(status_code=404, detail=MSG_AUDIT_NOT_FOUND)
+
+        if not durable_orchestration_enabled():
+            return {
+                "audit_session_id": audit_session_id,
+                "status": "unavailable",
+                "message": (
+                    "Page ledger is available when durable Deep Scan orchestration is enabled."
+                ),
+                "page_count": 0,
+                "queued": 0,
+                "leased": 0,
+                "completed": 0,
+                "failed": 0,
+                "pages": [],
+            }
+
+        snapshot = get_page_ledger(audit_session_id).snapshot().as_dict()
+        return {
+            "audit_session_id": audit_session_id,
+            "status": "ok",
+            "overall_status": getattr(audit, "overall_status", None),
+            **snapshot,
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error retrieving audit pages for {audit_session_id}: {e}")
+        raise HTTPException(status_code=500, detail="Failed to retrieve audit pages")
+
 
 @router.post("/api/analytics-presence-audit/{audit_session_id}/cancel", tags=["AnalyticsPresenceAudit"])
 def cancel_audit(
@@ -6155,7 +6446,7 @@ def cancel_audit(
         audit = db.exec(statement).first()
         
         if not audit:
-            raise HTTPException(status_code=404, detail="Audit not found")
+            raise HTTPException(status_code=404, detail=MSG_AUDIT_NOT_FOUND)
         
         # Check if audit is already completed or cancelled
         if audit.overall_status in ["COMPLETED", "CANCELLED", "FAILED"]:
@@ -6205,15 +6496,15 @@ def retry_failed_pages(
         from sqlmodel import select
 
         from core.audit.deep_scan.page_ledger import get_page_ledger
-        from core.jobs.audit_tasks import scan_page_task
         from core.jobs.audit_task_config import durable_orchestration_enabled
+        from core.jobs.audit_watchdog import redispatch_queued_pages
 
         statement = select(AnalyticsPresenceAuditDB).where(
             AnalyticsPresenceAuditDB.audit_session_id == audit_session_id
         )
         audit = db.exec(statement).first()
         if not audit:
-            raise HTTPException(status_code=404, detail="Audit not found")
+            raise HTTPException(status_code=404, detail=MSG_AUDIT_NOT_FOUND)
 
         if not durable_orchestration_enabled():
             return {
@@ -6225,21 +6516,10 @@ def retry_failed_pages(
 
         ledger = get_page_ledger(audit_session_id)
         requeued = ledger.requeue_failed_pages()
-        for url in requeued:
-            try:
-                scan_page_task.delay(
-                    audit_session_id,
-                    int(audit.id or 0),
-                    "",
-                    url,
-                )
-            except Exception as enqueue_err:
-                logger.warning(
-                    "Retry enqueue failed for %s session=%s: %s",
-                    url,
-                    audit_session_id,
-                    enqueue_err,
-                )
+        redispatch_queued_pages(
+            audit_session_id=audit_session_id,
+            audit_id=int(audit.id or 0),
+        )
 
         return {
             "audit_session_id": audit_session_id,

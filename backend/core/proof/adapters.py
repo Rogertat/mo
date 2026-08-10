@@ -11,6 +11,9 @@ from core.proof.orchestrator import run_proof
 from core.proof.persistence import ProofStore, mark_verifying
 from core.proof.scheduler import schedule_proof
 
+
+URL_ABOUT_BLANK = "about:blank"
+
 logger = logging.getLogger(__name__)
 
 
@@ -179,8 +182,8 @@ def _stamp_proof_driver_metadata(
         from core.heal.launch.core.proof_drivers.registry import get_proof_driver_key_for_row
         from core.heal.launch.core.proof_runner_bridge import proof_wait_ms_for_row
 
-        if not str(enriched.get("proof_driver_key") or "").strip():
-            enriched["proof_driver_key"] = get_proof_driver_key_for_row(merged)
+        # Always resolve via helper so auth rows override a stale Form stamp.
+        enriched["proof_driver_key"] = get_proof_driver_key_for_row(merged)
         if enriched.get("proof_wait_ms") is None:
             enriched["proof_wait_ms"] = proof_wait_ms_for_row(merged)
     except Exception:  # noqa: BLE001
@@ -400,7 +403,7 @@ def build_aep_proof_request(
         config_id=int(config_id),
         project_id=int(project_id),
         platform=PLATFORM_AEP_WEBSDK,
-        heal_url=heal_url or "about:blank",
+        heal_url=heal_url or URL_ABOUT_BLANK,
         expected_contract=expected_contract,
         row_keys=row_keys,
         scenario_ids=scenario_ids,
@@ -441,7 +444,7 @@ def maybe_schedule_deferred_aep_proof(
         project_details=project_details,
         rollback_on_fail=env_heal_proof_rollback_on_fail(),
     )
-    if not request.heal_url or request.heal_url == "about:blank":
+    if not request.heal_url or request.heal_url == URL_ABOUT_BLANK:
         logger.warning(
             "Deferred AEP proof skipped — missing heal_url (implementation_id=%s)",
             implementation_id,
@@ -467,6 +470,7 @@ def _gtm_expected_events(heal_context: Dict[str, Any], completion: Dict[str, Any
     cannot fire those, so treating the full catalog as expected always fails
     verification after a successful Auto Heal.
     """
+    _ = completion  # reserved for future manifest fallbacks (intentionally unused)
     names: List[str] = []
     seen: set = set()
 
@@ -488,10 +492,7 @@ def _gtm_expected_events(heal_context: Dict[str, Any], completion: Dict[str, Any
             add(contract.get("datalayer_event_name") or contract.get("event_name"))
         add(row.get("datalayer_event_name") or row.get("event_name"))
 
-    if names:
-        return names
-
-    # No row-level event names — keep proof presence-based (GTM loaded).
+    # No row-level names → empty list keeps proof presence-based (GTM loaded).
     # Do not fall back to the full manifest catalog.
     return names
 
@@ -534,7 +535,7 @@ def build_gtm_proof_request(
         config_id=int(config_id),
         project_id=int(project_id),
         platform=PLATFORM_GTM,
-        heal_url=heal_url or "about:blank",
+        heal_url=heal_url or URL_ABOUT_BLANK,
         expected_contract=expected_contract,
         row_keys=list(heal_context.get("row_keys") or []),
         scenario_ids=list(heal_context.get("scenario_ids") or []),
@@ -574,7 +575,7 @@ def maybe_schedule_deferred_gtm_proof(
         scoped_project_data=scoped_project_data,
         rollback_on_fail=env_heal_proof_rollback_on_fail(),
     )
-    if not request.heal_url or request.heal_url == "about:blank":
+    if not request.heal_url or request.heal_url == URL_ABOUT_BLANK:
         logger.warning(
             "Deferred GTM proof skipped — missing heal_url (implementation_id=%s)",
             implementation_id,
@@ -623,7 +624,7 @@ async def run_aep_runtime_proof_via_canonical(
         config_id=config_id,
         project_id=project_id,
         platform=PLATFORM_AEP_WEBSDK,
-        heal_url=heal_url or "about:blank",
+        heal_url=heal_url or URL_ABOUT_BLANK,
         expected_contract=dict(completion),
         correlation_id=completion.get("correlation_id"),
         row_keys=list(completion.get("row_keys") or []),
@@ -639,7 +640,7 @@ async def run_aep_runtime_proof_via_canonical(
     # heal_url is required; if missing, driver returns unverifiable — still valid.
     if not heal_url:
         # Satisfy validate() with a placeholder; driver handles empty URL.
-        request.heal_url = "about:blank"
+        request.heal_url = URL_ABOUT_BLANK
     result = await run_proof(request, store=store)
     payload = dict(result.driver_result)
     payload["verification_status"] = result.verification_status
@@ -691,8 +692,8 @@ async def run_gtm_runtime_proof_via_canonical(
     request.persist = persist
     # Interactive UI verify — one attempt (deferred job keeps its own retry policy).
     request.attempt_policy = AttemptPolicy(max_attempts=1, retry_delay_s=0.0)
-    if not request.heal_url or request.heal_url == "about:blank":
-        request.heal_url = "about:blank"
+    if not request.heal_url or request.heal_url == URL_ABOUT_BLANK:
+        request.heal_url = URL_ABOUT_BLANK
     result = await run_proof(request, store=store)
     payload = dict(result.driver_result) if isinstance(result.driver_result, dict) else {}
     payload["verification_status"] = result.verification_status
@@ -748,7 +749,7 @@ async def run_adobe_runtime_proof_via_canonical(
             config_id=int(config_id),
             project_id=int(project_id),
             platform=PLATFORM_LAUNCH,
-            heal_url=url or "about:blank",
+            heal_url=url or URL_ABOUT_BLANK,
             expected_contract={
                 "project_data": project_data,
                 "heal_rows": list(heal_rows or []),

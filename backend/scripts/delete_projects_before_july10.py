@@ -2,7 +2,7 @@
 """
 Soft-delete active projects created before 2026-07-10 on the test DB.
 
-Hardcoded test credentials (backend/.env commented block).
+Requires TEST_DB_PASSWORD (or DB_PASSWORD). Optional TEST_DB_* host/user/name.
 Usage (from backend/):
   python scripts/delete_projects_before_july10.py          # dry-run
   python scripts/delete_projects_before_july10.py --yes    # apply
@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import logging
+import os
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -38,12 +39,12 @@ from models import (
 )
 from models.base import utc_now
 
-# Test DB from backend/.env lines 7-11
-DB_HOST = "10.100.21.234"
-DB_PORT = 3306
-DB_USER = "jothi"
-DB_PASSWORD = "Xera$531"
-DB_NAME = "acc_xdr"
+# Test DB — password from TEST_DB_PASSWORD / DB_PASSWORD (never commit secrets)
+DB_HOST = os.getenv("TEST_DB_HOST", "10.100.21.234")
+DB_PORT = int(os.getenv("TEST_DB_PORT", "3306"))
+DB_USER = os.getenv("TEST_DB_USER", "jothi")
+DB_PASSWORD = str(os.getenv("TEST_DB_PASSWORD") or os.getenv("DB_PASSWORD") or "").strip()
+DB_NAME = os.getenv("TEST_DB_NAME", "acc_xdr")
 
 CUTOFF = datetime(2026, 7, 10)  # exclusive: created_date < July 10 2026
 
@@ -123,6 +124,11 @@ def main() -> int:
     parser.add_argument("--yes", action="store_true", help="Actually delete (default is dry-run)")
     args = parser.parse_args()
 
+    if not DB_PASSWORD:
+        raise SystemExit(
+            "Missing TEST_DB_PASSWORD (or DB_PASSWORD). Set it in the shell or backend/.env."
+        )
+
     url = (
         f"mysql+pymysql://{quote_plus(DB_USER)}:{quote_plus(DB_PASSWORD)}"
         f"@{DB_HOST}:{DB_PORT}/{DB_NAME}"
@@ -144,28 +150,26 @@ def main() -> int:
 
         if not projects:
             logger.info("No matching projects to delete.")
-            return 0
+        else:
+            logger.info("Found %s project(s) to soft-delete:", len(projects))
+            for p in projects:
+                name = p.project_name or p.title or f"Project {p.id}"
+                logger.info(
+                    "  id=%s name=%r created_date=%s",
+                    p.id,
+                    name,
+                    p.created_date,
+                )
 
-        logger.info("Found %s project(s) to soft-delete:", len(projects))
-        for p in projects:
-            name = p.project_name or p.title or f"Project {p.id}"
-            logger.info(
-                "  id=%s name=%r created_date=%s",
-                p.id,
-                name,
-                p.created_date,
-            )
+            if not args.yes:
+                logger.info("Dry-run only. Re-run with --yes to apply.")
+            else:
+                for p in projects:
+                    soft_delete_project(db, p)
+                    logger.info("Soft-deleted project_id=%s", p.id)
 
-        if not args.yes:
-            logger.info("Dry-run only. Re-run with --yes to apply.")
-            return 0
-
-        for p in projects:
-            soft_delete_project(db, p)
-            logger.info("Soft-deleted project_id=%s", p.id)
-
-        db.commit()
-        logger.info("Done. Soft-deleted %s project(s).", len(projects))
+                db.commit()
+                logger.info("Done. Soft-deleted %s project(s).", len(projects))
     return 0
 
 

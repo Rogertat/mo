@@ -3,16 +3,19 @@ from __future__ import annotations
 from util.url_protocol import default_url_scheme
 
 
+
+SCHEME_HTTPS = "https://"
+
 def normalize_url(url: str) -> str:
     if not url:
         raise ValueError("URL cannot be empty")
 
     url = url.strip().lstrip("/").rstrip("/")
 
-    has_protocol = url.startswith(("http://", "https://"))
+    has_protocol = url.startswith(("http://", SCHEME_HTTPS))
     if has_protocol:
-        if url.startswith("https://"):
-            protocol = "https://"
+        if url.startswith(SCHEME_HTTPS):
+            protocol = SCHEME_HTTPS
             url_without_protocol = url[8:]
         else:
             protocol = "http://"

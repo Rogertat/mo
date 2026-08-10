@@ -1,0 +1,17 @@
+{
+  "id": "gtm_first_party_collect",
+  "description": "GA4 event on first-party proxy: path /g/collect + tid/en, host has no google/gtm tokens.",
+  "platform": "gtm",
+  "method": "POST",
+  "url": "https://metrics.example.com/g/collect?v=2&tid=G-DEMO123&cid=111.222&en=cta_click&ep.button_text=Shop%20Now&dl=https%3A%2F%2Fexample.com%2F",
+  "body": "",
+  "headers": {
+    "content-type": "text/plain"
+  },
+  "expected": {
+    "is_page_view": false,
+    "is_click": true,
+    "is_scroll": false,
+    "notes": "Host-based GA4 detection misses this; path+param shape must classify as gtm."
+  }
+}

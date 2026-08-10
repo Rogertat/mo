@@ -15,13 +15,8 @@ PROFILE_TYPE_DOMAIN = "domain"
 
 VALID_PROFILE_TYPES = frozenset({PROFILE_TYPE_DEFAULT, PROFILE_TYPE_DOMAIN})
 
-PLATFORM_ADOBE_LAUNCH = "adobe_launch"
-PLATFORM_GTM = "gtm"
-PLATFORM_AEP = "aep"
-
-VALID_PLATFORMS = frozenset({PLATFORM_ADOBE_LAUNCH, PLATFORM_GTM, PLATFORM_AEP})
-
-DEFAULT_PLATFORMS = [PLATFORM_ADOBE_LAUNCH, PLATFORM_GTM, PLATFORM_AEP]
+# Legacy DB column defaults (not exposed via Interaction Management API).
+DEFAULT_PLATFORMS = ["adobe_launch", "gtm", "aep"]
 
 DOMAIN_TIER_SEPARATOR = "__"
 
@@ -72,16 +67,15 @@ class InteractionManagementDomainDB(SQLModel, table=True):
 class InteractionManagementEntryDB(SQLModel, table=True):
     """Per-profile interaction configuration used by Interaction Management UI.
 
-    Hierarchy:
-      Default
-        ↓
-      Domain (e.g. XeraBank)
-        ↓
-      Tier classification within that domain (Tier 1 / Tier 2 / Tier 3)
-        ↓
+    Taxonomy hierarchy:
       Category (Click Interactions, Form, …)
         ↓
-      Interaction
+      Interaction (button_click, click_phone, …)
+
+    Profile overlay (optional):
+      Default
+        or
+      Domain (e.g. XeraBank) → Tier (1 / 2 / 3)
 
     Domain rows use:
       profile_type=domain
@@ -125,13 +119,6 @@ class InteractionManagementEntryDB(SQLModel, table=True):
         from_attributes = True
 
 
-def normalize_platforms(value: Any) -> List[str]:
-    if not isinstance(value, list):
-        return list(DEFAULT_PLATFORMS)
-    cleaned = [str(item).strip() for item in value if str(item).strip() in VALID_PLATFORMS]
-    return cleaned or list(DEFAULT_PLATFORMS)
-
-
 def domain_to_dict(row: InteractionManagementDomainDB) -> Dict[str, Any]:
     return {
         "id": row.id,
@@ -163,12 +150,6 @@ def entry_to_dict(row: InteractionManagementEntryDB) -> Dict[str, Any]:
         "name": row.name,
         "category": row.category,
         "category_key": row.category_key,
-        "scan_types": {
-            "page_scan": bool(row.scan_page),
-            "deep_scan": bool(row.scan_deep),
-            "tag_scan": bool(row.scan_tag),
-        },
-        "platforms": normalize_platforms(row.platforms),
         "is_active": bool(row.is_active),
         "sort_order": int(row.sort_order or 0),
         "description": row.description,

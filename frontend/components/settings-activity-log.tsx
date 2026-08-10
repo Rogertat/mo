@@ -61,7 +61,7 @@ function formatActivityTimestamp(iso: string): string {
   }).format(d)
 }
 
-function CategoryIcon({ category }: { category: ActivityCategory }) {
+function CategoryIcon({ category }: Readonly<{ category: ActivityCategory }>) {
   const wrap = "h-9 w-9 rounded-full border bg-muted/40 flex items-center justify-center shrink-0"
   switch (category) {
     case "auth":

@@ -1,8 +1,8 @@
 /** Explicit product scan types (additive to legacy audit_depth). */
 
-export const SCAN_TYPE_TAG = "tag_scan" as const
-export const SCAN_TYPE_PAGE = "page_scan" as const
-export const SCAN_TYPE_DEEP = "deep_scan" as const
+export const SCAN_TYPE_TAG = "tag_scan"
+export const SCAN_TYPE_PAGE = "page_scan"
+export const SCAN_TYPE_DEEP = "deep_scan"
 
 export type ScanType = typeof SCAN_TYPE_TAG | typeof SCAN_TYPE_PAGE | typeof SCAN_TYPE_DEEP
 

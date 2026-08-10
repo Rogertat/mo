@@ -1,17 +1,7 @@
 "use client"
 
 import { useCallback, useEffect, useMemo, useState } from "react"
-import {
-  ArrowDown,
-  ArrowUp,
-  ArrowUpDown,
-  Loader2,
-  Pencil,
-  Plus,
-  Power,
-  Search,
-  Trash2,
-} from "lucide-react"
+import { ChevronDown, ChevronRight, Loader2, Pencil, Plus, Search, Trash2 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Input } from "@/components/ui/input"
@@ -24,14 +14,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table"
+import { Switch } from "@/components/ui/switch"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -43,7 +26,6 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
 import { toast } from "@/components/ui/use-toast"
-import { ProjectPagination } from "@/components/project-pagination"
 import { InteractionFormDialog } from "@/components/interaction-management/interaction-form-dialog"
 import {
   createInteractionDomain,
@@ -52,8 +34,9 @@ import {
   disableInteractionEntry,
   enableInteractionEntry,
   fetchInteractionCatalog,
+  groupInteractionsByCategory,
   patchInteractionEntry,
-  PLATFORM_LABELS,
+  type InteractionCategoryNode,
   type InteractionDomain,
   type InteractionEntryInput,
   type InteractionManagementEntry,
@@ -68,73 +51,112 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 
-function formatUpdatedAt(value: string | null): string {
-  if (!value) return "—"
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return "—"
-  return date.toLocaleString(undefined, {
-    year: "numeric",
-    month: "short",
-    day: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  })
-}
+type CategoryRowProps = Readonly<{
+  category: InteractionCategoryNode
+  expanded: boolean
+  onToggle: () => void
+  onToggleActive: (entry: InteractionManagementEntry) => void
+  onEdit: (entry: InteractionManagementEntry) => void
+  onDelete: (entry: InteractionManagementEntry) => void
+}>
 
-function ScanTypeMarks({ entry }: { entry: InteractionManagementEntry }) {
-  const items = [
-    { on: entry.scan_types.page_scan, label: "Page" },
-    { on: entry.scan_types.deep_scan, label: "Deep" },
-    { on: entry.scan_types.tag_scan, label: "Tag" },
-  ]
+function CategoryRow({
+  category,
+  expanded,
+  onToggle,
+  onToggleActive,
+  onEdit,
+  onDelete,
+}: CategoryRowProps) {
+  const Chevron = expanded ? ChevronDown : ChevronRight
+
   return (
-    <div className="flex flex-wrap gap-1">
-      {items.map((item) => (
-        <Badge
-          key={item.label}
-          variant={item.on ? "active" : "inactive"}
-          size="sm"
-          className="rounded-md"
-        >
-          {item.label} {item.on ? "✓" : "✗"}
-        </Badge>
-      ))}
-    </div>
-  )
-}
-
-type SortColumn = "name" | "category"
-type SortDirection = "asc" | "desc"
-
-function SortableHeader({
-  label,
-  column,
-  sortColumn,
-  sortDirection,
-  onSort,
-  className,
-}: {
-  label: string
-  column: SortColumn
-  sortColumn: SortColumn | null
-  sortDirection: SortDirection
-  onSort: (column: SortColumn) => void
-  className?: string
-}) {
-  const active = sortColumn === column
-  const Icon = !active ? ArrowUpDown : sortDirection === "asc" ? ArrowUp : ArrowDown
-  return (
-    <TableHead className={className}>
+    <div className="border-b border-[#E5E7EB] last:border-b-0">
       <button
         type="button"
-        className="inline-flex items-center gap-1 font-semibold hover:text-foreground"
-        onClick={() => onSort(column)}
-        title={`Sort by ${label} ${active && sortDirection === "asc" ? "descending" : "ascending"}`}
+        className="flex w-full items-center gap-3 px-4 py-3.5 text-left hover:bg-muted/30"
+        onClick={onToggle}
+        aria-expanded={expanded}
       >
-        {label}
-        <Icon className={["h-3.5 w-3.5", active ? "text-green-700" : "text-muted-foreground"].join(" ")} />
+        <Chevron className="h-4 w-4 shrink-0 text-muted-foreground" />
+        <div className="min-w-0 flex-1">
+          <div className="text-sm font-semibold text-foreground">{category.category}</div>
+          <code className="mt-0.5 block text-[11px] font-mono text-muted-foreground">
+            {category.category_key}
+          </code>
+        </div>
+        <div className="flex shrink-0 items-center gap-2">
+          <span className="text-xs text-muted-foreground">{category.interaction_count} total</span>
+          <Badge
+            variant="outline"
+            size="sm"
+            className="rounded-full border-green-600 text-green-700 bg-white"
+          >
+            {category.active_count} enabled
+          </Badge>
+        </div>
       </button>
-    </TableHead>
+
+      {expanded ? (
+        <div className="border-t border-[#F3F4F6] bg-white">
+          {category.interactions.length === 0 ? (
+            <p className="px-4 py-3 pl-11 text-sm text-muted-foreground">
+              No interactions in this category.
+            </p>
+          ) : (
+            category.interactions.map((item) => (
+              <div
+                key={item.id}
+                className="flex items-center gap-3 border-b border-[#F3F4F6] px-4 py-3 pl-11 last:border-b-0"
+              >
+                <div className="min-w-0 flex-1">
+                  <div className="text-sm font-medium text-foreground">{item.name}</div>
+                  <code className="mt-0.5 block text-[11px] font-mono text-muted-foreground">
+                    {item.interaction_key}
+                  </code>
+                </div>
+                <div className="flex shrink-0 items-center gap-2">
+                  <span
+                    className={[
+                      "text-xs font-medium",
+                      item.is_active ? "text-green-700" : "text-muted-foreground",
+                    ].join(" ")}
+                  >
+                    {item.is_active ? "Enabled" : "Disabled"}
+                  </span>
+                  <Switch
+                    checked={item.is_active}
+                    onCheckedChange={() => onToggleActive(item)}
+                    aria-label={`${item.is_active ? "Disable" : "Enable"} ${item.name}`}
+                    className="data-[state=checked]:bg-green-600"
+                  />
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    className="h-8 w-8"
+                    title="Edit"
+                    onClick={() => onEdit(item)}
+                  >
+                    <Pencil className="h-3.5 w-3.5" />
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    className="h-8 w-8 text-destructive hover:text-destructive"
+                    title="Delete"
+                    onClick={() => onDelete(item)}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </Button>
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+      ) : null}
+    </div>
   )
 }
 
@@ -147,19 +169,16 @@ export function InteractionManagementPage() {
   const [industries, setIndustries] = useState<{ key: string; name: string }[]>([])
   const [profileLabel, setProfileLabel] = useState("Default")
   const [interactions, setInteractions] = useState<InteractionManagementEntry[]>([])
+  const [catalogCategories, setCatalogCategories] = useState<InteractionCategoryNode[]>([])
   const [isLoading, setIsLoading] = useState(true)
   const [search, setSearch] = useState("")
-  const [statusFilter, setStatusFilter] = useState<"all" | "active" | "inactive">("all")
-  const [categoryFilter, setCategoryFilter] = useState("all")
-  const [currentPage, setCurrentPage] = useState(1)
-  const [pageSize, setPageSize] = useState(10)
+  const [expandedKeys, setExpandedKeys] = useState<Set<string>>(() => new Set())
   const [formOpen, setFormOpen] = useState(false)
   const [formMode, setFormMode] = useState<"create" | "edit">("create")
   const [editing, setEditing] = useState<InteractionManagementEntry | null>(null)
+  const [defaultCategory, setDefaultCategory] = useState<string | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<InteractionManagementEntry | null>(null)
   const [isDeleting, setIsDeleting] = useState(false)
-  const [sortColumn, setSortColumn] = useState<SortColumn | null>(null)
-  const [sortDirection, setSortDirection] = useState<SortDirection>("asc")
   const [domainDialogOpen, setDomainDialogOpen] = useState(false)
   const [newDomainName, setNewDomainName] = useState("")
   const [newDomainKey, setNewDomainKey] = useState("")
@@ -171,15 +190,6 @@ export function InteractionManagementPage() {
     () => domains.find((item) => item.key === domainKey) || null,
     [domains, domainKey]
   )
-
-  const handleSort = (column: SortColumn) => {
-    if (sortColumn === column) {
-      setSortDirection((prev) => (prev === "asc" ? "desc" : "asc"))
-      return
-    }
-    setSortColumn(column)
-    setSortDirection("asc")
-  }
 
   const loadCatalog = useCallback(async () => {
     setIsLoading(true)
@@ -193,7 +203,11 @@ export function InteractionManagementPage() {
       setTiers(catalog.tiers || [])
       setIndustries(catalog.industries || [])
       setProfileLabel(catalog.selected?.profile_label || "Default")
-      setInteractions(catalog.interactions || [])
+      const rows = catalog.interactions || []
+      setInteractions(rows)
+      setCatalogCategories(
+        catalog.categories?.length ? catalog.categories : groupInteractionsByCategory(rows)
+      )
       if (catalog.domains?.length) {
         setDomainKey((current) =>
           catalog.domains.some((d) => d.key === current) ? current : catalog.domains[0].key
@@ -216,8 +230,13 @@ export function InteractionManagementPage() {
   }, [profileType, domainKey, tierKey])
 
   useEffect(() => {
-    void loadCatalog()
+    loadCatalog().catch(() => {})
   }, [loadCatalog])
+
+  useEffect(() => {
+    setExpandedKeys(new Set())
+    setSearch("")
+  }, [profileType, domainKey, tierKey])
 
   const categoryOptions = useMemo(() => {
     const set = new Set<string>()
@@ -227,63 +246,74 @@ export function InteractionManagementPage() {
     return [...set].sort((a, b) => a.localeCompare(b))
   }, [interactions])
 
-  const filtered = useMemo(() => {
+  const hierarchyCategories = useMemo(() => {
+    if (catalogCategories.length) return catalogCategories
+    return groupInteractionsByCategory(interactions)
+  }, [catalogCategories, interactions])
+
+  const filteredCategories = useMemo(() => {
     const q = search.trim().toLowerCase()
-    const rows = interactions.filter((item) => {
-      const matchesSearch =
-        !q ||
-        item.name.toLowerCase().includes(q) ||
-        item.interaction_key.toLowerCase().includes(q) ||
-        (item.category || "").toLowerCase().includes(q)
-      const matchesCategory =
-        categoryFilter === "all" || (item.category || "Uncategorized") === categoryFilter
-      const matchesStatus =
-        statusFilter === "all" ||
-        (statusFilter === "active" ? item.is_active : !item.is_active)
-      return matchesSearch && matchesCategory && matchesStatus
-    })
+    if (!q) return hierarchyCategories
 
-    const direction = sortDirection === "asc" ? 1 : -1
-    return rows.sort((a, b) => {
-      if (sortColumn === "name") {
-        const byName = a.name.localeCompare(b.name, undefined, { sensitivity: "base" })
-        if (byName !== 0) return byName * direction
-        return a.sort_order - b.sort_order
-      }
-      if (sortColumn === "category") {
-        const byCategory = (a.category || "").localeCompare(b.category || "", undefined, {
-          sensitivity: "base",
-        })
-        if (byCategory !== 0) return byCategory * direction
-        return a.name.localeCompare(b.name, undefined, { sensitivity: "base" })
-      }
-      return a.sort_order - b.sort_order || a.name.localeCompare(b.name)
-    })
-  }, [interactions, search, categoryFilter, statusFilter, sortColumn, sortDirection])
-
-  const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize))
-  const paginated = useMemo(() => {
-    const start = (currentPage - 1) * pageSize
-    return filtered.slice(start, start + pageSize)
-  }, [filtered, currentPage, pageSize])
+    return hierarchyCategories
+      .map((category) => {
+        const categoryMatch =
+          category.category.toLowerCase().includes(q) ||
+          category.category_key.toLowerCase().includes(q)
+        const matchingInteractions = category.interactions.filter(
+          (item) =>
+            item.name.toLowerCase().includes(q) ||
+            item.interaction_key.toLowerCase().includes(q)
+        )
+        if (!categoryMatch && matchingInteractions.length === 0) return null
+        if (categoryMatch) return category
+        return {
+          ...category,
+          interactions: matchingInteractions,
+          interaction_count: matchingInteractions.length,
+          active_count: matchingInteractions.filter((item) => item.is_active).length,
+        }
+      })
+      .filter((item): item is InteractionCategoryNode => item != null)
+  }, [hierarchyCategories, search])
 
   useEffect(() => {
-    setCurrentPage(1)
-  }, [search, categoryFilter, statusFilter, pageSize, profileType, domainKey, tierKey, sortColumn, sortDirection])
+    const q = search.trim().toLowerCase()
+    if (!q) return
+    const keys = hierarchyCategories
+      .filter((category) => {
+        if (category.category.toLowerCase().includes(q)) return true
+        if (category.category_key.toLowerCase().includes(q)) return true
+        return category.interactions.some(
+          (item) =>
+            item.name.toLowerCase().includes(q) ||
+            item.interaction_key.toLowerCase().includes(q)
+        )
+      })
+      .map((item) => item.category_key)
+    setExpandedKeys(new Set(keys))
+  }, [search, hierarchyCategories])
 
-  useEffect(() => {
-    if (currentPage > totalPages) setCurrentPage(totalPages)
-  }, [currentPage, totalPages])
+  const toggleCategory = (categoryKey: string) => {
+    setExpandedKeys((prev) => {
+      const next = new Set(prev)
+      if (next.has(categoryKey)) next.delete(categoryKey)
+      else next.add(categoryKey)
+      return next
+    })
+  }
 
-  const openCreate = () => {
+  const openCreate = (categoryName?: string | null) => {
     setFormMode("create")
     setEditing(null)
+    setDefaultCategory(categoryName || null)
     setFormOpen(true)
   }
 
   const openEdit = (entry: InteractionManagementEntry) => {
     setFormMode("edit")
     setEditing(entry)
+    setDefaultCategory(null)
     setFormOpen(true)
   }
 
@@ -345,21 +375,12 @@ export function InteractionManagementPage() {
     }
   }
 
-  const futureNote =
-    profileType === "domain"
-      ? `Select a real domain (e.g. XeraBank), then Tier 1/2/3. Interactions inside each tier are grouped by Category.${
-          selectedDomain?.industry
-            ? ` Industry type: ${selectedDomain.industry}.`
-            : ""
-        }`
-      : null
-
   const slugifyDomain = (value: string) =>
     value
       .trim()
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, "_")
-      .replace(/^_+|_+$/g, "")
+      .replace(/(?:^_+|_+$)/g, "")
 
   const handleCreateDomain = async () => {
     const key = (domainKeyManual ? newDomainKey : slugifyDomain(newDomainName)).trim()
@@ -397,14 +418,20 @@ export function InteractionManagementPage() {
     }
   }
 
+  const hierarchySubtitle =
+    profileType === "default"
+      ? "Default profile — category / interaction hierarchy"
+      : `${profileLabel} — category / interaction hierarchy`
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-        <p className="text-sm text-muted-foreground max-w-3xl">
-          Manage interactions for the Default profile, or for a real domain such as XeraBank with
-          Tier 1/2/3 classification and categories inside each tier.
-        </p>
-        <Button type="button" className="bg-green-600 hover:bg-green-700 shrink-0" onClick={openCreate}>
+        <p className="text-sm font-mono text-muted-foreground max-w-3xl">{hierarchySubtitle}</p>
+        <Button
+          type="button"
+          className="bg-green-600 hover:bg-green-700 shrink-0"
+          onClick={() => openCreate(null)}
+        >
           <Plus className="h-4 w-4 mr-2" />
           Add interaction
         </Button>
@@ -484,7 +511,8 @@ export function InteractionManagementPage() {
                 {selectedDomain.industry ? (
                   <>
                     {" "}
-                    · industry <span className="font-medium text-foreground">{selectedDomain.industry}</span>
+                    · industry{" "}
+                    <span className="font-medium text-foreground">{selectedDomain.industry}</span>
                   </>
                 ) : null}
                 {" · "}
@@ -493,50 +521,16 @@ export function InteractionManagementPage() {
             ) : null}
           </div>
         ) : null}
-
-        {futureNote ? (
-          <p className="text-xs text-muted-foreground rounded-md bg-muted/50 px-3 py-2">
-            {futureNote}
-          </p>
-        ) : null}
       </div>
 
-      <div className="flex flex-col gap-3 md:flex-row md:items-center">
-        <div className="relative w-full md:flex-1">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-          <Input
-            className="pl-9"
-            placeholder="Search by name, key, or category..."
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
-        </div>
-        <Select value={categoryFilter} onValueChange={setCategoryFilter}>
-          <SelectTrigger className="w-full md:w-[220px]">
-            <SelectValue placeholder="All categories" />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">All categories</SelectItem>
-            {categoryOptions.map((category) => (
-              <SelectItem key={category} value={category}>
-                {category}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        <Select
-          value={statusFilter}
-          onValueChange={(value: "all" | "active" | "inactive") => setStatusFilter(value)}
-        >
-          <SelectTrigger className="w-full md:w-[160px]">
-            <SelectValue placeholder="All status" />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">All status</SelectItem>
-            <SelectItem value="active">Active</SelectItem>
-            <SelectItem value="inactive">Inactive</SelectItem>
-          </SelectContent>
-        </Select>
+      <div className="relative w-full max-w-xl">
+        <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+        <Input
+          className="pl-9"
+          placeholder="Search categories or interactions..."
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+        />
       </div>
 
       {isLoading ? (
@@ -545,153 +539,27 @@ export function InteractionManagementPage() {
           Loading interactions...
         </div>
       ) : (
-        <>
-          <div className="overflow-x-auto rounded-lg border border-[#D1D5DB] bg-white">
-            <Table>
-              <TableHeader>
-                <TableRow className="website-list-table-head border-b border-[#D1D5DB] hover:bg-transparent">
-                  <SortableHeader
-                    label="Interaction Name"
-                    column="name"
-                    sortColumn={sortColumn}
-                    sortDirection={sortDirection}
-                    onSort={handleSort}
-                    className="dashboard-table-head min-w-[160px] px-4 py-3.5 text-left"
-                  />
-                  <SortableHeader
-                    label="Category"
-                    column="category"
-                    sortColumn={sortColumn}
-                    sortDirection={sortDirection}
-                    onSort={handleSort}
-                    className="dashboard-table-head min-w-[140px] px-4 py-3.5 text-left"
-                  />
-                  <TableHead className="dashboard-table-head min-w-[140px] px-4 py-3.5 text-left font-semibold">
-                    Domain · Tier
-                  </TableHead>
-                  <TableHead className="dashboard-table-head min-w-[180px] px-4 py-3.5 text-left font-semibold">
-                    Scan Types
-                  </TableHead>
-                  <TableHead className="dashboard-table-head min-w-[160px] px-4 py-3.5 text-left font-semibold">
-                    Platform
-                  </TableHead>
-                  <TableHead className="dashboard-table-head w-[100px] px-4 py-3.5 text-left font-semibold">
-                    Status
-                  </TableHead>
-                  <TableHead className="dashboard-table-head min-w-[140px] px-4 py-3.5 text-left font-semibold">
-                    Last Updated
-                  </TableHead>
-                  <TableHead className="dashboard-table-head w-[140px] px-4 py-3.5 text-right font-semibold">
-                    Actions
-                  </TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {paginated.length === 0 ? (
-                  <TableRow>
-                    <TableCell colSpan={8} className="h-28 text-center text-muted-foreground">
-                      {profileType === "default"
-                        ? "No interactions match your filters."
-                        : `No interactions configured for ${profileLabel} yet. Click Add interaction to create one.`}
-                    </TableCell>
-                  </TableRow>
-                ) : (
-                  paginated.map((item, rowIndex) => (
-                    <TableRow
-                      key={item.id}
-                      className={[
-                        "border-b border-[#E5E7EB] hover:bg-muted/30",
-                        rowIndex % 2 === 1 ? "bg-muted/10" : "",
-                        !item.is_active ? "opacity-70" : "",
-                      ].join(" ")}
-                    >
-                      <TableCell className="px-4 py-3 align-top">
-                        <div className="font-medium text-sm">{item.name}</div>
-                        <code className="mt-1 inline-block rounded bg-muted px-1.5 py-0.5 text-[11px] font-mono text-muted-foreground">
-                          {item.interaction_key}
-                        </code>
-                      </TableCell>
-                      <TableCell className="px-4 py-3 align-top text-sm">
-                        {item.category || "—"}
-                      </TableCell>
-                      <TableCell className="px-4 py-3 align-top text-sm">
-                        {profileLabel}
-                      </TableCell>
-                      <TableCell className="px-4 py-3 align-top">
-                        <ScanTypeMarks entry={item} />
-                      </TableCell>
-                      <TableCell className="px-4 py-3 align-top">
-                        <div className="flex flex-wrap gap-1">
-                          {item.platforms.map((platform) => (
-                            <Badge key={platform} variant="outline" size="sm" className="rounded-md">
-                              {PLATFORM_LABELS[platform]}
-                            </Badge>
-                          ))}
-                        </div>
-                      </TableCell>
-                      <TableCell className="px-4 py-3 align-top">
-                        <Badge variant={item.is_active ? "active" : "inactive"} size="sm">
-                          {item.is_active ? "Active" : "Inactive"}
-                        </Badge>
-                      </TableCell>
-                      <TableCell className="px-4 py-3 align-top text-sm text-muted-foreground">
-                        {formatUpdatedAt(item.updated_at)}
-                      </TableCell>
-                      <TableCell className="px-4 py-3 align-top">
-                        <div className="flex items-center justify-end gap-1">
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="icon"
-                            className="h-8 w-8"
-                            title="Edit"
-                            onClick={() => openEdit(item)}
-                          >
-                            <Pencil className="h-4 w-4" />
-                          </Button>
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="icon"
-                            className="h-8 w-8"
-                            title={item.is_active ? "Disable" : "Enable"}
-                            onClick={() => void toggleActive(item)}
-                          >
-                            <Power
-                              className={[
-                                "h-4 w-4",
-                                item.is_active ? "text-green-700" : "text-muted-foreground",
-                              ].join(" ")}
-                            />
-                          </Button>
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="icon"
-                            className="h-8 w-8 text-destructive hover:text-destructive"
-                            title="Delete"
-                            onClick={() => setDeleteTarget(item)}
-                          >
-                            <Trash2 className="h-4 w-4" />
-                          </Button>
-                        </div>
-                      </TableCell>
-                    </TableRow>
-                  ))
-                )}
-              </TableBody>
-            </Table>
-          </div>
-
-          <ProjectPagination
-            currentPage={currentPage}
-            totalPages={totalPages}
-            totalCount={filtered.length}
-            pageSize={pageSize}
-            onPageChange={setCurrentPage}
-            onPageSizeChange={setPageSize}
-          />
-        </>
+        <div className="overflow-hidden rounded-lg border border-[#D1D5DB] bg-white">
+          {filteredCategories.length === 0 ? (
+            <div className="px-4 py-12 text-center text-sm text-muted-foreground">
+              {profileType === "default"
+                ? "No categories match your search."
+                : `No interactions configured for ${profileLabel} yet. Click Add interaction to create one.`}
+            </div>
+          ) : (
+            filteredCategories.map((category) => (
+              <CategoryRow
+                key={category.category_key}
+                category={category}
+                expanded={expandedKeys.has(category.category_key)}
+                onToggle={() => toggleCategory(category.category_key)}
+                onToggleActive={(entry) => void toggleActive(entry)}
+                onEdit={openEdit}
+                onDelete={setDeleteTarget}
+              />
+            ))
+          )}
+        </div>
       )}
 
       <InteractionFormDialog
@@ -704,6 +572,7 @@ export function InteractionManagementPage() {
         existingKeys={interactions.map((item) => item.interaction_key)}
         initial={editing}
         categoryOptions={categoryOptions}
+        defaultCategory={formMode === "create" ? defaultCategory : null}
         onSubmit={handleSubmit}
       />
 

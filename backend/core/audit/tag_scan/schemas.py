@@ -15,6 +15,10 @@ from core.audit.tag_scan.verification_contract import (
 )
 
 
+
+ENUM_DISCOVERY_STATUS = "discovered | ambiguous | unsupported"
+ENUM_COMPLETION_STATUS = "complete | partial | failed"
+
 class DiscoveredArtifact(BaseModel):
     platform: str = Field(
         ...,
@@ -119,7 +123,7 @@ class LaunchRuleComponent(BaseModel):
     confidence: str = "high"
     disposition: str = Field(
         default="discovered",
-        description="discovered | ambiguous | unsupported",
+        description=ENUM_DISCOVERY_STATUS,
     )
 
 
@@ -161,7 +165,7 @@ class LaunchParseResult(BaseModel):
     artifact_url: str = ""
     parse_status: str = Field(
         default="complete",
-        description="complete | partial | failed",
+        description=ENUM_COMPLETION_STATUS,
     )
     warnings: List[str] = Field(default_factory=list)
     build_metadata: Dict[str, str] = Field(default_factory=dict)
@@ -206,7 +210,7 @@ class GtmTagDetail(BaseModel):
     source_hint: str = "resource.tags"
     disposition: str = Field(
         default="discovered",
-        description="discovered | ambiguous | unsupported",
+        description=ENUM_DISCOVERY_STATUS,
     )
 
 
@@ -239,7 +243,7 @@ class GtmParseResult(BaseModel):
     container_version: str = ""
     parse_status: str = Field(
         default="complete",
-        description="complete | partial | failed",
+        description=ENUM_COMPLETION_STATUS,
     )
     warnings: List[str] = Field(default_factory=list)
     tags: List[GtmFinding] = Field(default_factory=list)
@@ -263,7 +267,7 @@ class AepConfigSignal(BaseModel):
     source_hint: str = ""
     disposition: str = Field(
         default="discovered",
-        description="discovered | ambiguous | unsupported",
+        description=ENUM_DISCOVERY_STATUS,
     )
 
 
@@ -282,7 +286,7 @@ class AepEventMarker(BaseModel):
     confidence: str = "high"
     disposition: str = Field(
         default="discovered",
-        description="discovered | ambiguous | unsupported",
+        description=ENUM_DISCOVERY_STATUS,
     )
     has_custom_code: bool = False
     settings_summary: Dict[str, Any] = Field(default_factory=dict)
@@ -297,7 +301,7 @@ class AepParseResult(BaseModel):
     artifact_urls: List[str] = Field(default_factory=list)
     parse_status: str = Field(
         default="complete",
-        description="complete | partial | failed",
+        description=ENUM_COMPLETION_STATUS,
     )
     warnings: List[str] = Field(default_factory=list)
     datastream_id: str = ""

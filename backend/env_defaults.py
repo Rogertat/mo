@@ -30,7 +30,8 @@ _VALID_TAGS_MODES = ("live",)
 _DEFAULT_SMTP_HOST = "xmail.xerago.com"
 _DEFAULT_SMTP_PORT = 465
 _DEFAULT_SMTP_USERNAME = "xeragotruemeasure@xerago.com"
-_DEFAULT_SMTP_PASSWORD = "Xmail$531"
+# Never ship a real SMTP password in source — set SMTP_PASSWORD in the environment.
+_DEFAULT_SMTP_PASSWORD = ""  # NOSONAR - empty default; real secret comes from SMTP_PASSWORD
 _DEFAULT_FROM_EMAIL = "xeragotruemeasure@xerago.com"
 _DEFAULT_FROM_NAME = "TrueMeasure Team"
 _DEFAULT_APPLICATION_URL = "https://truemeasuredemo.xerago.com"
@@ -252,6 +253,16 @@ def env_heal_proof_rollback_on_fail() -> bool:
     return _env_truthy("HEAL_PROOF_ROLLBACK_ON_FAIL", "false")
 
 
+def env_heal_proof_allow_side_effects() -> bool:
+    """When ON, form/search/video proof may submit/navigate/play unmuted. Default OFF."""
+    return _env_truthy("HEAL_PROOF_ALLOW_SIDE_EFFECTS", "false")
+
+
+def env_heal_proof_allow_generic_click() -> bool:
+    """When ON, click/hover proof may fall back to first visible control. Default OFF."""
+    return _env_truthy("HEAL_PROOF_ALLOW_GENERIC_CLICK", "false")
+
+
 def env_heal_recheck_proof_enabled() -> bool:
     """Master switch for interaction proof during manual/scheduled re-check (Release 6).
 
@@ -277,6 +288,25 @@ def env_audit_deep_durable_orchestration_enabled() -> bool:
     return _env_truthy("AUDIT_DEEP_DURABLE_ORCHESTRATION", "false")
 
 
+def env_audit_run_deadline_s() -> int:
+    """Explicit whole-run deadline seconds (0 = auto-scale in audit_task_config)."""
+    raw = _first_non_blank(os.getenv("AUDIT_RUN_DEADLINE_S"), "0")
+    try:
+        return max(0, int(str(raw).strip()))
+    except ValueError:
+        return 0
+
+
+def env_audit_page_workers() -> int:
+    """Page worker processes / prefork concurrency for durable scans."""
+    return _env_positive_int("AUDIT_PAGE_WORKERS", 2)
+
+
+def env_audit_orphan_reaper_stale_s() -> int:
+    """Stale RUNNING heartbeat threshold for startup reaper."""
+    return _env_positive_int("AUDIT_ORPHAN_REAPER_STALE_S", 900)
+
+
 def env_audit_deep_cdp_discovery_enabled() -> bool:
     """Phase 3 CDP rendered BFS discovery — feature-flagged default ON.
 
@@ -295,13 +325,27 @@ def _env_positive_int(name: str, default: int) -> int:
 
 
 def env_audit_deep_cdp_discovery_max_pages() -> int:
-    """BFS inventory cap for Deep Scan CDP discovery (default 200)."""
-    return _env_positive_int("AUDIT_DEEP_CDP_DISCOVERY_MAX_PAGES", 200)
+    """Default CDP BFS discovery page cap for Deep Scan (default 20,000).
+
+    Aligns with ``AUDIT_MAX_PAGES_PER_RUN``. Explicit UI/schedule
+    ``requested_page_target`` (10/25/50/100) still wins when provided — see
+    ``core.audit.depth_limits.effective_discovery_max_pages``.
+    """
+    return _env_positive_int("AUDIT_DEEP_CDP_DISCOVERY_MAX_PAGES", 20000)
+
+
+def env_audit_max_pages_per_run() -> int:
+    """Hard safety cap for pages in one audit run (default 20,000)."""
+    return _env_positive_int("AUDIT_MAX_PAGES_PER_RUN", 20000)
 
 
 def env_audit_deep_sitemap_seed_limit() -> int:
-    """Sitemap / seed inventory cap feeding Deep Scan reconciliation (default 200)."""
-    return _env_positive_int("AUDIT_DEEP_SITEMAP_SEED_LIMIT", 200)
+    """Sitemap / seed inventory cap feeding Deep Scan (default 20,000).
+
+    Kept in lockstep with discovery / safety caps so manual, diagnose, and
+    scheduled Deep Scans share one inventory ceiling.
+    """
+    return _env_positive_int("AUDIT_DEEP_SITEMAP_SEED_LIMIT", 20000)
 
 
 def env_audit_max_concurrent_urls() -> int:
@@ -319,12 +363,136 @@ def env_audit_batch_timeout_seconds() -> int:
     return _env_positive_int("AUDIT_BATCH_TIMEOUT_SECONDS", 2400)
 
 
+def env_audit_page_nav_timeout_s() -> int:
+    """Timeout for tab.get / navigation (default 30s)."""
+    return _env_positive_int("AUDIT_PAGE_NAV_TIMEOUT_S", 30)
+
+
+def env_audit_cdp_eval_timeout_s() -> int:
+    """Timeout for CDP evaluate / snapshot calls (default 10s)."""
+    return _env_positive_int("AUDIT_CDP_EVAL_TIMEOUT_S", 10)
+
+
+def env_audit_page_total_budget_s() -> int:
+    """Hard deadline for one page's full audit execution (default 180s)."""
+    return _env_positive_int("AUDIT_PAGE_TOTAL_BUDGET_S", 180)
+
+
+def env_audit_browser_checkout_timeout_s() -> int:
+    """Max wait for a nodriver browser pool slot (default 120s)."""
+    return _env_positive_int("AUDIT_BROWSER_CHECKOUT_TIMEOUT_S", 120)
+
+
+def env_audit_browser_teardown_timeout_s() -> int:
+    """Max wait for browser.aclose before force-kill (default 10s)."""
+    return _env_positive_int("AUDIT_BROWSER_TEARDOWN_TIMEOUT_S", 10)
+
+
+def env_audit_discovery_budget_s() -> int:
+    """Max wall time for HTTP/sitemap URL discovery crawl (default 900s)."""
+    return _env_positive_int("AUDIT_DISCOVERY_BUDGET_S", 900)
+
+
+def env_audit_deep_cdp_discovery_budget_s() -> int:
+    """Max wall time for durable CDP BFS discovery (default 900s).
+
+    Enforced inside the crawler (Windows-safe). On expiry, discovery returns
+    partial URLs and/or falls back to sitemap seeds instead of hanging forever.
+    """
+    return _env_positive_int("AUDIT_DEEP_CDP_DISCOVERY_BUDGET_S", 900)
+
+
+def env_audit_reachability_budget_s() -> int:
+    """Max wall time for discovery reachability probing (default 300s)."""
+    return _env_positive_int("AUDIT_REACHABILITY_BUDGET_S", 300)
+
+
+def _env_positive_float(name: str, default: float, *, minimum: float = 0.1) -> float:
+    raw = _first_non_blank(os.getenv(name), str(default))
+    try:
+        return max(float(minimum), float(str(raw).strip()))
+    except ValueError:
+        return max(float(minimum), float(default))
+
+
+def env_audit_cdp_beacon_wait_seconds() -> float:
+    """Bounded wait for platform beacons after load/consent (default 4s).
+
+    For ~1 minute Page Scan canaries, operators often set ``1`` (with
+    ``AUDIT_CDP_MAX_PER_KEY=1`` and ``AUDIT_PAGE_TOTAL_BUDGET_S=55``).
+    For CMS / WordPress delayed tags, raise to ``6`` (see cdp_slice README T07).
+    """
+    return _env_positive_float("AUDIT_CDP_BEACON_WAIT_SECONDS", 4.0, minimum=0.5)
+
+
+def env_audit_cdp_beacon_miss_seconds() -> float:
+    """Early exit when an interaction produces *no* platform traffic.
+
+    Default ``0`` = disabled (wait the full beacon wait). Set e.g. ``0.6`` so
+    dead probes do not burn the full ``AUDIT_CDP_BEACON_WAIT_SECONDS``.
+    When wrong-kind platform traffic is present, the full wait still applies.
+    """
+    raw = _first_non_blank(os.getenv("AUDIT_CDP_BEACON_MISS_SECONDS"), "0")
+    try:
+        return max(0.0, float(str(raw).strip()))
+    except ValueError:
+        return 0.0
+
+
+def env_audit_cdp_beacon_grace_seconds() -> float:
+    """Post-action grace before draining delayed beacons (default 0.75s)."""
+    raw = _first_non_blank(os.getenv("AUDIT_CDP_BEACON_GRACE_SECONDS"), "0.75")
+    try:
+        return max(0.0, float(str(raw).strip()))
+    except ValueError:
+        return 0.75
+
+
+def env_audit_consent_recollect() -> bool:
+    """After CMP accept, re-wait (and optionally reload) for page-load beacons."""
+    return _env_truthy("AUDIT_CONSENT_RECOLLECT", "true")
+
+
+def env_audit_page_readiness_max_s() -> float:
+    """Bounded SPA/page readiness wait after navigation (default 5s)."""
+    return _env_positive_float("AUDIT_PAGE_READINESS_MAX_S", 5.0, minimum=0.5)
+
+
+def env_audit_consent_dismiss_timeout_s() -> float:
+    """Bounded wait for CMP banner dismissal after accept click (default 3s)."""
+    return _env_positive_float("AUDIT_CONSENT_DISMISS_TIMEOUT_S", 3.0, minimum=0.2)
+
+
+def env_audit_discovery_readiness_max_s() -> float:
+    """BFS discovery SPA readiness before link extraction (default 5s).
+
+    Replaces a fixed short sleep so client-routed links can appear before enqueue.
+    """
+    return _env_positive_float("AUDIT_DISCOVERY_READINESS_MAX_S", 5.0, minimum=0.5)
+
+
 def env_audit_deep_frontier_redis_enabled() -> bool:
     """Redis-backed discovery frontier. Explicit flag wins; else follows durable ORCH."""
     explicit = os.getenv("AUDIT_DEEP_FRONTIER_REDIS")
     if explicit is not None and str(explicit).strip():
         return _env_truthy("AUDIT_DEEP_FRONTIER_REDIS", "false")
     return env_audit_deep_durable_orchestration_enabled()
+
+
+def env_audit_alloy_hook_enabled() -> bool:
+    """Tracking Collector Phase 1: wrap ``window.alloy`` / ``__alloyNS`` call sites.
+
+    Default ON. Set ``AUDIT_ALLOY_HOOK=0`` to disable (network-only AEP proof).
+    """
+    return _env_truthy("AUDIT_ALLOY_HOOK", "true")
+
+
+def env_audit_event_collector_enabled() -> bool:
+    """Event Collector Phase 2: passive DOM event timeline in evidence windows.
+
+    Default ON. Set ``AUDIT_EVENT_COLLECTOR=0`` to disable.
+    """
+    return _env_truthy("AUDIT_EVENT_COLLECTOR", "true")
 
 
 def env_cdp_enabled() -> bool:

@@ -14,6 +14,9 @@ from core.heal.launch.deploy.manifest import (
     launch_working_copy_is_dirty,
 )
 
+
+CONST_GLOBAL = "|Global|"
+
 if TYPE_CHECKING:
     from core.deploy.orchestrator import AutotagService
 
@@ -82,7 +85,7 @@ async def process_single_data_element(
                             "data_elements",
                             element_id,
                             element_name,
-                            is_global="|Global|" in element_name,
+                            is_global=CONST_GLOBAL in element_name,
                             scenario_id=scenario_id,
                             prior_state={
                                 "attributes": {
@@ -113,7 +116,7 @@ async def process_single_data_element(
                         "data_elements",
                         element_id,
                         element_name,
-                        is_global="|Global|" in element_name,
+                        is_global=CONST_GLOBAL in element_name,
                         scenario_id=scenario_id,
                     )
                 return {"data": existing}
@@ -146,7 +149,7 @@ async def process_single_data_element(
                         "data_elements",
                         str(element_data.get("id") or element_id),
                         element_name,
-                        is_global="|Global|" in element_name,
+                        is_global=CONST_GLOBAL in element_name,
                         scenario_id=scenario_id,
                         prior_state={
                             "attributes": {
@@ -218,7 +221,7 @@ async def process_single_data_element(
             "data_elements",
             str(element_data.get("id") or ""),
             element_name,
-            is_global="|Global|" in element_name,
+            is_global=CONST_GLOBAL in element_name,
             scenario_id=scenario_id,
         )
     return create_body

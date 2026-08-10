@@ -19,6 +19,11 @@ from core.contract.data_layer_globals import (
     inject_push_source_pattern,
 )
 
+
+LABEL_PAGE_NAME = "page name"
+LABEL_UNNAMED_RULE = "unnamed rule"
+CORE_CONDITIONS_CUSTOM_CODE = "core::conditions::custom-code"
+
 DELEGATE_DATALAYER_PUSH = "gcoe-adobe-client-data-layer::events::datalayer-push"
 DELEGATE_SET_VARIABLES = "adobe-analytics::actions::set-variables"
 DELEGATE_SEND_BEACON = "adobe-analytics::actions::send-beacon"
@@ -101,7 +106,7 @@ def heal_uses_scroll_inject_trigger(rule: Dict[str, Any]) -> bool:
 
 def validate_trigger_mode_intent(rule: Dict[str, Any]) -> Optional[str]:
     """Reject missing or contradictory Auto-Heal trigger strategies."""
-    name = str(rule.get("name") or "unnamed rule")
+    name = str(rule.get("name") or LABEL_UNNAMED_RULE)
     mode = str(rule.get("trigger_mode") or "").strip().lower()
     selector = str(rule.get("element_selector") or "").strip()
     push_source = str(rule.get("heal_datalayer_push_source") or "").strip()
@@ -359,9 +364,9 @@ def _is_page_name_data_element_name(name: str) -> bool:
     if not text:
         return False
     lower = text.lower()
-    if lower in {"page info - title", "page name", "pagename"}:
+    if lower in {"page info - title", LABEL_PAGE_NAME, "pagename"}:
         return True
-    if "page name" in lower or lower.endswith("|pagename"):
+    if LABEL_PAGE_NAME in lower or lower.endswith("|pagename"):
         return True
     # Exact trailing segment "|Name" — avoids FormName / ButtonName false positives.
     return lower.endswith("|name")
@@ -379,7 +384,7 @@ def _find_page_name_de_in_map(data_elements_map: Dict[str, str]) -> Optional[str
 
     def _rank(name: str) -> Tuple[int, str]:
         lower = name.lower()
-        if "pagename" in lower or "page name" in lower:
+        if "pagename" in lower or LABEL_PAGE_NAME in lower:
             return (0, lower)
         if lower.endswith("|name"):
             return (1, lower)
@@ -402,7 +407,7 @@ def _pageload_page_name_data_element_token(
         if not isinstance(evar_info, dict):
             continue
         dim = str(evar_info.get("dimension_name") or "").strip().lower()
-        if dim in {"page name", "pagename"} or "page name" in dim:
+        if dim in {LABEL_PAGE_NAME, "pagename"} or LABEL_PAGE_NAME in dim:
             preferred.append(evar_info)
         else:
             fallback.append(evar_info)
@@ -881,7 +886,7 @@ def build_rule_component_payloads(
     if condition_source and core_id and not use_click_trigger and not use_scroll_inject:
         payloads.append(
             {
-                "delegate_descriptor_id": "core::conditions::custom-code",
+                "delegate_descriptor_id": CORE_CONDITIONS_CUSTOM_CODE,
                 "name": "Heal scope condition",
                 "order": 0,
                 "settings": {"source": condition_source},
@@ -1066,7 +1071,7 @@ def validate_data_element_dependencies(
     for rule in rules:
         if not isinstance(rule, dict):
             continue
-        rule_name = str(rule.get("name") or "unnamed rule")
+        rule_name = str(rule.get("name") or LABEL_UNNAMED_RULE)
 
         for associated, label in (
             (rule.get("associated_evars") or [], "eVar"),
@@ -1110,7 +1115,7 @@ def validate_analytics_mapping_completeness(
     for rule in rules:
         if not isinstance(rule, dict):
             continue
-        rule_name = str(rule.get("name") or "unnamed rule")
+        rule_name = str(rule.get("name") or LABEL_UNNAMED_RULE)
         requires_own_beacon = rule_requires_send_beacon(
             rule,
             global_page_beacon_exists=global_page_beacon_exists,
@@ -1203,7 +1208,7 @@ def validate_analytics_mapping_completeness(
                 data_elements_map,
             )
             for rule in pageload_rules:
-                rule_name = str(rule.get("name") or "unnamed rule")
+                rule_name = str(rule.get("name") or LABEL_UNNAMED_RULE)
                 if rule_requires_send_beacon(
                     rule,
                     global_page_beacon_exists=global_page_beacon_exists,
@@ -1251,7 +1256,7 @@ def validate_rules_send_beacon_readiness(
     for rule in rules:
         if not isinstance(rule, dict):
             continue
-        rule_name = str(rule.get("name") or "unnamed rule")
+        rule_name = str(rule.get("name") or LABEL_UNNAMED_RULE)
         if not rule_requires_send_beacon(
             rule,
             global_page_beacon_exists=global_page_beacon_exists,
@@ -1337,7 +1342,7 @@ def extract_condition_source_from_components(
     for component in components or []:
         if not isinstance(component, dict):
             continue
-        if _component_delegate_id(component) != "core::conditions::custom-code":
+        if _component_delegate_id(component) != CORE_CONDITIONS_CUSTOM_CODE:
             continue
         settings = _component_settings(component)
         source = str(settings.get("source") or "").strip()
@@ -1375,7 +1380,7 @@ def validate_rule_components_have_send_beacon(
 
     Returns an error message when validation fails, else None.
     """
-    rule_name = str(rule.get("name") or "unnamed rule")
+    rule_name = str(rule.get("name") or LABEL_UNNAMED_RULE)
     trigger_mode_error = validate_trigger_mode_intent(rule)
     if trigger_mode_error:
         return trigger_mode_error
@@ -1413,7 +1418,7 @@ def validate_rule_components_have_send_beacon(
             DELEGATE_CLEAR_VARIABLES,
         }
         if str(rule.get("condition_source") or "").strip():
-            required.add("core::conditions::custom-code")
+            required.add(CORE_CONDITIONS_CUSTOM_CODE)
         elif (
             str(rule.get("event_datalayer_name") or rule.get("event_key") or "")
             .strip()
@@ -1421,7 +1426,7 @@ def validate_rule_components_have_send_beacon(
             in _SHARED_DATALAYER_EVENT_KEYS
             and _synthesize_listen_condition_source(rule)
         ):
-            required.add("core::conditions::custom-code")
+            required.add(CORE_CONDITIONS_CUSTOM_CODE)
     missing = required - delegate_ids
     if missing:
         return (

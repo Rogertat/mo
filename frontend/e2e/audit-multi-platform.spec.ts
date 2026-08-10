@@ -1,6 +1,10 @@
 import { test, expect, type Page, type Route } from "@playwright/test"
 import { buildTestJwt, TEST_USER } from "./fixtures/auth"
 import { mockVendorApis } from "./fixtures/vendor-api"
+import {
+  dispatchMockRoutes,
+  type MockRouteHandler,
+} from "./fixtures/mock-route-dispatch"
 import { DEFAULT_HEAL_INTERACTION_MAPPINGS_API } from "../lib/heal-interaction-defaults"
 
 /**
@@ -118,7 +122,7 @@ function buildAudit(sessionId: string, auditId: number, auditType: "launch" | "g
 }
 
 function scenariosFor(sessionOrAuditKey: string) {
-  const key = String(sessionOrAuditKey || "")
+  const key = String(sessionOrAuditKey ?? "")
   const isLaunch =
     key === LAUNCH_SESSION ||
     key === String(LAUNCH_AUDIT_ID) ||
@@ -198,298 +202,337 @@ async function installMultiPlatformMocks(page: Page, mode: MpMode = "completed")
   }
 
   const apiHandler = async (route: Route) => {
-    const req = route.request()
-    const method = req.method()
-    const url = new URL(req.url())
-    const path = url.pathname
-
-    if (path.includes(".") && !path.includes("/api/")) {
-      return route.continue()
-    }
-
-    if (path.includes("/public/features") && method === "GET") {
-      return fulfill(route, { approval_enabled: false })
-    }
-
-    if (path.includes("/heal/interaction-mappings")) {
-      return fulfill(route, DEFAULT_HEAL_INTERACTION_MAPPINGS_API)
-    }
-
-    if (path.includes("/configuration/integrations/platform-status") && method === "GET") {
-      return fulfill(route, {
-        platforms: {
-          gtm: { integration: "gtm", connected: true, status: "connected" },
-          adobe_launch: {
-            integration: "adobe_launch",
-            connected: true,
-            status: "connected",
-          },
-          adobe_experience_platform: {
-            integration: "adobe_experience_platform",
-            connected: false,
-            status: "disconnected",
-          },
-        },
-      })
-    }
-
-    if (path.includes("/complete-details") && method === "GET") {
-      return fulfill(route, {
-        project_id: PROJECT_ID,
-        details: {
-          goals: [
-            {
-              goal_name: "MP Click Goal",
-              kpi_categories: [
+  const handlers: MockRouteHandler[] = [
+    async ({ route, path, method, url, request }) => {
+      if (!(path.includes(".") && !path.includes("/api/"))) return false
+            await route.continue()
+            return true
+    
+    },
+    async ({ route, path, method, url, request }) => {
+      if (!(path.includes("/public/features") && method === "GET")) return false
+            await fulfill(route, { approval_enabled: false })
+            return true
+    
+    },
+    async ({ route, path, method, url, request }) => {
+      if (!(path.includes("/heal/interaction-mappings"))) return false
+            await fulfill(route, DEFAULT_HEAL_INTERACTION_MAPPINGS_API)
+            return true
+    
+    },
+    async ({ route, path, method, url, request }) => {
+      if (!(path.includes("/configuration/integrations/platform-status") && method === "GET")) return false
+            await fulfill(route, {
+              platforms: {
+                gtm: { integration: "gtm", connected: true, status: "connected" },
+                adobe_launch: {
+                  integration: "adobe_launch",
+                  connected: true,
+                  status: "connected",
+                },
+                adobe_experience_platform: {
+                  integration: "adobe_experience_platform",
+                  connected: false,
+                  status: "disconnected",
+                },
+              },
+            })
+            return true
+    
+    },
+    async ({ route, path, method, url, request }) => {
+      if (!(path.includes("/complete-details") && method === "GET")) return false
+            await fulfill(route, {
+              project_id: PROJECT_ID,
+              details: {
+                goals: [
+                  {
+                    goal_name: "MP Click Goal",
+                    kpi_categories: [
+                      {
+                        kpi_category_name: "Engagement",
+                        kpis: [
+                          {
+                            kpi_name: "CTA",
+                            metrics: [
+                              {
+                                metric_id: 301,
+                                metric_name: "CTA Click",
+                                events: [
+                                  {
+                                    datalayer_event_name: "clickInteraction",
+                                    event_trigger_type: "click",
+                                    datalayer_paths: ["internalcampaign.name"],
+                                  },
+                                ],
+                              },
+                            ],
+                          },
+                        ],
+                      },
+                    ],
+                  },
+                ],
+              },
+            })
+            return true
+    
+    },
+    async ({ route, path, method, url, request }) => {
+      if (!(path.includes("/complete-details") && method === "POST")) return false
+            await fulfill(route, { message: "saved", project_id: PROJECT_ID })
+            return true
+    
+    },
+    async ({ route, path, method, url, request }) => {
+      if (!(path.includes("/autotag/by-project/") && method === "GET")) return false
+            await fulfill(route, {
+              project_id: PROJECT_ID,
+              configurations: [
                 {
-                  kpi_category_name: "Engagement",
-                  kpis: [
-                    {
-                      kpi_name: "CTA",
-                      metrics: [
-                        {
-                          metric_id: 301,
-                          metric_name: "CTA Click",
-                          events: [
-                            {
-                              datalayer_event_name: "clickInteraction",
-                              event_trigger_type: "click",
-                              datalayer_paths: ["internalcampaign.name"],
-                            },
-                          ],
-                        },
-                      ],
-                    },
+                  id: 9,
+                  implementation_id: "gtm_impl_mp",
+                  auto_tag_schema_details: {
+                    gtm_account_id: "1",
+                    gtm_container_id: "GTM-MP",
+                  },
+                },
+                {
+                  id: 10,
+                  implementation_id: null,
+                  auto_tag_schema_details: {
+                    property_mode: "existing",
+                    property_id: "PR1234567890123456789012",
+                    selected_existing_property: "PR1234567890123456789012",
+                  },
+                },
+              ],
+            })
+            return true
+    
+    },
+    async ({ route, path, method, url, request }) => {
+      if (!(path.includes("/gtm/trigger-implementation") && method === "POST")) return false
+            state.gtmTriggerPosts += 1
+            state.lastGtmTriggerBody = request.postDataJSON() as Record<string, unknown>
+            await fulfill(route, {
+              implementation_id: "gtm_impl_mp_run",
+              config_id: 9,
+              status: "started",
+            })
+            return true
+    
+    },
+    async ({ route, path, method, url, request }) => {
+      if (!(path.includes("/analytics-presence-audit/by-group/") && method === "GET")) return false
+            await fulfill(route, {
+              audit_group_id: GROUP_ID,
+              project_id: PROJECT_ID,
+              platforms: [
+                {
+                  audit_type: "launch",
+                  audit_session_id: LAUNCH_SESSION,
+                  audit_id: LAUNCH_AUDIT_ID,
+                  status: statusBySession[LAUNCH_SESSION],
+                },
+                {
+                  audit_type: "gtm",
+                  audit_session_id: GTM_SESSION,
+                  audit_id: GTM_AUDIT_ID,
+                  status: statusBySession[GTM_SESSION],
+                },
+              ],
+            })
+            return true
+    
+    },
+    async ({ route, path, method, url, request }) => {
+      if (!(path.includes("/analytics-presence-audit/dashboard") && method === "GET")) return false
+            await fulfill(route, {
+              count: 1,
+              total_records: 1,
+              total_pages: 1,
+              page: 1,
+              page_size: 10,
+              projects: [
+                {
+                  id: PROJECT_ID,
+                  title: "Multi Platform Site",
+                  project_name: "Multi Platform Site",
+                  project_domain_url: SITE_URL,
+                  project_analytics_tool: "Adobe Analytics",
+                  project_detected_tools: "Adobe Analytics, Google Tag Manager",
+                  created_date: "2026-07-01T10:00:00+00:00",
+                  audits: [
+                    buildAudit(
+                      LAUNCH_SESSION,
+                      LAUNCH_AUDIT_ID,
+                      "launch",
+                      statusBySession[LAUNCH_SESSION]
+                    ),
+                    buildAudit(GTM_SESSION, GTM_AUDIT_ID, "gtm", statusBySession[GTM_SESSION]),
                   ],
                 },
               ],
-            },
-          ],
-        },
-      })
+              summary: {
+                completed: mode === "completed" ? 1 : 0,
+                completed_this_month: mode === "completed" ? 1 : 0,
+                yet_to_start: 0,
+                cancelled: 0,
+                cancelled_this_quarter: 0,
+                action_needed: 0,
+              },
+            })
+            return true
+    
+    },
+    async ({ route, path, method, url, request }) => {
+      if (!((path === "/api/projects" || path.endsWith("/projects")) && method === "GET")) return false
+            await fulfill(route, {
+              projects: [
+                {
+                  id: PROJECT_ID,
+                  title: "Multi Platform Site",
+                  project_name: "Multi Platform Site",
+                  project_domain_url: SITE_URL,
+                  project_analytics_tool: "Adobe Analytics",
+                  project_detected_tools: "Adobe Analytics, Google Tag Manager",
+                  created_date: "2026-07-01T10:00:00+00:00",
+                  audits: [],
+                },
+              ],
+              count: 1,
+            })
+            return true
+    
+    },
+    async ({ route, path, method, url, request }) => {
+      if (!(/\/projects\/\d+$/.test(path) && method === "GET")) return false
+            await fulfill(route, {
+              id: PROJECT_ID,
+              title: "Multi Platform Site",
+              project_domain_url: SITE_URL,
+              project_industry_id: 1,
+            })
+            return true
+    
+    },
+    async ({ route, path, method, url, request }) => {
+      if (!(/\/analytics-presence-audit\/[^/]+\/cancel$/.test(path) && method === "POST")) return false
+            const sessionId = path.split("/").slice(-2)[0]
+            state.cancelCalls.push(sessionId)
+            statusBySession[sessionId] = "CANCELLED"
+            await fulfill(route, {
+              audit_session_id: sessionId,
+              status: "CANCELLED",
+              message: "cancelled",
+            })
+            return true
+    
+    },
+    async ({ route, path, method, url, request }) => {
+      if (!(path.includes("/analytics-presence-audit/by-id/") && method === "GET")) return false
+            const id = Number(path.split("/").pop())
+            if (id === GTM_AUDIT_ID) {
+              await fulfill(
+                route,
+                buildAudit(GTM_SESSION, GTM_AUDIT_ID, "gtm", statusBySession[GTM_SESSION])
+              )
+            return true
+            }
+            await fulfill(
+              route,
+              buildAudit(LAUNCH_SESSION, LAUNCH_AUDIT_ID, "launch", statusBySession[LAUNCH_SESSION])
+            )
+            return true
+    
+    },
+    async ({ route, path, method, url, request }) => {
+      if (!(/\/analytics-presence-audit\/[^/]+\/scenarios$/.test(path) && method === "GET")) return false
+            const sessionId = path.split("/").slice(-2)[0]
+            state.scenarioFetches.push(sessionId)
+            await fulfill(route, scenariosFor(sessionId))
+            return true
+    
+    },
+    async ({ route, path, method, url, request }) => {
+      if (!(/\/analytics-presence-audit\/[^/]+\/(status|logs)$/.test(path) && method === "GET")) return false
+            const sessionId = path.split("/").slice(-2)[0]
+            const status = statusBySession[sessionId] ?? "RUNNING"
+            if (path.endsWith("/logs")) {
+              await fulfill(route, {
+                logs: [{ message: status, timestamp: new Date().toISOString() }],
+              })
+            return true
+            }
+            const finished = status === "PASS" || status === "COMPLETED" || status === "CANCELLED"
+            await fulfill(route, {
+              audit_session_id: sessionId,
+              status: finished
+                ? status === "CANCELLED"
+                  ? "CANCELLED"
+                  : "COMPLETED"
+                : "RUNNING",
+              progress_percentage: finished ? 100 : 40,
+              current_activity: finished ? "Completed" : "Auditing",
+              overall_status: status,
+            })
+            return true
+    
+    },
+    async ({ route, path, method, url, request }) => {
+      if (!(/\/analytics-presence-audit\/[^/?]+$/.test(path) && method === "GET")) return false
+            const sessionId = path.split("/").pop() ?? ""
+            if (sessionId === GTM_SESSION || sessionId.includes("gtm")) {
+              await fulfill(
+                route,
+                buildAudit(GTM_SESSION, GTM_AUDIT_ID, "gtm", statusBySession[GTM_SESSION])
+              )
+            return true
+            }
+            await fulfill(
+              route,
+              buildAudit(LAUNCH_SESSION, LAUNCH_AUDIT_ID, "launch", statusBySession[LAUNCH_SESSION])
+            )
+            return true
+    
+    },
+    async ({ route, path, method, url, request }) => {
+      if (!(path.includes("/audit/interaction-filters") && method === "GET")) return false
+            await fulfill(route, {
+              filter_keys: [
+                {
+                  key: "page_load",
+                  label: "Page Load",
+                  taxonomy_category_key: "navigation",
+                  taxonomy_category_label: "Navigation",
+                  is_active: true,
+                  sort_order: 1,
+                },
+                {
+                  key: "click",
+                  label: "Click",
+                  taxonomy_category_key: "engagement",
+                  taxonomy_category_label: "Engagement",
+                  is_active: true,
+                  sort_order: 1,
+                },
+              ],
+            })
+            return true
+    
+    },
+    async ({ route, path, method, url, request }) => {
+      if (!(path.includes("/kpi/") || path.includes("/goals"))) return false
+            await fulfill(route, [])
+            return true
+    
     }
-
-    if (path.includes("/complete-details") && method === "POST") {
-      return fulfill(route, { message: "saved", project_id: PROJECT_ID })
-    }
-
-    if (path.includes("/autotag/by-project/") && method === "GET") {
-      return fulfill(route, {
-        project_id: PROJECT_ID,
-        configurations: [
-          {
-            id: 9,
-            implementation_id: "gtm_impl_mp",
-            auto_tag_schema_details: {
-              gtm_account_id: "1",
-              gtm_container_id: "GTM-MP",
-            },
-          },
-          {
-            id: 10,
-            implementation_id: null,
-            auto_tag_schema_details: {
-              property_mode: "existing",
-              property_id: "PR1234567890123456789012",
-              selected_existing_property: "PR1234567890123456789012",
-            },
-          },
-        ],
-      })
-    }
-
-    if (path.includes("/gtm/trigger-implementation") && method === "POST") {
-      state.gtmTriggerPosts += 1
-      state.lastGtmTriggerBody = req.postDataJSON() as Record<string, unknown>
-      return fulfill(route, {
-        implementation_id: "gtm_impl_mp_run",
-        config_id: 9,
-        status: "started",
-      })
-    }
-
-    if (path.includes("/analytics-presence-audit/by-group/") && method === "GET") {
-      return fulfill(route, {
-        audit_group_id: GROUP_ID,
-        project_id: PROJECT_ID,
-        platforms: [
-          {
-            audit_type: "launch",
-            audit_session_id: LAUNCH_SESSION,
-            audit_id: LAUNCH_AUDIT_ID,
-            status: statusBySession[LAUNCH_SESSION],
-          },
-          {
-            audit_type: "gtm",
-            audit_session_id: GTM_SESSION,
-            audit_id: GTM_AUDIT_ID,
-            status: statusBySession[GTM_SESSION],
-          },
-        ],
-      })
-    }
-
-    if (path.includes("/analytics-presence-audit/dashboard") && method === "GET") {
-      return fulfill(route, {
-        count: 1,
-        total_records: 1,
-        total_pages: 1,
-        page: 1,
-        page_size: 10,
-        projects: [
-          {
-            id: PROJECT_ID,
-            title: "Multi Platform Site",
-            project_name: "Multi Platform Site",
-            project_domain_url: SITE_URL,
-            project_analytics_tool: "Adobe Analytics",
-            project_detected_tools: "Adobe Analytics, Google Tag Manager",
-            created_date: "2026-07-01T10:00:00+00:00",
-            audits: [
-              buildAudit(
-                LAUNCH_SESSION,
-                LAUNCH_AUDIT_ID,
-                "launch",
-                statusBySession[LAUNCH_SESSION]
-              ),
-              buildAudit(GTM_SESSION, GTM_AUDIT_ID, "gtm", statusBySession[GTM_SESSION]),
-            ],
-          },
-        ],
-        summary: {
-          completed: mode === "completed" ? 1 : 0,
-          completed_this_month: mode === "completed" ? 1 : 0,
-          yet_to_start: 0,
-          cancelled: 0,
-          cancelled_this_quarter: 0,
-          action_needed: 0,
-        },
-      })
-    }
-
-    if ((path === "/api/projects" || path.endsWith("/projects")) && method === "GET") {
-      return fulfill(route, {
-        projects: [
-          {
-            id: PROJECT_ID,
-            title: "Multi Platform Site",
-            project_name: "Multi Platform Site",
-            project_domain_url: SITE_URL,
-            project_analytics_tool: "Adobe Analytics",
-            project_detected_tools: "Adobe Analytics, Google Tag Manager",
-            created_date: "2026-07-01T10:00:00+00:00",
-            audits: [],
-          },
-        ],
-        count: 1,
-      })
-    }
-
-    if (/\/projects\/\d+$/.test(path) && method === "GET") {
-      return fulfill(route, {
-        id: PROJECT_ID,
-        title: "Multi Platform Site",
-        project_domain_url: SITE_URL,
-        project_industry_id: 1,
-      })
-    }
-
-    if (/\/analytics-presence-audit\/[^/]+\/cancel$/.test(path) && method === "POST") {
-      const sessionId = path.split("/").slice(-2)[0]
-      state.cancelCalls.push(sessionId)
-      statusBySession[sessionId] = "CANCELLED"
-      return fulfill(route, {
-        audit_session_id: sessionId,
-        status: "CANCELLED",
-        message: "cancelled",
-      })
-    }
-
-    if (path.includes("/analytics-presence-audit/by-id/") && method === "GET") {
-      const id = Number(path.split("/").pop())
-      if (id === GTM_AUDIT_ID) {
-        return fulfill(
-          route,
-          buildAudit(GTM_SESSION, GTM_AUDIT_ID, "gtm", statusBySession[GTM_SESSION])
-        )
-      }
-      return fulfill(
-        route,
-        buildAudit(LAUNCH_SESSION, LAUNCH_AUDIT_ID, "launch", statusBySession[LAUNCH_SESSION])
-      )
-    }
-
-    if (/\/analytics-presence-audit\/[^/]+\/scenarios$/.test(path) && method === "GET") {
-      const sessionId = path.split("/").slice(-2)[0]
-      state.scenarioFetches.push(sessionId)
-      return fulfill(route, scenariosFor(sessionId))
-    }
-
-    if (/\/analytics-presence-audit\/[^/]+\/(status|logs)$/.test(path) && method === "GET") {
-      const sessionId = path.split("/").slice(-2)[0]
-      const status = statusBySession[sessionId] || "RUNNING"
-      if (path.endsWith("/logs")) {
-        return fulfill(route, {
-          logs: [{ message: status, timestamp: new Date().toISOString() }],
-        })
-      }
-      const finished = status === "PASS" || status === "COMPLETED" || status === "CANCELLED"
-      return fulfill(route, {
-        audit_session_id: sessionId,
-        status: finished
-          ? status === "CANCELLED"
-            ? "CANCELLED"
-            : "COMPLETED"
-          : "RUNNING",
-        progress_percentage: finished ? 100 : 40,
-        current_activity: finished ? "Completed" : "Auditing",
-        overall_status: status,
-      })
-    }
-
-    if (/\/analytics-presence-audit\/[^/?]+$/.test(path) && method === "GET") {
-      const sessionId = path.split("/").pop() || ""
-      if (sessionId === GTM_SESSION || sessionId.includes("gtm")) {
-        return fulfill(
-          route,
-          buildAudit(GTM_SESSION, GTM_AUDIT_ID, "gtm", statusBySession[GTM_SESSION])
-        )
-      }
-      return fulfill(
-        route,
-        buildAudit(LAUNCH_SESSION, LAUNCH_AUDIT_ID, "launch", statusBySession[LAUNCH_SESSION])
-      )
-    }
-
-    if (path.includes("/audit/interaction-filters") && method === "GET") {
-      return fulfill(route, {
-        filter_keys: [
-          {
-            key: "page_load",
-            label: "Page Load",
-            taxonomy_category_key: "navigation",
-            taxonomy_category_label: "Navigation",
-            is_active: true,
-            sort_order: 1,
-          },
-          {
-            key: "click",
-            label: "Click",
-            taxonomy_category_key: "engagement",
-            taxonomy_category_label: "Engagement",
-            is_active: true,
-            sort_order: 1,
-          },
-        ],
-      })
-    }
-
-    if (path.includes("/kpi/") || path.includes("/goals")) {
-      return fulfill(route, [])
-    }
-
-    return fulfill(route, { ok: true })
-  }
+  ]
+  if (await dispatchMockRoutes(route, handlers)) return
+  await fulfill(route, { ok: true })
+}
 
   await page.route("http://localhost:8000/api/**", apiHandler)
   await page.route("http://127.0.0.1:8000/api/**", apiHandler)
@@ -563,7 +606,9 @@ test.describe("Audit E — Multi-platform results", () => {
       timeout: 30_000,
     })
     await expect(page).toHaveURL(/\/audit\/?$/)
-    expect(state.cancelCalls.sort()).toEqual([GTM_SESSION, LAUNCH_SESSION].sort())
+    expect(state.cancelCalls.sort((a, b) => a.localeCompare(b))).toEqual(
+      [GTM_SESSION, LAUNCH_SESSION].sort((a, b) => a.localeCompare(b))
+    )
   })
 
   test("heal on GTM tab does not mutate Launch session scenarios", async ({ page }) => {

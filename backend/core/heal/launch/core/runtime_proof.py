@@ -100,6 +100,39 @@ def enrich_heal_rows_source_urls(
         if resolved:
             row["source_url"] = resolved
         enriched.append(row)
+    return enrich_heal_rows_element_context(enriched)
+
+
+def enrich_heal_rows_element_context(
+    heal_rows: List[Dict[str, Any]],
+) -> List[Dict[str, Any]]:
+    """Normalize ``element_context`` onto each heal row at trigger time.
+
+    Copies nested audit evidence (``element_metadata`` / ``element``) onto a
+    top-level ``element_context`` and aliases ``css_selector`` → ``selector``
+    so proof drivers and Launch scope see a stable shape.
+    """
+    from core.heal.launch.core.contract_bridge import element_context_from_heal_row
+
+    enriched: List[Dict[str, Any]] = []
+    for item in heal_rows:
+        if not isinstance(item, dict):
+            continue
+        row = dict(item)
+        resolved = element_context_from_heal_row(row)
+        if not resolved:
+            enriched.append(row)
+            continue
+        existing = row.get("element_context")
+        if isinstance(existing, dict) and existing:
+            merged = {**resolved, **existing}
+        else:
+            merged = dict(resolved)
+        css = str(merged.get("css_selector") or "").strip()
+        if css and not str(merged.get("selector") or "").strip():
+            merged["selector"] = css
+        row["element_context"] = merged
+        enriched.append(row)
     return enriched
 
 
@@ -669,6 +702,9 @@ def build_runtime_proof_contracts(
 
         profile = get_profile_for_row(row)
         beacon_intent = _beacon_intent_from_goal_event(event)
+        from core.heal.launch.core.contract_bridge import element_context_from_heal_row
+
+        element_context = element_context_from_heal_row(row)
         contracts.append(
             {
                 "storage_key": str(row.get("storage_key") or row.get("row_key") or "").strip(),
@@ -694,6 +730,8 @@ def build_runtime_proof_contracts(
                     or ""
                 ).strip()
                 or interaction_filter_key_for_scenario(str(row.get("scenario_id") or "")),
+                "element_context": element_context,
+                "placement_id": element_context.get("placement_id"),
                 # Adobe Launch heals deploy rules in Launch; site data layer pushes are optional.
                 "requires_data_layer_runtime": False,
             }
@@ -783,6 +821,24 @@ async def run_runtime_proof_for_contract(
         await _perform_interaction(page, contract)
         await page.wait_for_timeout(wait_ms)
     except Exception as exc:
+        from core.heal.launch.core.proof_drivers.scripts import MissingElementContextError
+
+        if isinstance(exc, MissingElementContextError) or "missing_element_context" in str(exc):
+            return {
+                **proof_identity,
+                "storage_key": contract.get("storage_key"),
+                "scenario_id": contract.get("scenario_id"),
+                "source_url": url,
+                "layers": {
+                    "data_layer_runtime": False,
+                    "network_beacon": False,
+                    "payload_mapping": False,
+                },
+                "proof_status": "unverifiable",
+                "errors": ["missing_element_context"],
+                "beacon_urls": [],
+                "data_layer_pushes": [],
+            }
         return {
             **proof_identity,
             "storage_key": contract.get("storage_key"),

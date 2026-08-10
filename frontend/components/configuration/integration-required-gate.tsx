@@ -9,11 +9,11 @@ export function IntegrationRequiredGate({
   platformLabel,
   connected,
   loading,
-}: {
+}: Readonly<{
   platformLabel: string
   connected: boolean
   loading?: boolean
-}) {
+}>) {
   if (loading) {
     return (
       <Alert className="mb-4">

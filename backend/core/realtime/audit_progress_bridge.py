@@ -3,12 +3,15 @@
 Workers publish progress events; the API process may subscribe and forward to
 ``AuditWebSocketManager``. Not started from ``main.py`` until durable
 orchestration is enabled and reviewed.
+
+Phase 13.4: reuse one Redis publish client; touch ``last_progress_at``.
 """
 
 from __future__ import annotations
 
 import json
 import logging
+import threading
 from typing import Any, Awaitable, Callable, Dict, Optional
 
 from core.jobs.audit_task_config import (
@@ -20,7 +23,64 @@ from core.jobs.audit_task_config import (
     resolve_optional_redis_url,
 )
 
+
+STATUS_PREPARING_REPORT = "Preparing report"
+
 logger = logging.getLogger(__name__)
+
+_PUBLISH_CLIENT = None
+_PUBLISH_CLIENT_LOCK = threading.Lock()
+
+
+def _shared_publish_client():
+    """Reuse one Redis client for progress publishes (Phase 13.4)."""
+    global _PUBLISH_CLIENT
+    with _PUBLISH_CLIENT_LOCK:
+        if _PUBLISH_CLIENT is not None:
+            return _PUBLISH_CLIENT
+        url = resolve_optional_redis_url()
+        if not url:
+            return None
+        client = make_redis_client(url)
+        if client is None:
+            return None
+        _PUBLISH_CLIENT = client
+        return _PUBLISH_CLIENT
+
+
+def reset_publish_client_for_tests() -> None:
+    global _PUBLISH_CLIENT
+    with _PUBLISH_CLIENT_LOCK:
+        _PUBLISH_CLIENT = None
+
+
+def touch_audit_progress(audit_session_id: str) -> bool:
+    """Stamp ``last_progress_at`` on the audit row (Phase 13.5 heartbeat)."""
+    if not audit_session_id:
+        return False
+    try:
+        from sqlmodel import select
+
+        from database import get_db_session
+        from models import AnalyticsPresenceAuditDB
+        from models.base import utc_now
+
+        with get_db_session() as session:
+            row = session.exec(
+                select(AnalyticsPresenceAuditDB).where(
+                    AnalyticsPresenceAuditDB.audit_session_id == audit_session_id
+                )
+            ).first()
+            if row is None:
+                return False
+            if hasattr(row, "last_progress_at"):
+                row.last_progress_at = utc_now()
+                session.add(row)
+                session.commit()
+            return True
+    except Exception as exc:
+        logger.debug("touch_audit_progress failed for %s: %s", audit_session_id, exc)
+        return False
 
 
 def publish_progress_event(
@@ -36,7 +96,8 @@ def publish_progress_event(
     try:
         persist_progress_snapshot(audit_session_id, event)
         _persist_progress_to_db(audit_session_id, event)
-        client = make_redis_client(url)
+        touch_audit_progress(audit_session_id)
+        client = _shared_publish_client()
         if client is None:
             return False
         channel = progress_channel(audit_session_id)
@@ -44,6 +105,8 @@ def publish_progress_event(
         return True
     except Exception as exc:
         logger.warning("audit progress publish failed: %s", exc)
+        # Drop cached client so the next publish re-resolves connectivity.
+        reset_publish_client_for_tests()
         return False
 
 
@@ -59,9 +122,9 @@ def translate_progress_to_ws_message(event: Dict[str, Any]) -> Dict[str, Any]:
         "SCANNING_PAGES": "Checking pages",
         "AGGREGATING": "Checking important journeys",
         "VERIFYING": "Verifying results",
-        "COMPLETED": "Preparing report",
-        "FAILED": "Preparing report",
-        "PARTIAL": "Preparing report",
+        "COMPLETED": STATUS_PREPARING_REPORT,
+        "FAILED": STATUS_PREPARING_REPORT,
+        "PARTIAL": STATUS_PREPARING_REPORT,
     }.get(state, "Preparing scan")
     pages_found = int(page_ledger.get("page_count") or 0)
     pages_checked = int(page_ledger.get("completed") or 0)
@@ -99,6 +162,9 @@ def _persist_progress_to_db(audit_session_id: str, event: Dict[str, Any]) -> boo
 
         from database import get_db_session
         from models import AnalyticsPresenceAuditDB
+        from models.base import utc_now
+        from core.audit.deep_scan.durable_status import apply_progress_event_to_evidence
+        from core.jobs.audit_task_config import load_audit_task_limits
 
         with get_db_session() as session:
             row = session.exec(
@@ -117,11 +183,30 @@ def _persist_progress_to_db(audit_session_id: str, event: Dict[str, Any]) -> boo
                 "payload": dict(event.get("payload") or {}),
             }
             row.technical_details = details
+            max_inflight = int(load_audit_task_limits().max_inflight_pages_per_audit)
+            row.evidence_summary = apply_progress_event_to_evidence(
+                row.evidence_summary if isinstance(row.evidence_summary, dict) else {},
+                event,
+                max_inflight=max_inflight,
+            )
+            try:
+                from sqlalchemy.orm.attributes import flag_modified
+
+                flag_modified(row, "technical_details")
+                flag_modified(row, "evidence_summary")
+            except Exception:
+                pass
+            if hasattr(row, "last_progress_at"):
+                row.last_progress_at = utc_now()
             session.add(row)
             session.commit()
             return True
     except Exception as exc:
-        logger.debug("audit progress DB persistence skipped for %s: %s", audit_session_id, exc)
+        logger.error(
+            "audit progress DB persistence FAILED for %s: %s",
+            audit_session_id,
+            exc,
+        )
         return False
 
 
@@ -163,15 +248,21 @@ class AuditProgressBridge:
         msg = self._pubsub.get_message(timeout=timeout)
         if not msg or msg.get("type") not in {"message", "pmessage"}:
             return None
+        raw = msg.get("data")
+        if raw is None:
+            return None
         try:
-            raw = msg.get("data") or "{}"
-            event = json.loads(raw) if isinstance(raw, str) else dict(raw)
+            if isinstance(raw, bytes):
+                raw = raw.decode("utf-8")
+            event = json.loads(raw)
         except Exception:
             return None
-        ws_msg = translate_progress_to_ws_message(event)
         if self._on_message is not None:
-            self._on_message(ws_msg)
-        return ws_msg
+            try:
+                self._on_message(event)
+            except Exception:
+                pass
+        return translate_progress_to_ws_message(event)
 
     async def run_forever(
         self,
@@ -209,7 +300,7 @@ def load_progress_snapshot(audit_session_id: str) -> Optional[Dict[str, Any]]:
     if not url:
         return None
     try:
-        client = make_redis_client(url)
+        client = _shared_publish_client() or make_redis_client(url)
         if client is None:
             return None
         raw = client.get(progress_snapshot_key(audit_session_id))

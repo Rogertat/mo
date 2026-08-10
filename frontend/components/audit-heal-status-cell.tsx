@@ -15,9 +15,11 @@ import {
   type HealStatusEvent,
 } from "@/lib/audit-heal-records"
 
-type AuditHealStatusCellProps = {
+type AuditHealStatusCellProps = Readonly<{
   events: HealStatusEvent[]
-}
+  /** Prefer this event for the summary chip (active impl + record-level status). */
+  displayEvent?: HealStatusEvent | null
+}>
 
 type HealHistoryContextValue = {
   openHistory: (events: HealStatusEvent[]) => void
@@ -35,7 +37,7 @@ function eventActorLabel(event: HealStatusEvent): string {
   })
 }
 
-function HealHistoryEntry({ event }: { event: HealStatusEvent }) {
+function HealHistoryEntry({ event }: Readonly<{ event: HealStatusEvent }>) {
   return (
     <li className="border-b border-gray-200 pb-2 last:border-0 last:pb-0">
       <p className={healStatusToneClassName(healStatusTone(event))}>
@@ -69,10 +71,10 @@ function HealHistoryEntry({ event }: { event: HealStatusEvent }) {
 function AuditHealHistoryFloatingPanel({
   events,
   onClose,
-}: {
+}: Readonly<{
   events: HealStatusEvent[]
   onClose: () => void
-}) {
+}>) {
   const sorted = [...events].sort(
     (a, b) => new Date(b.at).getTime() - new Date(a.at).getTime()
   )
@@ -126,7 +128,7 @@ function AuditHealHistoryFloatingPanel({
           <ul className="space-y-2">
             {sorted.map((event, index) => (
               <HealHistoryEntry
-                key={`${event.action}-${event.implementationId || ""}-${event.at}-${index}`}
+                key={`${event.action}-${event.implementationId ?? ""}-${event.at}-${index}`}
                 event={event}
               />
             ))}
@@ -144,7 +146,7 @@ function AuditHealHistoryFloatingPanel({
   )
 }
 
-export function AuditHealHistoryProvider({ children }: { children: React.ReactNode }) {
+export function AuditHealHistoryProvider({ children }: Readonly<{ children: React.ReactNode }>) {
   const [activeEvents, setActiveEvents] = useState<HealStatusEvent[] | null>(null)
 
   const openHistory = useCallback((events: HealStatusEvent[]) => {
@@ -174,7 +176,10 @@ function useHealHistoryPanel() {
   return context
 }
 
-export function AuditHealStatusCell({ events }: AuditHealStatusCellProps) {
+export function AuditHealStatusCell({
+  events,
+  displayEvent,
+}: AuditHealStatusCellProps) {
   const { openHistory } = useHealHistoryPanel()
 
   if (!events.length) {
@@ -184,7 +189,7 @@ export function AuditHealStatusCell({ events }: AuditHealStatusCellProps) {
   const sorted = [...events].sort(
     (a, b) => new Date(b.at).getTime() - new Date(a.at).getTime()
   )
-  const latest = sorted[0]
+  const latest = displayEvent || sorted[0]
   const olderCount = sorted.length - 1
   const latestScoreDetail = healScoreDeltaDetail(latest)
   const latestTone = healStatusTone(latest)

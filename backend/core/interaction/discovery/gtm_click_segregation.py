@@ -162,21 +162,83 @@ def _field(meta: Dict[str, Any], name: str) -> str:
     return str(meta.get(name) or "").strip()
 
 
-def _class_haystack(meta: Dict[str, Any]) -> str:
+def _own_class_haystack(meta: Dict[str, Any]) -> str:
+    """Element's own class fields only — used to *create* heuristic classifications."""
     parts = [
         _field(meta, "class"),
         _field(meta, "class_name"),
+    ]
+    return " ".join(p for p in parts if p).lower()
+
+
+def _context_haystack(meta: Dict[str, Any]) -> str:
+    """Selector / aria / parent context — may support confidence, never create a class."""
+    parts = [
         _field(meta, "selector"),
-        _field(meta, "aria_label"),
+        _field(meta, "aria_label") or _field(meta, "aria-label"),
         _field(meta, "parent_container"),
     ]
-    return " ".join(parts).lower()
+    return " ".join(p for p in parts if p).lower()
+
+
+def _class_haystack(meta: Dict[str, Any]) -> str:
+    """Backward-compatible full haystack (own + context). Prefer `_own_class_haystack`."""
+    own = _own_class_haystack(meta)
+    ctx = _context_haystack(meta)
+    return f"{own} {ctx}".strip()
+
+
+_CLICK_LINK_KINDS = frozenset(
+    {
+        "cta",
+        "text_link",
+        "image_click",
+        "tel",
+        "whatsapp",
+        "click_to_top",
+        "button_click",
+        "card_click",
+        "internal_campaign",
+    }
+)
+
+
+def has_click_evidence(meta: Dict[str, Any]) -> bool:
+    """True when the element looks like a click/CTA target rather than a pure hover opener."""
+    link_kind = _field(meta, "link_kind").lower()
+    if link_kind in _CLICK_LINK_KINDS:
+        return True
+    href = _field(meta, "href")
+    if href and href not in {"#", ""}:
+        # Hash-only anchors used by nav menus are not strong click evidence by themselves
+        # when paired with an explicit hover interaction_kind (handled by callers).
+        if not href.startswith("#"):
+            return True
+    tag = _field(meta, "tag").lower()
+    if tag in {"a", "button"} and bool(meta.get("has_click_handler")):
+        return True
+    return False
+
+
+def has_positive_hover_signal(meta: Dict[str, Any]) -> bool:
+    """Discovery-typed hover only — aria-haspopup alone is not enough on CTAs."""
+    interaction_kind = normalize_legacy_click_filter_key(_field(meta, "interaction_kind"))
+    return interaction_kind in {"hover_dropdown", "dropdown"}
 
 
 def _matches(tokens: Tuple[str, ...], haystack: str) -> bool:
+    """Word-boundary / whole-token match — no bare substring (`nav-toggle` ⊄ `…-nav-toggle-…`)."""
     if not haystack:
         return False
-    return any(token in haystack for token in tokens)
+    parts = [t for t in re.split(r"[\s\"'./]+", haystack.lower()) if t]
+    for token in tokens:
+        needle = str(token or "").strip().lower()
+        if not needle:
+            continue
+        for part in parts:
+            if part == needle:
+                return True
+    return False
 
 
 def _is_whatsapp_href(href: str) -> bool:
@@ -280,22 +342,31 @@ FOOTER_CLASS_TOKENS = (
 
 
 def _is_nav_dropdown_toggle(meta: Dict[str, Any], class_blob: str) -> bool:
-    """True for nav menu openers (not destination CTAs)."""
+    """True for nav menu openers (not destination CTAs).
+
+    Click-evidence elements require a positive hover signal; class / aria-haspopup
+    heuristics alone must not flip CTAs to hover_dropdown.
+    """
+    if has_positive_hover_signal(meta):
+        return True
+    if has_click_evidence(meta):
+        return False
+
     tag = _field(meta, "tag").lower()
     role = _field(meta, "role").lower()
     aria_haspopup = _field(meta, "aria_haspopup").lower() or _field(meta, "aria-haspopup").lower()
-    interaction_kind = normalize_legacy_click_filter_key(_field(meta, "interaction_kind"))
-    if interaction_kind in {"hover_dropdown", "dropdown"}:
+    # Own-class only for creating a hover classification from tokens.
+    own = class_blob or _own_class_haystack(meta)
+    if class_has_dropdown_pattern(own) or _matches(DROPDOWN_TOGGLE_CLASS_TOKENS, own):
         return True
-    if aria_haspopup in {"true", "menu", "listbox"}:
-        return True
-    if class_has_dropdown_pattern(class_blob) or _matches(DROPDOWN_TOGGLE_CLASS_TOKENS, class_blob):
-        return True
-    if tag == "button" and class_has_dropdown_pattern(class_blob):
+    if tag == "button" and class_has_dropdown_pattern(own):
         return True
     if role == "button" and (
-        class_has_dropdown_pattern(class_blob) or _matches(DROPDOWN_TOGGLE_CLASS_TOKENS, class_blob)
+        class_has_dropdown_pattern(own) or _matches(DROPDOWN_TOGGLE_CLASS_TOKENS, own)
     ):
+        return True
+    # aria-haspopup may tip a non-CTA control toward hover — never a click-evidence CTA.
+    if aria_haspopup in {"true", "menu", "listbox"}:
         return True
     return False
 
@@ -324,7 +395,8 @@ def classify_gtm_click_interaction(
     tag = _field(meta, "tag").lower()
     href = _field(meta, "href")
     href_low = href.lower()
-    class_blob = _class_haystack(meta)
+    own_class = _own_class_haystack(meta)
+    class_blob = own_class  # class-token heuristics use own class only
     placement = _field(meta, "placement_id").lower()
     parent = _field(meta, "parent_container").lower()
     link_kind = _field(meta, "link_kind").lower()
@@ -356,7 +428,13 @@ def classify_gtm_click_interaction(
     # Nav dropdown openers belong to hover/dropdown probes — never button_click CTAs.
     if _is_nav_dropdown_toggle(meta, class_blob):
         signals["rule"] = "hover_dropdown"
+        if has_positive_hover_signal(meta):
+            signals["positive_hover_signal"] = True
         return "hover_dropdown", 0.95, signals
+
+    if link_kind in {"cta", "button_click"}:
+        signals["rule"] = "link_kind_cta"
+        return "button_click", 0.92, signals
 
     if (
         link_kind == "image_click"

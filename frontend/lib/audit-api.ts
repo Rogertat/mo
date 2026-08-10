@@ -1,9 +1,12 @@
 import { ApiClient, API_CONFIG } from './api-config'
+import { normalizeAuditRequestPlatforms } from './audit-platform-ids'
 
 /** Large audit payloads (e.g. GTM with many scenarios) need a longer read timeout than default API calls. */
 const AUDIT_READ_TIMEOUT_MS = 120_000
 /** Dashboard aggregates all projects; allow more time than the default 10s API timeout. */
 const AUDIT_DASHBOARD_TIMEOUT_MS = 60_000
+/** Schedule list hits remote DB + optional reconcile; use dashboard-class timeout. */
+const AUDIT_SCHEDULES_TIMEOUT_MS = 60_000
 
 // Types for audit data
 export type AuditType = 'adobe_launch' | 'aep_websdk' | 'gtm'
@@ -24,7 +27,8 @@ export interface AuditRequest {
   enable_proxy_rotation?: boolean
   max_concurrent?: number
   audit_depth?: string
-  audit_type?: string  // "launch" (Adobe Launch) or "aep_websdk" (AEP Web SDK)
+  /** Backend ids only: "launch" | "gtm" | "aep_websdk" (normalized before POST). */
+  audit_type?: string
   audit_types?: string[]
   interaction_scope?: string[]
   show_infrastructure_issues?: boolean
@@ -71,7 +75,7 @@ export function isMultiPlatformAuditResponse(
     typeof value === "object" &&
     value !== null &&
     "audit_group_id" in value &&
-    Array.isArray((value as MultiPlatformAuditResponse).platforms)
+    Array.isArray(value.platforms)
   )
 }
 
@@ -234,6 +238,31 @@ export interface AnalyticsPresenceScenario {
   expected_contract?: Record<string, unknown> | null
   observed_contract?: Record<string, unknown> | null
   prescriptive_mode?: boolean
+}
+
+export interface AuditPageLedgerEntry {
+  page_id: string
+  url: string
+  status: string
+  attempt: number
+  lease_token?: string
+  leased_at?: number
+  reason?: string
+  updated_at?: number
+  celery_task_id?: string
+  last_dispatch_at?: number
+}
+
+export interface AuditPageLedgerResponse {
+  audit_session_id: string
+  status: string
+  overall_status?: string
+  page_count: number
+  queued: number
+  leased: number
+  completed: number
+  failed: number
+  pages: AuditPageLedgerEntry[]
 }
 
 export interface AuditSummary {
@@ -420,26 +449,27 @@ export class AuditApiService {
   static async runAnalyticsPresenceAudit(
     request: AuditRequest
   ): Promise<AuditResponse | MultiPlatformAuditResponse> {
-    let payload = request
+    // Always send canonical backend ids (gtm | launch | aep_websdk).
+    let payload = normalizeAuditRequestPlatforms(request)
     if (
-      request.interaction_scope?.length &&
-      request.audit_type &&
-      !request.audit_types?.length
+      payload.interaction_scope?.length &&
+      payload.audit_type &&
+      !payload.audit_types?.length
     ) {
       try {
         const { fetchDiagnosisCapabilities, filterSupportedInteractionScope } = await import(
           "@/lib/diagnosis-capabilities"
         )
-        const caps = await fetchDiagnosisCapabilities(request.audit_type)
+        const caps = await fetchDiagnosisCapabilities(payload.audit_type)
         const filtered = filterSupportedInteractionScope(
-          request.interaction_scope,
+          payload.interaction_scope,
           caps.supported_interaction_keys
         )
         if (filtered.length === 0) {
-          const { interaction_scope: _removed, ...rest } = request
+          const { interaction_scope: _removed, ...rest } = payload
           payload = rest
-        } else if (filtered.length !== request.interaction_scope.length) {
-          payload = { ...request, interaction_scope: filtered }
+        } else if (filtered.length !== payload.interaction_scope.length) {
+          payload = { ...payload, interaction_scope: filtered }
         }
       } catch (error) {
         console.warn("Could not filter interaction_scope by capabilities", error)
@@ -610,6 +640,14 @@ export class AuditApiService {
     }
   }
 
+  static async getAuditPages(
+    auditSessionId: string
+  ): Promise<AuditPageLedgerResponse> {
+    return ApiClient.get<AuditPageLedgerResponse>(
+      `/analytics-presence-audit/${auditSessionId}/pages`
+    )
+  }
+
   // Cancel a running audit
   static async cancelAudit(auditSessionId: string): Promise<{
     audit_session_id: string;
@@ -636,7 +674,10 @@ export class AuditApiService {
   }
 
   static async createAuditSchedule(payload: CreateAuditScheduleRequest): Promise<AuditSchedule> {
-    return ApiClient.post<AuditSchedule>('/audit-schedules', payload)
+    return ApiClient.post<AuditSchedule>(
+      '/audit-schedules',
+      normalizeAuditRequestPlatforms(payload)
+    )
   }
 
   static async getProjectAuditSchedules(
@@ -658,7 +699,7 @@ export class AuditApiService {
       page,
       page_size: pageSize,
       status,
-    })
+    }, { timeoutMs: AUDIT_SCHEDULES_TIMEOUT_MS })
   }
 
   static async getAllAuditSchedules(
@@ -678,11 +719,14 @@ export class AuditApiService {
       page,
       page_size: pageSize,
       status,
-    })
+    }, { timeoutMs: AUDIT_SCHEDULES_TIMEOUT_MS })
   }
 
   static async updateAuditSchedule(scheduleId: number, payload: UpdateAuditScheduleRequest): Promise<AuditSchedule> {
-    return ApiClient.put<AuditSchedule>(`/audit-schedules/${scheduleId}`, payload)
+    return ApiClient.put<AuditSchedule>(
+      `/audit-schedules/${scheduleId}`,
+      normalizeAuditRequestPlatforms(payload)
+    )
   }
 
   static async runAuditScheduleNow(scheduleId: number): Promise<{

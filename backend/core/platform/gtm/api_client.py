@@ -9,6 +9,9 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import httpx
 
+
+MIME_APPLICATION_JSON = "application/json"
+
 WORKSPACE_ID_RE = re.compile(r"/workspaces/(\d+)")
 DEFAULT_AUTO_WORKSPACE_NAME = "Auto Analytics Workspace"
 MAX_GTM_WORKSPACES = 3
@@ -52,7 +55,7 @@ def get_live_container_version_id(
     if live_resp.status_code == 200:
         data = (
             live_resp.json()
-            if live_resp.headers.get("content-type", "").startswith("application/json")
+            if live_resp.headers.get("content-type", "").startswith(MIME_APPLICATION_JSON)
             else {}
         )
         version_id = str(
@@ -68,7 +71,7 @@ def get_live_container_version_id(
         return None
     payload = (
         headers_resp.json()
-        if headers_resp.headers.get("content-type", "").startswith("application/json")
+        if headers_resp.headers.get("content-type", "").startswith(MIME_APPLICATION_JSON)
         else {}
     )
     best_id = None
@@ -137,7 +140,7 @@ def list_container_workspaces(
     resp = client.get(url, headers=headers)
     if resp.status_code != 200:
         return []
-    data = resp.json() if resp.headers.get("content-type", "").startswith("application/json") else {}
+    data = resp.json() if resp.headers.get("content-type", "").startswith(MIME_APPLICATION_JSON) else {}
     items = data.get("workspace", []) if isinstance(data, dict) else []
     return items if isinstance(items, list) else []
 
@@ -251,7 +254,7 @@ def create_container_workspace(
         raise RuntimeError(
             f"GTM workspace creation failed: {resp.status_code} {resp.text}"
         )
-    data = resp.json() if resp.headers.get("content-type", "").startswith("application/json") else {}
+    data = resp.json() if resp.headers.get("content-type", "").startswith(MIME_APPLICATION_JSON) else {}
     workspace_id = str(data.get("workspaceId") or "").strip()
     if not workspace_id:
         raise RuntimeError("GTM workspace created but workspaceId missing in response")
@@ -339,7 +342,7 @@ def fetch_entities_by_name(
         resp = client.get(f"{base}/{bucket}", headers=headers)
         if resp.status_code != 200:
             continue
-        data = resp.json() if resp.headers.get("content-type", "").startswith("application/json") else {}
+        data = resp.json() if resp.headers.get("content-type", "").startswith(MIME_APPLICATION_JSON) else {}
         for item in data.get(collection_key, []) or []:
             name = str(item.get("name") or "").strip()
             entity_id = str(item.get(id_key) or "").strip()
@@ -381,7 +384,7 @@ def publish_workspace_version(
         )
     version_data = (
         version_resp.json()
-        if version_resp.headers.get("content-type", "").startswith("application/json")
+        if version_resp.headers.get("content-type", "").startswith(MIME_APPLICATION_JSON)
         else {}
     )
     new_workspace_id = extract_post_publish_workspace_id(

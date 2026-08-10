@@ -31,7 +31,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 import pymysql
 from pymysql.cursors import DictCursor
 
-backend_dir = Path(__file__).parent.parent
+backend_dir = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(backend_dir))
 
 from core.audit.interaction_filter_defaults import (  # noqa: E402
@@ -41,27 +41,14 @@ from core.audit.interaction_filter_defaults import (  # noqa: E402
 from core.heal.interaction_defaults import (  # noqa: E402
     default_heal_interaction_mapping_rows,
 )
+from db.migration.db_targets import source_db, target_db  # noqa: E402
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
-# Dev DB — source (edit for your environment)
-SOURCE_DB: Dict[str, Any] = {
-    "host": "10.100.21.222",
-    "port": 3306,
-    "user": "karthickvel",
-    "password": "Kar#do@2506",
-    "database": "acc_xdr",
-}
-
-# Test DB — target (edit for your environment)
-TARGET_DB: Dict[str, Any] = {
-    "host": "10.100.21.234",
-    "port": 3306,
-    "user": "jothi",
-    "password": "Xera$531",
-    "database": "acc_xdr",
-}
+# Passwords from DEV_DB_PASSWORD / TEST_DB_PASSWORD (see db_targets.py)
+SOURCE_DB: Dict[str, Any] = source_db()
+TARGET_DB: Dict[str, Any] = target_db()
 
 TABLE_FILTER_KEYS = "audit_interaction_filter_keys"
 TABLE_FILTER_MAPPINGS = "audit_interaction_filter_mappings"

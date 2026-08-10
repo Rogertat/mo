@@ -338,7 +338,7 @@ export function ScanResultStep({
                   {scanResults.block_status ? ` — HTTP ${scanResults.block_status}` : ""}
                 </p>
                 <p className="text-sm text-amber-700 mt-0.5">
-                  {scanResults.block_reason ||
+                  {scanResults.block_reason ??
                     "The site's bot protection refused automated access."}{" "}
                   Detected tools below may be incomplete — this does <span className="font-semibold">not</span> mean the site has no analytics.
                 </p>

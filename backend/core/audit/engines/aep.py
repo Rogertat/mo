@@ -20,11 +20,18 @@ from core.platform.aep_websdk.scan_detector import aep_websdk_present
 from core.platform.aep_websdk.xdm_utils import is_aep_tracking_url
 from core.platform.launch.library_registry import is_launch_script_url
 from core.interaction.probes.internal_search_probe import try_internal_search as _try_internal_search
+from core.constants.discovery import SITE_CTA_BUTTON_SELECTOR, SITE_CTA_LINK_SELECTOR
+
+
+SCHEME_HTTPS = "https://"
+SCHEME_HTTP = "http://"
+INTERACT = "/interact"
 
 logger = logging.getLogger(__name__)
 CTA_LOCATOR_SELECTOR = (
     "button, input[type='button'], input[type='submit'], [role='button'], "
     "a.button, a.btn, a[class*='btn'], a[class*='button'], a[class*='cta'], "
+    f"{SITE_CTA_BUTTON_SELECTOR}, {SITE_CTA_LINK_SELECTOR}, "
     "a[role='link'], a[href]"
 )
 
@@ -161,7 +168,7 @@ def _is_ee_interact_request_url(url: str) -> bool:
     low = str(url or "").lower()
     if not is_aep_tracking_url(url):
         return False
-    return "/interact" in low.split("?", 1)[0]
+    return INTERACT in low.split("?", 1)[0]
 
 
 def count_ee_interact_requests(urls: List[str]) -> int:
@@ -772,7 +779,7 @@ class AepWebSdkAuditEngine:
                 STEP_VALIDATION,
             )
 
-            requested_url = url if url.startswith(("http://", "https://")) else f"https://{url}"
+            requested_url = url if url.startswith((SCHEME_HTTP, SCHEME_HTTPS)) else f"https://{url}"
             try:
                 landed_url_after_detection = self.page.url or ""
             except Exception:
@@ -1238,7 +1245,7 @@ class AepWebSdkAuditEngine:
         """Detect AEP Web SDK: window.alloy + /interact or /ee, config ID from datastreamId/configId (URL or POST body)."""
         self.audit_logger.info(f"Starting AEP Web SDK detection for {url}")
 
-        if not url.startswith(("http://", "https://")):
+        if not url.startswith((SCHEME_HTTP, SCHEME_HTTPS)):
             url = f"https://{url}"
 
         launch_scripts = []
@@ -1366,7 +1373,7 @@ class AepWebSdkAuditEngine:
             # truth) so the two detection engines no longer disagree on what counts as an Edge call.
             if is_aep_tracking_url(url_str):
                 websdk_detected_via_ee = True  # type: ignore[misc]
-                if "/interact" in url_lower.split("?", 1)[0]:  # interact vs collect; query stripped
+                if INTERACT in url_lower.split("?", 1)[0]:  # interact vs collect; query stripped
                     ee_interact_calls += 1  # type: ignore[misc]
                 if url_str not in interact_ee_requests:
                     interact_ee_requests.append(url_str)
@@ -1979,7 +1986,7 @@ class AepWebSdkAuditEngine:
             from core.interaction.cta_engine import run_cta_tracking_analysis_with_page
             from core.interaction.discovery.platform_utils import prescriptive_probe_context
 
-            normalize = lambda u: (u or "").replace("https://", "").replace("http://", "").rstrip("/")
+            normalize = lambda u: (u or "").replace(SCHEME_HTTPS, "").replace(SCHEME_HTTP, "").rstrip("/")
             include_nav_ctas = normalize(url) == normalize(self.base_url or url)
             prescriptive_mode, platform = prescriptive_probe_context(
                 getattr(self, "discovery_mode", "off") or "off",
@@ -2400,12 +2407,12 @@ class AepWebSdkAuditEngine:
             path = parsed.path  # Keep leading slash
             
             # Normalize path: extract just /interact or /ee (ignore sub-paths and domain)
-            if '/interact' in path or path.endswith('/interact') or path.endswith('interact'):
-                normalized_path = '/interact'
+            if INTERACT in path or path.endswith(INTERACT) or path.endswith('interact'):
+                normalized_path = INTERACT
             elif '/ee' in path or path.startswith('/ee'):
                 normalized_path = '/ee'  # All /ee/* variations become /ee
             else:
-                normalized_path = '/interact'  # Default fallback
+                normalized_path = INTERACT  # Default fallback
 
             # If we couldn't parse payload, fall back to a single event_type on the request
             if not records:

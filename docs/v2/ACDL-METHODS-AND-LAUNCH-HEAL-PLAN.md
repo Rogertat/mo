@@ -110,6 +110,8 @@ Example site: `https://xerabank.xerago.com/about.html`
 
 Audit should **observe** pushes (hook / array), not add production listeners.
 
+**Related (four-collector audit):** Event Collector uses passive DOM listeners only; Tracking Collector wraps `adobeDataLayer.push` / `_satellite.track` / `alloy(...)` — it still does **not** call `adobeDataLayer.addEventListener`. See [`EVENT_AND_TRACKING_COLLECTOR_GAP_CLOSE_PLAN.md`](./EVENT_AND_TRACKING_COLLECTOR_GAP_CLOSE_PLAN.md) and [`COLLECTOR_MATRIX_SOAK.md`](./COLLECTOR_MATRIX_SOAK.md).
+
 ---
 
 ### 3.4 `version` — diagnostic only

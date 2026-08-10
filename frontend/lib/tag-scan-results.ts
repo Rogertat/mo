@@ -1,3 +1,4 @@
+import { asString, firstString } from "@/lib/as-string"
 import {
   buildIssueRowKey,
   type AuditTableRow,
@@ -66,10 +67,10 @@ const INTERACTION_TYPE_LABELS: Record<string, string> = {
 
 export function isTagScanAuditData(audit: TagScanAuditLike | null | undefined): boolean {
   if (!audit) return false
-  const evidenceScanType = String(audit.evidence_summary?.scan_type || "")
+  const evidenceScanType = asString(audit.evidence_summary?.scan_type)
     .trim()
     .toLowerCase()
-  const technicalScanType = String(audit.technical_details?.scan_type || "")
+  const technicalScanType = asString(audit.technical_details?.scan_type)
     .trim()
     .toLowerCase()
   return evidenceScanType === "tag_scan" || technicalScanType === "tag_scan"
@@ -78,7 +79,7 @@ export function isTagScanAuditData(audit: TagScanAuditLike | null | undefined): 
 export function tagScanClassificationToScenarioStatus(
   classification: string | undefined | null
 ): string {
-  switch (String(classification || "").trim().toLowerCase()) {
+  switch (asString(classification).toLowerCase()) {
     case "mapped":
     case "observed":
       return "PASS"
@@ -103,10 +104,10 @@ export function tagScanClassificationToIssueLabel(
 }
 
 export function formatTagScanInteractionType(raw: string | undefined | null): string {
-  const value = String(raw || "").trim()
+  const value = asString(raw)
   if (!value) return "Unclassified"
   const normalized = value.toLowerCase().replace(/\s+/g, "_")
-  return INTERACTION_TYPE_LABELS[normalized] || value
+  return INTERACTION_TYPE_LABELS[normalized] ?? value
 }
 
 /** Metadata column for Tag Scan — interaction-specific context is not applicable. */
@@ -126,60 +127,68 @@ export function formatTagScanTechnicalFix(
   return TAG_SCAN_TECHNICAL_FIX_LABEL
 }
 
-export function formatTagScanDetail(item: TagScanMappingItem): string {
-  const trackingEvent =
-    String(item.tracking_event || item.xdr_item || item.item_id || "").trim() || "this interaction"
-  const ruleName = item.matched_rule_name || readObservedRuleName(item)
-  const classification = String(item.classification || "").toLowerCase()
-  const reason = String(item.reason_code || "").trim()
-
-  if (reason === "no_xdr_expectations" || classification === "observed") {
-    if (ruleName || (trackingEvent && !/blueprint not configured|no container rules/i.test(trackingEvent))) {
-      const label = ruleName || trackingEvent
-      return (
-        `Current: recovered deployed configuration for \`${label}\`. ` +
-        "No XDR blueprint was configured, so this is observed inventory only " +
-        "(not a mapping error). Expected: save the Tag Scan draft blueprint or " +
-        "Define Goals, then re-run Tag Scan to classify mapped vs missing."
-      )
-    }
+function formatObservedInventoryDetail(
+  trackingEvent: string,
+  ruleName: string
+): string {
+  if (ruleName || (trackingEvent && !/blueprint not configured|no container rules/i.test(trackingEvent))) {
+    const label = ruleName || trackingEvent
     return (
-      "Current: Tag Scan completed container discovery/parse, but this project has no XDR " +
-      "blueprint configured. Showing inventory only — not mapping errors. " +
-      "Expected: save a draft blueprint from Tag Scan or Define Goals, then re-run."
+      `Current: recovered deployed configuration for \`${label}\`. ` +
+      "No XDR blueprint was configured, so this is observed inventory only " +
+      "(not a mapping error). Expected: save the Tag Scan draft blueprint or " +
+      "Define Goals, then re-run Tag Scan to classify mapped vs missing."
     )
   }
+  return (
+    "Current: Tag Scan completed container discovery/parse, but this project has no XDR " +
+    "blueprint configured. Showing inventory only — not mapping errors. " +
+    "Expected: save a draft blueprint from Tag Scan or Define Goals, then re-run."
+  )
+}
 
-  if (classification === "mapped") {
-    const current = ruleName
-      ? `the ${ruleName} rule/action chain aligns with the expected ${trackingEvent} mapping`
-      : `recoverable deployed configuration aligns with the expected ${trackingEvent} mapping`
-    return `Current: ${current}.`
+function formatMappedDetail(trackingEvent: string, ruleName: string): string {
+  const current = ruleName
+    ? `the ${ruleName} rule/action chain aligns with the expected ${trackingEvent} mapping`
+    : `recoverable deployed configuration aligns with the expected ${trackingEvent} mapping`
+  return `Current: ${current}.`
+}
+
+function formatAmbiguousDetail(trackingEvent: string, ruleName: string): string {
+  const current = ruleName
+    ? `a ${ruleName} rule candidate was detected, but the deployed artifact does not expose enough structure to confirm the expected mapping confidently`
+    : "some configuration evidence exists, but the deployed artifact is too opaque to confirm the expected mapping confidently"
+  return `Current: ${current}. Expected: a recoverable event/action mapping for \`${trackingEvent}\`.`
+}
+
+export function formatTagScanDetail(item: TagScanMappingItem): string {
+  const trackingEvent =
+    firstString(item.tracking_event, item.xdr_item, item.item_id) || "this interaction"
+  const ruleName = item.matched_rule_name ?? readObservedRuleName(item)
+  const classification = asString(item.classification).toLowerCase()
+  const reason = asString(item.reason_code)
+
+  if (reason === "no_xdr_expectations" || classification === "observed") {
+    return formatObservedInventoryDetail(trackingEvent, ruleName)
   }
-
+  if (classification === "mapped") {
+    return formatMappedDetail(trackingEvent, ruleName)
+  }
   if (classification === "missing") {
     return (
       `Current: no recoverable rule/action combination was found for \`${trackingEvent}\`. ` +
       `Expected: a deployed rule that maps this interaction to the configured tracking event.`
     )
   }
-
   if (classification === "ambiguous" || classification === "unsupported") {
-    const current = ruleName
-      ? `a ${ruleName} rule candidate was detected, but the deployed artifact does not expose enough structure to confirm the expected mapping confidently`
-      : "some configuration evidence exists, but the deployed artifact is too opaque to confirm the expected mapping confidently"
-    return (
-      `Current: ${current}. Expected: a recoverable event/action mapping for \`${trackingEvent}\`.`
-    )
+    return formatAmbiguousDetail(trackingEvent, ruleName)
   }
-
   if (classification === "not_applicable") {
     return (
       `Current: no matching configured interaction was exposed in the deployed artifact for this scope. ` +
       `Expected: none if ${trackingEvent} is not intentionally part of the selected platform scope.`
     )
   }
-
   return "—"
 }
 
@@ -198,7 +207,7 @@ export function readTagScanMappingItems(
   const technical = audit?.technical_details
   if (!technical || typeof technical !== "object") return []
 
-  const tagScan = (technical as Record<string, unknown>).tag_scan
+  const tagScan = technical.tag_scan
   if (!tagScan || typeof tagScan !== "object") return []
 
   const mapping = (tagScan as Record<string, unknown>).mapping
@@ -270,7 +279,7 @@ export function normalizeTagScanValidationStatus(
   value: unknown,
   audit?: TagScanAuditLike | null
 ): TagScanValidationStatus {
-  const normalized = String(value || "").trim().toLowerCase()
+  const normalized = asString(value).toLowerCase()
   if (normalized === "valid") return "no_issues"
   if (normalized === "invalid") return "issues_found"
   if (
@@ -294,7 +303,7 @@ export function normalizeTagScanValidationStatus(
 export function readTagScanCompletenessStatus(
   audit: TagScanAuditLike | null | undefined
 ): TagScanCompletenessStatus {
-  const raw = String(audit?.evidence_summary?.completeness_status || "")
+  const raw = asString(audit?.evidence_summary?.completeness_status)
     .trim()
     .toLowerCase()
   if (
@@ -408,6 +417,48 @@ export function readTagScanSkippedItems(
     }))
 }
 
+function pushCoverageCountLine(
+  lines: string[],
+  coverage: Record<string, unknown>,
+  key: string,
+  label: string
+): void {
+  const value = readCoverageNumber(coverage, key)
+  if (value != null) lines.push(`${label}: ${value}`)
+}
+
+function appendContainerFileStatLines(
+  lines: string[],
+  coverage: Record<string, unknown>
+): void {
+  const checked = readCoverageNumber(coverage, "container_files_checked")
+  if (checked == null) return
+  const parts = [`Container files checked: ${checked}`]
+  const fetched = readCoverageNumber(coverage, "container_files_fetched")
+  const failed = readCoverageNumber(coverage, "container_files_failed")
+  if (fetched != null) parts.push(`fetched: ${fetched}`)
+  if (failed != null && failed > 0) parts.push(`failed: ${failed}`)
+  lines.push(parts.join(" · "))
+}
+
+function appendXdrItemStatLines(
+  lines: string[],
+  coverage: Record<string, unknown>
+): void {
+  const mapped = readCoverageNumber(coverage, "xdr_items_mapped")
+  const missing = readCoverageNumber(coverage, "xdr_items_missing")
+  const ambiguous = readCoverageNumber(coverage, "xdr_items_ambiguous")
+  const unsupported = readCoverageNumber(coverage, "xdr_items_unsupported")
+  const observed = readCoverageNumber(coverage, "xdr_items_observed")
+  const xdrParts: string[] = []
+  if (mapped != null) xdrParts.push(`mapped: ${mapped}`)
+  if (missing != null) xdrParts.push(`missing: ${missing}`)
+  if (ambiguous != null) xdrParts.push(`needs review: ${ambiguous}`)
+  if (unsupported != null && unsupported > 0) xdrParts.push(`unsupported: ${unsupported}`)
+  if (observed != null && observed > 0) xdrParts.push(`observed: ${observed}`)
+  if (xdrParts.length > 0) lines.push(`XDR items — ${xdrParts.join(" · ")}`)
+}
+
 export function buildTagScanCoverageStatLines(
   audit: TagScanAuditLike | null | undefined
 ): string[] {
@@ -420,43 +471,14 @@ export function buildTagScanCoverageStatLines(
     lines.push(`Platforms: ${platforms.map(String).join(", ")}`)
   }
 
-  const checked = readCoverageNumber(coverage, "container_files_checked")
-  const fetched = readCoverageNumber(coverage, "container_files_fetched")
-  const failed = readCoverageNumber(coverage, "container_files_failed")
-  if (checked != null) {
-    const parts = [`Container files checked: ${checked}`]
-    if (fetched != null) parts.push(`fetched: ${fetched}`)
-    if (failed != null && failed > 0) parts.push(`failed: ${failed}`)
-    lines.push(parts.join(" · "))
-  }
+  appendContainerFileStatLines(lines, coverage)
+  pushCoverageCountLine(lines, coverage, "launch_rules_found", "Launch rules found")
+  pushCoverageCountLine(lines, coverage, "gtm_tags_found", "GTM tags found")
+  pushCoverageCountLine(lines, coverage, "aep_config_signals_found", "AEP config signals found")
+  appendXdrItemStatLines(lines, coverage)
 
-  const launchRules = readCoverageNumber(coverage, "launch_rules_found")
-  if (launchRules != null) lines.push(`Launch rules found: ${launchRules}`)
-  const gtmTags = readCoverageNumber(coverage, "gtm_tags_found")
-  if (gtmTags != null) lines.push(`GTM tags found: ${gtmTags}`)
-  const aepSignals = readCoverageNumber(coverage, "aep_config_signals_found")
-  if (aepSignals != null) lines.push(`AEP config signals found: ${aepSignals}`)
-
-  const mapped = readCoverageNumber(coverage, "xdr_items_mapped")
-  const missing = readCoverageNumber(coverage, "xdr_items_missing")
-  const ambiguous = readCoverageNumber(coverage, "xdr_items_ambiguous")
-  const unsupported = readCoverageNumber(coverage, "xdr_items_unsupported")
-  const observed = readCoverageNumber(coverage, "xdr_items_observed")
-  const xdrParts: string[] = []
-  if (mapped != null) xdrParts.push(`mapped: ${mapped}`)
-  if (missing != null) xdrParts.push(`missing: ${missing}`)
-  if (ambiguous != null) xdrParts.push(`needs review: ${ambiguous}`)
-  if (unsupported != null && unsupported > 0) xdrParts.push(`unsupported: ${unsupported}`)
-  if (observed != null && observed > 0) xdrParts.push(`observed: ${observed}`)
-  if (xdrParts.length > 0) {
-    lines.push(`XDR items — ${xdrParts.join(" · ")}`)
-  }
-
-  const parseStatus = String(coverage.parse_status || "").trim()
-  if (parseStatus) {
-    lines.push(`Parse status: ${parseStatus}`)
-  }
-
+  const parseStatus = asString(coverage.parse_status)
+  if (parseStatus) lines.push(`Parse status: ${parseStatus}`)
   return lines
 }
 
@@ -467,19 +489,14 @@ export function readTagScanVerificationSummary(
   const completenessStatus = readTagScanCompletenessStatus(audit)
   const validationStatus = readTagScanValidationStatus(audit)
   const exactValidationRun = coverage?.exact_validation_run === true
-  const exactValidationPass =
-    coverage?.exact_validation_pass === true
-      ? true
-      : coverage?.exact_validation_pass === false
-        ? false
-        : null
+  let exactValidationPass: boolean | null = null
+  if (coverage?.exact_validation_pass === true) exactValidationPass = true
+  else if (coverage?.exact_validation_pass === false) exactValidationPass = false
   const evidenceIssueCount = Number(audit?.evidence_summary?.validation_issue_count)
   const coverageIssueCount = Number(coverage?.validation_issue_count)
-  const validationIssueCount = Number.isFinite(evidenceIssueCount)
-    ? evidenceIssueCount
-    : Number.isFinite(coverageIssueCount)
-      ? coverageIssueCount
-      : null
+  let validationIssueCount: number | null = null
+  if (Number.isFinite(evidenceIssueCount)) validationIssueCount = evidenceIssueCount
+  else if (Number.isFinite(coverageIssueCount)) validationIssueCount = coverageIssueCount
 
   return {
     completenessStatus,
@@ -559,7 +576,7 @@ export function readTagScanDraftBlueprint(
 ): TagScanDraftBlueprint | null {
   const technical = audit?.technical_details
   if (!technical || typeof technical !== "object") return null
-  const tagScan = (technical as Record<string, unknown>).tag_scan
+  const tagScan = technical.tag_scan
   if (!tagScan || typeof tagScan !== "object") return null
   const draft = (tagScan as Record<string, unknown>).draft_blueprint
   if (!draft || typeof draft !== "object") return null
@@ -595,14 +612,14 @@ export function buildTagScanUrlGroups(audit: TagScanAuditLike): Array<{
     iterations: Array<Record<string, unknown>>
   }>
 }> {
-  const url = String(audit.url || "").trim() || "Tag Scan entry URL"
+  const url = asString(audit.url) || "Tag Scan entry URL"
   const items = readTagScanMappingItems(audit)
   const tagScanPlatform = readTagScanPlatform(audit)
 
   const iterations = items.map((item, index) => {
     const status = tagScanClassificationToScenarioStatus(item.classification)
     const trackingEvent =
-      String(item.tracking_event || item.xdr_item || item.item_id || "").trim() ||
+      firstString(item.tracking_event, item.xdr_item, item.item_id) ||
       `item_${index + 1}`
 
     return {
@@ -632,7 +649,7 @@ export function buildTagScanUrlGroups(audit: TagScanAuditLike): Array<{
     INFO: 0,
   }
   const worst = iterations.reduce((acc, row) => {
-    const status = String(row.status || "PASS").toUpperCase()
+    const status = asString(row.status) || "PASS"
     return (statusPriority[status] ?? 0) > (statusPriority[acc] ?? 0) ? status : acc
   }, "PASS")
 
@@ -663,7 +680,7 @@ export function buildTagScanUrlGroups(audit: TagScanAuditLike): Array<{
 }
 
 function iterationMatchesJohariFilter(rawStatus: string, johariFilter: JohariFilter): boolean {
-  const status = String(rawStatus || "").toUpperCase()
+  const status = asString(rawStatus).toUpperCase()
   if (johariFilter === "all") return true
   if (johariFilter === "open") return status === "PASS"
   if (johariFilter === "blind") return status === "WARN"
@@ -676,29 +693,29 @@ export function buildTagScanTableRows(
   ug: { url?: string; allCategories?: unknown[] },
   johariFilter: JohariFilter
 ): AuditTableRow[] {
-  const url = String(ug?.url || "")
+  const url = asString(ug?.url)
   const rows: AuditTableRow[] = []
 
-  ;((ug.allCategories || []) as Array<{ category?: string; iterations?: unknown[] }>).forEach(
+  ;((ug.allCategories ?? []) as Array<{ category?: string; iterations?: unknown[] }>).forEach(
     (cat) => {
-      const catName = String(cat?.category || TAG_SCAN_CATEGORY)
-      ;((cat.iterations || []) as Array<Record<string, unknown>>).forEach((it, idx) => {
-        const status = String(it?.status ?? "")
+      const catName = String(cat?.category ?? TAG_SCAN_CATEGORY)
+      ;((cat.iterations ?? []) as Array<Record<string, unknown>>).forEach((it, idx) => {
+        const status = asString(it?.status)
         if (!iterationMatchesJohariFilter(status, johariFilter)) return
 
-        const item = (it.tag_scan_item || {}) as TagScanMappingItem
+        const item = (it.tag_scan_item ?? {}) as TagScanMappingItem
         const scenarioId = it.scenario_id as string | undefined
         const scenarioTitle = it.scenario_title as string | undefined
         const issueTypeLabel = tagScanClassificationToIssueLabel(item.classification || status)
         const interactionType = formatTagScanInteractionType(
-          item.interaction_type ||
+          item.interaction_type ??
             (item.expected?.event_trigger_type as string | undefined)
         )
         const trackingEvent =
-          String(item.tracking_event || item.xdr_item || scenarioTitle || "").trim() ||
+          firstString(item.tracking_event, item.xdr_item, scenarioTitle) ||
           "—"
         const metadata = formatTagScanMetadata(item)
-        const details = String(it.details || formatTagScanDetail(item))
+        const details = firstString(it.details, formatTagScanDetail(item))
         const technicalFix = formatTagScanTechnicalFix()
 
         rows.push({

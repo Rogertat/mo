@@ -11,7 +11,6 @@ import threading
 from datetime import datetime, timezone
 from typing import Dict, List, Any, Optional
 from pathlib import Path
-import os
 
 from core.audit.step_tracker import (
     AuditStepTracker,
@@ -23,15 +22,23 @@ from core.audit.step_tracker import (
 class AuditLogger:
     """Structured logger for audit operations"""
     
-    def __init__(self, audit_session_id: str = None, project_id: int = None, task_id: str = None):
+    def __init__(
+        self,
+        audit_session_id: str = None,
+        project_id: int = None,
+        task_id: str = None,
+        audit_type: str = None,
+    ):
         self.audit_session_id = audit_session_id or str(uuid.uuid4())
         self.project_id = project_id
         self.task_id = task_id
+        self.audit_type = str(audit_type or "launch").strip().lower() or "launch"
         self.logs: List[Dict[str, Any]] = []
         self.start_time = datetime.now(timezone.utc)
         self.current_url = None
         self._step_trackers: Dict[str, AuditStepTracker] = {}
         self._step_tracker_lock = threading.Lock()
+        self.log_file_path: Optional[Path] = None
         
         # Setup file logging
         self.setup_file_logging()
@@ -136,42 +143,46 @@ class AuditLogger:
             return "<value-trim-failed>"
 
     def setup_file_logging(self):
-        """Setup file logging for audit operations"""
-        # Create logs/audit directory if it doesn't exist
-        logs_dir = Path("logs") / "audit"
-        logs_dir.mkdir(parents=True, exist_ok=True)
-        
-        # Create audit-specific log file with date and .txt extension
-        from datetime import datetime
-        date_str = datetime.now().strftime("%Y%m%d_%H%M%S")
-        log_file = logs_dir / f"audit_{date_str}_{self.audit_session_id}.txt"
-        
-        # Setup logger
+        """Setup file logging under logs/main/<adobe|gtm|aep>_crawl/ by audit_type.
+
+        Crawl ``.txt`` files are created only when both ``ENABLE_LOGS`` and
+        ``INTERACTION_LOG`` are truthy (same gate as interaction-detection run
+        logs). Console handler is always attached so INFO still appears when
+        application logging is on.
+        """
+        from monitoring.logging_config import (
+            SafeUnicodeStreamHandler,
+            get_crawl_logs_dir,
+            is_detail_file_logging_enabled,
+        )
+
         self.logger = logging.getLogger(f"audit_{self.audit_session_id}")
         self.logger.setLevel(logging.INFO)
-        
-        # Clear existing handlers
         self.logger.handlers.clear()
-        
+        self.logger.propagate = False
+
+        formatter = logging.Formatter(
+            "%(asctime)s - %(name)s - %(levelname)s - %(message)s"
+        )
+        console_handler = SafeUnicodeStreamHandler()
+        console_handler.setLevel(logging.INFO)
+        console_handler.setFormatter(formatter)
+        self.logger.addHandler(console_handler)
+
+        if not is_detail_file_logging_enabled():
+            self.log_file_path = None
+            return
+
+        logs_dir = get_crawl_logs_dir(self.audit_type)
+        date_str = datetime.now().strftime("%Y%m%d_%H%M%S")
+        log_file = logs_dir / f"audit_{date_str}_{self.audit_session_id}.txt"
+        self.log_file_path = log_file
+
         # File handler (UTF-8 preserves page labels with symbols/emoji)
         file_handler = logging.FileHandler(log_file, encoding="utf-8")
         file_handler.setLevel(logging.INFO)
-        
-        # Console handler (safe on Windows cp1252 terminals)
-        from monitoring.logging_config import SafeUnicodeStreamHandler
-
-        console_handler = SafeUnicodeStreamHandler()
-        console_handler.setLevel(logging.INFO)
-        
-        # Formatter
-        formatter = logging.Formatter(
-            '%(asctime)s - %(name)s - %(levelname)s - %(message)s'
-        )
         file_handler.setFormatter(formatter)
-        console_handler.setFormatter(formatter)
-        
         self.logger.addHandler(file_handler)
-        self.logger.addHandler(console_handler)
     
     def log(
         self,
@@ -584,6 +595,29 @@ class AuditLogger:
 
 class AuditLogManager:
     """Manager for audit logs across multiple sessions"""
+
+    @staticmethod
+    def _audit_file_search_dirs() -> List[Path]:
+        """Crawl folders under logs/main/ plus legacy logs/audit/."""
+        from monitoring.logging_config import CRAWL_LOG_FOLDERS, get_main_logs_dir
+
+        main = get_main_logs_dir()
+        dirs = [main / name for name in sorted(set(CRAWL_LOG_FOLDERS.values()))]
+        dirs.append(Path("logs") / "audit")  # legacy flat location
+        return dirs
+
+    @staticmethod
+    def _find_audit_log_files(audit_session_id: str) -> List[Path]:
+        found: List[Path] = []
+        for logs_dir in AuditLogManager._audit_file_search_dirs():
+            if not logs_dir.exists():
+                continue
+            found.extend(logs_dir.glob(f"audit_*_{audit_session_id}.txt"))
+            legacy = logs_dir / f"audit_{audit_session_id}.log"
+            if legacy.exists():
+                found.append(legacy)
+        found.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+        return found
     
     @staticmethod
     def get_audit_logs(audit_session_id: str) -> List[Dict[str, Any]]:
@@ -635,22 +669,15 @@ class AuditLogManager:
     
     @staticmethod
     def _get_audit_logs_from_file(audit_session_id: str) -> List[Dict[str, Any]]:
-        """Fallback method to get logs from file"""
-        logs_dir = Path("logs") / "audit"
-        # Prefer dated .txt files (current format); fall back to legacy .log names
-        candidates = sorted(
-            logs_dir.glob(f"audit_*_{audit_session_id}.txt"),
-            key=lambda p: p.stat().st_mtime,
-            reverse=True,
-        ) if logs_dir.exists() else []
-        log_file = candidates[0] if candidates else logs_dir / f"audit_{audit_session_id}.log"
-        
-        if not log_file.exists():
+        """Fallback method to get logs from platform crawl folders (or legacy audit/)."""
+        candidates = AuditLogManager._find_audit_log_files(audit_session_id)
+        if not candidates:
             return []
+        log_file = candidates[0]
         
         logs = []
         try:
-            with open(log_file, 'r') as f:
+            with open(log_file, 'r', encoding="utf-8") as f:
                 for line in f:
                     if line.strip():
                         # Parse log line (basic parsing)
@@ -670,39 +697,37 @@ class AuditLogManager:
     @staticmethod
     def cleanup_old_logs(days: int = 30):
         """Clean up audit logs older than specified days"""
-        logs_dir = Path("logs") / "audit"
-        if not logs_dir.exists():
-            return
-        
         cutoff_time = datetime.now(timezone.utc).timestamp() - (days * 24 * 60 * 60)
-        
-        for pattern in ("audit_*.txt", "audit_*.log"):
-            for log_file in logs_dir.glob(pattern):
-                if log_file.stat().st_mtime < cutoff_time:
-                    try:
-                        log_file.unlink()
-                        logging.info(f"Deleted old audit log: {log_file}")
-                    except Exception as e:
-                        logging.error(f"Error deleting log file {log_file}: {e}")
+
+        for logs_dir in AuditLogManager._audit_file_search_dirs():
+            if not logs_dir.exists():
+                continue
+            for pattern in ("audit_*.txt", "audit_*.log"):
+                for log_file in logs_dir.glob(pattern):
+                    if log_file.stat().st_mtime < cutoff_time:
+                        try:
+                            log_file.unlink()
+                            logging.info(f"Deleted old audit log: {log_file}")
+                        except Exception as e:
+                            logging.error(f"Error deleting log file {log_file}: {e}")
     
     @staticmethod
     def get_recent_audits(limit: int = 10) -> List[Dict[str, Any]]:
         """Get recent audit sessions"""
-        logs_dir = Path("logs") / "audit"
-        if not logs_dir.exists():
-            return []
-        
         audit_files = []
-        for pattern in ("audit_*.txt", "audit_*.log"):
-            for log_file in logs_dir.glob(pattern):
-                stat = log_file.stat()
-                audit_files.append({
-                    "audit_session_id": log_file.stem.replace("audit_", ""),
-                    "file_path": str(log_file),
-                    "created_time": datetime.fromtimestamp(stat.st_ctime, timezone.utc).isoformat(),
-                    "modified_time": datetime.fromtimestamp(stat.st_mtime, timezone.utc).isoformat(),
-                    "size_bytes": stat.st_size
-                })
+        for logs_dir in AuditLogManager._audit_file_search_dirs():
+            if not logs_dir.exists():
+                continue
+            for pattern in ("audit_*.txt", "audit_*.log"):
+                for log_file in logs_dir.glob(pattern):
+                    stat = log_file.stat()
+                    audit_files.append({
+                        "audit_session_id": log_file.stem.replace("audit_", ""),
+                        "file_path": str(log_file),
+                        "created_time": datetime.fromtimestamp(stat.st_ctime, timezone.utc).isoformat(),
+                        "modified_time": datetime.fromtimestamp(stat.st_mtime, timezone.utc).isoformat(),
+                        "size_bytes": stat.st_size
+                    })
         
         # Sort by modification time (newest first)
         audit_files.sort(key=lambda x: x["modified_time"], reverse=True)

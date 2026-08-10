@@ -8,6 +8,34 @@ from core.heal.launch.core.scenario_registry import parse_form_tracking_scenario
 
 InteractionFn = Callable[[Any, Dict[str, Any]], Awaitable[None]]
 
+
+class MissingElementContextError(RuntimeError):
+    """Raised when click/hover proof has no healed selector (Phase 5)."""
+
+    reason = "missing_element_context"
+
+    def __init__(self, message: str = "missing_element_context") -> None:
+        super().__init__(message)
+
+
+def _allow_generic_click() -> bool:
+    try:
+        from env_defaults import env_heal_proof_allow_generic_click
+
+        return bool(env_heal_proof_allow_generic_click())
+    except Exception:
+        return False
+
+
+def _allow_side_effects() -> bool:
+    try:
+        from env_defaults import env_heal_proof_allow_side_effects
+
+        return bool(env_heal_proof_allow_side_effects())
+    except Exception:
+        return False
+
+
 _CLICK_PHONE_SCRIPT = """
 () => {
   const links = Array.from(document.querySelectorAll('a[href^="tel:"], a[href*="tel:"]'));
@@ -61,19 +89,45 @@ async def click_interaction(page, context: Dict[str, Any]) -> None:
     scenario_id = str(context.get("scenario_id") or "").strip().lower()
     filter_key = str(context.get("interaction_filter_key") or "").strip().lower()
     element = context.get("element_context") or {}
-    selector = str(element.get("placement_id") or element.get("selector") or "").strip()
+    if not isinstance(element, dict):
+        element = {}
+
+    # Prefer heal-scoped CSS (auth/phone family selectors). Never treat placement_id
+    # tokens like "card_listing" as querySelector targets.
+    from core.heal.launch.core.launch_rule_scope import resolve_element_selector_for_heal
+
+    element_for_selector = {
+        **element,
+        "selector": str(
+            context.get("element_selector")
+            or element.get("selector")
+            or element.get("css_selector")
+            or element.get("element_selector")
+            or ""
+        ).strip(),
+    }
+    selector = resolve_element_selector_for_heal(filter_key, element_for_selector)
+
     if selector:
-        await page.evaluate(
+        clicked = await page.evaluate(
             """
             (sel) => {
-              const el = document.querySelector(sel);
-              if (!el) return;
-              el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }));
+              const all = Array.from(document.querySelectorAll(sel));
+              const target = all.find((node) => {
+                const r = node.getBoundingClientRect();
+                return r.width > 0 && r.height > 0;
+              }) || all[0];
+              if (!target) return false;
+              target.dispatchEvent(
+                new MouseEvent('click', { bubbles: true, cancelable: true, view: window })
+              );
+              return true;
             }
             """,
             selector,
         )
-        return
+        if clicked:
+            return
 
     if scenario_id == "click_to_phone_tracking" or filter_key == "click_phone":
         clicked = await page.evaluate(_CLICK_PHONE_SCRIPT)
@@ -84,7 +138,10 @@ async def click_interaction(page, context: Dict[str, Any]) -> None:
         if clicked:
             return
 
-    await page.evaluate(_GENERIC_CLICK_SCRIPT)
+    if _allow_generic_click():
+        await page.evaluate(_GENERIC_CLICK_SCRIPT)
+        return
+    raise MissingElementContextError("missing_element_context")
 
 
 async def scroll_interaction(page, context: Dict[str, Any]) -> None:
@@ -106,12 +163,71 @@ async def scroll_interaction(page, context: Dict[str, Any]) -> None:
 
 async def form_interaction(page, context: Dict[str, Any]) -> None:
     scenario_id = str(context.get("scenario_id") or "")
+    filter_key = str(context.get("interaction_filter_key") or "").strip().lower()
+    element_selector = str(context.get("element_selector") or "").strip()
     parsed = parse_form_tracking_scenario(scenario_id) or {}
     phase = str(parsed.get("phase_key") or parsed.get("phase") or "formstart").lower()
+
+    # Input / selection-change: prefer family/element CSS and fire change (not form focus).
+    input_keys = {
+        "text_input",
+        "checkbox_selection",
+        "radio_button_selection",
+        "date_picker",
+        "file_upload",
+        "otp_input",
+        "sort_selection",
+        "multi_select_dropdown",
+    }
+    if (
+        filter_key in input_keys
+        or any(tok in scenario_id for tok in input_keys)
+        or "input" in str(context.get("category") or "").lower()
+        or "selection" in str(context.get("category") or "").lower()
+    ):
+        from core.heal.launch.core.launch_rule_scope import resolve_element_selector_for_heal
+
+        meta = context.get("element_metadata")
+        meta = meta if isinstance(meta, dict) else {}
+        selector = element_selector or resolve_element_selector_for_heal(filter_key, meta)
+        await page.evaluate(
+            """
+            (sel) => {
+              const pick = () => {
+                if (sel) {
+                  try {
+                    const hit = document.querySelector(sel);
+                    if (hit) return hit;
+                  } catch (e) {}
+                }
+                return document.querySelector(
+                  'input:not([type="hidden"]):not([type="submit"]):not([type="button"]),textarea,select'
+                );
+              };
+              const el = pick();
+              if (!el) return;
+              if (el.type === 'checkbox' || el.type === 'radio') {
+                el.checked = true;
+              } else if (el.type === 'file') {
+                // Do not set files (PII / browser security); still fire change for listeners.
+              } else if (el.tagName === 'SELECT') {
+                if (el.options && el.options.length > 1) el.selectedIndex = 1;
+              } else if (!el.value) {
+                el.value = el.type === 'email' ? 'test@example.com' : 'test';
+              }
+              el.dispatchEvent(new Event('input', { bubbles: true }));
+              el.dispatchEvent(new Event('change', { bubbles: true }));
+            }
+            """,
+            selector,
+        )
+        return
+
+    allow_commit = _allow_side_effects()
     if phase in {"formsubmit", "submit"}:
         await page.evaluate(
             """
-            () => {
+            (allowCommit) => {
               const form = document.querySelector('form');
               if (!form) return;
               const inputs = form.querySelectorAll(
@@ -130,17 +246,23 @@ async def form_interaction(page, context: Dict[str, Any]) -> None:
                 input.dispatchEvent(new Event('input', { bubbles: true }));
                 input.dispatchEvent(new Event('change', { bubbles: true }));
               });
+              if (!allowCommit) {
+                form.addEventListener('submit', (e) => e.preventDefault(), { once: true });
+                form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+                return;
+              }
               const submit = form.querySelector('[type="submit"], button:not([type="button"])');
               if (submit) submit.click();
               else if (typeof form.requestSubmit === 'function') form.requestSubmit();
             }
-            """
+            """,
+            allow_commit,
         )
         return
     if phase in {"fielderror", "formvalidationerror", "validation"}:
         await page.evaluate(
             """
-            () => {
+            (allowCommit) => {
               const form = document.querySelector('form');
               if (!form) return;
               const required = form.querySelectorAll(
@@ -158,11 +280,17 @@ async def form_interaction(page, context: Dict[str, Any]) -> None:
                 el.dispatchEvent(new Event('change', { bubbles: true }));
                 el.dispatchEvent(new Event('invalid', { bubbles: true }));
               });
+              if (!allowCommit) {
+                form.addEventListener('submit', (e) => e.preventDefault(), { once: true });
+                form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+                return;
+              }
               const submit = form.querySelector('[type="submit"], button:not([type="button"])');
               if (submit) submit.click();
               else if (typeof form.requestSubmit === 'function') form.requestSubmit();
             }
-            """
+            """,
+            allow_commit,
         )
         return
     await page.evaluate(
@@ -183,9 +311,10 @@ async def form_interaction(page, context: Dict[str, Any]) -> None:
 
 
 async def search_interaction(page, context: Dict[str, Any]) -> None:
+    allow_commit = _allow_side_effects()
     await page.evaluate(
         """
-        () => {
+        (allowCommit) => {
           const input = document.querySelector(
             'input[type="search"], input[name*="search" i], input[id*="search" i], ' +
             'input[placeholder*="search" i], input[aria-label*="search" i]'
@@ -196,6 +325,11 @@ async def search_interaction(page, context: Dict[str, Any]) -> None:
           input.dispatchEvent(new Event('input', { bubbles: true }));
           const form = input.closest('form');
           if (form) {
+            if (!allowCommit) {
+              form.addEventListener('submit', (e) => e.preventDefault(), { once: true });
+              form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+              return;
+            }
             const submit = form.querySelector('[type="submit"], button:not([type="button"])');
             if (submit) {
               submit.click();
@@ -208,49 +342,83 @@ async def search_interaction(page, context: Dict[str, Any]) -> None:
             new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true })
           );
         }
-        """
+        """,
+        allow_commit,
     )
 
 
 async def hover_interaction(page, context: Dict[str, Any]) -> None:
     element = context.get("element_context") or {}
-    selector = str(element.get("placement_id") or element.get("selector") or "").strip()
+    if not isinstance(element, dict):
+        element = {}
+    from core.heal.launch.core.launch_rule_scope import resolve_element_selector_for_heal
+
+    filter_key = str(context.get("interaction_filter_key") or "").strip().lower()
+    selector = resolve_element_selector_for_heal(
+        filter_key,
+        {
+            **element,
+            "selector": str(
+                element.get("selector") or element.get("element_selector") or ""
+            ).strip(),
+        },
+    )
+    if not selector:
+        # placement_id is often not a CSS selector; only use when it looks like one
+        placement = str(element.get("placement_id") or "").strip()
+        if placement.startswith(".") or placement.startswith("#") or " " in placement or "[" in placement:
+            selector = placement
+        else:
+            selector = str(element.get("selector") or "").strip()
     if selector:
         await page.hover(selector, timeout=5000)
         return
-    await page.evaluate(
-        """
-        () => {
-          const candidates = Array.from(
-            document.querySelectorAll('a[href], button, [role="button"], [title], img')
-          );
-          const target = candidates.find((el) => {
-            const rect = el.getBoundingClientRect();
-            return rect.width > 0 && rect.height > 0;
-          });
-          if (!target) return;
-          target.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
-          target.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true }));
-        }
-        """
-    )
+    if _allow_generic_click():
+        await page.evaluate(
+            """
+            () => {
+              const candidates = Array.from(
+                document.querySelectorAll('a[href], button, [role="button"], [title], img')
+              );
+              const target = candidates.find((el) => {
+                const rect = el.getBoundingClientRect();
+                return rect.width > 0 && rect.height > 0;
+              });
+              if (!target) return;
+              target.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+              target.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true }));
+            }
+            """
+        )
+        return
+    raise MissingElementContextError("missing_element_context")
 
 
 async def video_interaction(page, context: Dict[str, Any]) -> None:
+    allow_commit = _allow_side_effects()
     await page.evaluate(
         """
-        () => {
+        (allowCommit) => {
           const video = document.querySelector('video');
           if (video) {
-            video.play().catch(() => {});
+            try { video.muted = true; } catch (e) {}
+            const playPromise = video.play();
+            if (playPromise && typeof playPromise.catch === 'function') {
+              playPromise.catch(() => {});
+            }
+            if (!allowCommit) {
+              setTimeout(() => { try { video.pause(); } catch (e) {} }, 250);
+            }
             return;
           }
+          if (!allowCommit) return;
           const playBtn = document.querySelector(
             '[aria-label*="play" i], [class*="play" i], button[data-action="play"], .play-button'
           );
           if (playBtn) playBtn.click();
         }
-        """
+        """,
+        allow_commit,
     )
 
 

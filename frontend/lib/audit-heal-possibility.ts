@@ -1,3 +1,4 @@
+import { asString, firstString } from "@/lib/as-string"
 /**
  * Heal possibility subtitles for audit table rows (DL / Tag / Beacon matrix).
  * DL contract is not editable in this version — only wiring recovery is shown.
@@ -43,7 +44,7 @@ type UrlGroupLike = {
 }
 
 function normalizeStatus(status: unknown): string {
-  return String(status ?? "")
+  return asString(status)
     .trim()
     .toUpperCase()
 }
@@ -78,23 +79,23 @@ export function hasSsBeacon(observed?: Record<string, unknown> | null): boolean 
   return beacons.some((item) => {
     if (!item || typeof item !== "object") return false
     const row = item as Record<string, unknown>
-    const url = String(row.url || "")
+    const url = asString(row.url)
     if (url.includes("/b/ss/")) return true
-    const kind = String(row.kind || "").trim()
+    const kind = asString(row.kind)
     return kind === "INTERACTION" || kind === "PAGE_VIEW"
   })
 }
 
 function iterationScenarioId(iteration: UrlGroupIteration): string {
-  return String(iteration.scenario_id || "")
+  return asString(iteration.scenario_id)
     .trim()
     .toLowerCase()
 }
 
 function flattenUrlGroupIterations(urlGroup: UrlGroupLike): UrlGroupIteration[] {
   const rows: UrlGroupIteration[] = []
-  for (const cat of urlGroup.allCategories || []) {
-    for (const iteration of cat.iterations || []) {
+  for (const cat of urlGroup.allCategories ?? []) {
+    for (const iteration of cat.iterations ?? []) {
       if (iteration && typeof iteration === "object") {
         rows.push(iteration)
       }
@@ -111,7 +112,7 @@ function scenarioPassed(iterations: UrlGroupIteration[], scenarioIds: Set<string
 }
 
 function detailsMentionDataLayerFound(iteration: UrlGroupIteration): boolean {
-  const details = String(iteration.details || iteration.ui_details || "")
+  const details = firstString(iteration.details, iteration.ui_details)
   return /data layer event found/i.test(details)
 }
 
@@ -192,7 +193,7 @@ export function resolveHealPossibilityLabel(input: {
   siteSignals: SiteTrackingSignals
 }): HealPossibilityResult {
   const status = normalizeStatus(input.status)
-  const gapCode = String(input.gap_code || "")
+  const gapCode = asString(input.gap_code)
     .trim()
     .toLowerCase()
 

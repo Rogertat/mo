@@ -1,7 +1,7 @@
 """Single source of truth for browser data-layer global names.
 
 Resolution order for heal/audit namespaces:
-1. Site-observed capture ``namespace`` (adobeDataLayer, dataLayer, digitalData, …)
+1. Site-observed capture ``namespace`` (adobeDataLayer, dataLayer, digitalData, citiData, …)
 2. Platform default when the capture omitted namespace
 """
 
@@ -19,6 +19,7 @@ from core.contract.blueprint.defaults import (
 NAMESPACE_ADOBE_DATA_LAYER = "adobeDataLayer"
 NAMESPACE_DATA_LAYER = "dataLayer"
 NAMESPACE_DIGITAL_DATA = "digitalData"
+NAMESPACE_CITI_DATA = "citiData"
 NAMESPACE_ALLOY = "alloy"
 
 # Capture hook / dual-tag watch list (order matters for preference ties).
@@ -26,6 +27,7 @@ KNOWN_DATA_LAYER_GLOBALS: Tuple[str, ...] = (
     NAMESPACE_ADOBE_DATA_LAYER,
     NAMESPACE_DATA_LAYER,
     NAMESPACE_DIGITAL_DATA,
+    NAMESPACE_CITI_DATA,
 )
 
 # Platform → default window global when site capture omitted namespace.
@@ -212,6 +214,7 @@ __all__ = [
     "KNOWN_DATA_LAYER_GLOBALS",
     "NAMESPACE_ADOBE_DATA_LAYER",
     "NAMESPACE_ALLOY",
+    "NAMESPACE_CITI_DATA",
     "NAMESPACE_DATA_LAYER",
     "NAMESPACE_DIGITAL_DATA",
     "PLATFORM_DEFAULT_NAMESPACE",

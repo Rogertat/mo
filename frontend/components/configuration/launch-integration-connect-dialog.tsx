@@ -9,7 +9,7 @@ import {
 } from "@/components/ui/dialog";
 import { LaunchConfigureWizard } from "@/components/launch-configure-wizard";
 
-type LaunchIntegrationConnectDialogProps = {
+type LaunchIntegrationConnectDialogProps = Readonly<{
   open: boolean;
   onOpenChange: (open: boolean) => void;
   isConnected: boolean;
@@ -17,7 +17,7 @@ type LaunchIntegrationConnectDialogProps = {
   initialValues: Record<string, string | boolean>;
   onConnect: (credentials: Record<string, string | boolean>) => Promise<void>;
   onDisconnect: () => Promise<void>;
-};
+}>;
 
 export function LaunchIntegrationConnectDialog({
   open,

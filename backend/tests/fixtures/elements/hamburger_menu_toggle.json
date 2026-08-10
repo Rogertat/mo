@@ -1,0 +1,17 @@
+{
+  "id": "hamburger_menu_toggle",
+  "description": "Genuine mobile nav opener (menu-toggle) — should stay hover/nav, not CTA click.",
+  "tag": "button",
+  "class": "menu-toggle navbar-toggler",
+  "class_name": "menu-toggle navbar-toggler",
+  "text": "Menu",
+  "link_kind": "",
+  "href": null,
+  "selector": "header button.menu-toggle",
+  "placement_id": "header_nav",
+  "parent_container": "header",
+  "aria_haspopup": "true",
+  "aria_label": "Open menu",
+  "interaction_kind": "hover_dropdown",
+  "nav_role": "menu_toggle"
+}

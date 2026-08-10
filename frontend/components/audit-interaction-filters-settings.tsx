@@ -39,27 +39,27 @@ function emptyState(): AuditInteractionFiltersState {
 
 function payloadToState(payload: AuditInteractionFiltersApiPayload): AuditInteractionFiltersState {
   return {
-    filterKeys: (payload.filter_keys || []).map((item) => ({
-      key: String(item.key || ""),
-      label: String(item.label || item.key || ""),
+    filterKeys: (payload.filter_keys ?? []).map((item) => ({
+      key: String(item.key ?? ""),
+      label: String(item.label ?? item.key ?? ""),
       description: item.description ?? null,
       engine_gate: item.engine_gate ?? null,
       taxonomy_category_key: item.taxonomy_category_key ?? null,
       taxonomy_category_label: item.taxonomy_category_label ?? null,
-      taxonomy_category_sort_order: Number(item.taxonomy_category_sort_order || 0),
+      taxonomy_category_sort_order: Number(item.taxonomy_category_sort_order ?? 0),
       execution_profile: item.execution_profile ?? null,
       is_active: item.is_active !== false,
-      sort_order: Number(item.sort_order || 0),
-      heal_issue_types: item.heal_issue_types || [],
+      sort_order: Number(item.sort_order ?? 0),
+      heal_issue_types: item.heal_issue_types ?? [],
     })),
-    scenarioFilterKey: { ...(payload.scenario_filter_key || {}) },
-    scenarioFilterKeyPrefix: { ...(payload.scenario_filter_key_prefix || {}) },
-    linkKindFilterKey: { ...(payload.link_kind_filter_key || {}) },
-    placementFilterKey: { ...(payload.placement_filter_key || {}) },
-    interactionKindFilterKey: { ...(payload.interaction_kind_filter_key || {}) },
-    logoHomeRule: { ...(payload.logo_home_rule || {}) },
+    scenarioFilterKey: { ...(payload.scenario_filter_key ?? {}) },
+    scenarioFilterKeyPrefix: { ...(payload.scenario_filter_key_prefix ?? {}) },
+    linkKindFilterKey: { ...(payload.link_kind_filter_key ?? {}) },
+    placementFilterKey: { ...(payload.placement_filter_key ?? {}) },
+    interactionKindFilterKey: { ...(payload.interaction_kind_filter_key ?? {}) },
+    logoHomeRule: { ...(payload.logo_home_rule ?? {}) },
     defaultClickFilterKey: payload.default_click_filter_key ?? null,
-    filterKeyToIssueTypes: { ...(payload.filter_key_to_issue_types || {}) },
+    filterKeyToIssueTypes: { ...(payload.filter_key_to_issue_types ?? {}) },
   }
 }
 
@@ -93,7 +93,7 @@ export function AuditInteractionFiltersSettings() {
   }, [])
 
   useEffect(() => {
-    void loadFilters()
+    loadFilters().catch(() => {})
   }, [loadFilters])
 
   const handleSave = async () => {
@@ -181,7 +181,7 @@ export function AuditInteractionFiltersSettings() {
   const categoryOptions = useMemo(() => {
     const seen = new Map<string, number>()
     for (const item of state.filterKeys) {
-      const label = item.taxonomy_category_label || "Uncategorized"
+      const label = item.taxonomy_category_label ?? "Uncategorized"
       const order = item.taxonomy_category_sort_order ?? 0
       if (!seen.has(label) || (seen.get(label) ?? 0) > order) {
         seen.set(label, order)
@@ -195,8 +195,8 @@ export function AuditInteractionFiltersSettings() {
   const categoryCatalog = useMemo((): InteractionCategoryOption[] => {
     const seen = new Map<string, InteractionCategoryOption>()
     for (const item of state.filterKeys) {
-      const key = (item.taxonomy_category_key || "").trim()
-      const label = (item.taxonomy_category_label || "").trim()
+      const key = (item.taxonomy_category_key ?? "").trim()
+      const label = (item.taxonomy_category_label ?? "").trim()
       if (!key || !label) continue
       const existing = seen.get(key)
       const sortOrder = item.taxonomy_category_sort_order ?? 0
@@ -215,10 +215,10 @@ export function AuditInteractionFiltersSettings() {
           !q ||
           item.key.toLowerCase().includes(q) ||
           item.label.toLowerCase().includes(q) ||
-          (item.taxonomy_category_label || "").toLowerCase().includes(q) ||
-          (item.engine_gate || "").toLowerCase().includes(q)
+          (item.taxonomy_category_label ?? "").toLowerCase().includes(q) ||
+          (item.engine_gate ?? "").toLowerCase().includes(q)
         const matchesCategory =
-          categoryFilter === "all" || (item.taxonomy_category_label || "Uncategorized") === categoryFilter
+          categoryFilter === "all" || (item.taxonomy_category_label ?? "Uncategorized") === categoryFilter
         const matchesStatus =
           statusFilter === "all" ||
           (statusFilter === "active" ? item.is_active : !item.is_active)
@@ -227,7 +227,7 @@ export function AuditInteractionFiltersSettings() {
       .sort((a, b) => {
         const catOrder = (a.taxonomy_category_sort_order ?? 0) - (b.taxonomy_category_sort_order ?? 0)
         if (catOrder !== 0) return catOrder
-        const catLabel = (a.taxonomy_category_label || "").localeCompare(b.taxonomy_category_label || "")
+        const catLabel = (a.taxonomy_category_label ?? "").localeCompare(b.taxonomy_category_label ?? "")
         if (catLabel !== 0) return catLabel
         return (a.sort_order ?? 0) - (b.sort_order ?? 0) || a.label.localeCompare(b.label)
       })
@@ -384,19 +384,19 @@ export function AuditInteractionFiltersSettings() {
                   <TableCell className="px-4 py-3 align-top">
                     <div className="space-y-1.5">
                       <Input
-                        value={item.taxonomy_category_label || ""}
+                        value={item.taxonomy_category_label ?? ""}
                         className="h-8 text-sm"
                         placeholder="Category label"
                         onChange={(e) => updateKey(item.key, { taxonomy_category_label: e.target.value })}
                       />
                       <span className="block text-xs text-muted-foreground truncate max-w-[180px]">
-                        {item.taxonomy_category_key || "—"}
+                        {item.taxonomy_category_key ?? "—"}
                       </span>
                     </div>
                   </TableCell>
                   <TableCell className="px-4 py-3 align-top">
                     <Input
-                      value={item.engine_gate || ""}
+                      value={item.engine_gate ?? ""}
                       className="h-8 text-sm font-mono"
                       placeholder="probe name"
                       onChange={(e) => updateKey(item.key, { engine_gate: e.target.value })}
@@ -404,7 +404,7 @@ export function AuditInteractionFiltersSettings() {
                   </TableCell>
                   <TableCell className="px-4 py-3 align-top">
                     <Input
-                      value={item.execution_profile || ""}
+                      value={item.execution_profile ?? ""}
                       className="h-8 text-sm"
                       placeholder="light"
                       onChange={(e) => updateKey(item.key, { execution_profile: e.target.value })}

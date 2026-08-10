@@ -1,3 +1,4 @@
+import { asString } from "@/lib/as-string"
 import type { DeployRequest, DeployRunStatus } from '@/lib/api/approvals-api';
 
 /**
@@ -55,7 +56,7 @@ export function isTerminalRunState(request: DeployRequest): boolean {
 export function isStrandedApproval(request: DeployRequest): boolean {
   return (
     request.status === 'approved' &&
-    !String(request.implementation_id || '').trim() &&
+    !asString(request.implementation_id) &&
     !request.run_status
   );
 }
@@ -65,9 +66,9 @@ export function isStrandedApproval(request: DeployRequest): boolean {
  * or cancelled rollback frees the heal for a fresh request. */
 function isBlockingRollback(request: DeployRequest, healImplementationId: string): boolean {
   if (request.action !== 'rollback') return false;
-  const target = String(
-    (request.payload as { implementation_id?: unknown } | null)?.implementation_id || '',
-  ).trim();
+  const target = asString(
+    (request.payload as { implementation_id?: unknown } | null)?.implementation_id,
+  );
   if (!target || target !== healImplementationId) return false;
   if (request.status === 'pending') return true;
   return request.status === 'approved' && request.run_status !== 'failed';
@@ -89,7 +90,7 @@ export function canRequestRollback(
   ) {
     return false;
   }
-  const healImplementationId = String(request.implementation_id || '').trim();
+  const healImplementationId = asString(request.implementation_id);
   if (!healImplementationId || !allRequests?.length) return true;
   return !allRequests.some((other) => isBlockingRollback(other, healImplementationId));
 }
@@ -115,7 +116,7 @@ export function describeDeployRequest(request: DeployRequest): DeployRequestDesc
     case 'approved':
       break;
     default:
-      return { label: request.status || 'Unknown', tone: 'muted' };
+      return { label: request.status ?? 'Unknown', tone: 'muted' };
   }
 
   const isRollback = request.action === 'rollback';

@@ -1,0 +1,10 @@
+{
+  "status": "passed",
+  "all_pass": true,
+  "rows": [
+    {
+      "row_key": "https://example.com::Click::cta::0",
+      "status": "PASS"
+    }
+  ]
+}

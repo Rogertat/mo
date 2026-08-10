@@ -114,6 +114,9 @@ else:
 
 import importlib
 
+BACKEND_MAIN_PY_ROUTERS_IMPORT = "backend/main.py:routers_import"
+
+
 def _import_controller(module_name: str):
     try:
         return importlib.import_module(f"controllers.{module_name}")
@@ -127,7 +130,7 @@ def _import_controller(module_name: str):
         )
         _agent_dbg(
             "H1",
-            "backend/main.py:routers_import",
+            BACKEND_MAIN_PY_ROUTERS_IMPORT,
             "Controller import failed",
             {"module": module_name, "error": str(e), "sys_executable": sys.executable, "pid": os.getpid()},
         )
@@ -153,14 +156,14 @@ routers_available = base_routes is not None
 if routers_available:
     _agent_dbg(
         "H1",
-        "backend/main.py:routers_import",
+        BACKEND_MAIN_PY_ROUTERS_IMPORT,
         "Routers import ok",
         {"routers_available": True, "sys_executable": sys.executable, "pid": os.getpid()},
     )
 else:
     _agent_dbg(
         "H1",
-        "backend/main.py:routers_import",
+        BACKEND_MAIN_PY_ROUTERS_IMPORT,
         "Routers import failed",
         {"error": "base_controller unavailable", "sys_executable": sys.executable, "pid": os.getpid()},
     )
@@ -711,9 +714,15 @@ register_exception_handlers(app)
 @app.on_event("startup")
 async def startup_scheduler_event():
     """Start server-side audit scheduler loop."""
+    from core.jobs.audit_runtime_mode import PROCESS_FASTAPI, log_audit_runtime_mode
     from core.jobs.audit_task_config import durable_orchestration_enabled
     from core.realtime.audit_progress_bridge import AuditProgressBridge
     from core.realtime.websocket_manager import websocket_manager
+
+    try:
+        log_audit_runtime_mode(process=PROCESS_FASTAPI)
+    except Exception as runtime_exc:
+        logger.warning("AUDIT_RUNTIME_MODE log failed: %s", runtime_exc)
 
     websocket_manager.register_main_loop(asyncio.get_running_loop())
 
@@ -726,6 +735,11 @@ async def startup_scheduler_event():
             )
 
             ensure_deploy_request_governance_columns(engine)
+            from db.migration.add_audit_last_progress_at import (
+                ensure_audit_last_progress_at_column,
+            )
+
+            ensure_audit_last_progress_at_column(engine)
             from db.migration.ensure_interaction_management_columns import (
                 ensure_interaction_management_entry_columns,
             )
@@ -738,6 +752,17 @@ async def startup_scheduler_event():
             # A fresh process has no live background heals: anything still
             # 'implementing'/'running' is dead and must surface as failed (P4).
             run_startup_deploy_reconciliation()
+            try:
+                from core.jobs.audit_reaper import reap_orphaned_running_audits
+
+                reaper_result = reap_orphaned_running_audits()
+                logger.info(
+                    "Audit orphan reaper: failed=%s handed=%s",
+                    len(reaper_result.get("failed") or []),
+                    len(reaper_result.get("handed_to_watchdog") or []),
+                )
+            except Exception as reaper_err:
+                logger.warning("Audit orphan reaper skipped: %s", reaper_err)
             from core.heal.interaction_config import bootstrap_heal_interaction_mappings
             from core.audit.interaction_filter_service import bootstrap_audit_interaction_filters
             from core.contract.blueprint.registry import bootstrap_tracking_blueprint_registry
@@ -770,6 +795,12 @@ async def startup_scheduler_event():
                 app.state.audit_scheduler_stop_event = stop_event
                 app.state.audit_scheduler_task = asyncio.create_task(scheduler_loop(stop_event))
                 logger.info("Audit scheduler API loop started successfully")
+                try:
+                    from core.jobs.audit_schedule_health import log_schedule_runtime_health
+
+                    await asyncio.to_thread(log_schedule_runtime_health, force=True)
+                except Exception as health_exc:
+                    logger.warning("Audit schedule runtime health probe failed: %s", health_exc)
             except Exception as e:
                 logger.exception(f"Failed to start audit scheduler: {e}")
         else:
@@ -954,6 +985,9 @@ app.add_middleware(
 )
 
 from middleware.request_logging import ApiRequestLoggingMiddleware
+
+LABEL_NOVNC_IS_NOT_AVAILABLE_ON_WINDOWS_HOSTS = "noVNC is not available on Windows hosts"
+API_V1_NOVNC_STATUS = "/api/v1/novnc/status"
 
 app.add_middleware(ApiRequestLoggingMiddleware)
 
@@ -1358,7 +1392,7 @@ async def start_novnc_endpoint():
     if not _novnc_linux_supported():
         return {
             "success": False,
-            "message": "noVNC is not available on Windows hosts",
+            "message": LABEL_NOVNC_IS_NOT_AVAILABLE_ON_WINDOWS_HOSTS,
             "status": _novnc_unavailable_status(),
             "linux_commands_used": False,
         }
@@ -1383,7 +1417,7 @@ async def restart_novnc_endpoint():
     if not _novnc_linux_supported():
         return {
             "success": False,
-            "message": "noVNC is not available on Windows hosts",
+            "message": LABEL_NOVNC_IS_NOT_AVAILABLE_ON_WINDOWS_HOSTS,
             "status": _novnc_unavailable_status(),
             "linux_commands_used": False,
         }
@@ -1406,7 +1440,7 @@ async def stop_novnc_endpoint():
     if not _novnc_linux_supported():
         return {
             "success": False,
-            "message": "noVNC is not available on Windows hosts",
+            "message": LABEL_NOVNC_IS_NOT_AVAILABLE_ON_WINDOWS_HOSTS,
             "status": _novnc_unavailable_status(),
             "linux_commands_used": False,
         }
@@ -1419,7 +1453,7 @@ async def stop_novnc_endpoint():
     }
 
 
-@app.get("/api/v1/novnc/status", tags=["🖥️ noVNC Management"])
+@app.get(API_V1_NOVNC_STATUS, tags=["🖥️ noVNC Management"])
 async def novnc_status_endpoint():
     """📊 Get noVNC environment status"""
     if not _novnc_linux_supported():
@@ -1447,7 +1481,7 @@ async def novnc_info_endpoint():
             "start": "/api/v1/novnc/start",
             "restart": "/api/v1/novnc/restart",
             "stop": "/api/v1/novnc/stop",
-            "status": "/api/v1/novnc/status",
+            "status": API_V1_NOVNC_STATUS,
             "info": "/api/v1/novnc/info",
             "connect": "/api/v1/novnc/connect"
         }
@@ -1519,7 +1553,7 @@ def read_root():
         "validation_test": "/api/v1/analytics/validation-test" if analytics_status == "active" else None,
         "debug_validation": "/api/v1/analytics/debug-validation" if analytics_status == "active" else None,
         "xrapper_validation": "/api/validation" if validation_status == "active" else None,
-        "novnc_management": "/api/v1/novnc/status",
+        "novnc_management": API_V1_NOVNC_STATUS,
         "remote_desktop": NOVNC_URL if novnc_status == "active" else None,
         "status": "running",
         "linux_commands_integration": True,
@@ -1539,7 +1573,7 @@ def read_root():
             "analytics_results": "/api/validation/results",
             "analytics_enhanced": "/api/v1/analytics/enhanced-test",
             "analytics_debug": "/api/v1/analytics/debug-validation",
-            "novnc_control": "/api/v1/novnc/status",
+            "novnc_control": API_V1_NOVNC_STATUS,
             "health_check": "/health"
         }
     }

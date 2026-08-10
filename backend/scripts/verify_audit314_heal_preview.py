@@ -24,6 +24,9 @@ from core.heal.launch.core.metrics_matcher import (
     list_metric_specs_from_goals,
 )
 
+
+LABEL_BUTTON_CTA = "Button / CTA"
+
 TARGET_SCENARIOS = {
     "click_to_phone_tracking",
     "click_to_whatsapp_tracking",
@@ -47,7 +50,7 @@ def main() -> int:
             {
                 "scenario_id": scenario_id,
                 "scenario_title": scenario.get("scenario_title"),
-                "category": "Button / CTA",
+                "category": LABEL_BUTTON_CTA,
                 "source_url": scenario.get("source_url"),
                 "interaction_filter_key": scenario.get("interaction_filter_key"),
                 "gap_code": scenario.get("gap_code"),
@@ -109,8 +112,8 @@ def main() -> int:
         "scoped_project_data": scoped,
         "scenario_ids": [row["scenario_id"] for row in heal_rows],
         "heal_rows": heal_rows,
-        "issue_types": ["Button / CTA"],
-        "categories": ["Button / CTA"],
+        "issue_types": [LABEL_BUTTON_CTA],
+        "categories": [LABEL_BUTTON_CTA],
         "row_keys": row_keys,
     }
     request = urllib.request.Request(

@@ -37,7 +37,10 @@ from core.heal.launch.core.deploy_plan import (
     resolve_scoped_project_data_for_heal,
     validate_heal_deploy_project_data,
 )
-from core.heal.launch.core.runtime_proof import enrich_heal_rows_source_urls
+from core.heal.launch.core.runtime_proof import (
+    enrich_heal_rows_element_context,
+    enrich_heal_rows_source_urls,
+)
 from core.platform.launch.rule_components import (
     build_rule_component_payloads,
     build_send_beacon_settings,
@@ -181,7 +184,7 @@ data_processor = SimpleDataProcessor()
 
 logger = logging.getLogger(__name__)
 
-from models.autotag_api_schemas import DynamicImplementationRequest, OAuthRequest, GtmSchemaDetails, GtmConfigureRequest, GtmTriggerImplementationRequest, AdobeTriggerImplementationRequest, AdobeHealImpactRequest, AdobeHealVerificationRequest, AdobeHealValidationLogRequest, AdobeHealRuntimeProofRequest, AdobeSendBeaconPreviewRequest, GtmRollbackRequest, AdobeRollbackRequest, AepTriggerImplementationRequest, AepHealPreviewRequest, AepHealRuntimeProofRequest, GtmHealRuntimeProofRequest, AepRollbackRequest, GtmOAuthStartRequest, GtmOAuthExchangeRequest, GtmApiCredentialsBody, GtmListContainersRequest, GtmListWorkspacesRequest, GtmResolveContainerRequest, GtmResolveWorkspaceRequest, GtmListClientsRequest, PropertyCreateRequest, ExtensionCreateRequest, ReportSuites, AutotagProcess, ComprehensiveExtensionRequest, ExtensionResult, ComprehensiveExtensionResponse, BackgroundExtensionRequest, BackgroundExtensionResponse, ExtensionProgressUpdate
+from models.autotag_api_schemas import DynamicImplementationRequest, OAuthRequest, GtmSchemaDetails, GtmConfigureRequest, GtmTriggerImplementationRequest, AdobeTriggerImplementationRequest, AdobeHealImpactRequest, AdobeHealVerificationRequest, AdobeHealValidationLogRequest, AdobeHealRuntimeProofRequest, AdobeSendBeaconPreviewRequest, GtmRollbackRequest, AdobeRollbackRequest, AepTriggerImplementationRequest, AepHealPreviewRequest, AepHealRuntimeProofRequest, GtmHealRuntimeProofRequest, GtmHealPreviewRequest, AepRollbackRequest, GtmOAuthStartRequest, GtmOAuthExchangeRequest, GtmApiCredentialsBody, GtmListContainersRequest, GtmListWorkspacesRequest, GtmResolveContainerRequest, GtmResolveWorkspaceRequest, GtmListClientsRequest, PropertyCreateRequest, ExtensionCreateRequest, ReportSuites, AutotagProcess, ComprehensiveExtensionRequest, ExtensionResult, ComprehensiveExtensionResponse, BackgroundExtensionRequest, BackgroundExtensionResponse, ExtensionProgressUpdate
 router = APIRouter(prefix="/api/autotag", tags=["Autotag Configuration"])
 
 from core.constants.autotag import (
@@ -191,6 +194,20 @@ from core.constants.autotag import (
     GTM_SERVER_CLIENT_REGION_DEFAULT,
     GTM_TOKEN_URL,
 )
+
+MSG_ROLLBACK_FAILED_AFTER_THE_APPROVAL_WAS_USED = "rollback failed after the approval was used"
+MIME_FORM_URLENCODED = "application/x-www-form-urlencoded"
+MIME_APPLICATION_JSON = "application/json"
+MIME_VND_API_JSON_REV1 = "application/vnd.api+json;revision=1"
+MIME_VND_API_JSON = "application/vnd.api+json"
+MSG_PROJECT_ID_IS_REQUIRED = "Project ID is required"
+MSG_PROJECT_NOT_FOUND = "Project not found"
+MSG_AUTOTAG_CONFIGURATION_NOT_FOUND = "Autotag configuration not found"
+HOST_EXAMPLE_COM = "example.com"
+MSG_CONFIG_ID_AND_PROJECT_ID_MISMATCH = "Config ID and Project ID mismatch"
+MSG_IMPLEMENTATION_NOT_FOUND = "Implementation not found"
+SUFFIX_MIN_JS = ".min.js"
+
 gtm_oauth_sessions: Dict[str, Dict[str, Any]] = {}
 
 # OAuth request model
@@ -256,9 +273,9 @@ async def _gtm_access_token_from_refresh(
                 "refresh_token": rt,
                 "grant_type": "refresh_token",
             },
-            headers={"Content-Type": "application/x-www-form-urlencoded"},
+            headers={"Content-Type": MIME_FORM_URLENCODED},
         )
-        data = resp.json() if resp.headers.get("content-type", "").startswith("application/json") else {}
+        data = resp.json() if resp.headers.get("content-type", "").startswith(MIME_APPLICATION_JSON) else {}
     if resp.status_code != 200 or not data.get("access_token"):
         err = data.get("error_description") or data.get("error") or resp.text
         raise HTTPException(
@@ -360,8 +377,8 @@ async def adobe_property_proxy(
         property_url = f"https://reactor.adobe.io/companies/{property_data.company_id}/properties"
         
         headers = {
-            'Accept': 'application/vnd.api+json;revision=1',
-            'Content-Type': 'application/vnd.api+json',
+            'Accept': MIME_VND_API_JSON_REV1,
+            'Content-Type': MIME_VND_API_JSON,
             'Authorization': property_data.access_token,
             'X-Api-Key': property_data.client_id,
             'X-Gw-Ims-Org-Id': property_data.organization_id
@@ -420,8 +437,8 @@ async def adobe_extension_proxy(
         extension_url = f"https://reactor.adobe.io/properties/{extension_data.property_id}/extensions"
         
         headers = {
-            'Accept': 'application/vnd.api+json;revision=1',
-            'Content-Type': 'application/vnd.api+json',
+            'Accept': MIME_VND_API_JSON_REV1,
+            'Content-Type': MIME_VND_API_JSON,
             'Authorization': extension_data.access_token,
             'X-Api-Key': extension_data.client_id,
             'X-Gw-Ims-Org-Id': extension_data.organization_id
@@ -545,7 +562,7 @@ async def create_autotag_config(
         # Check if project exists
         project_id = autotag_data.get("project_id")
         if not project_id:
-            raise HTTPException(status_code=400, detail="Project ID is required")
+            raise HTTPException(status_code=400, detail=MSG_PROJECT_ID_IS_REQUIRED)
         
         # Validate property ID
         property_id = autotag_data.get("property_id")
@@ -710,7 +727,7 @@ def create_autotag_with_property_update(
             project = db.get(ProjectDB, autotag_data.project_id)
             if not project:
                 logger.error(f"Project {autotag_data.project_id} not found")
-                raise HTTPException(status_code=404, detail="Project not found")
+                raise HTTPException(status_code=404, detail=MSG_PROJECT_NOT_FOUND)
             logger.info(f"Project found: {project.project_name or 'Unnamed Project'}")
         
         # Check if autotag config already exists for this project
@@ -834,7 +851,7 @@ def get_autotag_config(
     """Get a specific autotag configuration by ID"""
     autotag = db.get(AutotagDB, autotag_id)
     if not autotag:
-        raise HTTPException(status_code=404, detail="Autotag configuration not found")
+        raise HTTPException(status_code=404, detail=MSG_AUTOTAG_CONFIGURATION_NOT_FOUND)
     return _masked_autotag(autotag)
 
 @router.put("/{autotag_id}", response_model=Autotag)
@@ -848,13 +865,13 @@ def update_autotag_config(
     try:
         autotag = db.get(AutotagDB, autotag_id)
         if not autotag:
-            raise HTTPException(status_code=404, detail="Autotag configuration not found")
+            raise HTTPException(status_code=404, detail=MSG_AUTOTAG_CONFIGURATION_NOT_FOUND)
         
         # Check if project exists if project_id is being updated
         if autotag_data.project_id is not None:
             project = db.get(ProjectDB, autotag_data.project_id)
             if not project:
-                raise HTTPException(status_code=404, detail="Project not found")
+                raise HTTPException(status_code=404, detail=MSG_PROJECT_NOT_FOUND)
         
         # Update fields
         update_data = autotag_data.dict(exclude_unset=True)
@@ -887,7 +904,7 @@ def delete_autotag_config(
     try:
         autotag = db.get(AutotagDB, autotag_id)
         if not autotag:
-            raise HTTPException(status_code=404, detail="Autotag configuration not found")
+            raise HTTPException(status_code=404, detail=MSG_AUTOTAG_CONFIGURATION_NOT_FOUND)
         
         db.delete(autotag)
         db.commit()
@@ -912,7 +929,7 @@ def get_autotag_configs_by_project(
         # Check if project exists
         project = db.get(ProjectDB, project_id)
         if not project:
-            raise HTTPException(status_code=404, detail="Project not found")
+            raise HTTPException(status_code=404, detail=MSG_PROJECT_NOT_FOUND)
         
         statement = select(AutotagDB).where(AutotagDB.project_id == project_id)
         
@@ -940,7 +957,7 @@ def update_autotag_status(
     try:
         autotag = db.get(AutotagDB, autotag_id)
         if not autotag:
-            raise HTTPException(status_code=404, detail="Autotag configuration not found")
+            raise HTTPException(status_code=404, detail=MSG_AUTOTAG_CONFIGURATION_NOT_FOUND)
         
         autotag.is_active = is_active
         
@@ -1007,7 +1024,7 @@ def get_autotag_adobe_config(
     try:
         autotag = db.get(AutotagDB, autotag_id)
         if not autotag:
-            raise HTTPException(status_code=404, detail="Autotag configuration not found")
+            raise HTTPException(status_code=404, detail=MSG_AUTOTAG_CONFIGURATION_NOT_FOUND)
         
         # Return Adobe-specific configuration that can be used with Adobe AEP APIs
         adobe_config = {
@@ -1052,7 +1069,7 @@ def get_autotag_process_status(
     try:
         autotag = db.get(AutotagDB, autotag_id)
         if not autotag:
-            raise HTTPException(status_code=404, detail="Autotag configuration not found")
+            raise HTTPException(status_code=404, detail=MSG_AUTOTAG_CONFIGURATION_NOT_FOUND)
         
         # In a real implementation, you would check the actual status from a job queue or database
         # For now, we'll return a mock status
@@ -1129,7 +1146,7 @@ async def start_autotag_process(
     # Get the autotag configuration
     autotag = db.query(AutotagDB).filter(AutotagDB.id == autotag_id).first()
     if not autotag:
-        raise HTTPException(status_code=404, detail="Autotag configuration not found")
+        raise HTTPException(status_code=404, detail=MSG_AUTOTAG_CONFIGURATION_NOT_FOUND)
 
     # Store the process data in the database
     autotag.property_id = process_data.property_id
@@ -1158,7 +1175,7 @@ async def update_extension_ids(
 ):
     autotag = db.query(AutotagDB).filter(AutotagDB.id == autotag_id).first()
     if not autotag:
-        raise HTTPException(status_code=404, detail="Autotag configuration not found")
+        raise HTTPException(status_code=404, detail=MSG_AUTOTAG_CONFIGURATION_NOT_FOUND)
 
     # Update extension IDs
     if extension_data.analytics_extension_id:
@@ -1185,7 +1202,7 @@ async def get_process_status(
 ):
     autotag = db.query(AutotagDB).filter(AutotagDB.id == autotag_id).first()
     if not autotag:
-        raise HTTPException(status_code=404, detail="Autotag configuration not found")
+        raise HTTPException(status_code=404, detail=MSG_AUTOTAG_CONFIGURATION_NOT_FOUND)
 
     return {
         "status": autotag.status,
@@ -1666,8 +1683,8 @@ async def create_single_extension(
     }
 
     headers = {
-        'Accept': 'application/vnd.api+json;revision=1',
-        'Content-Type': 'application/vnd.api+json',
+        'Accept': MIME_VND_API_JSON_REV1,
+        'Content-Type': MIME_VND_API_JSON,
         'Authorization': access_token,
         'X-Api-Key': client_id,
         'X-Gw-Ims-Org-Id': organization_id
@@ -1695,7 +1712,7 @@ async def create_single_extension(
                 "response_data": response_data
             }
         else:
-            error_data = response.json() if response.headers.get('content-type', '').startswith('application/json') else {"error": response.text}
+            error_data = response.json() if response.headers.get('content-type', '').startswith(MIME_APPLICATION_JSON) else {"error": response.text}
             logger.error(f"❌ FAILED: {extension_type}")
             logger.error(f"💥 Error: {error_data}")
             return {
@@ -1716,7 +1733,7 @@ async def trigger_dynamic_autotag_implementation(
                 "value": {
                     "xdr_config": {
                         "project_title": "Test Project",
-                        "project_domain": "example.com",
+                        "project_domain": HOST_EXAMPLE_COM,
                         "project_platform": "web",
                         "goals": []
                     },
@@ -2007,7 +2024,7 @@ async def update_config_file_endpoint(
                 "goals": [],
                 "project_title": "Project",
                 "project_details": None,
-                "project_domain": "example.com",
+                "project_domain": HOST_EXAMPLE_COM,
                 "project_platform": "web"
             }
         }
@@ -2138,7 +2155,7 @@ async def update_config_file_direct(
                 "goals": [],
                 "project_title": "Project",
                 "project_details": None,
-                "project_domain": "example.com",
+                "project_domain": HOST_EXAMPLE_COM,
                 "project_platform": "web"
             }
         }
@@ -2248,7 +2265,7 @@ async def get_property_details(
             "property_id": property_id,
             "name": f"Property {property_id}",
             "platform": "web",
-            "domains": ["example.com"],
+            "domains": [HOST_EXAMPLE_COM],
             "created_at": datetime.now(timezone.utc).isoformat(),
             "status": "active"
         }
@@ -2300,7 +2317,7 @@ async def create_with_property_endpoint(
             "project_id": 1,
             "property_name": "Test Property",
             "company_id": "CO123456789",
-            "domains": ["example.com"],
+            "domains": [HOST_EXAMPLE_COM],
             "platform": "web"
         }
     ),
@@ -2453,7 +2470,7 @@ async def save_autotag_configuration(
                     },
                     "auto_tag_project_details": {
                         "project_title": "Test Project",
-                        "project_domain": "example.com",
+                        "project_domain": HOST_EXAMPLE_COM,
                         "project_platform": "web",
                         "goals": []
                     }
@@ -2473,7 +2490,7 @@ async def save_autotag_configuration(
         auto_tag_project_details = request.get("auto_tag_project_details", {})
         
         if not project_id:
-            raise HTTPException(status_code=400, detail="Project ID is required")
+            raise HTTPException(status_code=400, detail=MSG_PROJECT_ID_IS_REQUIRED)
         
         # Check if project exists
         project = db.get(ProjectDB, project_id)
@@ -2846,9 +2863,9 @@ async def gtm_oauth_exchange(
             token_resp = await client.post(
                 GTM_TOKEN_URL,
                 data=payload,
-                headers={"Content-Type": "application/x-www-form-urlencoded"},
+                headers={"Content-Type": MIME_FORM_URLENCODED},
             )
-            token_data = token_resp.json() if token_resp.headers.get("content-type", "").startswith("application/json") else {}
+            token_data = token_resp.json() if token_resp.headers.get("content-type", "").startswith(MIME_APPLICATION_JSON) else {}
 
         if token_resp.status_code != 200:
             error_detail = token_data.get("error_description") or token_data.get("error") or token_resp.text
@@ -2892,7 +2909,7 @@ async def gtm_list_accounts(
                 "https://tagmanager.googleapis.com/tagmanager/v2/accounts",
                 headers={"Authorization": f"Bearer {access_token}"},
             )
-        payload = resp.json() if resp.headers.get("content-type", "").startswith("application/json") else {}
+        payload = resp.json() if resp.headers.get("content-type", "").startswith(MIME_APPLICATION_JSON) else {}
         if resp.status_code != 200:
             err = payload.get("error", {}).get("message") if isinstance(payload.get("error"), dict) else payload.get("error")
             raise HTTPException(
@@ -2940,7 +2957,7 @@ async def gtm_list_containers(
                 url,
                 headers={"Authorization": f"Bearer {access_token}"},
             )
-        payload = resp.json() if resp.headers.get("content-type", "").startswith("application/json") else {}
+        payload = resp.json() if resp.headers.get("content-type", "").startswith(MIME_APPLICATION_JSON) else {}
         if resp.status_code != 200:
             err = payload.get("error", {}).get("message") if isinstance(payload.get("error"), dict) else payload.get("error")
             raise HTTPException(
@@ -3007,7 +3024,7 @@ async def gtm_list_workspaces(
                 url,
                 headers={"Authorization": f"Bearer {access_token}"},
             )
-        payload = resp.json() if resp.headers.get("content-type", "").startswith("application/json") else {}
+        payload = resp.json() if resp.headers.get("content-type", "").startswith(MIME_APPLICATION_JSON) else {}
         if resp.status_code != 200:
             err = payload.get("error", {}).get("message") if isinstance(payload.get("error"), dict) else payload.get("error")
             raise HTTPException(
@@ -3127,7 +3144,7 @@ async def gtm_list_clients(
                 status_code=resp.status_code,
                 detail=f"Failed to list GTM clients: {detail or resp.text}",
             )
-        data = resp.json() if resp.headers.get("content-type", "").startswith("application/json") else {}
+        data = resp.json() if resp.headers.get("content-type", "").startswith(MIME_APPLICATION_JSON) else {}
         clients = []
         for item in (data.get("client") or []):
             cid = str(item.get("clientId", "")).strip()
@@ -3256,9 +3273,9 @@ async def save_gtm_configuration(
                 token_response = await client.post(
                     "https://oauth2.googleapis.com/token",
                     data=token_payload,
-                    headers={"Content-Type": "application/x-www-form-urlencoded"},
+                    headers={"Content-Type": MIME_FORM_URLENCODED},
                 )
-                token_data = token_response.json() if token_response.headers.get("content-type", "").startswith("application/json") else {}
+                token_data = token_response.json() if token_response.headers.get("content-type", "").startswith(MIME_APPLICATION_JSON) else {}
 
                 if token_response.status_code == 200 and token_data.get("access_token"):
                     credentials_valid = True
@@ -3301,9 +3318,9 @@ async def save_gtm_configuration(
                 token_resp = await client.post(
                     "https://oauth2.googleapis.com/token",
                     data=token_payload,
-                    headers={"Content-Type": "application/x-www-form-urlencoded"},
+                    headers={"Content-Type": MIME_FORM_URLENCODED},
                 )
-                token_data = token_resp.json() if token_resp.headers.get("content-type", "").startswith("application/json") else {}
+                token_data = token_resp.json() if token_resp.headers.get("content-type", "").startswith(MIME_APPLICATION_JSON) else {}
                 if token_resp.status_code != 200 or not token_data.get("access_token"):
                     raise RuntimeError(f"Access token generation failed: {token_data.get('error', token_resp.text)}")
                 access_token = str(token_data.get("access_token"))
@@ -3369,7 +3386,7 @@ async def save_gtm_configuration(
                             containers_url,
                             headers={
                                 "Authorization": f"Bearer {access_token}",
-                                "Content-Type": "application/json",
+                                "Content-Type": MIME_APPLICATION_JSON,
                             },
                             json=container_create_payload,
                         )
@@ -3464,7 +3481,7 @@ async def save_gtm_configuration(
                             ws_url,
                             headers={
                                 "Authorization": f"Bearer {access_token}",
-                                "Content-Type": "application/json",
+                                "Content-Type": MIME_APPLICATION_JSON,
                             },
                             json=create_payload,
                         )
@@ -3520,7 +3537,7 @@ async def save_gtm_configuration(
                             clients_url,
                             headers={
                                 "Authorization": f"Bearer {access_token}",
-                                "Content-Type": "application/json",
+                                "Content-Type": MIME_APPLICATION_JSON,
                             },
                             json=client_payload,
                         )
@@ -3545,7 +3562,7 @@ async def save_gtm_configuration(
                             f"{clients_url}/{cid_existing}",
                             headers={
                                 "Authorization": f"Bearer {access_token}",
-                                "Content-Type": "application/json",
+                                "Content-Type": MIME_APPLICATION_JSON,
                             },
                             json=put_payload,
                         )
@@ -3732,6 +3749,64 @@ def disconnect_gtm_configuration(
         db.rollback()
         logger.error("Error disconnecting GTM for project %s: %s", project_id, str(e))
         raise HTTPException(status_code=500, detail=f"Error disconnecting GTM: {str(e)}")
+
+
+@router.post("/gtm/heal-preview", response_model=Dict[str, Any])
+async def preview_gtm_heal(
+    request: GtmHealPreviewRequest,
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(get_current_user),
+):
+    """Read-only GTM heal preview — fingerprints selection for drift checks (Phase 6.3).
+
+    Writes nothing to Google Tag Manager. Trigger with ``preview_fingerprint`` returns
+    409 when the recomputed plan no longer matches.
+    """
+    require_deploy_executor(current_user)
+    try:
+        config = db.get(AutotagConfigureDB, request.config_id)
+        if not config:
+            raise HTTPException(
+                status_code=404,
+                detail=f"Configuration with ID {request.config_id} not found",
+            )
+        if config.project_id != request.project_id:
+            raise HTTPException(status_code=400, detail=MSG_CONFIG_ID_AND_PROJECT_ID_MISMATCH)
+
+        from core.heal.gtm.preview import build_gtm_heal_preview
+
+        heal_context = {
+            "issue_types": list(request.issue_types or []),
+            "categories": list(request.categories or []),
+            "scenario_ids": list(request.scenario_ids or []),
+            "row_keys": list(request.row_keys or []),
+            "heal_rows": enrich_heal_rows_source_urls(
+                list(request.heal_rows or []),
+                row_keys=list(request.row_keys or []),
+                heal_url=getattr(request, "heal_url", None),
+            ),
+        }
+        project_data = (
+            request.scoped_project_data
+            if isinstance(request.scoped_project_data, dict)
+            else {}
+        )
+        if not project_data:
+            try:
+                project_data = json.loads(config.auto_tag_project_details or "{}")
+            except json.JSONDecodeError:
+                project_data = {}
+        preview = build_gtm_heal_preview(heal_context, project_data=project_data)
+        preview["config_id"] = request.config_id
+        preview["project_id"] = request.project_id
+        return preview
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error("GTM heal preview failed: %s", e)
+        raise HTTPException(status_code=500, detail=f"GTM heal preview failed: {e}")
+
+
 @router.post("/gtm/trigger-implementation", response_model=Dict[str, Any])
 async def trigger_gtm_implementation(
     background_tasks: BackgroundTasks,
@@ -3753,7 +3828,7 @@ async def trigger_gtm_implementation(
         if not config:
             raise HTTPException(status_code=404, detail=f"Configuration with ID {request.config_id} not found")
         if config.project_id != request.project_id:
-            raise HTTPException(status_code=400, detail="Config ID and Project ID mismatch")
+            raise HTTPException(status_code=400, detail=MSG_CONFIG_ID_AND_PROJECT_ID_MISMATCH)
 
         implementation_id = f"gtm_impl_{request.config_id}_{int(datetime.now(timezone.utc).timestamp())}"
         if request.deploy_request_id:
@@ -3792,11 +3867,16 @@ async def trigger_gtm_implementation(
             "scenario_ids": list(request.scenario_ids or []),
             "deploy_all_goals": bool(request.deploy_all_goals),
             "row_keys": list(request.row_keys or []),
-            "heal_rows": list(request.heal_rows or []),
+            "heal_rows": enrich_heal_rows_source_urls(
+                list(request.heal_rows or []),
+                row_keys=list(request.row_keys or []),
+                heal_url=getattr(request, "heal_url", None),
+            ),
             "scoped_project_data": request.scoped_project_data,
             "proof_requested": bool(request.auto_verify),
         }
         from core.heal.gtm.heal_url import resolve_gtm_heal_url
+        from core.heal.gtm.preview import assert_gtm_preview_fingerprint, build_gtm_heal_plan
 
         heal_url = str(getattr(request, "heal_url", "") or "").strip()
         if not heal_url:
@@ -3807,6 +3887,35 @@ async def trigger_gtm_implementation(
         if heal_url:
             heal_context["heal_url"] = heal_url
             heal_context["url"] = heal_url
+
+        fingerprint = str(getattr(request, "preview_fingerprint", None) or "").strip()
+        project_data_for_plan = (
+            request.scoped_project_data
+            if isinstance(request.scoped_project_data, dict)
+            else {}
+        )
+        if fingerprint:
+            try:
+                previewed_plan = assert_gtm_preview_fingerprint(
+                    heal_context,
+                    fingerprint,
+                    project_data=project_data_for_plan,
+                )
+            except ValueError:
+                raise HTTPException(
+                    status_code=409,
+                    detail=(
+                        "The GTM heal plan changed since it was previewed. "
+                        "Close the dialog and open Preview again to review the current plan."
+                    ),
+                )
+            heal_context["preview_plan"] = previewed_plan
+        elif request.deploy_request_id:
+            previewed_plan = build_gtm_heal_plan(
+                heal_context, project_data=project_data_for_plan
+            )
+            heal_context["preview_plan"] = previewed_plan
+
         if request.original_audit_id:
             heal_context["original_audit_id"] = request.original_audit_id
             from core.audit.workflow_timing import start_auto_heal_stage
@@ -3834,7 +3943,7 @@ async def trigger_gtm_implementation(
 
         start_heal_kwargs = dict(
             platform="gtm",
-            heal_rows=list(request.heal_rows or []),
+            heal_rows=list(heal_context.get("heal_rows") or []),
             config={
                 "implementation_id": implementation_id,
                 "config_id": request.config_id,
@@ -3947,7 +4056,7 @@ async def trigger_adobe_implementation(
         if not config:
             raise HTTPException(status_code=404, detail=f"Configuration with ID {request.config_id} not found")
         if config.project_id != request.project_id:
-            raise HTTPException(status_code=400, detail="Config ID and Project ID mismatch")
+            raise HTTPException(status_code=400, detail=MSG_CONFIG_ID_AND_PROJECT_ID_MISMATCH)
 
         try:
             schema_details = json.loads(config.auto_tag_schema_details or "{}")
@@ -4199,7 +4308,7 @@ async def trigger_adobe_implementation(
                 if not config:
                     raise HTTPException(status_code=404, detail=f"Configuration with ID {request.config_id} not found")
                 if config.project_id != request.project_id:
-                    raise HTTPException(status_code=400, detail="Config ID and Project ID mismatch")
+                    raise HTTPException(status_code=400, detail=MSG_CONFIG_ID_AND_PROJECT_ID_MISMATCH)
 
                 config.implementation_id = implementation_id
                 config.auto_tag_status = "implementing"
@@ -4495,7 +4604,7 @@ async def persist_adobe_heal_verification(
         if not config:
             raise HTTPException(status_code=404, detail=f"Configuration with ID {request.config_id} not found")
         if config.project_id != request.project_id:
-            raise HTTPException(status_code=400, detail="Config ID and Project ID mismatch")
+            raise HTTPException(status_code=400, detail=MSG_CONFIG_ID_AND_PROJECT_ID_MISMATCH)
 
         impact = None
         if request.original_audit_id:
@@ -4608,7 +4717,7 @@ def _build_aep_heal_context(request: Any, schema_details: Dict[str, Any], comple
         "categories": list(request.categories or []),
         "scenario_ids": list(request.scenario_ids or []),
         "row_keys": list(request.row_keys or []),
-        "heal_rows": list(request.heal_rows or []),
+        "heal_rows": enrich_heal_rows_element_context(list(request.heal_rows or [])),
         "publish_environment": normalize_launch_publish_environment(request.publish_environment),
         # AEP connect options saved by the configure form (auto-fetched dropdowns).
         # publish_environment_id pins the EXACT environment the site's snippet loads
@@ -4675,7 +4784,7 @@ async def preview_aep_heal(
         if not config:
             raise HTTPException(status_code=404, detail=f"Configuration with ID {request.config_id} not found")
         if config.project_id != request.project_id:
-            raise HTTPException(status_code=400, detail="Config ID and Project ID mismatch")
+            raise HTTPException(status_code=400, detail=MSG_CONFIG_ID_AND_PROJECT_ID_MISMATCH)
         try:
             schema_details = json.loads(config.auto_tag_schema_details or "{}")
             project_details = json.loads(config.auto_tag_project_details or "{}")
@@ -4812,7 +4921,7 @@ async def trigger_aep_implementation(
         if not config:
             raise HTTPException(status_code=404, detail=f"Configuration with ID {request.config_id} not found")
         if config.project_id != request.project_id:
-            raise HTTPException(status_code=400, detail="Config ID and Project ID mismatch")
+            raise HTTPException(status_code=400, detail=MSG_CONFIG_ID_AND_PROJECT_ID_MISMATCH)
         try:
             schema_details = json.loads(config.auto_tag_schema_details or "{}")
             project_details = json.loads(config.auto_tag_project_details or "{}")
@@ -5095,7 +5204,7 @@ async def run_aep_heal_runtime_proof(
         if not config:
             raise HTTPException(status_code=404, detail=f"Configuration with ID {request.config_id} not found")
         if config.project_id != request.project_id:
-            raise HTTPException(status_code=400, detail="Config ID and Project ID mismatch")
+            raise HTTPException(status_code=400, detail=MSG_CONFIG_ID_AND_PROJECT_ID_MISMATCH)
 
         completion = config.completion_details if isinstance(config.completion_details, dict) else {}
         if completion.get("flow") != "aep_websdk_heal":
@@ -5163,7 +5272,7 @@ async def run_gtm_heal_runtime_proof(
         if not config:
             raise HTTPException(status_code=404, detail=f"Configuration with ID {request.config_id} not found")
         if config.project_id != request.project_id:
-            raise HTTPException(status_code=400, detail="Config ID and Project ID mismatch")
+            raise HTTPException(status_code=400, detail=MSG_CONFIG_ID_AND_PROJECT_ID_MISMATCH)
 
         heal_context = _resolve_gtm_heal_context_from_config(config)
         completion = _load_gtm_proof_context(request.config_id, heal_context)
@@ -5272,7 +5381,7 @@ async def rollback_aep_implementation(
         if not config:
             raise HTTPException(status_code=404, detail=f"Configuration with ID {request.config_id} not found")
         if config.project_id != request.project_id:
-            raise HTTPException(status_code=400, detail="Config ID and Project ID mismatch")
+            raise HTTPException(status_code=400, detail=MSG_CONFIG_ID_AND_PROJECT_ID_MISMATCH)
 
         completion = config.completion_details if isinstance(config.completion_details, dict) else {}
         manifest = completion.get("aep_heal_manifest")
@@ -5482,7 +5591,7 @@ async def rollback_aep_implementation(
             request.deploy_request_id,
             rollback_run_id,
             run_status=RUN_FAILED,
-            error="rollback failed after the approval was used",
+            error=MSG_ROLLBACK_FAILED_AFTER_THE_APPROVAL_WAS_USED,
         )
         raise
     except Exception as e:
@@ -5632,7 +5741,7 @@ async def rollback_adobe_implementation(
             request.deploy_request_id,
             rollback_run_id,
             run_status=RUN_FAILED,
-            error="rollback failed after the approval was used",
+            error=MSG_ROLLBACK_FAILED_AFTER_THE_APPROVAL_WAS_USED,
         )
         raise
     except Exception as e:
@@ -5670,7 +5779,7 @@ async def rollback_gtm_implementation(
     try:
         config = find_config_by_implementation_id(db, request.implementation_id)
         if not config:
-            raise HTTPException(status_code=404, detail="Implementation not found")
+            raise HTTPException(status_code=404, detail=MSG_IMPLEMENTATION_NOT_FOUND)
         if config.id != request.config_id:
             raise HTTPException(status_code=400, detail="Config ID does not match implementation")
         if config.project_id != request.project_id:
@@ -5697,6 +5806,8 @@ async def rollback_gtm_implementation(
                 "config_id": request.config_id,
                 "project_id": request.project_id,
                 "event_names": list(request.event_names or []) or None,
+                "scenario_ids": list(request.scenario_ids or []),
+                "row_keys": list(request.row_keys or []),
                 "include_base": bool(request.include_base),
                 "rolled_back_by_email": actor_email,
                 "rolled_back_by_user_id": actor_user_id,
@@ -5766,7 +5877,7 @@ async def rollback_gtm_implementation(
             request.deploy_request_id,
             rollback_run_id,
             run_status=RUN_FAILED,
-            error="rollback failed after the approval was used",
+            error=MSG_ROLLBACK_FAILED_AFTER_THE_APPROVAL_WAS_USED,
         )
         raise
     except Exception as e:
@@ -5806,7 +5917,7 @@ async def trigger_autotag_implementation(
             raise HTTPException(status_code=400, detail="Config ID is required")
         
         if not project_id:
-            raise HTTPException(status_code=400, detail="Project ID is required")
+            raise HTTPException(status_code=400, detail=MSG_PROJECT_ID_IS_REQUIRED)
         
         # Get the autotag configuration
         config = db.get(AutotagConfigureDB, config_id)
@@ -5903,7 +6014,7 @@ async def get_implementation_status(
         ).first()
         
         if not config:
-            raise HTTPException(status_code=404, detail="Implementation not found")
+            raise HTTPException(status_code=404, detail=MSG_IMPLEMENTATION_NOT_FOUND)
             
         # Parse implementation results from JSON string
         try:
@@ -6094,7 +6205,7 @@ async def extract_and_store_script_data(
         # Get autotag configuration
         autotag = db.get(AutotagDB, autotag_id)
         if not autotag:
-            raise HTTPException(status_code=404, detail="Autotag configuration not found")
+            raise HTTPException(status_code=404, detail=MSG_AUTOTAG_CONFIGURATION_NOT_FOUND)
         
         # Extract environment data from the response
         environments = environment_data.get("environments", [])
@@ -6175,7 +6286,7 @@ async def get_autotag_completion_status(
         # Get autotag configuration
         autotag = db.get(AutotagDB, autotag_id)
         if not autotag:
-            raise HTTPException(status_code=404, detail="Autotag configuration not found")
+            raise HTTPException(status_code=404, detail=MSG_AUTOTAG_CONFIGURATION_NOT_FOUND)
         
         # Return completion status
         return AutotagCompletionResponse(
@@ -6211,7 +6322,7 @@ async def poll_implementation_status_with_script_extraction(
         config = result.first()
         
         if not config:
-            raise HTTPException(status_code=404, detail="Implementation not found")
+            raise HTTPException(status_code=404, detail=MSG_IMPLEMENTATION_NOT_FOUND)
         
         # Parse implementation results
         implementation_results = {}
@@ -6325,8 +6436,8 @@ async def poll_implementation_status_with_script_extraction(
                         script_sources.append({
                             "hosting_region": "Standard",
                             "minified": minified_url,
-                            "license_path": minified_url.replace(".min.js", ".js"),
-                            "debug": minified_url.replace(".min.js", ".js")
+                            "license_path": minified_url.replace(SUFFIX_MIN_JS, ".js"),
+                            "debug": minified_url.replace(SUFFIX_MIN_JS, ".js")
                         })
                         logger.info(f" Extracted script_sources from head_tag_scripts: {minified_url}")
             
@@ -6338,8 +6449,8 @@ async def poll_implementation_status_with_script_extraction(
                     script_sources.append({
                         "hosting_region": "Standard",
                         "minified": library_url,
-                        "license_path": library_url.replace(".min.js", ".js"),
-                        "debug": library_url.replace(".min.js", ".js")
+                        "license_path": library_url.replace(SUFFIX_MIN_JS, ".js"),
+                        "debug": library_url.replace(SUFFIX_MIN_JS, ".js")
                     })
                     logger.info(f" Extracted script_sources from environment library_url: {library_url}")
             

@@ -8,6 +8,9 @@ import re
 import sys
 from pathlib import Path
 
+
+LABEL_COMPAT_SHIM = "Compat shim"
+
 BACKEND = Path(__file__).resolve().parent.parent
 KEEP_SHIMS = {
     "database",  # plan exception
@@ -64,7 +67,7 @@ def build_shim_map() -> dict[str, str]:
         except OSError:
             continue
         head = text[:800]
-        if "Compat shim" not in head and "compat shim" not in head.lower():
+        if LABEL_COMPAT_SHIM not in head and "compat shim" not in head.lower():
             continue
         mod = module_name(path)
         if mod in KEEP_SHIMS:
@@ -175,7 +178,7 @@ def main() -> int:
         "adobe_rollback_service",
         "gtm_rollback_service",
         "core_services",
-        "Compat shim",
+        LABEL_COMPAT_SHIM,
         "jwt_auth",
         "websocket_manager",
     ]
@@ -226,7 +229,7 @@ def main() -> int:
                 if t_mod in KEEP_SHIMS:
                     continue
                 head = t.read_text(encoding="utf-8", errors="ignore")[:500]
-                if "Compat shim" not in head and "compat shim" not in head.lower():
+                if LABEL_COMPAT_SHIM not in head and "compat shim" not in head.lower():
                     continue
                 print(f"DELETE {t.relative_to(BACKEND)} -> {canon}", flush=True)
                 if not dry:

@@ -19,6 +19,11 @@ import logging
 from dataclasses import dataclass
 from typing import Optional
 
+
+LABEL_PERIMETERX_HUMAN = "PerimeterX / HUMAN"
+LABEL_IMPERVA_INCAPSULA = "Imperva Incapsula"
+LABEL_A_CAPTCHA_CHALLENGE = "a CAPTCHA challenge"
+
 logger = logging.getLogger(__name__)
 
 # HTTP statuses that, for the MAIN document, almost always mean "you were blocked"
@@ -57,18 +62,18 @@ _VENDOR_FINGERPRINTS = (
     ("akamai", "Akamai"),
     ("reference #", "Akamai"),  # Akamai "Access Denied" shows "Reference #..."
     ("errors.edgesuite.net", "Akamai"),
-    ("perimeterx", "PerimeterX / HUMAN"),
-    ("_px", "PerimeterX / HUMAN"),
-    ("px-captcha", "PerimeterX / HUMAN"),
+    ("perimeterx", LABEL_PERIMETERX_HUMAN),
+    ("_px", LABEL_PERIMETERX_HUMAN),
+    ("px-captcha", LABEL_PERIMETERX_HUMAN),
     ("datadome", "DataDome"),
-    ("incapsula", "Imperva Incapsula"),
-    ("incap_ses", "Imperva Incapsula"),
-    ("_incapsula_", "Imperva Incapsula"),
+    ("incapsula", LABEL_IMPERVA_INCAPSULA),
+    ("incap_ses", LABEL_IMPERVA_INCAPSULA),
+    ("_incapsula_", LABEL_IMPERVA_INCAPSULA),
     ("imperva", "Imperva"),
     ("distil", "Distil Networks"),
-    ("captcha", "a CAPTCHA challenge"),
-    ("recaptcha", "a CAPTCHA challenge"),
-    ("hcaptcha", "a CAPTCHA challenge"),
+    ("captcha", LABEL_A_CAPTCHA_CHALLENGE),
+    ("recaptcha", LABEL_A_CAPTCHA_CHALLENGE),
+    ("hcaptcha", LABEL_A_CAPTCHA_CHALLENGE),
 )
 
 # Below this body length, a page that also trips a block phrase is almost certainly
