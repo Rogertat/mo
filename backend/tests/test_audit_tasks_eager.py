@@ -41,7 +41,7 @@ def test_orchestrate_and_scan_page_eager(monkeypatch):
     monkeypatch.setattr(
         audit_tasks,
         "execute_page_collection",
-        lambda url, platforms=None, interaction_scope=None: {
+        lambda url, platforms=None, interaction_scope=None, audit_logger=None: {
             "ok": True,
             "mode": "stub_no_browser",
             "url": url,
@@ -134,7 +134,7 @@ def test_scan_page_runs_collection_helper(monkeypatch):
     monkeypatch.setattr(
         audit_tasks,
         "execute_page_collection",
-        lambda url, platforms=None, interaction_scope=None: {
+        lambda url, platforms=None, interaction_scope=None, audit_logger=None: {
             "ok": True,
             "mode": "stub_no_browser",
             "url": url,
@@ -187,7 +187,7 @@ def test_scan_page_no_lease_still_checks_aggregate(monkeypatch):
     monkeypatch.setattr(audit_tasks, "is_cancel_requested", lambda session_id: False)
     dispatched = {"n": 0}
 
-    def _agg(session_id, audit_id):
+    def _agg(session_id, audit_id, **kwargs):
         dispatched["n"] += 1
         return True
 
@@ -278,7 +278,7 @@ def test_scan_page_leases_target_url_not_fifo(monkeypatch):
     monkeypatch.setattr(
         audit_tasks,
         "execute_page_collection",
-        lambda url, platforms=None, interaction_scope=None: {
+        lambda url, platforms=None, interaction_scope=None, audit_logger=None: {
             "ok": True,
             "mode": "stub_no_browser",
             "url": url,
@@ -322,7 +322,7 @@ def test_scan_page_first_failure_defers_second_records_dlq(monkeypatch):
     monkeypatch.setattr(audit_tasks, "durable_orchestration_enabled", lambda: True)
     monkeypatch.setattr(audit_tasks, "is_cancel_requested", lambda session_id: False)
 
-    def _boom(url, platforms=None, interaction_scope=None):
+    def _boom(url, platforms=None, interaction_scope=None, audit_logger=None):
         raise RuntimeError("permanent failure")
 
     monkeypatch.setattr(audit_tasks, "execute_page_collection", _boom)
@@ -370,7 +370,7 @@ def test_scan_page_budget_exceeded_defers_then_fails(monkeypatch):
     monkeypatch.setattr(audit_tasks, "durable_orchestration_enabled", lambda: True)
     monkeypatch.setattr(audit_tasks, "is_cancel_requested", lambda session_id: False)
 
-    def _budget_hit(url, platforms=None, interaction_scope=None):
+    def _budget_hit(url, platforms=None, interaction_scope=None, audit_logger=None):
         return {
             "ok": True,
             "mode": "cdp_slice",

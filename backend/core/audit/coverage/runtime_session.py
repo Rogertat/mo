@@ -238,6 +238,19 @@ class RuntimeScanSession:
 
                 session.add(audit)
                 session.commit()
+                try:
+                    from core.audit.aggregation.runtime_finish import (
+                        after_terminal_persist,
+                    )
+
+                    if not terminal.get("skipped"):
+                        after_terminal_persist(
+                            audit,
+                            status=str(terminal.get("overall_status") or ""),
+                            extra={"completeness_status": completeness_status},
+                        )
+                except Exception as log_exc:
+                    logger.debug("coverage finish result log skipped: %s", log_exc)
                 return {
                     "ok": True,
                     "completeness_status": completeness_status,

@@ -400,13 +400,10 @@ export default function AuditPage() {
       // Otherwise, check audit status
       setIsCheckingAuditStatus(true)
       
-      // Check if audit is already completed
+      // Check if audit is already terminal (PASS/FAIL/FAILED/CANCELLED/…)
       const checkAuditStatus = async () => {
         try {
-          // Define completed statuses
-          const completedStatuses = ["COMPLETED", "PASS", "WARN", "FAIL", "POOR", "EXCELLENT", "GOOD", "FAIR", "CRITICAL", "UNKNOWN"]
-          
-          let audit: any = null
+          let audit: Awaited<ReturnType<typeof AuditApiService.getAuditBySessionId>> | null = null
           let isCompleted = false
           
           // If we have auditId, try to get audit by ID first (faster)
@@ -414,7 +411,7 @@ export default function AuditPage() {
             try {
               audit = await AuditApiService.getAuditById(parseInt(initialAuditId))
               if (audit) {
-                isCompleted = !isAuditLivePartial(audit) && audit.overall_status && completedStatuses.includes(audit.overall_status.toUpperCase())
+                isCompleted = isAuditRunFinished(audit.overall_status, audit)
               }
             } catch (err) {
               // Fallback to session ID if ID lookup fails
@@ -426,7 +423,7 @@ export default function AuditPage() {
           if (!audit) {
             audit = await AuditApiService.getAuditBySessionId(initialAuditSessionId)
             if (audit) {
-              isCompleted = !isAuditLivePartial(audit) && audit.overall_status && completedStatuses.includes(audit.overall_status.toUpperCase())
+              isCompleted = isAuditRunFinished(audit.overall_status, audit)
             }
           }
           

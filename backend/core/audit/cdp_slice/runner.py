@@ -16,6 +16,7 @@ import logging
 import os
 import re
 import tempfile
+import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
@@ -50,6 +51,57 @@ LABEL_CLICK_INTERACTIONS = "Click Interactions"
 LABEL_PAGE_LIFECYCLE = "Page Lifecycle"
 
 logger = logging.getLogger(__name__)
+
+
+def _trace_cdp_interaction_detail(
+    audit_logger: Any,
+    *,
+    url: str,
+    filter_key: str,
+    stage: str,
+    payload: Optional[Dict[str, Any]] = None,
+) -> None:
+    """Mirror structured interaction payload into detail + crawl logs."""
+    if audit_logger is None:
+        return
+    try:
+        from core.interaction.detection_logger import log_interaction_detail
+
+        log_interaction_detail(
+            audit_logger,
+            url=url,
+            filter_key=filter_key,
+            stage=stage,
+            payload=payload,
+        )
+    except Exception:
+        pass
+
+
+def _meta_for_interaction_log(meta: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """Trim control metadata for log payloads."""
+    if not isinstance(meta, dict):
+        return {}
+    keep = (
+        "selector",
+        "control_label",
+        "heading",
+        "tag",
+        "href",
+        "audit_uid",
+        "mapped_interaction_keys",
+        "executed_as_filter_key",
+        "shared_execution",
+        "safety_allowed",
+        "safety_reason",
+        "runtime_classification",
+        "runtime_detected_key",
+    )
+    out: Dict[str, Any] = {}
+    for key in keep:
+        if key in meta and meta.get(key) not in (None, "", [], {}):
+            out[key] = meta.get(key)
+    return out
 
 BASE_SLICE_KEYS: Set[str] = {"page_load", "button_click", "scroll"}
 AEP_SLICE_KEYS: Set[str] = set(aep_slice_keys())
@@ -310,6 +362,10 @@ async def _wait_for_interaction_beacon(
     kind: str,
     since: int,
     audit_logger: Any = None,
+    filter_key: str = "",
+    control_label: str = "",
+    action: str = "",
+    selector: str = "",
 ) -> Optional[Dict[str, Any]]:
     """Kind-aware wait for interaction probes (page-load keeps platform wait)."""
     matched = await cdp_runtime.wait_for_expected_beacon(
@@ -320,16 +376,26 @@ async def _wait_for_interaction_beacon(
         since=since,
         grace_after_match_s=_beacon_grace_s(),
     )
+    window = bucket[since:]
     try:
-        from core.audit.cdp_slice.beacon import summarize_observed_kinds
-        from core.audit.detection_trace import log_beacon_wait_result
+        from core.audit.detection_trace import (
+            log_beacon_wait_result,
+            summarize_beacon_entries,
+        )
 
         log_beacon_wait_result(
             kind_expected=kind,
             matched=matched is not None,
-            other_kinds=summarize_observed_kinds(bucket[since:], platform),
+            other_kinds=summarize_observed_kinds(window, platform),
             platform_id=platform,
             timeout_s=_beacon_wait_s(),
+            filter_key=filter_key,
+            control_label=control_label,
+            action=action,
+            selector=selector,
+            since_index=since,
+            window_beacon_count=len(window),
+            beacons=window,
             audit_logger=audit_logger,
         )
     except Exception:
@@ -1403,7 +1469,10 @@ async def _run_single_horizontal_scroll_scenario(
     *,
     platform: str,
     spec: Any,
+    audit_logger: Any = None,
 ) -> Dict[str, Any]:
+    import time
+
     controls = await cdp_runtime.discover_by_selector(
         tab,
         css_selector=spec.selector,
@@ -1427,14 +1496,41 @@ async def _run_single_horizontal_scroll_scenario(
     selector = str(control.get("selector") or "")
     name = str(control.get("text") or spec.label)
     heading = str(control.get("heading") or "")
+    started_at = time.monotonic()
+    try:
+        from core.audit.detection_trace import log_interaction_started
+
+        log_interaction_started(
+            url=url,
+            filter_key=str(spec.key or ""),
+            platform_id=platform,
+            action=str(spec.action or "scroll"),
+            control_label=name,
+            selector=selector,
+            since_index=before,
+            metadata=_meta_for_interaction_log(
+                _cdp_control_metadata(control, name=name, heading=heading)
+            ),
+            audit_logger=audit_logger,
+        )
+    except Exception:
+        pass
     ok = await _perform_action(tab, spec.action, selector, url)
     if ok:
         await _wait_for_interaction_beacon(
-            bucket, platform, kind="scroll", since=before
+            bucket,
+            platform,
+            kind="scroll",
+            since=before,
+            audit_logger=audit_logger,
+            filter_key=str(spec.key or ""),
+            control_label=name,
+            action=str(spec.action or "scroll"),
+            selector=selector,
         )
         await cdp_runtime.drain_hooks(tab, bucket)
     if not ok:
-        return _build_scenario(
+        scenario = _build_scenario(
             platform_id=platform,
             page_url=url,
             filter_key=spec.key,
@@ -1452,6 +1548,43 @@ async def _run_single_horizontal_scroll_scenario(
                 control_label=name,
             ),
         )
+        try:
+            from core.audit.detection_trace import log_interaction_completed
+            from core.interaction.detection_logger import log_interaction_attempt
+
+            duration_s = time.monotonic() - started_at
+            log_interaction_completed(
+                url=url,
+                filter_key=str(spec.key or ""),
+                platform_id=platform,
+                action=str(spec.action or "scroll"),
+                control_label=name,
+                selector=selector,
+                status="FAIL",
+                detail=str(scenario.get("details") or ""),
+                duration_s=duration_s,
+                metadata=_meta_for_interaction_log(dict(scenario.get("metadata") or {})),
+                evidence_window=scenario.get("evidence_window")
+                if isinstance(scenario.get("evidence_window"), dict)
+                else None,
+                beacons=bucket[before:],
+                audit_logger=audit_logger,
+            )
+            log_interaction_attempt(
+                audit_logger,
+                url=url,
+                stage="cdp_slice",
+                action=str(spec.action or "scroll"),
+                label=name,
+                outcome="fail",
+                duration_s=duration_s,
+                selector=selector,
+                note=str(scenario.get("details") or "")[:300],
+                interaction_type=str(spec.key or ""),
+            )
+        except Exception:
+            pass
+        return scenario
     if platform == PLATFORM_AEP_WEBSDK:
         status, detail, best = aep_verdict_for_window(
             spec.key, bucket[before:], control_label=name
@@ -1471,7 +1604,7 @@ async def _run_single_horizontal_scroll_scenario(
         beacon=best,
         status=status,
     )
-    return _build_scenario(
+    scenario = _build_scenario(
         platform_id=platform,
         page_url=url,
         filter_key=spec.key,
@@ -1489,6 +1622,61 @@ async def _run_single_horizontal_scroll_scenario(
             control_label=name,
         ),
     )
+    try:
+        from core.audit.detection_trace import (
+            log_interaction_completed,
+            summarize_beacon_entries,
+        )
+        from core.interaction.detection_logger import log_interaction_attempt
+
+        duration_s = time.monotonic() - started_at
+        log_interaction_completed(
+            url=url,
+            filter_key=str(spec.key or ""),
+            platform_id=platform,
+            action=str(spec.action or "scroll"),
+            control_label=name,
+            selector=selector,
+            status=str(scenario.get("status") or ""),
+            detail=str(scenario.get("details") or ""),
+            duration_s=duration_s,
+            metadata=_meta_for_interaction_log(dict(scenario.get("metadata") or {})),
+            evidence_window=scenario.get("evidence_window")
+            if isinstance(scenario.get("evidence_window"), dict)
+            else None,
+            beacons=bucket[before:],
+            audit_logger=audit_logger,
+        )
+        tracking_note = ", ".join(str(x) for x in (scenario.get("evidence") or [])[:4])
+        log_interaction_attempt(
+            audit_logger,
+            url=url,
+            stage="cdp_slice",
+            action=str(spec.action or "scroll"),
+            label=name,
+            outcome=str(scenario.get("status") or "").lower(),
+            duration_s=duration_s,
+            selector=selector,
+            tracking=tracking_note or None,
+            note=str(scenario.get("details") or "")[:300],
+            interaction_type=str(spec.key or ""),
+        )
+        _trace_cdp_interaction_detail(
+            audit_logger,
+            url=url,
+            filter_key=str(spec.key or ""),
+            stage="completed",
+            payload={
+                "status": scenario.get("status"),
+                "detail": scenario.get("details"),
+                "metadata": _meta_for_interaction_log(dict(scenario.get("metadata") or {})),
+                "evidence_window": scenario.get("evidence_window"),
+                "beacons": summarize_beacon_entries(bucket[before:]),
+            },
+        )
+    except Exception:
+        pass
+    return scenario
 
 
 async def _exercise_mapped_control_once(
@@ -1502,6 +1690,7 @@ async def _exercise_mapped_control_once(
     specs_by_key: Dict[str, Any],
     inventory_sink: Optional[List[Dict[str, Any]]],
     inventory_seen: Optional[Set[str]],
+    audit_logger: Any = None,
 ) -> List[Dict[str, Any]]:
     """Execute one physical control once; emit a scored scenario for every mapped key."""
     control = dict(entry.get("control") or {})
@@ -1522,6 +1711,51 @@ async def _exercise_mapped_control_once(
     base_meta = _cdp_control_metadata(control, name=name, heading=heading)
     base_meta["mapped_interaction_keys"] = mapped_sorted
     base_meta["executed_as_filter_key"] = primary
+    started_at = time.monotonic()
+
+    try:
+        from core.audit.detection_trace import log_interaction_started
+        from core.interaction.detection_logger import log_interaction_attempt
+
+        log_interaction_started(
+            url=url,
+            filter_key=primary,
+            platform_id=platform,
+            action=str(primary_spec.action or ""),
+            control_label=name,
+            selector=selector,
+            mapped_keys=mapped_sorted,
+            metadata=_meta_for_interaction_log(base_meta),
+            since_index=len(bucket),
+            audit_logger=audit_logger,
+        )
+        _trace_cdp_interaction_detail(
+            audit_logger,
+            url=url,
+            filter_key=primary,
+            stage="started",
+            payload={
+                "platform": platform,
+                "action": str(primary_spec.action or ""),
+                "control_label": name,
+                "selector": selector,
+                "mapped_keys": mapped_sorted,
+                "metadata": _meta_for_interaction_log(base_meta),
+            },
+        )
+        log_interaction_attempt(
+            audit_logger,
+            url=url,
+            stage="cdp_slice",
+            action=str(primary_spec.action or "click"),
+            label=name,
+            index=int(control.get("index") or 0) or None,
+            outcome="started",
+            selector=selector,
+            interaction_type=primary,
+        )
+    except Exception:
+        pass
 
     safety = classify_cdp_interaction_safety(
         filter_key=primary,
@@ -1597,6 +1831,45 @@ async def _exercise_mapped_control_once(
                     index=int(control.get("index") or 0),
                 )
             )
+        try:
+            from core.audit.detection_trace import log_interaction_completed
+            from core.interaction.detection_logger import log_interaction_attempt
+
+            duration_s = time.monotonic() - started_at
+            for row in rows:
+                fk = str(row.get("interaction_filter_key") or primary)
+                log_interaction_completed(
+                    url=url,
+                    filter_key=fk,
+                    platform_id=platform,
+                    action=str(primary_spec.action or ""),
+                    control_label=name,
+                    selector=selector,
+                    status=str(row.get("status") or "INFO"),
+                    detail=str(row.get("details") or ""),
+                    duration_s=duration_s,
+                    metadata=_meta_for_interaction_log(dict(row.get("metadata") or {})),
+                    evidence_window=row.get("evidence_window")
+                    if isinstance(row.get("evidence_window"), dict)
+                    else None,
+                    beacons=bucket[before:],
+                    audit_logger=audit_logger,
+                )
+                log_interaction_attempt(
+                    audit_logger,
+                    url=url,
+                    stage="cdp_slice",
+                    action=str(primary_spec.action or "click"),
+                    label=name,
+                    index=int(control.get("index") or 0) or None,
+                    outcome="skipped",
+                    duration_s=duration_s,
+                    selector=selector,
+                    note=str(safety.reason or ""),
+                    interaction_type=fk,
+                )
+        except Exception:
+            pass
         return rows
 
     ok = await _perform_action(tab, primary_spec.action, selector, url)
@@ -1606,6 +1879,11 @@ async def _exercise_mapped_control_once(
             platform,
             kind=_expected_beacon_kind_for_action(primary_spec.action),
             since=before,
+            audit_logger=audit_logger,
+            filter_key=primary,
+            control_label=name,
+            action=str(primary_spec.action or ""),
+            selector=selector,
         )
         await cdp_runtime.drain_hooks(tab, bucket)
         if tracking_mark is not None:
@@ -1668,6 +1946,45 @@ async def _exercise_mapped_control_once(
                 )
             )
         await cdp_runtime.restore_url_if_needed(tab, url)
+        try:
+            from core.audit.detection_trace import log_interaction_completed
+            from core.interaction.detection_logger import log_interaction_attempt
+
+            duration_s = time.monotonic() - started_at
+            for row in rows:
+                fk = str(row.get("interaction_filter_key") or primary)
+                log_interaction_completed(
+                    url=url,
+                    filter_key=fk,
+                    platform_id=platform,
+                    action=str(primary_spec.action or ""),
+                    control_label=name,
+                    selector=selector,
+                    status=str(row.get("status") or "FAIL"),
+                    detail=str(row.get("details") or ""),
+                    duration_s=duration_s,
+                    metadata=_meta_for_interaction_log(dict(row.get("metadata") or {})),
+                    evidence_window=row.get("evidence_window")
+                    if isinstance(row.get("evidence_window"), dict)
+                    else None,
+                    beacons=bucket[before:],
+                    audit_logger=audit_logger,
+                )
+                log_interaction_attempt(
+                    audit_logger,
+                    url=url,
+                    stage="cdp_slice",
+                    action=str(primary_spec.action or "click"),
+                    label=name,
+                    index=int(control.get("index") or 0) or None,
+                    outcome="fail",
+                    duration_s=duration_s,
+                    selector=selector,
+                    note=str(row.get("details") or ""),
+                    interaction_type=fk,
+                )
+        except Exception:
+            pass
         return rows
 
     window_slice = bucket[before:]
@@ -1761,6 +2078,60 @@ async def _exercise_mapped_control_once(
             )
         )
     await cdp_runtime.restore_url_if_needed(tab, url)
+    try:
+        from core.audit.detection_trace import log_interaction_completed
+        from core.interaction.detection_logger import log_interaction_attempt
+
+        duration_s = time.monotonic() - started_at
+        for row in rows:
+            fk = str(row.get("interaction_filter_key") or primary)
+            ev_window = row.get("evidence_window")
+            log_interaction_completed(
+                url=url,
+                filter_key=fk,
+                platform_id=platform,
+                action=str(primary_spec.action or ""),
+                control_label=name,
+                selector=selector,
+                status=str(row.get("status") or ""),
+                detail=str(row.get("details") or ""),
+                duration_s=duration_s,
+                metadata=_meta_for_interaction_log(dict(row.get("metadata") or {})),
+                evidence_window=ev_window if isinstance(ev_window, dict) else None,
+                beacons=window_slice,
+                audit_logger=audit_logger,
+            )
+            tracking_note = ", ".join(str(x) for x in (row.get("evidence") or [])[:4])
+            log_interaction_attempt(
+                audit_logger,
+                url=url,
+                stage="cdp_slice",
+                action=str(primary_spec.action or "click"),
+                label=name,
+                index=int(control.get("index") or 0) or None,
+                outcome=str(row.get("status") or "").lower(),
+                duration_s=duration_s,
+                selector=selector,
+                tracking=tracking_note or None,
+                note=str(row.get("details") or "")[:300],
+                interaction_type=fk,
+            )
+            _trace_cdp_interaction_detail(
+                audit_logger,
+                url=url,
+                filter_key=fk,
+                stage="completed",
+                payload={
+                    "status": row.get("status"),
+                    "detail": row.get("details"),
+                    "metadata": _meta_for_interaction_log(dict(row.get("metadata") or {})),
+                    "evidence": row.get("evidence"),
+                    "evidence_window": ev_window,
+                    "beacons": window_slice,
+                },
+            )
+    except Exception:
+        pass
     return rows
 
 
@@ -1776,6 +2147,7 @@ async def _run_catalog_slice(
     consent_state: Optional[Dict[str, Any]] = None,
     route_changes: Optional[List[Dict[str, Any]]] = None,
     include_site_chrome: Optional[bool] = None,
+    audit_logger: Any = None,
 ) -> List[Dict[str, Any]]:
     from core.audit.site_chrome_scope import (
         filter_controls_for_site_chrome,
@@ -1860,7 +2232,15 @@ async def _run_catalog_slice(
             before = len(bucket)
             await cdp_runtime.bounded_scroll(tab)
             await _wait_for_interaction_beacon(
-                bucket, platform, kind="scroll", since=before
+                bucket,
+                platform,
+                kind="scroll",
+                since=before,
+                audit_logger=audit_logger,
+                filter_key=spec.key,
+                control_label=str(spec.label or ""),
+                action=str(spec.action or "scroll"),
+                selector="body",
             )
             await cdp_runtime.drain_hooks(tab, bucket)
             if platform == PLATFORM_AEP_WEBSDK:
@@ -1914,6 +2294,7 @@ async def _run_catalog_slice(
                     url,
                     platform=platform,
                     spec=spec,
+                    audit_logger=audit_logger,
                 )
             )
             covered_keys.add(spec.key)
@@ -1965,6 +2346,7 @@ async def _run_catalog_slice(
             specs_by_key=specs_by_key,
             inventory_sink=inventory_sink,
             inventory_seen=inventory_seen,
+            audit_logger=audit_logger,
         )
         scenarios.extend(rows)
         for map_key in entry.get("mapped_keys") or set():
@@ -2011,6 +2393,7 @@ async def _run_base_slice(
     inventory_seen: Optional[Set[str]] = None,
     consent_state: Optional[Dict[str, Any]] = None,
     route_changes: Optional[List[Dict[str, Any]]] = None,
+    audit_logger: Any = None,
 ) -> List[Dict[str, Any]]:
     scenarios: List[Dict[str, Any]] = []
     label = PLATFORM_LABELS.get(platform, platform)
@@ -2103,7 +2486,15 @@ async def _run_base_slice(
             name = str(button.get("text") or selector)
             if clicked:
                 await _wait_for_interaction_beacon(
-                    bucket, platform, kind="click", since=before
+                    bucket,
+                    platform,
+                    kind="click",
+                    since=before,
+                    audit_logger=audit_logger,
+                    filter_key="button_click",
+                    control_label=name,
+                    action="click",
+                    selector=selector,
                 )
                 await cdp_runtime.drain_hooks(tab, bucket)
             beacon = None
@@ -2162,7 +2553,15 @@ async def _run_base_slice(
         before = len(bucket)
         await cdp_runtime.bounded_scroll(tab)
         await _wait_for_interaction_beacon(
-            bucket, platform, kind="scroll", since=before
+            bucket,
+            platform,
+            kind="scroll",
+            since=before,
+            audit_logger=audit_logger,
+            filter_key="scroll",
+            control_label="Scroll",
+            action="scroll",
+            selector="body",
         )
         await cdp_runtime.drain_hooks(tab, bucket)
         beacon = pick_evidence_beacon(bucket[before:], platform, prefer="scroll")
@@ -2328,6 +2727,7 @@ async def run_cdp_interaction_slice(
                     consent_state=consent_state,
                     route_changes=route_changes,
                     include_site_chrome=chrome_ok,
+                    audit_logger=audit_logger,
                 )
             else:
                 scenarios = await _run_base_slice(
@@ -2340,6 +2740,7 @@ async def run_cdp_interaction_slice(
                     inventory_seen=inventory_seen,
                     consent_state=consent_state,
                     route_changes=route_changes,
+                    audit_logger=audit_logger,
                 )
 
             if audit_logger is not None:

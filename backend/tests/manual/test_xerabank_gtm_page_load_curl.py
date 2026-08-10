@@ -94,8 +94,6 @@ def main() -> int:
         "audit_type": "gtm",
         "interaction_scope": ["page_load"],
         "show_infrastructure_issues": True,
-        "enable_proxy_rotation": False,
-        "max_concurrent": 1,
     }
     print("Starting GTM audit (page_load only)...")
     status, run = curl_json(

@@ -7,6 +7,9 @@ reactivation. This module fails-loud durable runs that never progressed
 Phase 1: recovery is **phase-aware** — a healthy ``DISCOVERING`` Deep Scan
 must not be cancelled by the short schedule stuck timer (default 420s) while
 CDP discovery may legitimately run up to the discovery budget (~900s).
+
+Phase 08: structured recovery logs, Run Now eligibility, aggregate redispatch
+when pages exist but the parent stays ``RUNNING``, and retry caps.
 """
 
 from __future__ import annotations
@@ -25,6 +28,216 @@ logger = logging.getLogger(__name__)
 _DISCOVERY_PHASES = frozenset({"CREATED", "DISCOVERING"})
 _PAGE_WORK_PHASES = frozenset({"QUEUING_PAGES", "SCANNING_PAGES"})
 _ACTIVE_PHASES = _DISCOVERY_PHASES | _PAGE_WORK_PHASES | frozenset({"AGGREGATING", "VERIFYING"})
+
+# --- Phase 08 skip / action reason codes (stable for tests + ops) ---
+SKIP_NOT_SCHEDULE_LINKED = "not_schedule_linked"
+SKIP_MISSING_SCHEDULE_ID = "missing_schedule_id"
+SKIP_SCHEDULE_NOT_FOUND = "schedule_not_found"
+SKIP_RETRY_CAP = "retry_cap_exhausted"
+SKIP_TOO_YOUNG = "below_stuck_threshold"
+SKIP_PHASE_PROTECTED = "phase_protected"
+SKIP_NOT_DURABLE = "not_durable"
+SKIP_ALREADY_RECOVERED = "already_recovered"
+SKIP_ACTIVE_PROGRESS = "active_progress"
+SKIP_PAGE_WORK_PHASE = "page_work_phase"
+SKIP_LEDGER_HAS_PAGES = "ledger_has_pages"
+SKIP_HEARTBEAT_FRESH = "discovery_heartbeat_fresh"
+SKIP_NOT_DRAINED = "ledger_not_drained"
+SKIP_NO_PAGE_PROGRESS = "no_page_progress"
+SKIP_MAX_BATCH = "max_recoveries_reached"
+
+ACTION_CANCEL = "cancel"
+ACTION_AGGREGATE_REDISPATCH = "aggregate_redispatch"
+ACTION_TERMINAL_FAIL = "terminal_fail"
+ACTION_REACTIVATE_SCHEDULE = "reactivate_schedule"
+ACTION_DISCOVERY_REDISPATCH = "discovery_redispatch"
+
+_SCHEDULE_LINKED_TRIGGERS = frozenset({"scheduled", "run_now"})
+
+
+def is_schedule_linked_for_recovery(tech: Optional[Dict[str, Any]]) -> Tuple[bool, str]:
+    """True when audit stamps qualify for schedule/Run Now stuck recovery.
+
+    Phase 05 stamps Run Now as ``scheduled=True`` + ``schedule_id`` +
+    ``enqueue_trigger=run_now``. Accept either the scheduled flag or an
+    explicit schedule-linked trigger so recovery stays robust.
+    """
+    details = dict(tech or {})
+    schedule_id = details.get("schedule_id")
+    if schedule_id is None or str(schedule_id).strip() == "":
+        return False, SKIP_MISSING_SCHEDULE_ID
+    trigger = str(details.get("enqueue_trigger") or "").strip().lower()
+    if details.get("scheduled") in (True, 1, "1", "true", "True"):
+        return True, "scheduled_stamp"
+    if trigger in _SCHEDULE_LINKED_TRIGGERS:
+        return True, f"enqueue_trigger:{trigger}"
+    return False, SKIP_NOT_SCHEDULE_LINKED
+
+
+def _recovery_trace(
+    *,
+    audit_session_id: Optional[str] = None,
+    audit_id: Optional[int] = None,
+    schedule_id: Optional[Any] = None,
+    reason: Optional[str] = None,
+    action: Optional[str] = None,
+    status: Optional[str] = None,
+    error: Optional[str] = None,
+    execution_source: str = "scheduler",
+    trigger: Optional[str] = None,
+    extra: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    from core.jobs.audit_enqueue_contract import build_audit_trace_context
+
+    sid = None
+    if schedule_id is not None:
+        try:
+            sid = int(schedule_id)
+        except (TypeError, ValueError):
+            sid = None
+    trace = build_audit_trace_context(
+        schedule_id=sid,
+        audit_session_id=audit_session_id,
+        audit_id=audit_id,
+        result_id=audit_id,
+        trigger=trigger,
+        execution_source=execution_source,
+        operation="update",
+        status=status,
+        error=error,
+        database_operation="UPDATE" if action else None,
+    )
+    if reason:
+        trace["reason"] = reason
+    if action:
+        trace["action"] = action
+    if extra:
+        for key, value in extra.items():
+            if value is not None:
+                trace[key] = value
+    return trace
+
+
+def log_recovery_scan(
+    *,
+    candidates_count: int,
+    execution_source: str = "scheduler",
+    extra: Optional[Dict[str, Any]] = None,
+) -> None:
+    from core.jobs.audit_enqueue_contract import log_audit_trace
+
+    log_audit_trace(
+        "recovery_scan",
+        _recovery_trace(
+            execution_source=execution_source,
+            status="scanning",
+            extra={"candidates_count": int(candidates_count), **(extra or {})},
+        ),
+    )
+
+
+def log_recovery_skip(
+    *,
+    audit_session_id: str,
+    reason: str,
+    schedule_id: Optional[Any] = None,
+    audit_id: Optional[int] = None,
+    execution_source: str = "scheduler",
+    trigger: Optional[str] = None,
+    extra: Optional[Dict[str, Any]] = None,
+) -> None:
+    from core.jobs.audit_enqueue_contract import log_audit_trace
+
+    log_audit_trace(
+        "recovery_skip",
+        _recovery_trace(
+            audit_session_id=audit_session_id,
+            audit_id=audit_id,
+            schedule_id=schedule_id,
+            reason=reason,
+            status="skipped",
+            execution_source=execution_source,
+            trigger=trigger,
+            extra=extra,
+        ),
+    )
+
+
+def log_recovery_action(
+    *,
+    audit_session_id: str,
+    action: str,
+    status: str,
+    schedule_id: Optional[Any] = None,
+    audit_id: Optional[int] = None,
+    reason: Optional[str] = None,
+    execution_source: str = "scheduler",
+    trigger: Optional[str] = None,
+    extra: Optional[Dict[str, Any]] = None,
+) -> None:
+    from core.jobs.audit_enqueue_contract import log_audit_trace
+
+    log_audit_trace(
+        "recovery_action",
+        _recovery_trace(
+            audit_session_id=audit_session_id,
+            audit_id=audit_id,
+            schedule_id=schedule_id,
+            action=action,
+            reason=reason,
+            status=status,
+            execution_source=execution_source,
+            trigger=trigger,
+            extra=extra,
+        ),
+        level=logging.WARNING,
+    )
+
+
+def log_recovery_exhausted(
+    *,
+    audit_session_id: str,
+    error: str,
+    result_id: Optional[int] = None,
+    schedule_id: Optional[Any] = None,
+    execution_source: str = "scheduler",
+    trigger: Optional[str] = None,
+    extra: Optional[Dict[str, Any]] = None,
+) -> None:
+    from core.jobs.audit_enqueue_contract import log_audit_trace
+
+    log_audit_trace(
+        "recovery_exhausted",
+        _recovery_trace(
+            audit_session_id=audit_session_id,
+            audit_id=result_id,
+            schedule_id=schedule_id,
+            action=ACTION_TERMINAL_FAIL,
+            status="FAIL",
+            error=error,
+            execution_source=execution_source,
+            trigger=trigger,
+            extra=extra,
+        ),
+        level=logging.ERROR,
+    )
+
+
+def aggregate_redispatch_max() -> int:
+    return max(1, int(os.getenv("AUDIT_AGGREGATE_REDISPATCH_MAX", "2")))
+
+
+def aggregate_stuck_threshold_seconds() -> int:
+    """Age before drained RUNNING audits get aggregate redispatch / terminal fail."""
+    raw = os.getenv("AUDIT_AGGREGATE_STUCK_SECONDS")
+    if raw is not None and str(raw).strip():
+        return max(60, int(raw))
+    try:
+        from core.jobs.audit_task_config import schedule_stuck_threshold_seconds
+
+        return int(schedule_stuck_threshold_seconds())
+    except Exception:
+        return 420
 
 
 def utc_age_seconds(created: Any, now: datetime) -> Optional[float]:
@@ -302,6 +515,7 @@ def recover_stuck_durable_audits_sync() -> Dict[str, Any]:
 
     Targets manual durable Deep/Page scans (and any durable run) when workers
     are down or the wrong Redis DB is used. Skips audits already recovered.
+    Never deletes Website Audit Results rows.
     """
     from sqlmodel import Session, select
 
@@ -326,6 +540,7 @@ def recover_stuck_durable_audits_sync() -> Dict[str, Any]:
     now = utc_now()
     recovered: List[str] = []
     skipped: List[str] = []
+    execution_source = "Celery"
 
     with Session(engine) as session:
         stmt = (
@@ -338,22 +553,62 @@ def recover_stuck_durable_audits_sync() -> Dict[str, Any]:
             .limit(30)
         )
         candidates = session.exec(stmt).all()
+        log_recovery_scan(
+            candidates_count=len(candidates),
+            execution_source=execution_source,
+            extra={"recovery_kind": "durable_zero_scenarios"},
+        )
 
         for audit in candidates:
             if len(recovered) >= max_recoveries:
+                log_recovery_skip(
+                    audit_session_id=str(audit.audit_session_id or ""),
+                    reason=SKIP_MAX_BATCH,
+                    audit_id=getattr(audit, "id", None),
+                    execution_source=execution_source,
+                )
                 break
 
             session_id = str(audit.audit_session_id or "")
             tech = dict(audit.technical_details or {})
+            trigger = str(tech.get("enqueue_trigger") or "").strip() or None
+            schedule_id = tech.get("schedule_id")
+            audit_id = getattr(audit, "id", None)
+
             if not _is_durable_tech(tech):
+                log_recovery_skip(
+                    audit_session_id=session_id,
+                    reason=SKIP_NOT_DURABLE,
+                    schedule_id=schedule_id,
+                    audit_id=audit_id,
+                    execution_source=execution_source,
+                    trigger=trigger,
+                )
                 skipped.append(session_id)
                 continue
             if _already_recovered(tech):
+                log_recovery_skip(
+                    audit_session_id=session_id,
+                    reason=SKIP_ALREADY_RECOVERED,
+                    schedule_id=schedule_id,
+                    audit_id=audit_id,
+                    execution_source=execution_source,
+                    trigger=trigger,
+                )
                 skipped.append(session_id)
                 continue
 
             age_s = utc_age_seconds(getattr(audit, "created_date", None), now)
             if age_s is None or age_s < threshold_s:
+                log_recovery_skip(
+                    audit_session_id=session_id,
+                    reason=SKIP_TOO_YOUNG,
+                    schedule_id=schedule_id,
+                    audit_id=audit_id,
+                    execution_source=execution_source,
+                    trigger=trigger,
+                    extra={"age_s": int(age_s) if age_s is not None else None},
+                )
                 skipped.append(session_id)
                 continue
 
@@ -365,11 +620,20 @@ def recover_stuck_durable_audits_sync() -> Dict[str, Any]:
                 age_s=age_s,
             )
             if skip:
-                logger.info(
-                    "durable stuck recovery skipped session=%s reason=%s age_s=%s",
-                    session_id,
-                    skip_reason,
-                    int(age_s),
+                mapped = (
+                    SKIP_PHASE_PROTECTED
+                    if skip_reason.startswith("within_discovery")
+                    or skip_reason == "defer_to_discovering_recovery"
+                    else SKIP_ACTIVE_PROGRESS
+                )
+                log_recovery_skip(
+                    audit_session_id=session_id,
+                    reason=mapped,
+                    schedule_id=schedule_id,
+                    audit_id=audit_id,
+                    execution_source=execution_source,
+                    trigger=trigger,
+                    extra={"detail": skip_reason, "age_s": int(age_s)},
                 )
                 skipped.append(session_id)
                 continue
@@ -383,18 +647,47 @@ def recover_stuck_durable_audits_sync() -> Dict[str, Any]:
                     cancel_exc,
                 )
 
-            _mark_durable_stuck_failed(
-                audit,
-                age_s=age_s,
-                reason="durable_running_zero_scenarios_timeout",
-            )
+            fail_reason = "durable_running_zero_scenarios_timeout"
+            _mark_durable_stuck_failed(audit, age_s=age_s, reason=fail_reason)
             session.add(audit)
             session.commit()
+            try:
+                from core.audit.aggregation.runtime_finish import (
+                    after_terminal_persist,
+                )
+
+                after_terminal_persist(
+                    audit,
+                    event="terminal_failure_persisted",
+                    status="FAILED",
+                    error=fail_reason,
+                    phase="durable_stuck_recovery",
+                )
+            except Exception as writeback_exc:
+                logger.debug(
+                    "durable stuck writeback skipped session=%s: %s",
+                    session_id,
+                    writeback_exc,
+                )
             recovered.append(session_id)
-            logger.warning(
-                "durable stuck recovery failed-loud session=%s age_s=%s",
-                session_id,
-                int(age_s),
+            log_recovery_action(
+                audit_session_id=session_id,
+                action=ACTION_TERMINAL_FAIL,
+                status="FAILED",
+                schedule_id=schedule_id,
+                audit_id=audit_id,
+                reason=fail_reason,
+                execution_source=execution_source,
+                trigger=trigger,
+                extra={"age_s": int(age_s)},
+            )
+            log_recovery_exhausted(
+                audit_session_id=session_id,
+                error=fail_reason,
+                result_id=audit_id,
+                schedule_id=schedule_id,
+                execution_source=execution_source,
+                trigger=trigger,
             )
 
     return {
@@ -535,6 +828,9 @@ def recover_stuck_discovering_audits_sync() -> Dict[str, Any]:
             entry_url = str(
                 tech.get("entry_url") or tech.get("initial_url") or ""
             ).strip()
+            trigger = str(tech.get("enqueue_trigger") or "").strip() or None
+            schedule_id = tech.get("schedule_id")
+            audit_id = getattr(audit, "id", None)
             if prior < 1 and entry_url:
                 try:
                     from core.jobs.audit_celery_app import audit_celery_app
@@ -570,11 +866,16 @@ def recover_stuck_discovering_audits_sync() -> Dict[str, Any]:
                     session.add(audit)
                     session.commit()
                     redispatched.append(session_id)
-                    logger.warning(
-                        "discovering stuck recovery redispatched sitemap fallback "
-                        "session=%s age_s=%s",
-                        session_id,
-                        int(age_s),
+                    log_recovery_action(
+                        audit_session_id=session_id,
+                        action=ACTION_DISCOVERY_REDISPATCH,
+                        status="RUNNING",
+                        schedule_id=schedule_id,
+                        audit_id=audit_id,
+                        reason="discovering_zero_pages_redispatch",
+                        execution_source="Celery",
+                        trigger=trigger,
+                        extra={"age_s": int(age_s), "redispatch_count": prior + 1},
                     )
                     continue
                 except Exception as redispatch_exc:
@@ -592,18 +893,33 @@ def recover_stuck_discovering_audits_sync() -> Dict[str, Any]:
                     session_id,
                     cancel_exc,
                 )
+            fail_reason = "discovering_zero_pages_timeout"
             _mark_durable_stuck_failed(
                 audit,
                 age_s=age_s,
-                reason="discovering_zero_pages_timeout",
+                reason=fail_reason,
             )
             session.add(audit)
             session.commit()
             failed.append(session_id)
-            logger.warning(
-                "discovering stuck recovery failed-loud session=%s age_s=%s",
-                session_id,
-                int(age_s),
+            log_recovery_action(
+                audit_session_id=session_id,
+                action=ACTION_TERMINAL_FAIL,
+                status="FAILED",
+                schedule_id=schedule_id,
+                audit_id=audit_id,
+                reason=fail_reason,
+                execution_source="Celery",
+                trigger=trigger,
+                extra={"age_s": int(age_s)},
+            )
+            log_recovery_exhausted(
+                audit_session_id=session_id,
+                error=fail_reason,
+                result_id=audit_id,
+                schedule_id=schedule_id,
+                execution_source="Celery",
+                trigger=trigger,
             )
 
     return {
@@ -614,4 +930,302 @@ def recover_stuck_discovering_audits_sync() -> Dict[str, Any]:
         "failed_count": len(failed),
         "failed": failed,
         "skipped_count": len(skipped),
+    }
+
+
+def _audit_has_page_progress(
+    session_id: str,
+    *,
+    tech: Dict[str, Any],
+    total_scenarios: int = 0,
+) -> Tuple[bool, str]:
+    """True when page work produced durable evidence (ledger or DB counts)."""
+    if int(total_scenarios or 0) > 0:
+        return True, "total_scenarios"
+    collections = tech.get("page_collections")
+    if isinstance(collections, dict) and collections:
+        return True, "page_collections"
+    if tech.get("page_collections_storage") == "audit_page_collections":
+        return True, "page_collections_storage"
+    counts = _ledger_progress_counts(session_id)
+    completed = int(counts.get("completed") or 0)
+    failed = int(counts.get("failed") or 0)
+    page_count = int(counts.get("page_count") or 0)
+    if completed + failed > 0:
+        return True, "ledger_terminal_pages"
+    if page_count > 0 and int(counts.get("queued") or 0) == 0 and int(
+        counts.get("leased") or 0
+    ) == 0:
+        return True, "ledger_pages_idle"
+    return False, SKIP_NO_PAGE_PROGRESS
+
+
+def _stamp_aggregate_redispatch(audit: Any, *, count: int) -> None:
+    tech = dict(audit.technical_details or {})
+    tech["aggregate_redispatch_count"] = int(count)
+    tech["aggregate_redispatch_at"] = datetime.now(timezone.utc).isoformat()
+    audit.technical_details = tech
+
+
+def recover_stuck_awaiting_aggregate_sync() -> Dict[str, Any]:
+    """Redispatch aggregate or terminal-fail when pages exist but parent is RUNNING.
+
+    Covers the Phase 08 gap: page workers finished (ledger drained / scenarios
+    present) but ``audit.aggregate_scan`` never completed. Caps redispatches;
+    never deletes Website Audit Results.
+    """
+    from sqlmodel import Session, select
+
+    from core.jobs.audit_task_config import durable_orchestration_enabled
+    from database import engine
+    from models import AnalyticsPresenceAuditDB, utc_now
+
+    if not durable_orchestration_enabled():
+        return {
+            "ok": False,
+            "reason": "durable_orchestration_disabled",
+            "redispatched_count": 0,
+            "failed_count": 0,
+            "skipped_count": 0,
+        }
+
+    threshold_s = aggregate_stuck_threshold_seconds()
+    max_redispatch = aggregate_redispatch_max()
+    max_actions = int(os.getenv("AUDIT_AGGREGATE_STUCK_MAX_RECOVERIES", "5"))
+    now = utc_now()
+    redispatched: List[str] = []
+    failed: List[str] = []
+    skipped: List[str] = []
+    execution_source = "Celery"
+
+    with Session(engine) as session:
+        stmt = (
+            select(AnalyticsPresenceAuditDB)
+            .where(AnalyticsPresenceAuditDB.overall_status == "RUNNING")
+            .order_by(AnalyticsPresenceAuditDB.created_date.asc())
+            .limit(30)
+        )
+        candidates = session.exec(stmt).all()
+        log_recovery_scan(
+            candidates_count=len(candidates),
+            execution_source=execution_source,
+            extra={"recovery_kind": "awaiting_aggregate"},
+        )
+
+        for audit in candidates:
+            if len(redispatched) + len(failed) >= max_actions:
+                break
+
+            session_id = str(audit.audit_session_id or "")
+            tech = dict(audit.technical_details or {})
+            trigger = str(tech.get("enqueue_trigger") or "").strip() or None
+            schedule_id = tech.get("schedule_id")
+            audit_id = int(getattr(audit, "id", 0) or 0)
+
+            if not _is_durable_tech(tech):
+                log_recovery_skip(
+                    audit_session_id=session_id,
+                    reason=SKIP_NOT_DURABLE,
+                    schedule_id=schedule_id,
+                    audit_id=audit_id or None,
+                    execution_source=execution_source,
+                    trigger=trigger,
+                )
+                skipped.append(session_id)
+                continue
+            if _already_recovered(tech):
+                log_recovery_skip(
+                    audit_session_id=session_id,
+                    reason=SKIP_ALREADY_RECOVERED,
+                    schedule_id=schedule_id,
+                    audit_id=audit_id or None,
+                    execution_source=execution_source,
+                    trigger=trigger,
+                )
+                skipped.append(session_id)
+                continue
+
+            age_s = utc_age_seconds(getattr(audit, "created_date", None), now)
+            if age_s is None or age_s < threshold_s:
+                log_recovery_skip(
+                    audit_session_id=session_id,
+                    reason=SKIP_TOO_YOUNG,
+                    schedule_id=schedule_id,
+                    audit_id=audit_id or None,
+                    execution_source=execution_source,
+                    trigger=trigger,
+                    extra={"age_s": int(age_s) if age_s is not None else None},
+                )
+                skipped.append(session_id)
+                continue
+
+            evidence = dict(getattr(audit, "evidence_summary", None) or {})
+            phase = resolve_durable_phase(session_id, tech, evidence)
+            if phase in _DISCOVERY_PHASES:
+                log_recovery_skip(
+                    audit_session_id=session_id,
+                    reason=SKIP_PHASE_PROTECTED,
+                    schedule_id=schedule_id,
+                    audit_id=audit_id or None,
+                    execution_source=execution_source,
+                    trigger=trigger,
+                    extra={"detail": phase},
+                )
+                skipped.append(session_id)
+                continue
+
+            has_pages, page_reason = _audit_has_page_progress(
+                session_id,
+                tech=tech,
+                total_scenarios=int(getattr(audit, "total_scenarios", 0) or 0),
+            )
+            if not has_pages:
+                log_recovery_skip(
+                    audit_session_id=session_id,
+                    reason=SKIP_NO_PAGE_PROGRESS,
+                    schedule_id=schedule_id,
+                    audit_id=audit_id or None,
+                    execution_source=execution_source,
+                    trigger=trigger,
+                )
+                skipped.append(session_id)
+                continue
+
+            try:
+                from core.audit.deep_scan.page_ledger import get_page_ledger
+
+                ledger = get_page_ledger(session_id, require_redis=False)
+                if not ledger.is_drain_complete():
+                    # Still scanning — leave to page redispatch / discovering recovery.
+                    log_recovery_skip(
+                        audit_session_id=session_id,
+                        reason=SKIP_NOT_DRAINED,
+                        schedule_id=schedule_id,
+                        audit_id=audit_id or None,
+                        execution_source=execution_source,
+                        trigger=trigger,
+                        extra={"page_signal": page_reason},
+                    )
+                    skipped.append(session_id)
+                    continue
+            except Exception as ledger_exc:
+                logger.debug(
+                    "aggregate stuck ledger check failed session=%s: %s",
+                    session_id,
+                    ledger_exc,
+                )
+
+            prior = int(tech.get("aggregate_redispatch_count") or 0)
+            if prior < max_redispatch and audit_id:
+                try:
+                    from core.jobs.audit_watchdog import maybe_dispatch_aggregate
+
+                    result = maybe_dispatch_aggregate(
+                        audit_session_id=session_id,
+                        audit_id=audit_id,
+                        force=prior > 0,
+                    )
+                    if result.get("dispatched") or result.get("reason") == "promoted_deferred":
+                        _stamp_aggregate_redispatch(audit, count=prior + 1)
+                        session.add(audit)
+                        session.commit()
+                        redispatched.append(session_id)
+                        log_recovery_action(
+                            audit_session_id=session_id,
+                            action=ACTION_AGGREGATE_REDISPATCH,
+                            status="RUNNING",
+                            schedule_id=schedule_id,
+                            audit_id=audit_id,
+                            reason="running_with_pages_no_aggregate",
+                            execution_source=execution_source,
+                            trigger=trigger,
+                            extra={
+                                "age_s": int(age_s),
+                                "redispatch_count": prior + 1,
+                                "page_signal": page_reason,
+                                "dispatch_reason": result.get("reason"),
+                            },
+                        )
+                        continue
+                except Exception as redispatch_exc:
+                    logger.warning(
+                        "aggregate stuck redispatch failed session=%s: %s",
+                        session_id,
+                        redispatch_exc,
+                    )
+
+            fail_reason = "aggregate_redispatch_exhausted"
+            try:
+                from core.audit.aggregation.runtime_finish import (
+                    persist_terminal_audit_failure,
+                )
+                from core.jobs.audit_task_config import set_cancel_requested
+
+                try:
+                    set_cancel_requested(session_id, ttl_seconds=3600)
+                except Exception:
+                    pass
+
+                tech["stuck_recovered"] = True
+                tech["stuck_recovery_reason"] = fail_reason
+                tech["aggregate_redispatch_count"] = prior
+                audit.technical_details = tech
+                session.add(audit)
+                session.commit()
+
+                persist_terminal_audit_failure(
+                    audit_id=audit_id,
+                    audit_session_id=session_id,
+                    reason=(
+                        "Stuck RUNNING with page data but aggregate never finished "
+                        f"(redispatches={prior}, age={int(age_s)}s)"
+                    ),
+                    phase="aggregate_stuck_recovery",
+                    schedule_id=int(schedule_id) if schedule_id is not None else None,
+                    extra_technical={
+                        "stuck_recovered": True,
+                        "stuck_recovery_reason": fail_reason,
+                        "aggregate_redispatch_count": prior,
+                    },
+                    recommendations=[
+                        "Audit recovered as failed: pages collected but aggregate stuck."
+                    ],
+                )
+                failed.append(session_id)
+                log_recovery_action(
+                    audit_session_id=session_id,
+                    action=ACTION_TERMINAL_FAIL,
+                    status="FAILED",
+                    schedule_id=schedule_id,
+                    audit_id=audit_id or None,
+                    reason=fail_reason,
+                    execution_source=execution_source,
+                    trigger=trigger,
+                    extra={"age_s": int(age_s), "redispatch_count": prior},
+                )
+                log_recovery_exhausted(
+                    audit_session_id=session_id,
+                    error=fail_reason,
+                    result_id=audit_id or None,
+                    schedule_id=schedule_id,
+                    execution_source=execution_source,
+                    trigger=trigger,
+                )
+            except Exception as terminal_exc:
+                logger.warning(
+                    "aggregate stuck terminal fail failed session=%s: %s",
+                    session_id,
+                    terminal_exc,
+                )
+                skipped.append(session_id)
+
+    return {
+        "ok": True,
+        "threshold_s": threshold_s,
+        "redispatched_count": len(redispatched),
+        "redispatched": redispatched,
+        "failed_count": len(failed),
+        "failed": failed,
+        "skipped_count": len(skipped),
+        "max_redispatch": max_redispatch,
     }

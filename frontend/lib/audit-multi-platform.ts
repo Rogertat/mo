@@ -13,6 +13,7 @@ import {
   type BackendAuditType,
 } from "@/lib/audit-platform-ids"
 import { SCAN_TYPE_DEEP, SCAN_TYPE_TAG } from "@/lib/scan-types"
+import { logUiScanAccepted, logUiScanStarted } from "@/lib/ui-scan-trace"
 
 export type { BackendAuditType }
 export { toBackendAuditType } from "@/lib/audit-platform-ids"
@@ -153,13 +154,29 @@ export async function startAnalyticsPresenceAudit(input: {
     ...(input.scanType ? { scan_type: input.scanType } : {}),
   }
 
-  const response = await AuditApiService.runAnalyticsPresenceAudit(
-    backendTypes.length > 1
-      ? { ...basePayload, audit_types: backendTypes }
-      : { ...basePayload, audit_type: backendTypes[0] }
-  )
+  logUiScanStarted({
+    project_id: input.projectId,
+    platforms: backendTypes,
+    scan_type: input.scanType ?? null,
+    execution_source: "UI",
+  })
 
-  return mapRunResponseToStartResult(response, auditTypes)
+  const response = await AuditApiService.runAnalyticsPresenceAudit({
+    ...basePayload,
+    audit_types: backendTypes,
+  })
+
+  const start = mapRunResponseToStartResult(response, auditTypes)
+  logUiScanAccepted({
+    project_id: input.projectId,
+    platforms: backendTypes,
+    scan_type: input.scanType ?? null,
+    execution_source: "UI",
+    audit_session_id: start.primarySessionId || null,
+    audit_group_id: start.auditGroupId ?? null,
+    result_id: start.primaryAuditId ?? null,
+  })
+  return start
 }
 
 export async function cancelAuditGroup(sessions: AuditSessionMap): Promise<void> {

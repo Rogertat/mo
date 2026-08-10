@@ -133,14 +133,9 @@ def abort_durable_run(
     reason: str,
 ) -> Dict[str, Any]:
     """Mark a durable audit FAILED and finish the state machine."""
-    from sqlalchemy.orm.attributes import flag_modified
-    from sqlmodel import select
-
+    from core.audit.aggregation.runtime_finish import persist_terminal_audit_failure
     from core.audit.deep_scan.orchestrator import mark_durable_scan_finished
     from core.jobs.audit_dead_letter import record_dead_letter
-    from database import get_db_session
-    from models import AnalyticsPresenceAuditDB
-    from models.base import utc_now
 
     finished = mark_durable_scan_finished(
         audit_session_id=audit_session_id,
@@ -169,32 +164,17 @@ def abort_durable_run(
     except Exception as dlq_err:
         logger.warning("watchdog DLQ remaining pages failed: %s", dlq_err)
 
-    with get_db_session() as db:
-        audit = None
-        if audit_id:
-            audit = db.get(AnalyticsPresenceAuditDB, int(audit_id))
-        if audit is None:
-            audit = db.exec(
-                select(AnalyticsPresenceAuditDB).where(
-                    AnalyticsPresenceAuditDB.audit_session_id == audit_session_id
-                )
-            ).first()
-        if audit is not None and str(audit.overall_status or "").upper() not in {
-            "COMPLETED",
-            "CANCELLED",
-            "FAIL",
-            "FAILED",
-        }:
-            technical = dict(audit.technical_details or {})
-            technical["failure_reason"] = reason
-            technical["durable_aborted"] = True
-            audit.technical_details = technical
-            flag_modified(audit, "technical_details")
-            audit.overall_status = "FAILED"
-            if hasattr(audit, "last_progress_at"):
-                audit.last_progress_at = utc_now()
-            db.add(audit)
-            db.commit()
+    persist_terminal_audit_failure(
+        audit_id=int(audit_id or 0),
+        audit_session_id=audit_session_id,
+        reason=str(reason or "durable_aborted")[:1000],
+        phase="durable_abort",
+        extra_technical={
+            "failure_reason": reason,
+            "durable_aborted": True,
+        },
+        recommendations=[f"Audit aborted: {str(reason)[:500]}"],
+    )
 
     return {"ok": True, "reason": reason, "state": finished}
 
@@ -331,6 +311,7 @@ def maybe_dispatch_aggregate(
     audit_session_id: str,
     audit_id: int,
     dispatch_fn=None,
+    force: bool = False,
 ) -> Dict[str, Any]:
     from core.audit.deep_scan.page_ledger import get_page_ledger
 
@@ -347,8 +328,11 @@ def maybe_dispatch_aggregate(
             }
     if not ledger.is_drain_complete():
         return {"dispatched": False, "reason": "not_drained"}
-    if getattr(ledger, "is_aggregate_dispatched", lambda: False)():
+    already = getattr(ledger, "is_aggregate_dispatched", lambda: False)()
+    if already and not force:
         return {"dispatched": False, "reason": "already_dispatched"}
+    if force and already and hasattr(ledger, "clear_aggregate_dispatched"):
+        ledger.clear_aggregate_dispatched()
     if dispatch_fn is None:
         from core.jobs.audit_tasks import aggregate_scan_task
 
@@ -358,7 +342,7 @@ def maybe_dispatch_aggregate(
     dispatch_fn()
     if hasattr(ledger, "mark_aggregate_dispatched"):
         ledger.mark_aggregate_dispatched()
-    return {"dispatched": True}
+    return {"dispatched": True, "forced": bool(force and already)}
 
 
 def enforce_run_deadline(
@@ -506,10 +490,13 @@ def run_watchdog_once(*, cooldown_s: Optional[float] = None) -> Dict[str, Any]:
         "stuck_recovered": 0,
         "discovering_redispatched": 0,
         "discovering_failed": 0,
+        "aggregate_redispatched": 0,
+        "aggregate_terminal_failed": 0,
         "errors": [],
     }
     try:
         from core.jobs.audit_stuck_recovery import (
+            recover_stuck_awaiting_aggregate_sync,
             recover_stuck_discovering_audits_sync,
             recover_stuck_durable_audits_sync,
         )
@@ -521,6 +508,11 @@ def run_watchdog_once(*, cooldown_s: Optional[float] = None) -> Dict[str, Any]:
             discovering.get("redispatched_count") or 0
         )
         summary["discovering_failed"] = int(discovering.get("failed_count") or 0)
+        awaiting_agg = recover_stuck_awaiting_aggregate_sync()
+        summary["aggregate_redispatched"] = int(
+            awaiting_agg.get("redispatched_count") or 0
+        )
+        summary["aggregate_terminal_failed"] = int(awaiting_agg.get("failed_count") or 0)
     except Exception as stuck_exc:
         logger.warning("watchdog durable stuck recovery failed: %s", stuck_exc)
         summary["errors"].append({"error": f"stuck_recovery:{stuck_exc}"})

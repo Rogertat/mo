@@ -944,6 +944,43 @@ def log_interaction_attempt(
     )
 
 
+def log_interaction_detail(
+    audit_logger,
+    *,
+    url: Optional[str] = None,
+    filter_key: Optional[str] = None,
+    stage: Optional[str] = None,
+    payload: Optional[Dict[str, Any]] = None,
+) -> None:
+    """Write structured interaction meta/beacon payload to the detail log."""
+    run = get_run_for_logger(audit_logger)
+    if run is None:
+        return
+    try:
+        ts = run._stamp()
+        key = str(filter_key or "").strip()
+        stage_label = str(stage or "detail").upper()
+        head = f"[{ts}] INTERACTION {stage_label}"
+        if key:
+            head += f" [{key}]"
+        if url:
+            head += f" | {url}"
+        lines = [head]
+        if isinstance(payload, dict) and payload:
+            try:
+                encoded = json.dumps(payload, default=str, sort_keys=True)
+            except Exception:
+                encoded = repr(payload)
+            # Keep detail lines readable; split long JSON across continuation lines.
+            chunk = 900
+            for i in range(0, len(encoded), chunk):
+                prefix = "             " if i else "             data: "
+                lines.append(f"{prefix}{encoded[i : i + chunk]}")
+        run._append_detail(lines)
+    except Exception:
+        pass
+
+
 def end_interaction_detection_run(
     audit_session_id,
     **summary,

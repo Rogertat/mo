@@ -305,7 +305,7 @@ export async function runAdobePostHealVerification(input: {
     enable_proxy_rotation: true,
     max_concurrent: 3,
     audit_depth: auditDepth,
-    audit_type: "launch",
+    audit_types: ["launch"],
   })
   const primary = primaryAuditRunSlot(start)
 

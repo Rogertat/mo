@@ -181,6 +181,15 @@ class TestScanRequestValidation:
         )
         assert request.audit_types == ["launch", "gtm"]
 
+    def test_audit_types_coalesced_from_audit_type(self):
+        request = AnalyticsPresenceAuditRequest(
+            **_base_payload(
+                audit_type="gtm",
+                scan_type=SCAN_TYPE_TAG,
+            )
+        )
+        assert request.audit_types == ["gtm"]
+
 
 def test_map_audit_depth_to_scan_type_documents_legacy_mapping():
     assert map_audit_depth_to_scan_type("single") == SCAN_TYPE_PAGE
