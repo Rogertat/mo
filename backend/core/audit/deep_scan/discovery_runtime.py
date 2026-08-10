@@ -55,6 +55,7 @@ def run_cdp_bfs_discovery_sync(
     requested_page_target: Optional[int],
     audit_logger: Any = None,
     deadline_s: Optional[float] = None,
+    estimated_pages: Optional[int] = None,
 ) -> Any:
     """Run CDP BFS on a Windows-Proactor-capable loop."""
     from core.audit.deep_scan.cdp_bfs_crawler import run_cdp_bfs_discovery
@@ -68,6 +69,7 @@ def run_cdp_bfs_discovery_sync(
             requested_page_target=requested_page_target,
             audit_logger=audit_logger,
             deadline_s=deadline_s,
+            estimated_pages=estimated_pages,
         )
     )
 
@@ -90,7 +92,7 @@ def discover_urls_with_chrome_or_fallback(
     from core.audit.deep_scan.durable_crawl_log import log_durable_event
     from core.audit.page_scan.cdp_runner import format_page_collection_error
     from core.browser.nodriver_pool import nodriver_enabled
-    from env_defaults import env_audit_deep_cdp_discovery_budget_s
+    from env_defaults import scaled_deep_cdp_discovery_budget_s
 
     platform = _platform_label(platforms)
     seed_sources = collect_seed_sources_sync(
@@ -102,6 +104,14 @@ def discover_urls_with_chrome_or_fallback(
     sitemap_count = len(seed_sources.get("sitemap") or [])
     inventory_count = len(seed_sources.get("inventory_seeds") or [])
     seed_cap = int(seed_sources.get("seed_cap") or 0)
+    estimated_pages = max(sitemap_count, inventory_count, int(seed_cap or 0))
+    discovery_budget_s = float(
+        scaled_deep_cdp_discovery_budget_s(
+            requested_page_target=requested_page_target,
+            estimated_pages=estimated_pages or None,
+            entry_url=entry_url,
+        )
+    )
     rendered_urls: List[str] = list(seed_sources.get("entry") or [])
     frontier_empty = True
     discovery_meta: Dict[str, Any] = {}
@@ -120,6 +130,8 @@ def discover_urls_with_chrome_or_fallback(
             "seed_cap": seed_cap,
             "sitemap_truncated": bool(seed_sources.get("sitemap_truncated")),
             "force_sitemap_fallback": bool(force_sitemap_fallback),
+            "discovery_budget_s": discovery_budget_s,
+            "estimated_pages": estimated_pages,
         },
         url=entry_url,
     )
@@ -179,7 +191,8 @@ def discover_urls_with_chrome_or_fallback(
                 frontier_seeds=frontier_seeds or None,
                 requested_page_target=requested_page_target,
                 audit_logger=audit_logger,
-                deadline_s=float(env_audit_deep_cdp_discovery_budget_s()),
+                deadline_s=discovery_budget_s,
+                estimated_pages=estimated_pages or None,
             )
             rendered_urls = list(discovery.urls or rendered_urls)
             frontier_empty = bool(discovery.frontier_empty)
@@ -280,6 +293,10 @@ def discover_urls_with_chrome_or_fallback(
     discovery_meta = dict(discovery_meta or {})
     discovery_meta["discovery_engine"] = discovery_mode
     discovery_meta["discovery_platform"] = platform
+    discovery_meta["discovery_budget_s"] = float(
+        discovery_meta.get("discovery_budget_s") or discovery_budget_s
+    )
+    discovery_meta["estimated_pages"] = int(estimated_pages or 0)
     if seed_cap:
         discovery_meta["seed_cap"] = seed_cap
     if seed_sources.get("sitemap_truncated"):

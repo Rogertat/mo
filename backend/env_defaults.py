@@ -393,26 +393,137 @@ def env_audit_discovery_budget_s() -> int:
     return _env_positive_int("AUDIT_DISCOVERY_BUDGET_S", 900)
 
 
-def env_audit_deep_cdp_discovery_budget_s() -> int:
-    """Max wall time for durable CDP BFS discovery (default 900s).
-
-    Enforced inside the crawler (Windows-safe). On expiry, discovery returns
-    partial URLs and/or falls back to sitemap seeds instead of hanging forever.
-    """
-    return _env_positive_int("AUDIT_DEEP_CDP_DISCOVERY_BUDGET_S", 900)
-
-
-def env_audit_reachability_budget_s() -> int:
-    """Max wall time for discovery reachability probing (default 300s)."""
-    return _env_positive_int("AUDIT_REACHABILITY_BUDGET_S", 300)
-
-
 def _env_positive_float(name: str, default: float, *, minimum: float = 0.1) -> float:
     raw = _first_non_blank(os.getenv(name), str(default))
     try:
         return max(float(minimum), float(str(raw).strip()))
     except ValueError:
         return max(float(minimum), float(default))
+
+
+def env_audit_deep_cdp_discovery_budget_s() -> int:
+    """Minimum / base floor for CDP BFS discovery wall time (default 900s).
+
+    Actual run budget is the ideal scaled time
+    (``base + pages × avg × url_factor``), floored at this value. An optional
+    ``AUDIT_DEEP_CDP_DISCOVERY_BUDGET_MAX_S`` can still truncate; by default the
+    max is sized to the discovery page cap so ideal time is not cut short.
+    """
+    return _env_positive_int("AUDIT_DEEP_CDP_DISCOVERY_BUDGET_S", 900)
+
+
+def env_audit_deep_cdp_discovery_budget_base_s() -> int:
+    """Fixed overhead before per-page average (browser, seeds, warm-up)."""
+    return _env_positive_int("AUDIT_DEEP_CDP_DISCOVERY_BUDGET_BASE_S", 300)
+
+
+def env_audit_deep_cdp_discovery_avg_s_per_page() -> float:
+    """Average CDP BFS seconds per discovered page (default 1.5s)."""
+    return _env_positive_float(
+        "AUDIT_DEEP_CDP_DISCOVERY_AVG_S_PER_PAGE", 1.5, minimum=0.1
+    )
+
+
+def env_audit_deep_cdp_discovery_budget_max_s() -> int:
+    """Optional absolute ceiling for scaled CDP discovery budget.
+
+    Default is the ideal budget for the discovery page cap
+    (``base + max_pages × avg``, e.g. ~30300s). Used for health/docs; the
+    scaler prefers each run's ideal time unless this env is set to throttle.
+    """
+    base_s = int(env_audit_deep_cdp_discovery_budget_base_s())
+    avg_s = float(env_audit_deep_cdp_discovery_avg_s_per_page())
+    try:
+        max_pages = int(env_audit_deep_cdp_discovery_max_pages())
+    except Exception:
+        max_pages = 20000
+    default_max = max(7200, int(round(base_s + max_pages * avg_s)))
+    return _env_positive_int("AUDIT_DEEP_CDP_DISCOVERY_BUDGET_MAX_S", default_max)
+
+
+def _discovery_budget_max_explicit() -> Optional[int]:
+    """Return operator MAX only when the env var is explicitly set."""
+    raw = (os.getenv("AUDIT_DEEP_CDP_DISCOVERY_BUDGET_MAX_S") or "").strip()
+    if not raw:
+        return None
+    try:
+        return max(1, int(raw))
+    except ValueError:
+        return None
+
+
+def _discovery_url_budget_factor(entry_url: Optional[str]) -> float:
+    """Mild multiplier from URL shape (deeper paths / query → slightly slower)."""
+    from urllib.parse import urlparse
+
+    raw = str(entry_url or "").strip()
+    if not raw:
+        return 1.0
+    try:
+        parsed = urlparse(raw)
+    except Exception:
+        return 1.0
+    path_depth = len([part for part in (parsed.path or "").split("/") if part])
+    query_n = len([part for part in (parsed.query or "").split("&") if part])
+    factor = 1.0 + 0.05 * max(0, path_depth - 1) + 0.02 * min(query_n, 5)
+    return min(1.35, max(1.0, factor))
+
+
+def scaled_deep_cdp_discovery_budget_s(
+    *,
+    requested_page_target: Optional[int] = None,
+    estimated_pages: Optional[int] = None,
+    entry_url: Optional[str] = None,
+) -> int:
+    """Scale discovery budget to ideal time: base + pages × avg × url_factor.
+
+    ``pages`` is the best available size hint: max(requested_page_target,
+    estimated_pages from sitemap/inventory seeds).
+
+    - Floor: ``AUDIT_DEEP_CDP_DISCOVERY_BUDGET_S`` (default 900)
+    - Ideal: used as the run budget (still exits early when frontier empties)
+    - Max: only applied when ``AUDIT_DEEP_CDP_DISCOVERY_BUDGET_MAX_S`` is set;
+      otherwise ideal wins (e.g. 10k pages → ~15300s, not 7200)
+    """
+    floor_s = int(env_audit_deep_cdp_discovery_budget_s())
+    base_s = int(env_audit_deep_cdp_discovery_budget_base_s())
+    avg_s = float(env_audit_deep_cdp_discovery_avg_s_per_page())
+
+    pages = max(
+        1,
+        int(requested_page_target or 0),
+        int(estimated_pages or 0),
+    )
+    # If neither hint is set, keep the historic flat floor.
+    if int(requested_page_target or 0) <= 0 and int(estimated_pages or 0) <= 0:
+        return int(floor_s)
+
+    url_factor = _discovery_url_budget_factor(entry_url)
+    ideal = int(round(float(base_s) + float(pages) * avg_s * url_factor))
+    ideal = max(int(floor_s), ideal)
+
+    explicit_max = _discovery_budget_max_explicit()
+    if explicit_max is not None:
+        return int(max(floor_s, min(ideal, explicit_max)))
+    return int(ideal)
+
+
+def env_audit_schedule_stuck_audit_seconds() -> int:
+    """Scheduled zero-scenario cancel age (default 420s).
+
+    Shorter than discovery on purpose; Deep discovering is phase-skipped.
+    """
+    return _env_positive_int("AUDIT_SCHEDULE_STUCK_AUDIT_SECONDS", 420)
+
+
+def env_audit_defer_max_attempts() -> int:
+    """Page/discovery defer-to-end attempts before terminal fail (default 1)."""
+    return _env_positive_int("AUDIT_DEFER_MAX_ATTEMPTS", 1)
+
+
+def env_audit_reachability_budget_s() -> int:
+    """Max wall time for discovery reachability probing (default 300s)."""
+    return _env_positive_int("AUDIT_REACHABILITY_BUDGET_S", 300)
 
 
 def env_audit_cdp_beacon_wait_seconds() -> float:

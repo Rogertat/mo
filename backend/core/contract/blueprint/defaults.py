@@ -97,6 +97,12 @@ SITE_CLICK_CATEGORY_BY_FILTER_KEY = {
     "pinch_zoom": "Gesture",
     "pull_to_refresh": "Gesture",
     "long_press": "Gesture",
+    # Hover family — inject uses hover root (not clickInteraction.category).
+    "hover": "Hover",
+    "hover_tooltip": "Hover",
+    "hover_dropdown": "Hover",
+    "hover_zoom": "Hover",
+    "hover_animation": "Hover",
 }
 
 # Back-compat aliases used by older imports / docs.

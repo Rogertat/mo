@@ -30,6 +30,7 @@ DELEGATE_SEND_BEACON = "adobe-analytics::actions::send-beacon"
 DELEGATE_CLEAR_VARIABLES = "adobe-analytics::actions::clear-variables"
 DELEGATE_APPEND_TO_LIST = "common-analytics-plugins::actions::initialize-apl"
 DELEGATE_CORE_CLICK = "core::events::click"
+DELEGATE_CORE_HOVER = "core::events::hover"
 DELEGATE_CORE_CUSTOM_CODE_EVENT = "core::events::custom-code"
 DELEGATE_CUSTOM_CODE_ACTION = "core::actions::custom-code"
 
@@ -89,7 +90,9 @@ def heal_uses_click_trigger(rule: Dict[str, Any]) -> bool:
     """True when inject mode uses Core Click + CSS selector (CTA / link heals)."""
     if str(rule.get("trigger_mode") or "").strip().lower() != "inject":
         return False
-    return not heal_uses_scroll_inject_trigger(rule)
+    if heal_uses_scroll_inject_trigger(rule) or heal_uses_hover_inject_trigger(rule):
+        return False
+    return True
 
 
 def heal_uses_scroll_inject_trigger(rule: Dict[str, Any]) -> bool:
@@ -101,6 +104,18 @@ def heal_uses_scroll_inject_trigger(rule: Dict[str, Any]) -> bool:
     return is_scroll_interaction(
         str(rule.get("interaction_filter_key") or ""),
         trigger_type=str(rule.get("trigger_type") or ""),
+    )
+
+
+def heal_uses_hover_inject_trigger(rule: Dict[str, Any]) -> bool:
+    """True when inject mode uses Core Hover (mouseover) + CSS selector."""
+    if str(rule.get("trigger_mode") or "").strip().lower() != "inject":
+        return False
+    from core.heal.launch.core.launch_rule_scope import is_hover_interaction
+
+    return is_hover_interaction(
+        str(rule.get("interaction_filter_key") or ""),
+        str(rule.get("trigger_type") or ""),
     )
 
 
@@ -206,6 +221,7 @@ def classify_rule_components_trigger_mode(
     """
     has_listen_event = False
     has_click_event = False
+    has_hover_event = False
     has_scroll_event = False
     has_push_action = False
     event_key = ""
@@ -224,6 +240,11 @@ def classify_rule_components_trigger_mode(
             element_selector = (
                 str(settings.get("elementSelector") or "").strip() or element_selector
             )
+        elif delegate_id == DELEGATE_CORE_HOVER:
+            has_hover_event = True
+            element_selector = (
+                str(settings.get("elementSelector") or "").strip() or element_selector
+            )
         elif delegate_id == DELEGATE_CORE_CUSTOM_CODE_EVENT:
             source = str(settings.get("source") or "")
             if "milestones" in source or "scrollPercent" in source:
@@ -233,12 +254,16 @@ def classify_rule_components_trigger_mode(
             if _DATALAYER_PUSH_SOURCE_RE.search(source):
                 has_push_action = True
 
-    if has_listen_event and (has_click_event or has_scroll_event or has_push_action):
+    if has_listen_event and (
+        has_click_event or has_hover_event or has_scroll_event or has_push_action
+    ):
         mode, reason = "blocked", "mixed_event_sources"
     elif has_listen_event:
         mode, reason = "listen", "legacy_client_data_layer_event"
     elif has_click_event and has_push_action:
         mode, reason = "inject", "legacy_core_click_push"
+    elif has_hover_event and has_push_action:
+        mode, reason = "inject", "legacy_core_hover_push"
     elif has_scroll_event and has_push_action:
         mode, reason = "inject", "legacy_core_scroll_push"
     else:
@@ -295,6 +320,11 @@ __all__ = [
     "validate_rule_components_from_payloads",
     "validate_rules_send_beacon_readiness",
     "validate_trigger_mode_intent",
+    "heal_uses_click_trigger",
+    "heal_uses_hover_inject_trigger",
+    "heal_uses_scroll_inject_trigger",
+    "DELEGATE_CORE_CLICK",
+    "DELEGATE_CORE_HOVER",
 ]
 
 
@@ -781,6 +811,7 @@ def build_rule_component_payloads(
 
     core_id = extension_ids.get(EXTENSION_CORE)
     use_click_trigger = heal_uses_click_trigger(rule)
+    use_hover_trigger = heal_uses_hover_inject_trigger(rule)
     use_scroll_inject = heal_uses_scroll_inject_trigger(rule)
     payloads: List[Dict[str, Any]] = []
 
@@ -807,6 +838,40 @@ def build_rule_component_payloads(
                 "name": f"Scroll depth — {metric_name}",
                 "order": None,
                 "settings": {"source": event_source},
+                "extension_id": core_id,
+            }
+        )
+        payloads.append(
+            {
+                "delegate_descriptor_id": DELEGATE_CUSTOM_CODE_ACTION,
+                "name": "Push data layer",
+                "order": 0,
+                "settings": {
+                    "language": "javascript",
+                    "source": str(rule.get("heal_datalayer_push_source") or "").strip(),
+                },
+                "extension_id": core_id,
+            }
+        )
+        set_variables_order = 1
+        send_beacon_order = 2
+        clear_variables_order = 3
+    elif use_hover_trigger:
+        if not core_id:
+            raise ValueError(
+                f"Cannot build hover-trigger heal rule for '{rule.get('name')}': "
+                f"missing '{EXTENSION_CORE}' extension."
+            )
+        payloads.append(
+            {
+                "delegate_descriptor_id": DELEGATE_CORE_HOVER,
+                "name": f"Hover — {metric_name}",
+                "order": None,
+                "settings": {
+                    "elementSelector": str(rule.get("element_selector") or "").strip(),
+                    # Core hover schema requires delay >= 1 (delay:0 never fires).
+                    "delay": 100,
+                },
                 "extension_id": core_id,
             }
         )
@@ -1322,11 +1387,14 @@ def _component_settings(component: Dict[str, Any]) -> Dict[str, Any]:
 def extract_element_selector_from_components(
     components: List[Dict[str, Any]],
 ) -> str:
-    """Return Core Click ``elementSelector`` from Reactor rule components (if any)."""
+    """Return Core Click/Hover ``elementSelector`` from Reactor rule components (if any)."""
     for component in components or []:
         if not isinstance(component, dict):
             continue
-        if _component_delegate_id(component) != DELEGATE_CORE_CLICK:
+        if _component_delegate_id(component) not in {
+            DELEGATE_CORE_CLICK,
+            DELEGATE_CORE_HOVER,
+        }:
             continue
         settings = _component_settings(component)
         selector = str(settings.get("elementSelector") or "").strip()
@@ -1395,6 +1463,15 @@ def validate_rule_components_have_send_beacon(
         # Scroll heals: Core custom-code milestones → push adobeDataLayer → Set → Beacon → Clear.
         required = {
             DELEGATE_CORE_CUSTOM_CODE_EVENT,
+            DELEGATE_CUSTOM_CODE_ACTION,
+            DELEGATE_SET_VARIABLES,
+            DELEGATE_SEND_BEACON,
+            DELEGATE_CLEAR_VARIABLES,
+        }
+    elif heal_uses_hover_inject_trigger(rule):
+        # Hover heals: Core Hover → push adobeDataLayer → Set Variables → Beacon → Clear.
+        required = {
+            DELEGATE_CORE_HOVER,
             DELEGATE_CUSTOM_CODE_ACTION,
             DELEGATE_SET_VARIABLES,
             DELEGATE_SEND_BEACON,

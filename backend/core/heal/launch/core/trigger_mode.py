@@ -54,8 +54,10 @@ def stamp_trigger_mode_approvals_on_heal_rows(
     even when Define Goals already authorizes the event (and provenance
     publish already passed via ``define_goals_confirmed``).
 
-    Approval requires a matched Define Goals metric with an event name. The
-    confirmation flag alone is not enough — blueprint event names must not
+    Approval prefers a matched Define Goals metric with an event name. When no
+    metric matches, Auto Heal confirmation plus a prescription
+    ``datalayer_event_name`` on the row is enough (CDP dropdown/selection).
+    Confirmation is still required — blueprint event names alone do not
     auto-approve (P2-REQ-002).
     """
     from core.heal.launch.core.metrics_matcher import find_matching_metric_for_row
@@ -90,6 +92,11 @@ def stamp_trigger_mode_approvals_on_heal_rows(
                 or matched_event.lower() == contract_event.lower()
             )
         )
+        # Auto Heal without a matched Define Goals metric still needs inject
+        # approval when the operator confirmed and the heal row already carries
+        # a prescription/blueprint event (CDP dropdown / selection).
+        if not event_approved and confirmed and contract_event and matched is None:
+            event_approved = True
         if event_approved:
             stamped["event_name_approved"] = True
             if not str(stamped.get("data_layer_namespace") or "").strip():

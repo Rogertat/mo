@@ -14,7 +14,7 @@ import logging
 import os
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 logger = logging.getLogger(__name__)
 
@@ -202,16 +202,159 @@ def load_audit_task_limits() -> AuditTaskLimits:
     )
 
 
-def discovering_stuck_threshold_seconds() -> int:
-    """Age after which DISCOVERING+0 pages is redispatched / failed-loud."""
-    try:
-        from env_defaults import env_audit_deep_cdp_discovery_budget_s
+def discovering_stuck_threshold_seconds(
+    *, discovery_budget_s: Optional[int] = None
+) -> int:
+    """Age after which DISCOVERING+0 pages is redispatched / failed-loud.
 
-        budget = int(env_audit_deep_cdp_discovery_budget_s())
-    except Exception:
-        budget = 900
+    Default is discovery budget + 180s (floor 1080). Pass the per-run scaled
+    ``discovery_budget_s`` when known so large sites are not cancelled early.
+    """
+    if discovery_budget_s is not None:
+        try:
+            budget = max(1, int(discovery_budget_s))
+        except (TypeError, ValueError):
+            budget = discovery_budget_seconds()
+    else:
+        budget = discovery_budget_seconds()
     default = max(budget + 180, 1080)
-    return _int_env("AUDIT_DISCOVERING_STUCK_SECONDS", default)
+    explicit = (os.getenv("AUDIT_DISCOVERING_STUCK_SECONDS") or "").strip()
+    if explicit and discovery_budget_s is None:
+        return _int_env("AUDIT_DISCOVERING_STUCK_SECONDS", default)
+    if explicit and discovery_budget_s is not None:
+        # Explicit global floor still applies, but never below this run's budget+180.
+        try:
+            configured = max(1, int(explicit))
+        except ValueError:
+            configured = default
+        return max(configured, default)
+    return default
+
+
+def discovery_budget_seconds(
+    *,
+    requested_page_target: Optional[int] = None,
+    estimated_pages: Optional[int] = None,
+    entry_url: Optional[str] = None,
+) -> int:
+    """CDP BFS discovery wall-clock budget (scaled when page hints provided)."""
+    try:
+        from env_defaults import (
+            env_audit_deep_cdp_discovery_budget_s,
+            scaled_deep_cdp_discovery_budget_s,
+        )
+
+        if (
+            requested_page_target is not None
+            or estimated_pages is not None
+            or entry_url
+        ):
+            return int(
+                scaled_deep_cdp_discovery_budget_s(
+                    requested_page_target=requested_page_target,
+                    estimated_pages=estimated_pages,
+                    entry_url=entry_url,
+                )
+            )
+        return int(env_audit_deep_cdp_discovery_budget_s())
+    except Exception:
+        return 900
+
+
+def resolve_stamped_discovery_budget_s(
+    tech: Optional[Dict[str, Any]] = None,
+    evidence: Optional[Dict[str, Any]] = None,
+) -> Optional[int]:
+    """Read per-run scaled discovery budget from audit maps when present."""
+    tech_map = dict(tech or {})
+    evidence_map = dict(evidence or {})
+    sources = (
+        tech_map,
+        evidence_map,
+        dict(tech_map.get("discovery_meta") or {}),
+        dict(tech_map.get("inventory_reconciliation") or {}),
+        dict(evidence_map.get("coverage_summary") or {}),
+    )
+    for source in sources:
+        raw = source.get("discovery_budget_s")
+        if raw is None:
+            continue
+        try:
+            value = int(float(raw))
+        except (TypeError, ValueError):
+            continue
+        if value > 0:
+            return value
+    return None
+
+
+_DEFAULT_SCHEDULE_STUCK_S = 420
+_DEFAULT_DURABLE_STUCK_FLOOR_S = 1800
+
+
+def schedule_stuck_threshold_seconds() -> int:
+    """Age for scheduled zero-scenario cancel (default 420s).
+
+    Intentionally shorter than discovery budget. Deep/durable discovering is
+    protected by ``should_skip_stuck_cancel_for_durable`` / discovering recovery
+    — do not raise this to “cover” discovery; raise
+    ``AUDIT_DISCOVERING_STUCK_SECONDS`` / discovery budget instead.
+    """
+    return _int_env("AUDIT_SCHEDULE_STUCK_AUDIT_SECONDS", _DEFAULT_SCHEDULE_STUCK_S)
+
+
+def durable_stuck_threshold_seconds() -> int:
+    """Zero-progress durable fail-loud threshold (default floor 1800s).
+
+    Always clamped to at least ``discovering_stuck_threshold_seconds()`` so a
+    mis-set ``AUDIT_DURABLE_STUCK_AUDIT_SECONDS`` cannot cancel healthy
+    discovery before discovering recovery runs.
+    """
+    discovering = discovering_stuck_threshold_seconds()
+    floor = max(_DEFAULT_DURABLE_STUCK_FLOOR_S, discovering)
+    raw = (os.getenv("AUDIT_DURABLE_STUCK_AUDIT_SECONDS") or "").strip()
+    if not raw:
+        return int(floor)
+    try:
+        configured = max(1, int(raw))
+    except ValueError:
+        return int(floor)
+    return max(int(configured), int(discovering))
+
+
+def defer_max_attempts() -> int:
+    """Lease attempts that may defer-to-end before terminal page fail.
+
+    Default ``1``: first fail → end of queue → one retry → fail that item only.
+    """
+    return _int_env("AUDIT_DEFER_MAX_ATTEMPTS", 1)
+
+
+def aligned_deep_scan_timeouts() -> Dict[str, Any]:
+    """Operator-facing snapshot of phase-aligned Deep Scan timeouts."""
+    budget = discovery_budget_seconds()
+    discovering = discovering_stuck_threshold_seconds()
+    schedule = schedule_stuck_threshold_seconds()
+    durable = durable_stuck_threshold_seconds()
+    defer_n = defer_max_attempts()
+    notes: List[str] = []
+    if schedule < budget:
+        notes.append(
+            "schedule_stuck_lt_discovery_budget_ok_deep_discovering_is_skipped"
+        )
+    if durable < discovering:
+        notes.append("durable_stuck_lt_discovering_unexpected")
+    if discovering < budget + 60:
+        notes.append("discovering_stuck_too_close_to_discovery_budget")
+    return {
+        "discovery_budget_s": budget,
+        "schedule_stuck_s": schedule,
+        "discovering_stuck_s": discovering,
+        "durable_stuck_s": durable,
+        "defer_max_attempts": defer_n,
+        "aligned": durable >= discovering >= budget,
+        "notes": notes,
+    }
 
 
 def audit_page_workers() -> int:
