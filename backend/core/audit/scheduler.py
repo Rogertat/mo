@@ -586,9 +586,11 @@ def _try_claim_due_schedule(
         return False
 
     new_next = _compute_next_run_at(schedule, from_run_at=previous_next)
-    deactivate = schedule.schedule_type == "once"
     claimed_at = utc_now()
 
+    # Option A (Phase 05): do NOT deactivate once schedules on claim.
+    # CAS on next_run_at still prevents double-fire; deactivate after success
+    # in _finalize_schedule_trigger / apply_once_lifecycle_after_trigger.
     result = session.execute(
         update(AuditScheduleDB)
         .where(
@@ -599,7 +601,6 @@ def _try_claim_due_schedule(
         .values(
             last_status="triggering",
             next_run_at=new_next,
-            is_active=False if deactivate else True,
             updated_date=claimed_at,
         )
     )
@@ -622,8 +623,6 @@ def _try_claim_due_schedule(
     schedule.last_status = "triggering"
     schedule.next_run_at = new_next
     schedule.updated_date = claimed_at
-    if deactivate:
-        schedule.is_active = False
     session.refresh(schedule)
     log_audit_trace(
         "schedule_claim",
@@ -659,10 +658,24 @@ def _finalize_schedule_trigger(
     exc: Optional[Exception] = None,
 ) -> str:
     """Apply last_status / last_audit_session_id after claim+start; return status."""
+    from core.audit.schedule_lifecycle import apply_once_lifecycle_after_trigger
+
+    is_once = str(getattr(schedule, "schedule_type", "") or "").strip().lower() == "once"
+    prior_status = str(getattr(schedule, "last_status", None) or "") or "triggering"
+
     if exc is not None:
-        schedule.last_status = "trigger_failed"
         error = str(exc)
         session_id = getattr(schedule, "last_audit_session_id", None)
+        apply_once_lifecycle_after_trigger(
+            schedule, trigger_ok=False, from_status=prior_status
+        )
+        if not is_once:
+            schedule.last_status = "trigger_failed"
+        elif not str(getattr(schedule, "last_status", "") or "").startswith(
+            "trigger_failed"
+        ):
+            schedule.last_status = "trigger_failed"
+        status = str(schedule.last_status or "trigger_failed")
         log_audit_trace(
             "schedule_trigger_final",
             _schedule_trace(
@@ -672,13 +685,13 @@ def _finalize_schedule_trigger(
                 scan_type=str(getattr(schedule, "scan_type", None) or "").strip().lower()
                 or None,
                 operation="update",
-                status="trigger_failed",
+                status=status,
                 database_operation="UPDATE",
                 error=error,
             ),
             level=logging.ERROR,
         )
-        return "trigger_failed"
+        return status
 
     result = start_result or {}
     session_id = str(result.get("audit_session_id") or "") or None
@@ -687,12 +700,23 @@ def _finalize_schedule_trigger(
     schedule.last_run_at = utc_now()
     if result.get("ok"):
         schedule.last_status = "triggered"
+        apply_once_lifecycle_after_trigger(
+            schedule, trigger_ok=True, from_status=prior_status
+        )
         status = "triggered"
         level = logging.INFO
         error = None
     else:
-        schedule.last_status = "trigger_failed"
-        status = "trigger_failed"
+        apply_once_lifecycle_after_trigger(
+            schedule, trigger_ok=False, from_status=prior_status
+        )
+        if not is_once:
+            schedule.last_status = "trigger_failed"
+        elif not str(getattr(schedule, "last_status", "") or "").startswith(
+            "trigger_failed"
+        ):
+            schedule.last_status = "trigger_failed"
+        status = str(schedule.last_status or "trigger_failed")
         level = logging.ERROR
         error = str(result.get("error") or "trigger_failed")
     log_audit_trace(

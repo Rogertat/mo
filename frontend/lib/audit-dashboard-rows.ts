@@ -1,4 +1,4 @@
-import { enrichProjectFromAudits } from "@/lib/audit-project-status"
+import { enrichProjectFromAudits, getCleanStatus } from "@/lib/audit-project-status"
 import type { AnalyticsPresenceAudit, AuditDashboardProject, AuditType } from "@/lib/audit-api"
 import { backendTypeToFrontend } from "@/lib/audit-multi-platform"
 import { resolveAuditTypeFromTechnicalDetails } from "@/lib/audit-reaudit-dialog-types"
@@ -24,6 +24,51 @@ type DashboardRow = Record<string, unknown> & {
   latest_scan_type?: ScanType | null
   latest_scan_type_label?: string
   group_audit_session_ids?: string[]
+  /** True when technical_details marks a Beat/scheduler or schedule-linked run. */
+  is_scheduled?: boolean
+  latest_schedule_id?: number | string | null
+  latest_enqueue_trigger?: string | null
+  latest_execution_source?: string | null
+}
+
+type AuditProvenance = {
+  is_scheduled: boolean
+  latest_schedule_id: number | string | null
+  latest_enqueue_trigger: string | null
+  latest_execution_source: string | null
+}
+
+/** Read schedule / trigger provenance from persisted audit technical_details. */
+export function resolveAuditProvenance(audit: DashboardAudit): AuditProvenance {
+  const technical =
+    audit.technical_details && typeof audit.technical_details === "object"
+      ? (audit.technical_details as Record<string, unknown>)
+      : {}
+  const scheduleIdRaw = technical.schedule_id
+  const scheduleId =
+    typeof scheduleIdRaw === "number" || typeof scheduleIdRaw === "string"
+      ? scheduleIdRaw
+      : null
+  const enqueueTrigger = asString(technical.enqueue_trigger).trim() || null
+  const scheduledFlag = technical.scheduled === true || technical.scheduled === "true"
+  const isScheduled =
+    scheduledFlag ||
+    Boolean(scheduleId) ||
+    enqueueTrigger === "scheduled" ||
+    enqueueTrigger === "run_now"
+  let executionSource: string | null = null
+  if (enqueueTrigger === "manual") executionSource = "UI"
+  else if (enqueueTrigger === "scheduled" || enqueueTrigger === "run_now") {
+    executionSource = "scheduler"
+  } else if (isScheduled) {
+    executionSource = "scheduler"
+  }
+  return {
+    is_scheduled: isScheduled,
+    latest_schedule_id: scheduleId,
+    latest_enqueue_trigger: enqueueTrigger,
+    latest_execution_source: executionSource,
+  }
 }
 
 /** Resolve explicit scan type from persisted audit metadata. */
@@ -110,34 +155,35 @@ function runTimestampMs(audits: DashboardAudit[], project: AuditDashboardProject
 }
 
 function groupRowStatus(audits: DashboardAudit[]): string {
-  const statuses = audits.map((audit) =>
-    asString(audit.overall_status).toUpperCase()
-  )
-  if (statuses.some((status) => status === "RUNNING" || status === "IN PROGRESS")) {
+  // Mirror backend _expand_dashboard_audit_runs: clean labels, never drop FAIL/FAILED.
+  const statuses = audits.map((audit) => getCleanStatus(audit.overall_status ?? ""))
+  if (statuses.some((status) => status === "In Progress")) {
     return "In Progress"
   }
-  if (statuses.some((status) => status === "CANCELLED" || status === "CANCELED")) {
+  if (statuses.some((status) => status === "Cancelled")) {
     return "Cancelled"
   }
-  if (statuses.every((status) => status === "FAILED")) {
+  if (statuses.some((status) => status === "Failed")) {
     return "Failed"
   }
-  const completedStatuses = new Set([
-    "COMPLETED",
-    "PASS",
-    "WARN",
-    "FAIL",
-    "POOR",
-    "EXCELLENT",
-    "GOOD",
-    "FAIR",
-    "CRITICAL",
-    "UNKNOWN",
-  ])
-  if (statuses.every((status) => completedStatuses.has(status))) {
+  if (statuses.length > 0 && statuses.every((status) => status === "Completed")) {
     return "Completed"
   }
   return "In Progress"
+}
+
+function groupProvenance(audits: DashboardAudit[]): AuditProvenance {
+  const provenances = audits.map(resolveAuditProvenance)
+  const withSchedule = provenances.find((item) => item.latest_schedule_id != null)
+  const withTrigger = provenances.find((item) => item.latest_enqueue_trigger)
+  return {
+    is_scheduled: provenances.some((item) => item.is_scheduled),
+    latest_schedule_id: withSchedule?.latest_schedule_id ?? null,
+    latest_enqueue_trigger: withTrigger?.latest_enqueue_trigger ?? null,
+    latest_execution_source:
+      provenances.find((item) => item.latest_execution_source)?.latest_execution_source ??
+      null,
+  }
 }
 
 function groupHealthScore(audits: DashboardAudit[]): number | undefined {
@@ -170,6 +216,7 @@ function buildSingleAuditRow(
     persistedAuditTypeBySession
   )
   const resolvedScanType = resolveAuditScanType(audit)
+  const provenance = resolveAuditProvenance(audit)
 
   return {
     ...project,
@@ -181,6 +228,10 @@ function buildSingleAuditRow(
     latest_scan_type: resolvedScanType,
     latest_scan_type_label: formatAuditScanTypeLabel([resolvedScanType]),
     is_multi_platform: false,
+    is_scheduled: provenance.is_scheduled,
+    latest_schedule_id: provenance.latest_schedule_id,
+    latest_enqueue_trigger: provenance.latest_enqueue_trigger,
+    latest_execution_source: provenance.latest_execution_source,
     created_date: runCreatedAt ?? project.created_date,
     audit_run_created_at: runCreatedAt,
     audit_id: audit.id,
@@ -231,6 +282,7 @@ function buildGroupedAuditRow(
   const primaryType = platformTypes[0] || resolveAuditType(primary, normalizeAuditType, persistedAuditTypeBySession)
   const scanTypes = sortedAudits.map(resolveAuditScanType)
   const primaryScanType = scanTypes[0] ?? null
+  const provenance = groupProvenance(sortedAudits)
 
   return {
     ...project,
@@ -243,6 +295,10 @@ function buildGroupedAuditRow(
     latest_scan_type_label: formatAuditScanTypeLabel(scanTypes),
     audit_group_id: groupId,
     is_multi_platform: platformTypes.length > 1,
+    is_scheduled: provenance.is_scheduled,
+    latest_schedule_id: provenance.latest_schedule_id,
+    latest_enqueue_trigger: provenance.latest_enqueue_trigger,
+    latest_execution_source: provenance.latest_execution_source,
     group_audit_session_ids: sortedAudits
       .map((audit) => audit.audit_session_id)
       .filter((id): id is string => Boolean(id)),

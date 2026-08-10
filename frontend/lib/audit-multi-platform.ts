@@ -13,6 +13,7 @@ import {
   type BackendAuditType,
 } from "@/lib/audit-platform-ids"
 import { SCAN_TYPE_DEEP, SCAN_TYPE_TAG } from "@/lib/scan-types"
+import { logUiScanAccepted, logUiScanStarted } from "@/lib/ui-scan-trace"
 
 export type { BackendAuditType }
 export { toBackendAuditType } from "@/lib/audit-platform-ids"
@@ -153,14 +154,12 @@ export async function startAnalyticsPresenceAudit(input: {
     ...(input.scanType ? { scan_type: input.scanType } : {}),
   }
 
-  if (typeof console !== "undefined" && typeof console.info === "function") {
-    console.info("ui_scan_request", {
-      project_id: input.projectId,
-      platforms: backendTypes,
-      scan_type: input.scanType ?? null,
-      execution_source: "UI",
-    })
-  }
+  logUiScanStarted({
+    project_id: input.projectId,
+    platforms: backendTypes,
+    scan_type: input.scanType ?? null,
+    execution_source: "UI",
+  })
 
   const response = await AuditApiService.runAnalyticsPresenceAudit({
     ...basePayload,
@@ -168,16 +167,15 @@ export async function startAnalyticsPresenceAudit(input: {
   })
 
   const start = mapRunResponseToStartResult(response, auditTypes)
-  if (typeof console !== "undefined" && typeof console.info === "function") {
-    console.info("ui_scan_request_ack", {
-      project_id: input.projectId,
-      platforms: backendTypes,
-      scan_type: input.scanType ?? null,
-      execution_source: "UI",
-      audit_session_id: start.primarySessionId || null,
-      audit_group_id: start.auditGroupId ?? null,
-    })
-  }
+  logUiScanAccepted({
+    project_id: input.projectId,
+    platforms: backendTypes,
+    scan_type: input.scanType ?? null,
+    execution_source: "UI",
+    audit_session_id: start.primarySessionId || null,
+    audit_group_id: start.auditGroupId ?? null,
+    result_id: start.primaryAuditId ?? null,
+  })
   return start
 }
 

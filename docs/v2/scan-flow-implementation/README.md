@@ -68,12 +68,12 @@ All → 10 E2E + Quality Gate
 - [x] Phase 02 — Manual / Diagnose API path
 - [x] Phase 03 — Schedule CRUD
 - [x] Phase 04 — Scheduler Beat trigger
-- [ ] Phase 05 — Run Now + schedule lifecycle
+- [x] Phase 05 — Run Now + schedule lifecycle
 - [x] Phase 06 — Celery scan execution
-- [ ] Phase 07 — Result processing + persistence
-- [ ] Phase 08 — Failure / stuck recovery
-- [ ] Phase 09 — UI results + traceability
-- [ ] Phase 10 — E2E + Quality Gate
+- [x] Phase 07 — Result processing + persistence
+- [x] Phase 08 — Failure / stuck recovery
+- [x] Phase 09 — UI results + traceability
+- [x] Phase 10 — E2E + Quality Gate
 
 ---
 

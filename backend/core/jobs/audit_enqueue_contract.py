@@ -186,44 +186,27 @@ def _persist_enqueue_failure(
     from core.audit.aggregation.runtime_finish import persist_terminal_audit_failure
 
     scheduled = trigger == TRIGGER_SCHEDULED or schedule_id is not None
-    ok = persist_terminal_audit_failure(
-        audit_id=int(audit_id or 0),
-        audit_session_id=audit_session_id,
-        reason=reason,
-        phase=phase,
-        scan_type=scan_type,
-        audit_type=platform,
-        schedule_id=schedule_id,
-        scheduled=True if scheduled else None,
-        recommendations=[
-            f"Audit failed: durable Celery enqueue unavailable ({reason}). "
-            "Ensure audit workers are running on AUDIT_CELERY_BROKER_URL."
-        ],
-        extra_technical={
-            "enqueue_trigger": trigger,
-            "durable_orchestration": True,
-            "schedule_trigger_mode": "durable_enqueue_failed",
-        },
-    )
-    log_audit_trace(
-        "terminal_failure_persisted",
-        build_audit_trace_context(
-            schedule_id=schedule_id,
+    return bool(
+        persist_terminal_audit_failure(
+            audit_id=int(audit_id or 0),
             audit_session_id=audit_session_id,
-            audit_id=audit_id,
-            platform=platform,
+            reason=reason,
+            phase=phase,
             scan_type=scan_type,
-            trigger=trigger,
-            operation="update",
-            status="FAIL",
-            result_id=audit_id,
-            error=reason,
-            database_operation="UPDATE",
-            completed_at=_utc_now_iso(),
-        ),
-        level=logging.ERROR if not ok else logging.WARNING,
+            audit_type=platform,
+            schedule_id=schedule_id,
+            scheduled=True if scheduled else None,
+            recommendations=[
+                f"Audit failed: durable Celery enqueue unavailable ({reason}). "
+                "Ensure audit workers are running on AUDIT_CELERY_BROKER_URL."
+            ],
+            extra_technical={
+                "enqueue_trigger": trigger,
+                "durable_orchestration": True,
+                "schedule_trigger_mode": "durable_enqueue_failed",
+            },
+        )
     )
-    return bool(ok)
 
 
 def enqueue_or_persist_failure(

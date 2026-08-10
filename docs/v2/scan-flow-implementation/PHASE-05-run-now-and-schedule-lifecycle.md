@@ -3,7 +3,7 @@
 | Field | Value |
 |-------|-------|
 | **Sub-agent name** | `scan-flow-phase-05-run-now-lifecycle` |
-| **Status** | Pending |
+| **Status** | Completed |
 | **Depends on** | Phase 01, 02, 04 |
 | **Flow segment** | Run Now path + schedule lifecycle / status writeback |
 | **Owns** | `run_audit_schedule_now`, once-schedule claim timing, schedule completion status |
@@ -78,10 +78,29 @@ Align **Run Now** with the scheduled correlation contract; fix **once-schedule d
 
 ## Done criteria
 
-- [ ] Run Now fully correlatable to schedule
-- [ ] Once-schedule failure does not silently strand
-- [ ] Schedule status reflects terminal scan outcome
-- [ ] Tests green; no new Sonar issues
+- [x] Run Now fully correlatable to schedule
+- [x] Once-schedule failure does not silently strand
+- [x] Schedule status reflects terminal scan outcome
+- [x] Tests green; no new Sonar issues
+
+### Completion notes (2026-08-10)
+
+**Once-lifecycle strategy: Option A**
+- Claim advances `next_run_at` (CAS) but does **not** set `is_active=False`
+- On trigger success: deactivate once schedules
+- On `trigger_failed`: restore `next_run_at=utc_now()`, keep/reactivate so Beat can retry
+
+**Run Now / stuck recovery**
+- Stamps `scheduled=True` + `schedule_id` + `enqueue_trigger=run_now` at create time
+- Stuck recovery (keys on `technical_details.scheduled` + `schedule_id`) can see Run Now audits
+
+**Files**
+- `backend/core/audit/schedule_lifecycle.py` — link resolver, once lifecycle, writeback (+ Phase 07 alias `writeback_schedule_on_terminal`)
+- `manual_presence_run.py` — optional `trigger` / `schedule_id` on create stamps
+- `base_controller.py` — `_execute_presence_audit_run`, Run Now correlation + multi-platform link
+- `scheduler.py` — Option A claim + finalize lifecycle
+- `runtime_finish.py` — passes `audit` into Phase 05 writeback hook
+- Tests: `test_schedule_lifecycle_phase05.py`
 
 ## Sub-Agent Prompt
 
@@ -104,7 +123,7 @@ Mission:
 Constraints:
 - Reuse Phase 01 helpers.
 - Do not rework crawlers.
-- Choose one clear once-lifecycle strategy and document it in the PR/summary.
+- Choose one clear once-lifecycle strategy and document choice in the PR/summary.
 
 Deliverable summary: files, behavior, tests, logs, follow-ups.
 ```

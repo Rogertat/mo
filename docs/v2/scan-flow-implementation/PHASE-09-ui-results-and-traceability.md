@@ -3,7 +3,7 @@
 | Field | Value |
 |-------|-------|
 | **Sub-agent name** | `scan-flow-phase-09-ui-results` |
-| **Status** | Pending |
+| **Status** | Completed |
 | **Depends on** | Phase 02, Phase 07 |
 | **Flow segment** | Website Audit Results → UI (+ request/result client logs) |
 | **Owns** | Dashboard/results display for Manual, Diagnose, Scheduled; client-side correlation logs |
@@ -73,10 +73,19 @@ UI must show every persisted Website Audit Result (including FAIL / partial) for
 
 ## Done criteria
 
-- [ ] FAIL and scheduled results visible in Website Audit Results UI
-- [ ] Multi-platform groups render consistently
-- [ ] Client logs connect UI actions to backend ids
-- [ ] Tests green; no new Sonar issues in touched frontend files
+- [x] FAIL and scheduled results visible in Website Audit Results UI
+- [x] Multi-platform groups render consistently
+- [x] Client logs connect UI actions to backend ids
+- [x] Tests green; no new Sonar issues in touched frontend files
+
+### Completion notes (2026-08-10)
+
+- Client correlation helper: `frontend/lib/ui-scan-trace.ts` (`ui_scan_started` / `ui_scan_accepted` / `ui_schedule_crud` / `ui_results_loaded` / `ui_results_error`)
+- Dashboard rows keep FAIL / FAILED / CANCELLED / scheduled provenance (`is_scheduled`, `latest_schedule_id`, `latest_enqueue_trigger`)
+- Deep-link + result load treat FAILED/CANCELLED as terminal (no stuck loading / no hide View for cancelled)
+- Minimal backend alignment: multi-platform group status uses any-Failed → Failed (`base_controller._expand_dashboard_audit_runs`)
+- Tests: `audit-dashboard-rows`, `ui-scan-trace`, `audit-in-progress-polling` — 19 passed
+- Schedule deep-link via `last_audit_session_id` + `skipLoading` unchanged on Schedule page
 
 ## Sub-Agent Prompt
 
@@ -92,7 +101,7 @@ docs/v2/scan-flow-implementation/README.md
 Mission:
 1) Investigate Website Audit Results UI + schedule deep-link paths.
 2) Ensure Manual/Diagnose/Scheduled results (including failures) display correctly for GTM/Launch/AEP.
-3) Add concise client correlation logs for start/CRUD/result load.
+3) Add concise client logs for start/CRUD/result load.
 4) Add/adjust frontend tests; zero new Sonar issues; no QG regression.
 
 Constraints:

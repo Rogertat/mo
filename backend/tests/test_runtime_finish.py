@@ -432,25 +432,38 @@ def test_persist_terminal_audit_failure_marks_failed():
     audit = MagicMock()
     audit.id = 42
     audit.overall_status = "RUNNING"
+    audit.audit_session_id = "audit_sess"
+    audit.project_id = 3
     audit.technical_details = {"audit_type": "launch"}
     audit.recommendations = ["Audit in progress..."]
     audit.evidence_summary = {}
+    audit.total_scenarios = 0
+    audit.passed_scenarios = 0
+    audit.failed_scenarios = 0
+    audit.warning_scenarios = 0
+    audit.health_score = 0
 
     session = MagicMock()
     session.get.return_value = audit
+    events = []
 
     with patch.object(mod, "get_db_session") as mock_db:
         mock_db.return_value.__enter__.return_value = session
-        ok = mod.persist_terminal_audit_failure(
-            audit_id=42,
-            audit_session_id="audit_sess",
-            reason="page_scan_durable_enqueue_failed",
-            phase="scheduled_durable_enqueue",
-            scan_type="page_scan",
-            audit_type="gtm",
-            schedule_id=9,
-            scheduled=True,
-        )
+        with patch(
+            "core.jobs.audit_enqueue_contract.log_audit_trace",
+            side_effect=lambda e, t, **k: events.append(e),
+        ):
+            with patch.object(mod, "maybe_writeback_schedule_on_terminal", return_value=False):
+                ok = mod.persist_terminal_audit_failure(
+                    audit_id=42,
+                    audit_session_id="audit_sess",
+                    reason="page_scan_durable_enqueue_failed",
+                    phase="scheduled_durable_enqueue",
+                    scan_type="page_scan",
+                    audit_type="gtm",
+                    schedule_id=9,
+                    scheduled=True,
+                )
 
     assert ok is True
     assert audit.overall_status == "FAILED"
@@ -461,6 +474,115 @@ def test_persist_terminal_audit_failure_marks_failed():
     assert audit.technical_details["scan_type"] == "page_scan"
     assert audit.technical_details["audit_type"] == "gtm"
     session.commit.assert_called_once()
+    assert "terminal_failure_persisted" in events
+
+
+def test_persist_terminal_audit_failure_skips_already_terminal():
+    from core.audit.aggregation import runtime_finish as mod
+
+    audit = MagicMock()
+    audit.id = 5
+    audit.overall_status = "WARN"
+    audit.audit_session_id = "sess-warn"
+    audit.technical_details = {"schedule_id": 2}
+
+    session = MagicMock()
+    session.get.return_value = audit
+
+    with patch.object(mod, "get_db_session") as mock_db:
+        mock_db.return_value.__enter__.return_value = session
+        with patch.object(mod, "maybe_writeback_schedule_on_terminal", return_value=True) as wb:
+            ok = mod.persist_terminal_audit_failure(
+                audit_id=5,
+                audit_session_id="sess-warn",
+                reason="should_not_overwrite",
+                phase="aggregate_scan",
+            )
+
+    assert ok is True
+    assert audit.overall_status == "WARN"
+    session.commit.assert_not_called()
+    wb.assert_called_once()
+
+
+def test_log_partial_failure_summary_emits_when_failed_pages():
+    from core.audit.aggregation import runtime_finish as mod
+
+    events = []
+    with patch(
+        "core.jobs.audit_enqueue_contract.log_audit_trace",
+        side_effect=lambda e, t, **k: events.append((e, t)),
+    ):
+        mod.log_partial_failure_summary(
+            audit_id=11,
+            audit_session_id="sess-partial",
+            failed_page_count=2,
+            schedule_id=4,
+            continued=True,
+        )
+        mod.log_partial_failure_summary(
+            audit_id=11,
+            audit_session_id="sess-partial",
+            failed_page_count=0,
+        )
+
+    assert len(events) == 1
+    assert events[0][0] == "partial_failure_summary"
+    assert events[0][1]["failed_page_count"] == 2
+    assert events[0][1]["continued"] is True
+    assert events[0][1]["result_id"] == 11
+
+
+def test_maybe_writeback_schedule_hook_delegates_to_phase05():
+    from core.audit.aggregation import runtime_finish as mod
+
+    audit = MagicMock()
+    audit.technical_details = {"schedule_id": 99}
+    audit.overall_status = "COMPLETED"
+    audit.audit_session_id = "sess-wb"
+    audit.id = 7
+
+    with patch(
+        "core.audit.schedule_lifecycle.writeback_schedule_on_terminal",
+        return_value=True,
+    ) as wb:
+        assert mod.maybe_writeback_schedule_on_terminal(audit=audit) is True
+    wb.assert_called_once()
+    assert wb.call_args.kwargs["schedule_id"] == 99
+
+
+def test_fail_closed_aggregate_terminal_persists_when_finish_missing():
+    from core.jobs import audit_tasks
+
+    with patch(
+        "core.audit.aggregation.runtime_finish.persist_terminal_audit_failure",
+        return_value=True,
+    ) as persist:
+        out = audit_tasks._fail_closed_aggregate_terminal(
+            audit_session_id="sess-agg",
+            audit_id=3,
+            finish_scan_type="page_scan",
+            verification={"ok": False, "reason": "audit_not_found"},
+            schedule_id=8,
+        )
+
+    assert out["terminal_failure_persisted"] is True
+    assert out["overall_status"] == "FAILED"
+    persist.assert_called_once()
+    assert persist.call_args.kwargs["phase"] == "aggregate_scan"
+
+
+def test_fail_closed_aggregate_terminal_noop_when_ok():
+    from core.jobs import audit_tasks
+
+    verification = {"ok": True, "overall_status": "COMPLETED"}
+    out = audit_tasks._fail_closed_aggregate_terminal(
+        audit_session_id="sess-ok",
+        audit_id=1,
+        finish_scan_type="deep_scan",
+        verification=verification,
+    )
+    assert out is verification
 
 
 def test_persist_best_effort_terminal_result_from_scenarios():
@@ -469,10 +591,17 @@ def test_persist_best_effort_terminal_result_from_scenarios():
     audit = MagicMock()
     audit.id = 7
     audit.overall_status = "RUNNING"
+    audit.audit_session_id = "sess-7"
+    audit.project_id = 1
     audit.technical_details = {"scan_type": "page_scan"}
     audit.evidence_summary = {}
     audit.scenario_results = []
     audit.recommendations = []
+    audit.total_scenarios = 0
+    audit.passed_scenarios = 0
+    audit.failed_scenarios = 0
+    audit.warning_scenarios = 0
+    audit.health_score = 0
 
     session = MagicMock()
     session.get.return_value = audit
@@ -499,12 +628,13 @@ def test_persist_best_effort_terminal_result_from_scenarios():
                         "skipped": False,
                     },
                 ) as apply_term:
-                    out = mod.persist_best_effort_terminal_result(
-                        audit_id=7,
-                        audit_session_id="sess-7",
-                        scan_type="page_scan",
-                        failure_reason="exact_validation_boom",
-                    )
+                    with patch.object(mod, "after_terminal_persist") as after:
+                        out = mod.persist_best_effort_terminal_result(
+                            audit_id=7,
+                            audit_session_id="sess-7",
+                            scan_type="page_scan",
+                            failure_reason="exact_validation_boom",
+                        )
 
     assert out["ok"] is True
     assert out["fallback"] is True
@@ -512,3 +642,4 @@ def test_persist_best_effort_terminal_result_from_scenarios():
     apply_term.assert_called_once()
     assert "verification_spine_fallback" in audit.technical_details
     session.commit.assert_called_once()
+    after.assert_called_once()

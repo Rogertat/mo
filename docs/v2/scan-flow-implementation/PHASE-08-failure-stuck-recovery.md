@@ -3,7 +3,7 @@
 | Field | Value |
 |-------|-------|
 | **Sub-agent name** | `scan-flow-phase-08-failure-stuck` |
-| **Status** | Pending |
+| **Status** | Completed |
 | **Depends on** | Phase 05, Phase 07 |
 | **Flow segment** | Watchdog / stuck recovery / failure visibility |
 | **Owns** | Stuck RUNNING recovery, watchdog aggregate redispatch, recoverable schedule retries |
@@ -72,10 +72,37 @@ Scans that get stuck (`RUNNING`, no progress) or fail partially/fully must be **
 
 ## Done criteria
 
-- [ ] Stuck audits become terminal or re-dispatched with logs
-- [ ] Run Now + Scheduled covered by recovery policy
-- [ ] No infinite retry
-- [ ] Tests green; no new Sonar issues
+- [x] Stuck audits become terminal or re-dispatched with logs
+- [x] Run Now + Scheduled covered by recovery policy
+- [x] No infinite retry
+- [x] Tests green; no new Sonar issues
+
+### Completion notes (2026-08-10)
+
+**Eligibility**
+- `is_schedule_linked_for_recovery`: `scheduled=True` + `schedule_id`, **or** `enqueue_trigger` in (`scheduled`, `run_now`) + `schedule_id`
+
+**Aggregate stuck**
+- `recover_stuck_awaiting_aggregate_sync` (watchdog): drained ledger + page progress + still RUNNING → `aggregate_redispatch` (cap `AUDIT_AGGREGATE_REDISPATCH_MAX`, default 2) then `persist_terminal_audit_failure`
+- `maybe_dispatch_aggregate(..., force=True)` clears aggregate-dispatched flag for redispatch
+
+**Retry caps**
+- Schedule stuck: one `retry_due_to_stuck_audit` re-arm per schedule
+- Aggregate redispatches capped
+- Once `trigger_failed` re-arms capped (`AUDIT_ONCE_TRIGGER_FAILED_MAX_REARMS`, default 3) → `trigger_failed_exhausted`
+
+**Deep discovery**
+- Phase-aware skips preserved (`SKIP_PHASE_PROTECTED` / discovery budget)
+
+**Never deletes** Website Audit Results during recovery.
+
+**Files**
+- `backend/core/jobs/audit_stuck_recovery.py` — reason codes, logs, aggregate recovery
+- `backend/core/jobs/audit_tasks.py` — scheduled/Run Now recovery + structured logs
+- `backend/core/jobs/audit_watchdog.py` — force aggregate + wire awaiting-aggregate recovery
+- `backend/core/audit/deep_scan/page_ledger.py` — `clear_aggregate_dispatched`
+- `backend/core/audit/schedule_lifecycle.py` / `scheduler.py` — once trigger_failed re-arm cap
+- Tests: `test_audit_stuck_recovery.py`, `test_audit_stuck_durable_recovery.py`, `test_audit_watchdog.py`, `test_schedule_lifecycle_phase05.py`
 
 ## Sub-Agent Prompt
 

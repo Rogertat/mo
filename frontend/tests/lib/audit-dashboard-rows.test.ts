@@ -1,21 +1,44 @@
 import type { AuditDashboardProject } from "@/lib/audit-api"
 import { buildAuditDashboardRows } from "@/lib/audit-dashboard-rows"
 
-jest.mock("@/lib/audit-project-status", () => ({
-  enrichProjectFromAudits: (
-    latest: { overall_status?: string; audit_session_id?: string; health_score?: number } | null
-  ) => {
-    const status = String(latest?.overall_status || "").toUpperCase()
-    let cleanStatus = "Yet to start"
-    if (status === "RUNNING") cleanStatus = "In Progress"
-    else if (["PASS", "POOR", "WARN", "FAIL"].includes(status)) cleanStatus = "Completed"
-    return {
-      cleanStatus,
-      healthScore: latest?.health_score,
-      auditSessionId: latest?.audit_session_id,
+jest.mock("@/lib/audit-project-status", () => {
+  const getCleanStatus = (dbStatus: string): string => {
+    if (!dbStatus) return "Yet to start"
+    const status = dbStatus.toUpperCase().replace(/-/g, "_")
+    if (status === "COMPLETED") return "Completed"
+    if (status === "CANCELLED" || status === "CANCELED") return "Cancelled"
+    if (status === "FAILED") return "Failed"
+    if (status === "UNKNOWN") return "Completed"
+    if (
+      ["FAIL", "WARN", "PASS", "POOR", "EXCELLENT", "GOOD", "FAIR", "CRITICAL"].includes(
+        status
+      )
+    ) {
+      return "Completed"
     }
-  },
-}))
+    if (status === "RUNNING" || status === "IN_PROGRESS") {
+      return "In Progress"
+    }
+    return "Yet to start"
+  }
+
+  return {
+    getCleanStatus,
+    enrichProjectFromAudits: (
+      latest: { overall_status?: string; audit_session_id?: string; health_score?: number } | null
+    ) => {
+      let cleanStatus = getCleanStatus(latest?.overall_status ?? "")
+      if (cleanStatus === "Yet to start" && latest?.audit_session_id) {
+        cleanStatus = "Completed"
+      }
+      return {
+        cleanStatus,
+        healthScore: latest?.health_score,
+        auditSessionId: latest?.audit_session_id,
+      }
+    },
+  }
+})
 
 jest.mock("@/lib/audit-multi-platform", () => ({
   backendTypeToFrontend: (type: string) => {
@@ -78,6 +101,169 @@ describe("buildAuditDashboardRows", () => {
     expect(rows[0].latest_status).toBe("In Progress")
     expect(rows[0].latest_audit_type).toBe("adobe_launch")
     expect(rows[0].latest_audit_session_id).toBe("sess-running")
+  })
+
+  it("includes terminal FAIL health-score rows as Completed (still visible)", () => {
+    const rows = buildAuditDashboardRows(
+      [
+        {
+          id: 7,
+          title: "Demo",
+          created_date: "January 1, 2026",
+          audits: [
+            {
+              id: 12,
+              audit_session_id: "sess-fail",
+              overall_status: "FAIL",
+              health_score: 12,
+              created_date: "2026-06-12T10:00:00Z",
+              technical_details: { audit_type: "gtm", scan_type: "page_scan" },
+            },
+          ],
+        },
+      ] as unknown as AuditDashboardProject[],
+      normalizeAuditType
+    )
+
+    expect(rows).toHaveLength(1)
+    expect(rows[0].latest_status).toBe("Completed")
+    expect(rows[0].latest_audit_session_id).toBe("sess-fail")
+    expect(rows[0].latest_health_score).toBe(12)
+  })
+
+  it("includes technical FAILED rows as Failed (not filtered out)", () => {
+    const rows = buildAuditDashboardRows(
+      [
+        {
+          id: 7,
+          title: "Demo",
+          created_date: "January 1, 2026",
+          audits: [
+            {
+              id: 13,
+              audit_session_id: "sess-failed",
+              overall_status: "FAILED",
+              health_score: 0,
+              created_date: "2026-06-12T11:00:00Z",
+              technical_details: {
+                audit_type: "launch",
+                scan_type: "deep_scan",
+                enqueue_trigger: "manual",
+              },
+            },
+          ],
+        },
+      ] as unknown as AuditDashboardProject[],
+      normalizeAuditType
+    )
+
+    expect(rows).toHaveLength(1)
+    expect(rows[0].latest_status).toBe("Failed")
+    expect(rows[0].latest_audit_session_id).toBe("sess-failed")
+    expect(rows[0].latest_enqueue_trigger).toBe("manual")
+    expect(rows[0].latest_execution_source).toBe("UI")
+  })
+
+  it("includes cancelled rows and keeps them viewable", () => {
+    const rows = buildAuditDashboardRows(
+      [
+        {
+          id: 7,
+          title: "Demo",
+          created_date: "January 1, 2026",
+          audits: [
+            {
+              id: 14,
+              audit_session_id: "sess-cancelled",
+              overall_status: "CANCELLED",
+              health_score: 0,
+              created_date: "2026-06-12T12:00:00Z",
+              technical_details: { audit_type: "aep_websdk" },
+            },
+          ],
+        },
+      ] as unknown as AuditDashboardProject[],
+      normalizeAuditType
+    )
+
+    expect(rows).toHaveLength(1)
+    expect(rows[0].latest_status).toBe("Cancelled")
+    expect(rows[0].latest_audit_session_id).toBe("sess-cancelled")
+  })
+
+  it("surfaces scheduled provenance from technical_details", () => {
+    const rows = buildAuditDashboardRows(
+      [
+        {
+          id: 9,
+          title: "Scheduled",
+          created_date: "January 1, 2026",
+          audits: [
+            {
+              id: 20,
+              audit_session_id: "sess-sched",
+              overall_status: "PASS",
+              health_score: 70,
+              created_date: "2026-06-13T10:00:00Z",
+              technical_details: {
+                audit_type: "gtm",
+                scheduled: true,
+                schedule_id: 55,
+                enqueue_trigger: "scheduled",
+                scan_type: "page_scan",
+              },
+            },
+          ],
+        },
+      ] as unknown as AuditDashboardProject[],
+      normalizeAuditType
+    )
+
+    expect(rows).toHaveLength(1)
+    expect(rows[0].is_scheduled).toBe(true)
+    expect(rows[0].latest_schedule_id).toBe(55)
+    expect(rows[0].latest_enqueue_trigger).toBe("scheduled")
+    expect(rows[0].latest_execution_source).toBe("scheduler")
+  })
+
+  it("marks multi-platform groups Failed when any platform FAILED", () => {
+    const rows = buildAuditDashboardRows(
+      [
+        {
+          id: 42,
+          title: "Xerabank",
+          created_date: "July 3, 2026",
+          audits: [
+            {
+              id: 101,
+              audit_session_id: "sess-launch",
+              audit_group_id: "group-mix",
+              overall_status: "PASS",
+              health_score: 80,
+              created_date: "2026-07-03T10:00:00Z",
+              technical_details: { audit_type: "launch" },
+            },
+            {
+              id: 102,
+              audit_session_id: "sess-gtm",
+              audit_group_id: "group-mix",
+              overall_status: "FAILED",
+              health_score: 0,
+              created_date: "2026-07-03T10:00:01Z",
+              technical_details: { audit_type: "gtm" },
+            },
+          ],
+        },
+      ] as unknown as AuditDashboardProject[],
+      normalizeAuditType
+    )
+
+    expect(rows).toHaveLength(1)
+    expect(rows[0].is_multi_platform).toBe(true)
+    expect(rows[0].latest_status).toBe("Failed")
+    expect(rows[0].latest_audit_types).toEqual(
+      expect.arrayContaining(["adobe_launch", "gtm"])
+    )
   })
 
   it("can still emit one row per audit run when latestOnly is false", () => {

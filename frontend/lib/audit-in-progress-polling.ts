@@ -1,6 +1,7 @@
 import { isRunningDbStatus } from "@/lib/audit-project-status"
 
-const FINISHED_AUDIT_STATUSES = new Set([
+/** Terminal overall_status values that should open results (not keep loading). */
+export const FINISHED_AUDIT_STATUSES = new Set([
   "COMPLETED",
   "PASS",
   "WARN",
@@ -14,7 +15,17 @@ const FINISHED_AUDIT_STATUSES = new Set([
   "CANCELLED",
   "CANCELED",
   "UNKNOWN",
+  "ORPHAN",
 ])
+
+/** True when overall_status is a terminal Website Audit Result (incl. FAIL/FAILED/cancelled). */
+export function isTerminalAuditOverallStatus(
+  status: string | undefined | null
+): boolean {
+  if (!status) return false
+  if (isRunningDbStatus(status)) return false
+  return FINISHED_AUDIT_STATUSES.has(String(status).toUpperCase())
+}
 
 export type AuditRunState = {
   overall_status?: string | null
@@ -50,13 +61,7 @@ export function isAuditRunFinished(
   if (isAuditLivePartial(audit ?? { overall_status: status })) {
     return false
   }
-  if (!status) {
-    return false
-  }
-  if (isRunningDbStatus(status)) {
-    return false
-  }
-  return FINISHED_AUDIT_STATUSES.has(String(status).toUpperCase())
+  return isTerminalAuditOverallStatus(status)
 }
 
 export function collectInProgressAuditSessionIds(

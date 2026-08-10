@@ -15,6 +15,7 @@ from sqlmodel import Session
 from core.audit.scan_types import resolve_page_scan_urls, resolve_scan_type
 from core.jobs.audit_enqueue_contract import (
     build_audit_trace_context,
+    execution_source_for_trigger,
     log_audit_trace,
 )
 from core.jobs.enqueue_scan import TRIGGER_MANUAL
@@ -114,16 +115,19 @@ def build_presence_audit_technical_details(
     platform: str,
     audit_group_id: Optional[str] = None,
     audit_types_requested: Optional[List[str]] = None,
+    trigger: str = TRIGGER_MANUAL,
+    schedule_id: Optional[int] = None,
 ) -> Dict[str, Any]:
-    """Initial technical_details for a Manual Website Audit Results row."""
+    """Initial technical_details for a Manual / Run Now Website Audit Results row."""
     from core.audit.scan_types import resolve_effective_audit_depth
 
+    enqueue_trigger = str(trigger or TRIGGER_MANUAL).strip().lower() or TRIGGER_MANUAL
     requested_urls = resolve_page_scan_urls(request)
     details: Dict[str, Any] = {
         "requested_urls": requested_urls,
         "audit_type": platform,
         "platforms": [platform],
-        "enqueue_trigger": TRIGGER_MANUAL,
+        "enqueue_trigger": enqueue_trigger,
         "multi_url_analysis": len(requested_urls) > 1,
         "audit_depth_requested": resolve_effective_audit_depth(request),
         "interaction_scope": request.interaction_scope,
@@ -137,6 +141,10 @@ def build_presence_audit_technical_details(
         details["audit_group_id"] = audit_group_id
     if audit_types_requested:
         details["audit_types_requested"] = audit_types_requested
+    if schedule_id is not None:
+        details["schedule_id"] = int(schedule_id)
+        # Schedule-linked (Run Now / scheduled) so stuck recovery can see the row.
+        details["scheduled"] = True
     return details
 
 
@@ -149,13 +157,18 @@ def insert_running_presence_audit(
     primary_url: str,
     audit_group_id: Optional[str],
     audit_types_requested: Optional[List[str]],
+    trigger: str = TRIGGER_MANUAL,
+    schedule_id: Optional[int] = None,
 ) -> AnalyticsPresenceAuditDB:
     """INSERT a RUNNING Website Audit Results row and log db_audit_created."""
+    enqueue_trigger = str(trigger or TRIGGER_MANUAL).strip().lower() or TRIGGER_MANUAL
     technical_details = build_presence_audit_technical_details(
         request,
         platform=platform,
         audit_group_id=audit_group_id,
         audit_types_requested=audit_types_requested,
+        trigger=enqueue_trigger,
+        schedule_id=schedule_id,
     )
     audit_record = AnalyticsPresenceAuditDB(
         audit_session_id=audit_session_id,
@@ -181,16 +194,17 @@ def insert_running_presence_audit(
         "db_audit_created",
         build_audit_trace_context(
             project_id=request.project_id,
+            schedule_id=schedule_id,
             audit_session_id=audit_session_id,
             audit_id=audit_record.id,
             platform=platform,
             scan_type=technical_details.get("scan_type"),
-            trigger=TRIGGER_MANUAL,
+            trigger=enqueue_trigger,
             operation="create",
             status="RUNNING",
             result_id=audit_record.id,
             database_operation="INSERT",
-            execution_source="UI",
+            execution_source=execution_source_for_trigger(enqueue_trigger),
         )
         | ({"audit_group_id": audit_group_id} if audit_group_id else {}),
     )

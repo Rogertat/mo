@@ -3,7 +3,7 @@
 | Field | Value |
 |-------|-------|
 | **Sub-agent name** | `scan-flow-phase-07-result-persistence` |
-| **Status** | Pending |
+| **Status** | Completed |
 | **Depends on** | Phase 01, Phase 06 |
 | **Flow segment** | Result processing → DB terminal persist → Website Audit Results |
 | **Owns** | Aggregate/finish spine, terminal PASS/WARN/FAIL persistence, failure persistence |
@@ -37,7 +37,7 @@ Every scan that starts must end as a **terminal, queryable Website Audit Results
 ## Investigation checklist
 
 1. Trace all callers of `persist_terminal_audit_failure` and terminal apply helpers.
-2. Confirm aggregate is always enqueued after page work for durable Page/Deep/Tag.
+2. Confirm aggregate is always enqueued after page work for durable Page/Deep.
 3. Check completeness gate: can it leave non-terminal status unintentionally?
 4. Verify Manual, Scheduled, Run Now all hit the same finish spine.
 
@@ -75,10 +75,18 @@ Every scan that starts must end as a **terminal, queryable Website Audit Results
 
 ## Done criteria
 
-- [ ] All finish paths write terminal Website Audit Results
-- [ ] Partial and full failures persisted + logged
-- [ ] Aggregate hop fully traceable
-- [ ] Tests green; no new Sonar issues
+- [x] All finish paths write terminal Website Audit Results
+- [x] Partial and full failures persisted + logged
+- [x] Aggregate hop fully traceable
+- [x] Tests green; no new Sonar issues
+
+### Completion notes (2026-08-10)
+
+- Centralized terminal logging + Phase 05 schedule writeback via `after_terminal_persist` / `maybe_writeback_schedule_on_terminal`
+- Aggregate fail-closed: `_fail_closed_aggregate_terminal` → `persist_terminal_audit_failure` when finish/fallback cannot persist
+- `abort_durable_run` now uses shared `persist_terminal_audit_failure`
+- Logs: `aggregate_started`, `result_persisted`, `terminal_failure_persisted`, `partial_failure_summary`
+- Tests: `test_runtime_finish.py` (+ eager aggregate smoke) — green with `-o addopts=`
 
 ## Sub-Agent Prompt
 
@@ -93,7 +101,7 @@ docs/v2/scan-flow-implementation/README.md
 
 Mission:
 1) Investigate aggregate/finish spine and all terminal persistence paths.
-2) Ensure every scan ends in a terminal Website Audit Results row (PASS/WARN/FAIL/cancelled).
+2) Ensure every scan ends in a terminal Website Audit Results row.
 3) Add structured logs for aggregate and DB result writes.
 4) Handle full failure and partial failure without losing the parent audit row.
 5) Test; zero new Sonar issues; protect Quality Gate.

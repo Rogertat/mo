@@ -90,6 +90,29 @@ def test_watchdog_triggers_aggregate_on_drain():
 
 
 @pytest.mark.unit
+def test_watchdog_force_aggregate_redispatch_clears_flag():
+    ledger = get_page_ledger("wd-sess", lease_ttl_seconds=60)
+    ledger.enqueue_urls(["https://a.example/done"])
+    leased = ledger.lease_next(worker_id="w")
+    assert leased is not None
+    assert ledger.complete(leased.page_id, lease_token=leased.lease_token)
+    ledger.mark_aggregate_dispatched()
+    assert ledger.is_aggregate_dispatched()
+
+    calls = []
+    out = maybe_dispatch_aggregate(
+        audit_session_id="wd-sess",
+        audit_id=3,
+        force=True,
+        dispatch_fn=lambda: calls.append("forced"),
+    )
+    assert out["dispatched"] is True
+    assert out.get("forced") is True
+    assert calls == ["forced"]
+    assert ledger.is_aggregate_dispatched() is True
+
+
+@pytest.mark.unit
 def test_snapshot_audit_survives_session_close():
     """Regression: watchdog must not keep bound ORM rows after get_db_session exits."""
     bound = SimpleNamespace(

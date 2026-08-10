@@ -1,5 +1,9 @@
 import { ApiClient, API_CONFIG } from './api-config'
 import { normalizeAuditRequestPlatforms } from './audit-platform-ids'
+import {
+  logUiScanAccepted,
+  logUiScheduleCrud,
+} from './ui-scan-trace'
 
 /** Large audit payloads (e.g. GTM with many scenarios) need a longer read timeout than default API calls. */
 const AUDIT_READ_TIMEOUT_MS = 120_000
@@ -673,10 +677,17 @@ export class AuditApiService {
   }
 
   static async createAuditSchedule(payload: CreateAuditScheduleRequest): Promise<AuditSchedule> {
-    return ApiClient.post<AuditSchedule>(
+    const schedule = await ApiClient.post<AuditSchedule>(
       '/audit-schedules',
       normalizeAuditRequestPlatforms(payload)
     )
+    logUiScheduleCrud({
+      operation: "create",
+      schedule_id: schedule?.id ?? null,
+      project_id: schedule?.project_id ?? payload.project_id,
+      status: schedule?.is_active === false ? "inactive" : "active",
+    })
+    return schedule
   }
 
   static async getProjectAuditSchedules(
@@ -722,15 +733,33 @@ export class AuditApiService {
   }
 
   static async updateAuditSchedule(scheduleId: number, payload: UpdateAuditScheduleRequest): Promise<AuditSchedule> {
-    return ApiClient.put<AuditSchedule>(
+    const schedule = await ApiClient.put<AuditSchedule>(
       `/audit-schedules/${scheduleId}`,
       normalizeAuditRequestPlatforms(payload)
     )
+    const operation = payload.is_active === false ? "delete" : "update"
+    logUiScheduleCrud({
+      operation,
+      schedule_id: schedule?.id ?? scheduleId,
+      project_id: schedule?.project_id ?? null,
+      status:
+        schedule?.is_active === false
+          ? "inactive"
+          : schedule?.last_status ?? "active",
+    })
+    return schedule
   }
 
   /** Soft-delete alias: sets is_active=false; historical Website Audit Results are kept. */
   static async deleteAuditSchedule(scheduleId: number): Promise<AuditSchedule> {
-    return ApiClient.delete<AuditSchedule>(`/audit-schedules/${scheduleId}`)
+    const schedule = await ApiClient.delete<AuditSchedule>(`/audit-schedules/${scheduleId}`)
+    logUiScheduleCrud({
+      operation: "delete",
+      schedule_id: schedule?.id ?? scheduleId,
+      project_id: schedule?.project_id ?? null,
+      status: "inactive",
+    })
+    return schedule
   }
 
   static async runAuditScheduleNow(scheduleId: number): Promise<{
@@ -740,7 +769,28 @@ export class AuditApiService {
     status: string
     message: string
   }> {
-    return ApiClient.post(`/audit-schedules/${scheduleId}/run-now`)
+    const result = await ApiClient.post<{
+      schedule_id: number
+      audit_session_id: string
+      audit_id?: number
+      status: string
+      message: string
+    }>(`/audit-schedules/${scheduleId}/run-now`)
+    logUiScheduleCrud({
+      operation: "run_now",
+      schedule_id: result?.schedule_id ?? scheduleId,
+      project_id: null,
+      status: result?.status ?? null,
+    })
+    if (result?.audit_session_id) {
+      logUiScanAccepted({
+        project_id: null,
+        audit_session_id: result.audit_session_id,
+        result_id: result.audit_id ?? null,
+        execution_source: "UI",
+      })
+    }
+    return result
   }
 }
 

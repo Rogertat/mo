@@ -779,3 +779,13 @@ class TagScanService:
 
             session.add(audit)
             session.commit()
+            try:
+                from core.audit.aggregation.runtime_finish import after_terminal_persist
+
+                after_terminal_persist(
+                    audit,
+                    status=str(audit.overall_status or ""),
+                    extra={"scan_type": "tag_scan", "completeness_status": completeness_status},
+                )
+            except Exception as log_exc:
+                logger.debug("tag_scan result_persisted log skipped: %s", log_exc)

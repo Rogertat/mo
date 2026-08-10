@@ -59,9 +59,19 @@ from core.audit.manual_presence_run import (
     log_api_scan_received,
     validate_manual_run,
 )
+from core.audit.schedule_lifecycle import (
+    audit_looks_like_engine_crash as _audit_looks_like_engine_crash,
+    normalize_schedule_audit_status as _normalize_schedule_audit_status,
+    resolve_presence_run_link,
+    writeback_schedule_terminal_status,
+)
 from core.jobs.audit_task_config import durable_orchestration_enabled
-from core.jobs.audit_enqueue_contract import enqueue_or_persist_failure
-from core.jobs.enqueue_scan import TRIGGER_MANUAL
+from core.jobs.audit_enqueue_contract import (
+    build_audit_trace_context,
+    enqueue_or_persist_failure,
+    log_audit_trace,
+)
+from core.jobs.enqueue_scan import TRIGGER_MANUAL, TRIGGER_RUN_NOW
 import json
 import traceback
 import logging
@@ -358,79 +368,6 @@ def _ensure_audit_schedule_schema(db: Session, *, force: bool = False) -> None:
             pass
     finally:
         _audit_schedule_schema_checked = True
-
-
-def _audit_looks_like_engine_crash(audit: Any) -> bool:
-    """True when FAIL means scheduler/engine abort, not audit findings."""
-    total = int(getattr(audit, "total_scenarios", 0) or 0)
-    failed = int(getattr(audit, "failed_scenarios", 0) or 0)
-    tech = getattr(audit, "technical_details", None) or {}
-    if not isinstance(tech, dict):
-        tech = {}
-
-    if tech.get("background_failure") or tech.get("stuck_recovered"):
-        return True
-    if tech.get("cancelled_during_run"):
-        return True
-
-    recommendations = getattr(audit, "recommendations", None) or []
-    if isinstance(recommendations, list):
-        for item in recommendations:
-            text = str(item or "").strip().lower()
-            if text.startswith("audit failed:") or "background audit failed" in text:
-                return True
-
-    validation = tech.get("validation_summary") if isinstance(tech.get("validation_summary"), dict) else {}
-    outcomes = tech.get("page_scan_outcomes")
-    has_outcomes = isinstance(outcomes, list) and len(outcomes) > 0
-    collected = sum(
-        int((row or {}).get("scenario_count") or 0)
-        for row in (outcomes or [])
-        if isinstance(row, dict)
-    )
-
-    # Crash / abort: no persisted scenarios and no collected page outcomes.
-    if total <= 0 and failed <= 0 and collected <= 0 and not has_outcomes:
-        reason = str(validation.get("reason") or "").strip().lower()
-        if reason in {"no_runtime_evidence", "validation_not_run", ""}:
-            return True
-        if not validation:
-            return True
-
-    return False
-
-
-def _normalize_schedule_audit_status(
-    overall_status: Optional[str],
-    audit: Any = None,
-) -> Optional[str]:
-    status_value = str(overall_status or "").strip().upper()
-    if not status_value:
-        return None
-    if status_value in {"RUNNING", "IN_PROGRESS", STATUS_IN_PROGRESS_UPPER, "QUEUED", "STARTED", "PENDING"}:
-        return "running"
-    if status_value in {"FAILED", "FAIL", "ERROR"}:
-        # Audit ran and produced a result (including findings) → completed.
-        # Only scheduler/engine crashes stay failed.
-        if audit is not None and not _audit_looks_like_engine_crash(audit):
-            return "completed"
-        return "failed"
-    if status_value in {"CANCELLED", "CANCELED"}:
-        return "cancelled"
-    if status_value in {
-        "COMPLETED",
-        "PASS",
-        "WARN",
-        "GOOD",
-        "POOR",
-        "EXCELLENT",
-        "FAIR",
-        "CRITICAL",
-        "SUCCESS",
-        "ISSUES_FOUND",
-    }:
-        return "completed"
-    return None
 
 
 _AUDIT_STATUS_CANCELLED = frozenset({"CANCELLED", "CANCELED"})
@@ -4599,6 +4536,20 @@ async def run_audit_schedule_now(
     if depth == "manual_entry":
         depth = "single"
 
+    log_audit_trace(
+        "run_now_received",
+        build_audit_trace_context(
+            project_id=schedule.project_id,
+            schedule_id=schedule_id,
+            platform=schedule.audit_type,
+            scan_type=getattr(schedule, "scan_type", None),
+            trigger=TRIGGER_RUN_NOW,
+            operation="create",
+            status="received",
+            execution_source="UI",
+        ),
+    )
+
     request = AnalyticsPresenceAuditRequest(
         project_id=schedule.project_id,
         url=schedule.target_url,
@@ -4608,15 +4559,44 @@ async def run_audit_schedule_now(
         scan_type=getattr(schedule, "scan_type", None) or None,
         interaction_scope=(getattr(schedule, "interaction_scope", None) or None),
     )
-    response = await run_analytics_presence_audit(request, db, current_user)
+    response = await _execute_presence_audit_run(
+        request,
+        db,
+        current_user,
+        trigger=TRIGGER_RUN_NOW,
+        schedule_id=int(schedule.id),
+    )
+    link = resolve_presence_run_link(response)
+    linked_session = link.get("audit_session_id")
     schedule.last_status = "manual_triggered"
     # Mark run start time so schedule status reconciliation can reliably
     # match this trigger to the resulting audit record.
     schedule.last_run_at = utc_now()
-    schedule.last_audit_session_id = getattr(response, "audit_session_id", None) or schedule.last_audit_session_id
+    if linked_session:
+        schedule.last_audit_session_id = linked_session
     schedule.updated_date = utc_now()
     db.add(schedule)
     db.commit()
+
+    log_audit_trace(
+        "run_now_audit_linked",
+        build_audit_trace_context(
+            project_id=schedule.project_id,
+            schedule_id=schedule_id,
+            audit_session_id=linked_session,
+            audit_id=link.get("audit_id"),
+            trigger=TRIGGER_RUN_NOW,
+            operation="update",
+            status=link.get("status") or "RUNNING",
+            result_id=link.get("audit_id"),
+            database_operation="UPDATE",
+            execution_source="UI",
+        )
+        | {
+            "audit_group_id": link.get("audit_group_id"),
+            "multi_platform": bool(link.get("multi_platform")),
+        },
+    )
 
     log_activity(
         db,
@@ -4624,14 +4604,20 @@ async def run_audit_schedule_now(
         category="audit",
         action="AUDIT_SCHEDULE_RUN_NOW",
         description=f"Triggered audit schedule {schedule_id}",
-        details={"schedule_id": schedule_id, "project_id": schedule.project_id},
+        details={
+            "schedule_id": schedule_id,
+            "project_id": schedule.project_id,
+            "audit_session_id": linked_session,
+            "audit_group_id": link.get("audit_group_id"),
+        },
     )
 
     return {
         "schedule_id": schedule.id,
-        "audit_session_id": response.audit_session_id,
-        "audit_id": response.audit_id,
-        "status": response.status,
+        "audit_session_id": linked_session,
+        "audit_id": link.get("audit_id"),
+        "audit_group_id": link.get("audit_group_id"),
+        "status": link.get("status") or getattr(response, "status", None) or "RUNNING",
         "message": "Scheduled audit triggered successfully",
     }
 
@@ -4897,6 +4883,8 @@ def _schedule_presence_platform_audit(
     actor_email: Optional[str],
     interaction_scope: Optional[List[str]],
     show_infrastructure_issues: bool,
+    schedule_id: Optional[int] = None,
+    trigger: str = TRIGGER_MANUAL,
 ) -> None:
     loop = asyncio.get_event_loop()
     req_with_normalized = request.model_copy(
@@ -4904,6 +4892,7 @@ def _schedule_presence_platform_audit(
     )
     platform_scan_type = resolve_scan_type(req_with_normalized)
     durable_on = durable_orchestration_enabled()
+    enqueue_trigger = str(trigger or TRIGGER_MANUAL).strip().lower() or TRIGGER_MANUAL
 
     if durable_on and ScanRouter.should_route(req_with_normalized):
         # Shared Phase 01 contract: enqueue or terminal-fail (Tag may fall back).
@@ -4911,9 +4900,12 @@ def _schedule_presence_platform_audit(
             req_with_normalized,
             audit_session_id,
             audit_record_id,
-            trigger=TRIGGER_MANUAL,
+            schedule_id=schedule_id,
+            trigger=enqueue_trigger,
             allow_tag_inprocess_fallback=True,
-            failure_phase="manual_durable_enqueue",
+            failure_phase="manual_durable_enqueue"
+            if enqueue_trigger == TRIGGER_MANUAL
+            else "run_now_durable_enqueue",
         )
         if outcome.get("ok"):
             return
@@ -4930,9 +4922,13 @@ def _schedule_presence_platform_audit(
             audit_id=int(audit_record_id or 0),
             audit_session_id=audit_session_id,
             reason=f"{platform_scan_type}_durable_enqueue_failed",
-            phase="manual_durable_enqueue",
+            phase="manual_durable_enqueue"
+            if enqueue_trigger == TRIGGER_MANUAL
+            else "run_now_durable_enqueue",
             scan_type=platform_scan_type,
             audit_type=platform,
+            schedule_id=schedule_id,
+            scheduled=True if schedule_id is not None else None,
             recommendations=[
                 f"Audit failed: durable Celery enqueue unavailable "
                 f"({platform_scan_type}_durable_enqueue_failed). "
@@ -4940,7 +4936,7 @@ def _schedule_presence_platform_audit(
             ],
             extra_technical={
                 "durable_orchestration": True,
-                "enqueue_trigger": TRIGGER_MANUAL,
+                "enqueue_trigger": enqueue_trigger,
             },
         )
         return
@@ -4971,17 +4967,18 @@ def _schedule_presence_platform_audit(
     )
 
 
-@router.post(
-    "/api/analytics-presence-audit/run",
-    response_model=Union[AnalyticsPresenceAuditResponse, MultiPlatformAuditResponse],
-    tags=["AnalyticsPresenceAudit"],
-)
-async def run_analytics_presence_audit(
+async def _execute_presence_audit_run(
     request: AnalyticsPresenceAuditRequest,
-    db: Session = Depends(get_db),
-    current_user: UserDB = Depends(get_current_user),
-):
-    log_api_scan_received(request)
+    db: Session,
+    current_user: UserDB,
+    *,
+    trigger: str = TRIGGER_MANUAL,
+    schedule_id: Optional[int] = None,
+) -> Union[AnalyticsPresenceAuditResponse, MultiPlatformAuditResponse]:
+    """Shared Manual / Run Now create → enqueue path with correlation stamps."""
+    enqueue_trigger = str(trigger or TRIGGER_MANUAL).strip().lower() or TRIGGER_MANUAL
+    if enqueue_trigger == TRIGGER_MANUAL:
+        log_api_scan_received(request)
     try:
         effective_platforms, primary_url = validate_manual_run(request)
     except ValueError as exc:
@@ -5003,6 +5000,8 @@ async def run_analytics_presence_audit(
             primary_url=primary_url,
             audit_group_id=audit_group_id,
             audit_types_requested=types_requested,
+            trigger=enqueue_trigger,
+            schedule_id=schedule_id,
         )
 
         platform_caps = get_diagnosis_capabilities(platform, session=db)
@@ -5016,6 +5015,8 @@ async def run_analytics_presence_audit(
             actor_email=current_user.email,
             interaction_scope=request.interaction_scope,
             show_infrastructure_issues=request.show_infrastructure_issues,
+            schedule_id=schedule_id,
+            trigger=enqueue_trigger,
         )
 
         if multi_platform:
@@ -5049,6 +5050,25 @@ async def run_analytics_presence_audit(
             message="Multi-platform audit started",
         )
     return single_response
+
+
+@router.post(
+    "/api/analytics-presence-audit/run",
+    response_model=Union[AnalyticsPresenceAuditResponse, MultiPlatformAuditResponse],
+    tags=["AnalyticsPresenceAudit"],
+)
+async def run_analytics_presence_audit(
+    request: AnalyticsPresenceAuditRequest,
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(get_current_user),
+):
+    return await _execute_presence_audit_run(
+        request,
+        db,
+        current_user,
+        trigger=TRIGGER_MANUAL,
+        schedule_id=None,
+    )
 
 
 @router.get(
@@ -5278,7 +5298,7 @@ def _expand_dashboard_audit_runs(
             status = STATUS_IN_PROGRESS
         elif any(s == "Cancelled" for s in statuses):
             status = "Cancelled"
-        elif statuses and all(s == "Failed" for s in statuses):
+        elif any(s == "Failed" for s in statuses):
             status = "Failed"
         elif statuses and all(s == "Completed" for s in statuses):
             status = "Completed"
