@@ -618,3 +618,97 @@ def test_build_adobe_deploy_plan_authorizes_cdp_page_load_from_goals():
     assert decisions[0].get("publish_authorized") is True
     assert decisions[0].get("contract_source") == "define_goals"
     assert decisions[0].get("authorization_basis") == "define_goals_confirmed"
+
+
+def _cdp_dropdown_prescription_row() -> dict:
+    """CDP selection/dropdown heal row shaped like xerabank Auto Heal failures."""
+    return {
+        "scenario_id": "cdp_launch_dropdown_1",
+        "category": "Interaction Tracking Audit",
+        "gap_code": "missing_datalayer",
+        "interaction_filter_key": "dropdown",
+        "status": "FAIL",
+        "source_url": "https://xerabank.xerago.com/index.html",
+        "expected_contract": {
+            "platform": "adobe_launch",
+            "provenance": {"contract_source": "legacy_unverified"},
+            "beacon_type": "link",
+            "datalayer_root": "clickInteraction",
+            "datalayer_event_name": "clickInteraction",
+            "event_trigger_type": "click",
+            "interaction_filter_key": "dropdown",
+            "required_field_paths": [
+                "clickInteraction.label",
+                "clickInteraction.category",
+            ],
+            "expected_datalayer_push": {
+                "event": "clickInteraction",
+                "clickInteraction": {"label": "Menu", "category": "Dropdown"},
+            },
+            "dimension_mappings": [
+                {"name": "Label", "data_layer_path": "clickInteraction.label"},
+                {"name": "Category", "data_layer_path": "clickInteraction.category"},
+            ],
+        },
+        "element_metadata": {
+            "tag": "a",
+            "selector": "nav .dropdown > a",
+            "selector_source": "css",
+            "selector_unique": True,
+        },
+        "element_context": {
+            "selector": "nav .dropdown > a",
+            "selector_source": "css",
+            "selector_unique": True,
+        },
+    }
+
+
+def test_build_adobe_deploy_plan_authorizes_cdp_dropdown_without_saved_goals():
+    """Regression: Auto Heal for selection/dropdown stuck at 0% (2026-08-10).
+
+    FE confirms Auto Heal without saved Define Goals. Backend previously required
+    matching project goals, so ``legacy_unverified`` CDP dropdown contracts raised
+    ``contract_provenance_not_authorized`` before any progress step was written.
+    """
+    from core.heal.launch.core.deploy_plan import build_adobe_deploy_plan
+
+    plan = build_adobe_deploy_plan(
+        {"goals": []},
+        {
+            "scenario_ids": ["cdp_launch_dropdown_1"],
+            "heal_rows": [_cdp_dropdown_prescription_row()],
+            "define_goals_contract_confirmed": True,
+            "original_audit_id": 1600,
+            "audit_session_id": "audit_session_dropdown",
+        },
+    )
+    provenance = plan.get("provenance_validation") or {}
+    assert provenance.get("publish_authorized") is True
+    assert not provenance.get("blockers")
+    trigger = plan.get("trigger_mode_validation") or {}
+    assert trigger.get("publish_authorized") is True
+    assert not trigger.get("blockers")
+    assert any(
+        d.get("trigger_mode") == "inject"
+        for d in trigger.get("decisions") or []
+    )
+
+
+def test_cdp_dropdown_without_confirmation_still_blocked():
+    from core.heal.launch.core.deploy_plan import build_adobe_deploy_plan
+
+    plan = build_adobe_deploy_plan(
+        {"goals": []},
+        {
+            "scenario_ids": ["cdp_launch_dropdown_1"],
+            "heal_rows": [_cdp_dropdown_prescription_row()],
+            "define_goals_contract_confirmed": False,
+        },
+    )
+    provenance = plan.get("provenance_validation") or {}
+    assert provenance.get("publish_authorized") is False
+    assert any(
+        "legacy_contract_publish_blocked" in (b.get("reasons") or [])
+        for b in provenance.get("blockers") or []
+    )

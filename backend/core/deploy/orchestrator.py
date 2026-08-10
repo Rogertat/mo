@@ -9050,6 +9050,25 @@ def persist_implementation_failure(
         impl_results["implementation_finalized"] = False
         impl_results["error"] = error_message
         impl_results["progress"] = 0
+        impl_results["implementation_id"] = implementation_id
+
+        # Early gates (e.g. contract provenance) can fail before any step is
+        # written — seed a prepare row so the progress UI exits "Preparing…"
+        # and surfaces the real error instead of polling forever at 0%.
+        if not impl_results.get("steps"):
+            impl_results["steps"] = [
+                {
+                    "id": "prepare",
+                    "name": "Prepare Deploy",
+                    "description": "Validate contracts and build the heal deploy plan.",
+                    "status": StepStatus.ERROR.value,
+                    "error": error_message,
+                    "started_at": datetime.now(timezone.utc).isoformat(),
+                    "completed_at": datetime.now(timezone.utc).isoformat(),
+                    "result": {},
+                }
+            ]
+
         impl_results["current_step"] = len(impl_results.get("steps", []))
         impl_results["total_steps"] = max(1, len(impl_results.get("steps", [])))
 
@@ -9112,57 +9131,9 @@ async def execute_implementation(
 
     heal_deploy_ctx = None
     launch_heal_run_logger = None
-    if is_heal_deploy and not use_aep_websdk_flow:
-        from core.heal.launch.deploy.deploy_orchestrator import prepare_heal_deploy_context
-
-        heal_deploy_ctx = prepare_heal_deploy_context(request, autotag_service)
-        heal_plan = heal_deploy_ctx.heal_plan
-        deploy_xdr_config = heal_deploy_ctx.deploy_xdr_config
-        deploy_manifest = heal_deploy_ctx.deploy_manifest
-        heal_context = heal_deploy_ctx.heal_context
-        try:
-            from core.heal.run_logger import HealRunLogger
-
-            launch_heal_run_logger = HealRunLogger(
-                "deploy",
-                platform="launch",
-                property_id=str(request.existing_property_id or "").strip(),
-                correlation_id=str(
-                    heal_context.get("correlation_id")
-                    or heal_context.get("heal_id")
-                    or implementation_id
-                    or ""
-                ),
-                environment=normalize_launch_publish_environment(
-                    heal_context.get("publish_environment")
-                ),
-                environment_id=str(heal_context.get("publish_environment_id") or "").strip(),
-                config_id=config_id,
-                implementation_id=implementation_id,
-            )
-            if heal_plan:
-                launch_heal_run_logger.log_plan(
-                    heal_plan if isinstance(heal_plan, dict) else {"plan": heal_plan}
-                )
-            else:
-                launch_heal_run_logger.log_plan(
-                    {
-                        "scenario_ids": list(heal_context.get("scenario_ids") or []),
-                        "categories": list(heal_context.get("categories") or []),
-                        "issue_types": list(heal_context.get("issue_types") or []),
-                        "row_keys": list(heal_context.get("row_keys") or []),
-                    }
-                )
-            _heal_rows_ctx = [
-                r for r in (heal_context.get("heal_rows") or []) if isinstance(r, dict)
-            ]
-            launch_heal_run_logger.note(
-                f"heal rows received: {len(_heal_rows_ctx)}; "
-                f"scenarios={list(heal_context.get('scenario_ids') or [])}"
-            )
-        except Exception as heal_log_exc:  # noqa: BLE001
-            logger.warning("Launch heal run logger unavailable: %s", heal_log_exc)
-            launch_heal_run_logger = None
+    # prepare_heal_deploy_context runs inside the try below so provenance /
+    # trigger-mode 409s persist via persist_implementation_failure (otherwise the
+    # UI polls forever at 0% / "Preparing deploy…").
 
     launch_steps = [
         ImplementationStep(id="auth", name="Authentication", description=MSG_AUTHENTICATE_WITH_ADOBE_IMS_TO_GET_ACCESS_TOKEN),
@@ -9236,6 +9207,58 @@ async def execute_implementation(
     )
 
     try:
+        if is_heal_deploy and not use_aep_websdk_flow:
+            from core.heal.launch.deploy.deploy_orchestrator import prepare_heal_deploy_context
+
+            heal_deploy_ctx = prepare_heal_deploy_context(request, autotag_service)
+            heal_plan = heal_deploy_ctx.heal_plan
+            deploy_xdr_config = heal_deploy_ctx.deploy_xdr_config
+            deploy_manifest = heal_deploy_ctx.deploy_manifest
+            heal_context = heal_deploy_ctx.heal_context
+            try:
+                from core.heal.run_logger import HealRunLogger
+
+                launch_heal_run_logger = HealRunLogger(
+                    "deploy",
+                    platform="launch",
+                    property_id=str(request.existing_property_id or "").strip(),
+                    correlation_id=str(
+                        heal_context.get("correlation_id")
+                        or heal_context.get("heal_id")
+                        or implementation_id
+                        or ""
+                    ),
+                    environment=normalize_launch_publish_environment(
+                        heal_context.get("publish_environment")
+                    ),
+                    environment_id=str(heal_context.get("publish_environment_id") or "").strip(),
+                    config_id=config_id,
+                    implementation_id=implementation_id,
+                )
+                if heal_plan:
+                    launch_heal_run_logger.log_plan(
+                        heal_plan if isinstance(heal_plan, dict) else {"plan": heal_plan}
+                    )
+                else:
+                    launch_heal_run_logger.log_plan(
+                        {
+                            "scenario_ids": list(heal_context.get("scenario_ids") or []),
+                            "categories": list(heal_context.get("categories") or []),
+                            "issue_types": list(heal_context.get("issue_types") or []),
+                            "row_keys": list(heal_context.get("row_keys") or []),
+                        }
+                    )
+                _heal_rows_ctx = [
+                    r for r in (heal_context.get("heal_rows") or []) if isinstance(r, dict)
+                ]
+                launch_heal_run_logger.note(
+                    f"heal rows received: {len(_heal_rows_ctx)}; "
+                    f"scenarios={list(heal_context.get('scenario_ids') or [])}"
+                )
+            except Exception as heal_log_exc:  # noqa: BLE001
+                logger.warning("Launch heal run logger unavailable: %s", heal_log_exc)
+                launch_heal_run_logger = None
+
         skip_adobe_analytics = not (
             (request.report_suite_dev or "").strip()
             or (request.report_suite_staging or "").strip()

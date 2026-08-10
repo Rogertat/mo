@@ -54,17 +54,24 @@ def evaluate_deep_scan_gate(summary: Mapping[str, Any]) -> Dict[str, Any]:
     mandatory_non_terminal = bool(summary.get("mandatory_work_non_terminal", False))
     frontier_empty = bool(summary.get("frontier_empty", True))
     inventory_truncated = bool(summary.get("inventory_truncated", False))
+    deadline_exceeded = bool(summary.get("deadline_exceeded", False))
 
-    if inventory_truncated:
+    if inventory_truncated or deadline_exceeded:
+        reason_code = (
+            "discovery_deadline_exceeded"
+            if deadline_exceeded
+            else "inventory_truncated"
+        )
         return {
             "status": PARTIAL,
-            "reason_code": "inventory_truncated",
+            "reason_code": reason_code,
             "user_message": (
-                "Discovery hit the page cap with more URLs remaining; "
+                "Discovery hit a budget or page cap with more URLs remaining; "
                 "results cover the declared inventory only, not the whole site."
             ),
             "technical_details": {
-                "inventory_truncated": True,
+                "inventory_truncated": bool(inventory_truncated or deadline_exceeded),
+                "deadline_exceeded": deadline_exceeded,
                 "frontier_empty": frontier_empty,
                 "discovery_max_pages": summary.get("discovery_max_pages"),
             },
@@ -83,12 +90,19 @@ def evaluate_deep_scan_gate(summary: Mapping[str, Any]) -> Dict[str, Any]:
             "user_message": "Validation failed globally.",
             "technical_details": {"validation_status": validation_status},
         }
+    # Finished with gaps: prefer PARTIAL over FAILED so operators see coverage reasons.
     if eligible_urls > 0 and failed_urls / max(eligible_urls, 1) > 0.05:
         return {
-            "status": FAILED,
+            "status": PARTIAL,
             "reason_code": "page_failure_threshold",
-            "user_message": "More than 5% of mandatory pages were unaudited.",
-            "technical_details": {"eligible_urls": eligible_urls, "failed_urls": failed_urls},
+            "user_message": (
+                "More than 5% of mandatory pages were unaudited; "
+                "results are partial for the pages that completed."
+            ),
+            "technical_details": {
+                "eligible_urls": eligible_urls,
+                "failed_urls": failed_urls,
+            },
         }
     if discovered > 0 and terminal < discovered:
         return {

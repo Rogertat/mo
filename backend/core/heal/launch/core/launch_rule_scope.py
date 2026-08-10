@@ -94,9 +94,19 @@ _GESTURE_FAMILY_FILTER_KEYS = frozenset(
         "long_press",
     }
 )
+# Hover: Core Hover (mouseover) inject — tooltip / dropdown / zoom / animation.
+_HOVER_FAMILY_FILTER_KEYS = frozenset(
+    {
+        "hover",
+        "hover_tooltip",
+        "hover_dropdown",
+        "hover_zoom",
+        "hover_animation",
+    }
+)
 _FAMILY_FILTER_KEYS = frozenset(
     {"click_phone", "click_whatsapp", "click_to_top"}
-) | _AUTH_FAMILY_FILTER_KEYS | _INPUT_FAMILY_FILTER_KEYS | _SELECTION_FAMILY_FILTER_KEYS | _NAVIGATION_FAMILY_FILTER_KEYS | _POPUP_FAMILY_FILTER_KEYS | _MEDIA_FAMILY_FILTER_KEYS | _FEEDBACK_FAMILY_FILTER_KEYS | _GESTURE_FAMILY_FILTER_KEYS
+) | _AUTH_FAMILY_FILTER_KEYS | _INPUT_FAMILY_FILTER_KEYS | _SELECTION_FAMILY_FILTER_KEYS | _NAVIGATION_FAMILY_FILTER_KEYS | _POPUP_FAMILY_FILTER_KEYS | _MEDIA_FAMILY_FILTER_KEYS | _FEEDBACK_FAMILY_FILTER_KEYS | _GESTURE_FAMILY_FILTER_KEYS | _HOVER_FAMILY_FILTER_KEYS
 
 # Launch/AEP-aligned auth selectors (valid CSS only — no Playwright :has-text()).
 _AUTH_FAMILY_SELECTORS: Dict[str, str] = {
@@ -154,6 +164,10 @@ _INPUT_FAMILY_SELECTORS: Dict[str, str] = {
 
 # Selection — aligned with AEP Core Click/Change selectors (tabclick, filterselect, …).
 _SELECTION_FAMILY_SELECTORS: Dict[str, str] = {
+    "dropdown": (
+        'select, [role="combobox"], [aria-haspopup], [aria-expanded], '
+        ".nav-dropdown-toggle, [class*='dropdown-toggle' i]"
+    ),
     "tabs": '[role="tab"]',
     "filters": (
         '[data-filter], [class*="filter" i] button[aria-pressed], '
@@ -294,6 +308,31 @@ _GESTURE_FAMILY_SELECTORS: Dict[str, str] = {
     "long_press": (
         "[data-long-press], [class*='long-press'], "
         "[class*='context-menu'], [oncontextmenu]"
+    ),
+}
+
+# Hover — aligned with AEP mouseover / hover recipe selectors.
+_HOVER_FAMILY_SELECTORS: Dict[str, str] = {
+    "hover": (
+        'a, button, [role="button"], img, [aria-haspopup], '
+        '[data-hover], [data-tooltip], [class*="dropdown" i], [class*="hover" i]'
+    ),
+    "hover_tooltip": (
+        '[data-tooltip], [data-bs-toggle="tooltip"], [data-hover], '
+        '[aria-describedby], [class*="tooltip-trigger" i], [title]'
+    ),
+    "hover_dropdown": (
+        '[aria-haspopup], [aria-expanded], .nav-dropdown-toggle, '
+        '[class*="dropdown-toggle" i], [class*="dropdown" i] > a, '
+        '[class*="dropdown" i] > button'
+    ),
+    "hover_zoom": (
+        '[data-zoom], [class*="zoom-on-hover" i], [class*="hover-zoom" i], '
+        'img[class*="zoom" i], .zoomable'
+    ),
+    "hover_animation": (
+        '[data-hover], [class*="hover" i], [class*="animate-on-hover" i], '
+        '[class*="hover-effect" i]'
     ),
 }
 
@@ -542,6 +581,10 @@ def resolve_element_selector_for_heal(
     gesture_selector = _GESTURE_FAMILY_SELECTORS.get(key)
     if gesture_selector:
         return gesture_selector
+
+    hover_selector = _HOVER_FAMILY_SELECTORS.get(key)
+    if hover_selector:
+        return hover_selector
 
     # Stable HTML id wins over weak aria-label/title production fallbacks and over
     # selector_unique=False stamps that would otherwise block inject entirely.
@@ -879,6 +922,64 @@ def build_heal_scroll_push_source(contract: TrackingContract) -> str:
     )
 
 
+def is_hover_interaction(interaction_filter_key: str = "", trigger_type: str = "") -> bool:
+    """True for hover-family heals (Core Hover / mouseover inject)."""
+    key = str(interaction_filter_key or "").strip().lower()
+    if key in _HOVER_FAMILY_FILTER_KEYS or key.startswith("hover"):
+        return True
+    from core.platform.launch.trigger_types import canonicalize_trigger_type
+
+    return canonicalize_trigger_type(trigger_type) == "hover"
+
+
+def build_heal_hover_push_source(contract: TrackingContract) -> str:
+    """
+    JavaScript for Core Custom Code that pushes the hover payload on mouseover.
+
+    Matches Launch hover contracts (``hover.element``) — not clickInteraction.
+    """
+    raw_event = str(contract.datalayer_event_name or "").strip()
+    root = str(contract.datalayer_root or "").strip() or "hover"
+    if not raw_event:
+        return ""
+
+    provenance = contract.provenance if isinstance(contract.provenance, dict) else {}
+    from core.contract.data_layer_globals import inject_push_js, resolve_namespace
+
+    namespace = resolve_namespace(
+        observed=provenance.get("data_layer_namespace"),
+        platform=getattr(contract, "platform", None),
+    )
+
+    event_name = json.dumps(raw_event)
+    root_json = json.dumps(root)
+    category = _expected_category_literal(contract) or "Hover"
+    category_json = json.dumps(category)
+    correlation_line = ""
+    if not contract_prohibits_extra_payload_fields(contract):
+        correlation_line = (
+            f"payload.{HEAL_CORRELATION_FIELD} = 'xdrh-' + "
+            "Date.now().toString(36) + '-' + "
+            "Math.random().toString(36).slice(2, 8);\n"
+        )
+    # Prefer the contract's hover.element shape; keep category for listen/report parity.
+    return (
+        "var el = event && event.element;\n"
+        "var text = '';\n"
+        "if (el) {\n"
+        "  text = String(\n"
+        "    el.getAttribute('aria-label') || el.getAttribute('title') ||\n"
+        "    el.textContent || el.innerText || el.alt || ''\n"
+        "  ).replace(/\\s+/g, ' ').trim();\n"
+        "}\n"
+        "if (!text) text = 'hover';\n"
+        f"var payload = {{ event: {event_name}, {root_json}: "
+        f"{{ element: text, category: {category_json} }} }};\n"
+        f"{correlation_line}"
+        f"{inject_push_js('payload', namespace=namespace)}"
+    )
+
+
 def stamp_heal_rule_scope_on_metric(
     metric: Dict[str, Any],
     contract: TrackingContract,
@@ -919,6 +1020,9 @@ def stamp_heal_rule_scope_on_metric(
             meta["heal_selector_candidate"] = candidate
 
     scroll_interaction = is_scroll_interaction(filter_key, contract)
+    hover_interaction = is_hover_interaction(
+        filter_key, str(contract.event_trigger_type or "")
+    )
     form_like = (
         filter_key in _INPUT_FAMILY_FILTER_KEYS
         or filter_key in _SELECTION_CHANGE_FAMILY_FILTER_KEYS
@@ -942,6 +1046,8 @@ def stamp_heal_rule_scope_on_metric(
         meta.pop("heal_condition_source", None)
     if scroll_interaction:
         push_source = build_heal_scroll_push_source(contract)
+    elif hover_interaction:
+        push_source = build_heal_hover_push_source(contract)
     elif form_like and filter_key not in (
         _AUTH_FAMILY_FILTER_KEYS
         | _SELECTION_CLICK_FAMILY_FILTER_KEYS
@@ -950,6 +1056,7 @@ def stamp_heal_rule_scope_on_metric(
         | _MEDIA_FAMILY_FILTER_KEYS
         | _FEEDBACK_FAMILY_FILTER_KEYS
         | _GESTURE_FAMILY_FILTER_KEYS
+        | _HOVER_FAMILY_FILTER_KEYS
     ):
         push_source = build_heal_form_push_source(contract)
     else:
@@ -1019,6 +1126,7 @@ __all__ = [
     "build_datalayer_push_condition_source",
     "build_heal_click_push_source",
     "build_heal_form_push_source",
+    "build_heal_hover_push_source",
     "build_heal_scroll_push_source",
     "contract_prohibits_extra_payload_fields",
     "collect_heal_selector_warnings",
@@ -1026,6 +1134,7 @@ __all__ = [
     "element_selector_is_weak",
     "is_audit_stamp_selector",
     "is_family_scoped_filter_key",
+    "is_hover_interaction",
     "resolve_element_selector_for_heal",
     "resolve_production_selectors_from_element",
     "rule_deploy_action_summary",

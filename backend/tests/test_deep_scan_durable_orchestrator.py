@@ -13,7 +13,7 @@ from core.audit.deep_scan.orchestrator import (
 )
 from core.audit.deep_scan.page_ledger import clear_page_ledger
 from core.audit.deep_scan.service import DeepScanService
-from core.audit.deep_scan.state_machine import CANCELLED, COMPLETED, clear_state_machine
+from core.audit.deep_scan.state_machine import CANCELLED, COMPLETED, PARTIAL, clear_state_machine
 from models.analytics_presence_schemas import AnalyticsPresenceAuditRequest
 
 
@@ -40,6 +40,35 @@ def test_prepare_and_finish_durable_path(monkeypatch):
         audit_session_id="dur2", success=True, reason="test"
     )
     assert finished["state"] == COMPLETED
+
+
+def test_mark_durable_scan_finished_partial(monkeypatch):
+    monkeypatch.setenv("AUDIT_DEEP_DURABLE_ORCHESTRATION", "1")
+    clear_state_machine("dur-partial")
+    clear_page_ledger("dur-partial")
+    prepare_durable_deep_scan(
+        audit_session_id="dur-partial",
+        urls=["https://example.com/", "https://example.com/about"],
+    )
+    finished = mark_durable_scan_finished(
+        audit_session_id="dur-partial",
+        partial=True,
+        reason="aggregate_partial",
+    )
+    assert finished["state"] == PARTIAL
+
+    clear_state_machine("dur-partial-outcome")
+    clear_page_ledger("dur-partial-outcome")
+    prepare_durable_deep_scan(
+        audit_session_id="dur-partial-outcome",
+        urls=["https://example.com/"],
+    )
+    finished2 = mark_durable_scan_finished(
+        audit_session_id="dur-partial-outcome",
+        outcome="PARTIAL",
+        reason="outcome_partial",
+    )
+    assert finished2["state"] == PARTIAL
 
 
 def test_cancel_durable_scan_sets_terminal_state(monkeypatch):

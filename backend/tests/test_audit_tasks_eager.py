@@ -352,3 +352,91 @@ def test_scan_page_first_failure_defers_second_records_dlq(monkeypatch):
     assert any(e.url == "https://example.com/fail" for e in entries)
     clear_dead_letters("eager-dlq")
     clear_page_ledger("eager-dlq")
+
+
+def test_scan_page_budget_exceeded_defers_then_fails(monkeypatch):
+    """Phase 3: page_budget_exceeded defers once, then terminal-fails."""
+    monkeypatch.setenv("AUDIT_DEEP_DURABLE_ORCHESTRATION", "1")
+    monkeypatch.setenv("AUDIT_DEEP_PAGE_LEDGER_REDIS", "false")
+    from core.jobs import audit_tasks
+    from core.jobs.audit_dead_letter import clear_dead_letters, list_dead_letters
+    from core.audit.deep_scan.page_ledger import clear_page_ledger, get_page_ledger
+
+    clear_page_ledger("eager-budget")
+    clear_dead_letters("eager-budget")
+    ledger = get_page_ledger("eager-budget")
+    ledger.enqueue_urls(["https://example.com/slow"])
+
+    monkeypatch.setattr(audit_tasks, "durable_orchestration_enabled", lambda: True)
+    monkeypatch.setattr(audit_tasks, "is_cancel_requested", lambda session_id: False)
+
+    def _budget_hit(url, platforms=None, interaction_scope=None):
+        return {
+            "ok": True,
+            "mode": "cdp_slice",
+            "url": url,
+            "scenario_count": 1,
+            "failed_count": 0,
+            "passed_count": 0,
+            "scenarios": [
+                {
+                    "scenario_id": "page_budget_exceeded",
+                    "status": "WARN",
+                    "blocked_reason": "page_budget_exceeded",
+                }
+            ],
+            "inventory": [],
+            "blocked_reason": "page_budget_exceeded",
+        }
+
+    monkeypatch.setattr(audit_tasks, "execute_page_collection", _budget_hit)
+    monkeypatch.setattr(audit_tasks, "_persist_page_result_to_db", lambda **kwargs: None)
+    monkeypatch.setattr(
+        audit_tasks, "_persist_page_collection_to_audit", lambda **kwargs: None
+    )
+    monkeypatch.setattr(audit_tasks, "_top_up_page_dispatches", lambda *a, **k: {})
+
+    first = audit_tasks.scan_page_task.apply(
+        args=["eager-budget", 55, "", "https://example.com/slow"],
+    ).get()
+    assert first["ok"] is False
+    assert first.get("deferred") is True
+    assert first.get("reason") == "page_budget_deferred"
+    assert first.get("dead_lettered") is False
+    assert list_dead_letters("eager-budget") == []
+
+    snap = ledger.snapshot()
+    assert snap.failed_count == 0
+    if snap.deferred_count:
+        ledger.promote_deferred_pages()
+    assert ledger.snapshot().queued_count == 1
+
+    second = audit_tasks.scan_page_task.apply(
+        args=["eager-budget", 55, "", "https://example.com/slow"],
+    ).get()
+    assert second["ok"] is False
+    assert second.get("reason") == "page_budget_exceeded"
+    assert second.get("dead_lettered") is True
+    assert second.get("deferred") is False
+    entries = list_dead_letters("eager-budget")
+    assert any(e.url == "https://example.com/slow" for e in entries)
+    clear_dead_letters("eager-budget")
+    clear_page_ledger("eager-budget")
+
+
+def test_collection_is_page_budget_exceeded_helper():
+    from core.jobs.audit_tasks import _collection_is_page_budget_exceeded
+
+    assert _collection_is_page_budget_exceeded(
+        {"blocked_reason": "page_budget_exceeded"}
+    )
+    assert _collection_is_page_budget_exceeded(
+        {
+            "scenarios": [
+                {"scenario_id": "page_budget_exceeded", "status": "WARN"}
+            ]
+        }
+    )
+    assert not _collection_is_page_budget_exceeded(
+        {"ok": True, "scenarios": [{"status": "PASS"}]}
+    )

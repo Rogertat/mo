@@ -235,6 +235,34 @@ def test_stamp_approvals_from_define_goals_unblocks_legacy_card_click():
     assert any(d["trigger_mode"] == "inject" for d in validation["decisions"])
 
 
+def test_stamp_approvals_from_confirmed_prescription_without_metric_match():
+    """CDP dropdown rows often fail metric match (Hover vs Click) with empty goals."""
+    from core.heal.launch.core.trigger_mode import (
+        stamp_trigger_mode_approvals_on_heal_rows,
+    )
+
+    row = {
+        "scenario_id": "cdp_launch_dropdown_1",
+        "interaction_filter_key": "dropdown",
+        "gap_code": "missing_datalayer",
+        "expected_contract": {
+            "datalayer_event_name": "clickInteraction",
+            "platform": "adobe_launch",
+            "provenance": {"contract_source": "legacy_unverified"},
+        },
+    }
+    unconfirmed = stamp_trigger_mode_approvals_on_heal_rows(
+        [row], [], define_goals_contract_confirmed=False
+    )
+    assert unconfirmed[0].get("event_name_approved") is not True
+
+    stamped = stamp_trigger_mode_approvals_on_heal_rows(
+        [row], [], define_goals_contract_confirmed=True
+    )
+    assert stamped[0]["event_name_approved"] is True
+    assert stamped[0]["data_layer_namespace"] == "adobeDataLayer"
+
+
 def test_non_injectable_gap_still_blocked():
     decision = decide_trigger_mode(
         _inject_row(gap_code="wrong_event"),

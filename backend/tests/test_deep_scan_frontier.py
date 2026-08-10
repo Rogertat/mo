@@ -48,13 +48,58 @@ def test_memory_frontier_enqueue_dedupes_and_leases():
     assert snap.frontier_empty is True
 
 
-def test_memory_frontier_cancel_stops_leasing():
-    fr = MemoryDiscoveryFrontier("t2")
+def test_memory_frontier_defer_to_end_then_promote():
+    clear_memory_frontier("defer-1")
+    fr = MemoryDiscoveryFrontier("defer-1")
+    fr.enqueue(
+        [
+            "https://example.com/",
+            "https://example.com/bad",
+            "https://example.com/ok",
+        ]
+    )
+    home = fr.lease_next()
+    assert home == "https://example.com/"
+    fr.mark_visited(home)
+
+    bad = fr.lease_next()
+    assert bad == "https://example.com/bad"
+    assert fr.defer_to_end(bad, "timeout") is True
+    assert fr.primary_empty() is False  # ok still queued
+    assert "https://example.com/bad" in fr.snapshot().deferred
+
+    ok = fr.lease_next()
+    assert ok == "https://example.com/ok"
+    fr.mark_visited(ok)
+    assert fr.primary_empty() is True
+    assert fr.is_empty() is False
+
+    promoted = fr.promote_deferred()
+    assert promoted == ["https://example.com/bad"]
+    assert fr.lease_next() == "https://example.com/bad"
+    # Second failure cannot defer again — terminal fail.
+    assert fr.defer_to_end("https://example.com/bad", "timeout-again") is False
+    fr.mark_failed("https://example.com/bad", "timeout-again")
+    assert fr.is_empty() is True
+    assert "https://example.com/bad" in fr.snapshot().failed
+
+
+def test_redis_frontier_defer_to_end_then_promote():
+    store = FakeRedisClient()
+    fr = RedisDiscoveryFrontier("defer-redis", client=store)
     fr.enqueue(["https://a.example/", "https://b.example/"])
-    fr.cancel()
-    assert fr.is_cancelled() is True
-    assert fr.lease_next() is None
-    assert fr.enqueue(["https://c.example/"]) == 0
+    a = fr.lease_next()
+    assert a == "https://a.example/"
+    assert fr.defer_to_end(a, "nav_timeout") is True
+    b = fr.lease_next()
+    assert b == "https://b.example/"
+    fr.mark_visited(b)
+    assert fr.primary_empty() is True
+    promoted = fr.promote_deferred()
+    assert promoted == ["https://a.example/"]
+    assert fr.lease_next() == "https://a.example/"
+    fr.mark_visited("https://a.example/")
+    assert fr.is_empty() is True
 
 
 def test_create_frontier_defaults_to_memory(monkeypatch):

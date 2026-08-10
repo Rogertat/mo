@@ -126,6 +126,56 @@ def test_hover_recipe_is_healable():
     assert fix["xdm_path"] == "web.webInteraction.linkClicks"
 
 
+def test_cdp_hover_dropdown_partial_metadata_is_deployable():
+    """CDP hover rows often have selector without section/product — must not 400.
+
+    Regression: incomplete scoped metadata skipped the row with
+    'missing element context or no matching recipe'.
+    """
+    sid = "cdp_aep_websdk_hover_dropdown_1"
+    # Selector + label → scoped hover fix
+    plan = build_aep_heal_plan(
+        {},
+        {
+            "scenario_ids": [sid],
+            "heal_rows": [
+                {
+                    "scenario_id": sid,
+                    "interaction_filter_key": "hover_dropdown",
+                    "element_metadata": {
+                        "selector": "[aria-haspopup]",
+                        "text": "Services",
+                    },
+                }
+            ],
+        },
+    )
+    assert plan["skipped_scenarios"] == []
+    assert len(plan["fixes"]) == 1
+    assert plan["fixes"][0]["recipe_id"] == "aep_hover_tracking"
+    assert plan["fixes"][0]["trigger"] == "mouseover"
+    assert plan["fixes"][0].get("element_selector") == "[aria-haspopup]"
+
+    # Selector only (no label) → grouped fallback, still deployable
+    plan2 = build_aep_heal_plan(
+        {},
+        {
+            "scenario_ids": [sid],
+            "heal_rows": [
+                {
+                    "scenario_id": sid,
+                    "interaction_filter_key": "hover_dropdown",
+                    "element_metadata": {"selector": "div.menu"},
+                }
+            ],
+        },
+    )
+    assert plan2["skipped_scenarios"] == []
+    assert len(plan2["fixes"]) == 1
+    assert plan2["fixes"][0]["recipe_id"] == "aep_hover_tracking"
+    assert plan2["fixes"][0].get("rule_name") == "AEP Heal - Hover sendEvent"
+
+
 def test_form_start_recipe_closed_gap():
     # Was deferred (Core has no focus event); now heals via a click-on-form-field approximation.
     assert "aep_form_start_tracking" in AEP_HEAL_RECIPES
@@ -499,6 +549,46 @@ def test_cdp_search_row_replaces_audit_stamp_selector_before_deploy():
     assert fix["trigger"] == "searchsubmit"
     assert fix["element_selector"] == 'input[placeholder="Search here"]'
     assert '[data-cdp-audit-btn="' not in fix["element_selector"]
+
+
+def test_cdp_dropdown_row_never_deploys_audit_stamp_selector():
+    """Regression: xerabankaep Products click had no alloy call (2026-08-10).
+
+    Heal published ``AEP Heal - Dropdown: Toggle menu`` scoped to
+    ``[data-cdp-audit-btn="dropdown:1"]`` — an audit-only stamp missing on the
+    live DOM. Live Products clicks never matched; proof could still pass while
+    the stamp existed in the probe session.
+    """
+    plan = build_aep_heal_plan(
+        {},
+        {
+            "scenario_ids": ["cdp_aep_websdk_dropdown_1"],
+            "heal_rows": [
+                {
+                    "scenario_id": "cdp_aep_websdk_dropdown_1",
+                    "interaction_filter_key": "dropdown",
+                    "scenario_title": "AEP Web SDK Dropdown - Toggle menu",
+                    "element_metadata": {
+                        "selector": '[data-cdp-audit-btn="dropdown:1"]',
+                        "tag": "a",
+                        "control_label": "Toggle menu",
+                        "section_heading": "Toggle menu",
+                        "engine": "nodriver_cdp",
+                        "selector_source": "cdp_stamp",
+                    },
+                }
+            ],
+        },
+    )
+    assert plan["skipped_scenarios"] == []
+    assert len(plan["fixes"]) == 1
+    fix = plan["fixes"][0]
+    assert fix["recipe_id"] == "aep_dropdown_tracking"
+    assert fix["trigger"] == "dropdown"
+    assert '[data-cdp-audit-btn="' not in str(fix.get("element_selector") or "")
+    selector = str(fix.get("element_selector") or "")
+    assert selector
+    assert "dropdown-toggle" in selector or "aria-haspopup" in selector or "aria-expanded" in selector
 
 
 def test_search_heal_never_deploys_grouped_all_forms_fallback():

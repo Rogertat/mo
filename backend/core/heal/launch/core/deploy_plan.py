@@ -40,6 +40,42 @@ from core.platform.launch.trigger_types import (
 
 logger = logging.getLogger(__name__)
 
+
+def _metric_specs_from_heal_row_contracts(
+    heal_rows: List[Dict[str, Any]],
+) -> List[Dict[str, Any]]:
+    """Build metric specs from heal-row expected contracts when Define Goals are empty.
+
+    Auto Heal UI confirms publish without requiring saved goals (templates /
+    blueprint / prescription contracts). Provenance + trigger-mode stamping still
+    need matchable metric specs — derive them from the row contracts themselves.
+    """
+    from core.contract.goal_generator import generate_from_contract_dicts
+    from core.heal.launch.core.contract_bridge import extract_contracts_from_heal_rows
+
+    contracts = extract_contracts_from_heal_rows(heal_rows)
+    if not contracts:
+        return []
+    generated = generate_from_contract_dicts(
+        [contract.to_api_dict() for contract in contracts],
+        dedupe=True,
+    )
+    return list_metric_specs_from_goals(generated.get("goals") or [])
+
+
+def _resolve_define_goal_specs_for_publish(
+    project_data: Dict[str, Any],
+    heal_rows: List[Dict[str, Any]],
+) -> List[Dict[str, Any]]:
+    """Prefer saved/project goals; fall back to contract-derived specs."""
+    specs = list_metric_specs_from_goals(
+        (project_data or {}).get("goals") or []
+    )
+    if specs:
+        return specs
+    return _metric_specs_from_heal_row_contracts(heal_rows)
+
+
 # Re-export registry helpers used by tests and routes.
 __all__ = [
     "apply_scoped_goals_to_xdr_config",
@@ -656,14 +692,29 @@ def build_adobe_deploy_plan(
         from core.contract.provenance import validate_heal_rows_for_publish
         from env_defaults import env_adobe_heal_legacy_contract_publish_enabled
 
-        define_goal_specs = list_metric_specs_from_goals(
-            project_data.get("goals") or []
+        define_goal_specs = _resolve_define_goal_specs_for_publish(
+            project_data if isinstance(project_data, dict) else {},
+            raw_heal_rows,
         )
-        define_goals_confirmed = bool(
-            heal_context.get("define_goals_contract_confirmed")
-        ) and bool(define_goal_specs) and all(
+        confirmed_flag = bool(heal_context.get("define_goals_contract_confirmed"))
+        matched_all = bool(define_goal_specs) and all(
             find_matching_metric_for_row(define_goal_specs, row)
             for row in raw_heal_rows
+        )
+        # Auto Heal UI confirms publish without saved Define Goals. CDP selection /
+        # dropdown rows often carry legacy prescription contracts whose scenario id
+        # does not metric-match (e.g. cdp_launch_dropdown_* → Hover vs Click). Treat
+        # confirmation + a row contract with an event name as authorized publish.
+        rows_have_confirmable_contracts = all(
+            isinstance((row or {}).get("expected_contract"), dict)
+            and str(
+                ((row or {}).get("expected_contract") or {}).get("datalayer_event_name")
+                or ""
+            ).strip()
+            for row in raw_heal_rows
+        )
+        define_goals_confirmed = confirmed_flag and (
+            matched_all or rows_have_confirmable_contracts
         )
 
         legacy_exception_enabled = (
@@ -687,9 +738,7 @@ def build_adobe_deploy_plan(
         enriched_rows = stamp_trigger_mode_approvals_on_heal_rows(
             enriched_rows,
             define_goal_specs,
-            define_goals_contract_confirmed=bool(
-                heal_context.get("define_goals_contract_confirmed")
-            ),
+            define_goals_contract_confirmed=confirmed_flag,
         )
         provenance_validation["compatibility_exception"] = {
             "feature_flag": "ADOBE_HEAL_ALLOW_LEGACY_CONTRACT_PUBLISH",
