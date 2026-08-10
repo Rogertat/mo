@@ -8,9 +8,10 @@ import logging
 from typing import Optional, Dict, Any
 
 from fastapi import WebSocket, HTTPException
+from fastapi.security import HTTPAuthorizationCredentials
 from sqlmodel import Session, select
 
-from middleware.jwt_auth import resolve_user_from_token
+from middleware.jwt_auth import get_current_user
 from models import UserDB, ProjectDB, AnalyticsPresenceAuditDB
 
 logger = logging.getLogger(__name__)
@@ -54,7 +55,10 @@ class WebSocketAuthMiddleware:
             if not token:
                 raise HTTPException(status_code=403, detail="No token provided")
 
-            user = resolve_user_from_token(token, self.db)
+            user = get_current_user(
+                HTTPAuthorizationCredentials(scheme="Bearer", credentials=token),
+                self.db,
+            )
 
             # Look up the real audit row (created when the scan starts), not
             # audit_session_logs which only appear after progress logs are written.
