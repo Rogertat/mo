@@ -99,6 +99,95 @@ def _is_page_load_provable_event(name: str) -> bool:
     return False
 
 
+def _is_gesture_event_name(name: str) -> bool:
+    """True when the expected GA4/dataLayer event is a swipe/drag/pinch heal."""
+    norm = _normalize_event_name(name)
+    if not norm:
+        return False
+    try:
+        from core.platform.gtm.ga4_collect_utils import GTM_GESTURE_INTERACTION_FILTER_KEYS
+
+        if norm in GTM_GESTURE_INTERACTION_FILTER_KEYS:
+            return True
+    except Exception:  # noqa: BLE001
+        pass
+    return any(
+        token in norm
+        for token in (
+            "swipe",
+            "gesture",
+            "drag_and_drop",
+            "pinch_zoom",
+            "pull_to_refresh",
+            "long_press",
+        )
+    )
+
+
+def _iter_heal_rows(expected_contract: Any) -> List[Dict[str, Any]]:
+    rows: List[Dict[str, Any]] = []
+    if not isinstance(expected_contract, dict):
+        return rows
+
+    def _extend(raw: Any) -> None:
+        if isinstance(raw, list):
+            for item in raw:
+                if isinstance(item, dict):
+                    rows.append(item)
+
+    _extend(expected_contract.get("heal_rows") or expected_contract.get("rows"))
+    heal_ctx = expected_contract.get("heal_context")
+    if isinstance(heal_ctx, dict):
+        _extend(heal_ctx.get("heal_rows") or heal_ctx.get("rows"))
+    return rows
+
+
+def _contract_needs_gesture_drive(expected_contract: Any) -> bool:
+    if any(_is_gesture_event_name(name) for name in _expected_event_names(expected_contract)):
+        return True
+    for row in _iter_heal_rows(expected_contract):
+        key = str(row.get("interaction_filter_key") or "").strip().lower()
+        if _is_gesture_event_name(key):
+            return True
+        scenario = str(row.get("scenario_id") or "").strip().lower()
+        if any(token in scenario for token in ("swipe", "gesture", "pinch_zoom", "long_press")):
+            return True
+    if isinstance(expected_contract, dict):
+        for source in (
+            expected_contract.get("scenario_ids") or [],
+            (expected_contract.get("heal_context") or {}).get("scenario_ids") or []
+            if isinstance(expected_contract.get("heal_context"), dict)
+            else [],
+        ):
+            for scenario_id in source:
+                text = str(scenario_id or "").strip().lower()
+                if any(token in text for token in ("swipe", "gesture", "pinch_zoom", "long_press")):
+                    return True
+    return False
+
+
+def _proof_actions_from_contract(expected_contract: Any) -> List[str]:
+    return ["swipe"] if _contract_needs_gesture_drive(expected_contract) else []
+
+
+def _gesture_selector_from_contract(expected_contract: Any) -> str:
+    for row in _iter_heal_rows(expected_contract):
+        selector = str(row.get("element_selector") or "").strip()
+        if selector:
+            return selector
+        element = row.get("element_context") or row.get("element_metadata") or {}
+        if isinstance(element, dict):
+            selector = str(
+                element.get("selector")
+                or element.get("css_selector")
+                or element.get("element_selector")
+                or ""
+            ).strip()
+            if selector:
+                return selector
+    return ""
+
+
 def _expected_event_names(expected_contract: Any) -> List[str]:
     """Pull expected GA4 / dataLayer event names from heal config / plan / rows."""
     names: List[str] = []
@@ -261,8 +350,8 @@ class GtmProofDriver:
         observed = sorted(ga4_lower | {e for e in dl_events if e})
 
         expected_events = _expected_event_names(expected_contract)
-        # Passive page collect cannot fire clicks/forms. For heal proofs, only require
-        # page-load-observable events; interaction events are skipped (presence is enough).
+        # Passive page collect cannot fire clicks/forms. Gesture heals are driven
+        # during collect (real swipe) so those events ARE required.
         if heal_proof:
             required_events = [
                 name for name in expected_events if _is_page_load_provable_event(name)
@@ -270,6 +359,20 @@ class GtmProofDriver:
             skipped_interaction_events = [
                 name for name in expected_events if not _is_page_load_provable_event(name)
             ]
+            driven_gesture_events = [
+                name for name in skipped_interaction_events if _is_gesture_event_name(name)
+            ]
+            if driven_gesture_events:
+                required_events = list(required_events) + driven_gesture_events
+                skipped_interaction_events = [
+                    name
+                    for name in skipped_interaction_events
+                    if not _is_gesture_event_name(name)
+                ]
+            elif _contract_needs_gesture_drive(expected_contract) and not any(
+                _is_gesture_event_name(name) for name in required_events
+            ):
+                required_events = list(required_events) + ["swipe"]
         else:
             required_events = list(expected_events)
             skipped_interaction_events = []
@@ -367,9 +470,11 @@ class GtmProofDriver:
             if isinstance(result, dict):
                 return result
 
-        return await self._collect_page(url)
+        return await self._collect_page(url, expected_contract=expected_contract)
 
-    async def _collect_page(self, url: str) -> Dict[str, Any]:
+    async def _collect_page(
+        self, url: str, expected_contract: Any = None
+    ) -> Dict[str, Any]:
         """Collect one page via GtmDataLayerService (CDP/nodriver + g/collect intercept)."""
         service = self._data_layer_service
         if service is None:
@@ -377,8 +482,18 @@ class GtmProofDriver:
 
             service = GtmDataLayerService(headless=self._headless)
 
+        proof_actions = _proof_actions_from_contract(expected_contract)
+        gesture_selector = _gesture_selector_from_contract(expected_contract)
+
         if hasattr(service, "collect_page"):
-            cell = await service.collect_page(url)
+            try:
+                cell = await service.collect_page(
+                    url,
+                    proof_actions=proof_actions,
+                    gesture_selector=gesture_selector,
+                )
+            except TypeError:
+                cell = await service.collect_page(url)
             return cell if isinstance(cell, dict) else {}
 
         # Fallback: full extract, then pick the target URL (or first page).

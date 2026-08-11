@@ -7,6 +7,7 @@ from typing import Any, Awaitable, Callable, Dict, Mapping, Optional
 from core.heal.launch.core.proof_drivers.scripts import (
     click_interaction,
     form_interaction,
+    gesture_interaction,
     hover_interaction,
     neutral_scroll_interaction,
     page_load_interaction,
@@ -19,7 +20,7 @@ from core.heal.launch.interactions.registry import get_profile_for_row
 InteractionFn = Callable[[Any, Dict[str, Any]], Awaitable[None]]
 
 PROOF_DRIVER_KEYS = frozenset(
-    {"page_load", "click", "scroll", "search", "form", "hover", "video"}
+    {"page_load", "click", "scroll", "search", "form", "hover", "video", "gesture"}
 )
 
 # Auth family heals deploy as Core Click inject; Form proof (focus) never clicks submit.
@@ -52,6 +53,7 @@ _COARSE_BUCKET_TO_DRIVER_KEY: Dict[str, str] = {
     "Form": "form",
     "Hover": "hover",
     "Video": "video",
+    "Gesture": "gesture",
 }
 
 _DRIVER_REGISTRY: Dict[str, InteractionFn] = {
@@ -62,7 +64,39 @@ _DRIVER_REGISTRY: Dict[str, InteractionFn] = {
     "form": form_interaction,
     "hover": hover_interaction,
     "video": video_interaction,
+    "gesture": gesture_interaction,
 }
+
+
+def _is_gesture_proof_row(row: Mapping[str, Any]) -> bool:
+    """Swipe/drag/pinch heals must drag, not click or hover."""
+    filter_key = str(row.get("interaction_filter_key") or "").strip().lower()
+    try:
+        from core.heal.launch.core.launch_rule_scope import is_gesture_interaction
+
+        if is_gesture_interaction(filter_key):
+            return True
+    except Exception:
+        if filter_key in {
+            "swipe",
+            "drag_and_drop",
+            "pinch_zoom",
+            "pull_to_refresh",
+            "long_press",
+        }:
+            return True
+    scenario_id = str(row.get("scenario_id") or "").strip().lower()
+    return any(
+        token in scenario_id
+        for token in (
+            "swipe",
+            "gesture",
+            "drag_and_drop",
+            "pinch_zoom",
+            "pull_to_refresh",
+            "long_press",
+        )
+    )
 
 
 def _is_auth_click_proof_row(row: Mapping[str, Any]) -> bool:
@@ -98,6 +132,9 @@ def resolve_proof_driver_key(
     # Auth inject heals must click (submit/toggle), never Form focus proof.
     if _is_auth_click_proof_row(row):
         return "click"
+    # Gesture inject listens for real swipe/drag — Hover/Click proof never fires it.
+    if _is_gesture_proof_row(row):
+        return "gesture"
 
     explicit = str(proof_driver_key or row.get("proof_driver_key") or "").strip().lower()
     if explicit in PROOF_DRIVER_KEYS:
@@ -116,6 +153,8 @@ def get_proof_driver_key_for_row(row: Mapping[str, Any]) -> str:
     """Resolve proof driver key via interaction profile when possible."""
     if _is_auth_click_proof_row(row):
         return "click"
+    if _is_gesture_proof_row(row):
+        return "gesture"
     try:
         profile = get_profile_for_row(row)
         return profile.proof_driver_key
@@ -143,6 +182,8 @@ async def perform_proof_interaction(
     if negative_control:
         await neutral_scroll_interaction(page, context)
         return
+    if _is_gesture_proof_row(context if isinstance(context, dict) else {}):
+        driver_key = "gesture"
     script = get_interaction_script(driver_key)
     await script(page, context)
 

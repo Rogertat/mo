@@ -80,6 +80,59 @@ async def test_gtm_heal_proof_unverifiable_when_only_interaction_events():
 
 
 @pytest.mark.asyncio
+async def test_gtm_heal_proof_passes_when_swipe_event_observed():
+    """Swipe heals are driven during collect — observed en=swipe is a definitive PASS."""
+    driver = GtmProofDriver()
+    result = await driver.verify(
+        "https://example.com/home",
+        {
+            "flow": "gtm_heal",
+            "heal_context": {
+                "heal_rows": [
+                    {
+                        "scenario_id": "cdp_gtm_swipe_1",
+                        "interaction_filter_key": "swipe",
+                        "expected_contract": {"datalayer_event_name": "swipe"},
+                    }
+                ]
+            },
+            "expected_events": ["swipe"],
+            "page_data": {
+                "detected": True,
+                "gtm_container_detected": True,
+                "data_layer": [{"event": "swipe"}],
+                "ga4_events": [{"en": "swipe"}],
+                "formtype": [{"Form": "No"}],
+            },
+        },
+    )
+    assert result["status"] == "passed"
+    assert "swipe" in result["evidence"]["required_events"]
+    assert "swipe" not in result["evidence"]["skipped_interaction_events"]
+
+
+@pytest.mark.asyncio
+async def test_gtm_heal_proof_fails_when_swipe_event_missing():
+    driver = GtmProofDriver()
+    result = await driver.verify(
+        "https://example.com/home",
+        {
+            "flow": "gtm_heal",
+            "expected_events": ["swipe"],
+            "page_data": {
+                "detected": True,
+                "gtm_container_detected": True,
+                "data_layer": [{"event": "page_view"}],
+                "ga4_events": [{"event_name": "page_view"}],
+                "formtype": [{"Form": "No"}],
+            },
+        },
+    )
+    assert result["status"] == "failed"
+    assert result["evidence"]["missing_expected_events"] == ["swipe"]
+
+
+@pytest.mark.asyncio
 async def test_gtm_proof_fails_when_expected_event_missing():
     driver = GtmProofDriver()
     result = await driver.verify(

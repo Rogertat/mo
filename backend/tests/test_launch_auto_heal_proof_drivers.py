@@ -20,7 +20,7 @@ from core.heal.launch.core.proof_runner_bridge import ProfileProofDriver
 
 def test_proof_driver_keys_match_profiles():
     assert PROOF_DRIVER_KEYS == frozenset(
-        {"page_load", "click", "scroll", "search", "form", "hover", "video"}
+        {"page_load", "click", "scroll", "search", "form", "hover", "video", "gesture"}
     )
     for key in PROOF_DRIVER_KEYS:
         assert get_interaction_script(key) is not None
@@ -36,6 +36,8 @@ def test_proof_driver_keys_match_profiles():
         ("hover_interaction_tracking", "hover"),
         ("video_play_pause_tracking", "video"),
         ("adobe_launch", "page_load"),
+        ("cdp_launch_swipe_1", "gesture"),
+        ("swipe_tracking", "gesture"),
     ],
 )
 def test_get_proof_driver_key_for_row(scenario_id, expected_key):
@@ -61,6 +63,18 @@ def test_auth_heal_rows_use_click_proof_driver(row):
     """Auth inject heals must click submit/toggle — Form focus proof misses the AA beacon."""
     assert get_proof_driver_key_for_row(row) == "click"
     assert resolve_proof_driver_key(row) == "click"
+
+
+def test_swipe_heal_rows_use_gesture_proof_driver():
+    """Gesture inject listens for real swipe — Hover/Click proof never fires the rule."""
+    rows = [
+        {"interaction_filter_key": "swipe", "proof_driver_key": "hover"},
+        {"interaction_filter_key": "swipe", "scenario_id": "cdp_launch_swipe_1"},
+        {"scenario_id": "cdp_gtm_swipe_1", "proof_driver_key": "click"},
+    ]
+    for row in rows:
+        assert get_proof_driver_key_for_row(row) == "gesture"
+        assert resolve_proof_driver_key(row) == "gesture"
 
 
 def test_beacon_carries_correlation_id_in_evar():

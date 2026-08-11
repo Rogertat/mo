@@ -183,13 +183,22 @@ def proof_wait_ms_for_row(row: Dict[str, Any]) -> int:
     """Read proof_wait_ms from row or resolve from interaction profile."""
     explicit = row.get("proof_wait_ms")
     if explicit is not None:
-        return int(explicit)
-    try:
-        from core.heal.launch.interactions.registry import get_profile_for_row
+        wait = int(explicit)
+    else:
+        try:
+            from core.heal.launch.interactions.registry import get_profile_for_row
 
-        return get_profile_for_row(row).proof_wait_ms
-    except (KeyError, ValueError):
-        return 500
+            wait = get_profile_for_row(row).proof_wait_ms
+        except (KeyError, ValueError):
+            wait = 500
+    try:
+        from core.heal.launch.core.launch_rule_scope import is_gesture_interaction
+
+        if is_gesture_interaction(str(row.get("interaction_filter_key") or "")):
+            return max(wait, 1200)
+    except Exception:
+        pass
+    return wait
 
 
 __all__ = [

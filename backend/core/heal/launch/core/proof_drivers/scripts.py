@@ -125,6 +125,13 @@ async def _trusted_selector_click(page, selector: str, *, label: str = "") -> bo
     return False
 
 
+async def gesture_interaction(page, context: Dict[str, Any]) -> None:
+    """Replay a real swipe/drag so custom-code gesture heals fire during proof."""
+    from core.heal.gesture_proof import perform_proof_gesture
+
+    await perform_proof_gesture(page, context if isinstance(context, dict) else {})
+
+
 async def click_interaction(page, context: Dict[str, Any]) -> None:
     scenario_id = str(context.get("scenario_id") or "").strip().lower()
     filter_key = str(context.get("interaction_filter_key") or "").strip().lower()
@@ -136,8 +143,13 @@ async def click_interaction(page, context: Dict[str, Any]) -> None:
     # tokens like "card_listing" as querySelector targets.
     from core.heal.launch.core.launch_rule_scope import (
         is_feedback_impression_interaction,
+        is_gesture_interaction,
         resolve_element_selector_for_heal,
     )
+
+    if is_gesture_interaction(filter_key) or "swipe" in scenario_id:
+        await gesture_interaction(page, context)
+        return
 
     element_for_selector = {
         **element,

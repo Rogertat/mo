@@ -29,6 +29,17 @@ def test_swipe_is_gesture_interaction():
     assert is_gesture_interaction("cta") is False
 
 
+def test_swipe_proof_replays_real_drag_not_click():
+    from core.heal.gesture_proof import PROOF_SWIPE_JS
+    from core.heal.launch.core.proof_drivers.registry import get_proof_driver_key_for_row
+
+    assert get_proof_driver_key_for_row({"interaction_filter_key": "swipe"}) == "gesture"
+    assert "pointerdown" in PROOF_SWIPE_JS
+    assert "pointerup" in PROOF_SWIPE_JS
+    assert "120" in PROOF_SWIPE_JS
+    assert "swiper-button-next" not in PROOF_SWIPE_JS
+
+
 def test_swipe_source_requires_real_drag_and_ignores_arrow_click():
     source = gesture_swipe_event_source()
     assert "touchstart" in source
