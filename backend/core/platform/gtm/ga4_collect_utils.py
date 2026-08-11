@@ -122,7 +122,7 @@ GTM_FEEDBACK_INTERACTION_FILTER_KEYS = (
     GTM_FEEDBACK_IMPRESSION_FILTER_KEYS | GTM_FEEDBACK_CLICK_FILTER_KEYS
 )
 
-# Gesture: click-shaped inject on gesture surfaces.
+# Gesture: real swipe/drag/pinch inject (touch/pointer), not carousel-arrow click.
 GTM_GESTURE_INTERACTION_FILTER_KEYS = frozenset(
     {
         "swipe",

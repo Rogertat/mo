@@ -84,7 +84,7 @@ _FEEDBACK_FAMILY_FILTER_KEYS = frozenset(
         "confirmation_dialogs",
     }
 )
-# Gesture: click-scoped inject on gesture surfaces (AEP uses custom-code events).
+# Gesture: Core custom-code events (same as AEP) — swipe/drag/pinch, not click.
 _GESTURE_FAMILY_FILTER_KEYS = frozenset(
     {
         "swipe",
@@ -301,7 +301,7 @@ _FEEDBACK_IMPRESSION_FILTER_KEYS = frozenset(
     }
 )
 
-# Gesture — AEP gesture_probe / rules.py selectors via Core Click inject.
+# Gesture — AEP gesture_probe / rules.py selectors (custom-code swipe/drag, not click).
 _GESTURE_FAMILY_SELECTORS: Dict[str, str] = {
     "swipe": (
         ".swiper, .slick-slider, [class*='carousel'], "
@@ -965,6 +965,22 @@ def is_feedback_impression_interaction(
     return canonicalize_trigger_type(trigger_type) in {"viewport", "enters-viewport", "impression"}
 
 
+def is_gesture_interaction(
+    interaction_filter_key: str = "",
+    trigger_type: str = "",
+) -> bool:
+    """True for swipe/drag/pinch heals that use Core custom-code (not click)."""
+    key = str(interaction_filter_key or "").strip().lower()
+    if key in _GESTURE_FAMILY_FILTER_KEYS:
+        return True
+    from core.platform.launch.trigger_types import canonicalize_trigger_type
+
+    canonical = canonicalize_trigger_type(trigger_type)
+    return canonical in {"gesture", "swipe"} or str(trigger_type or "").strip().lower().startswith(
+        "gesture"
+    )
+
+
 def build_heal_hover_push_source(contract: TrackingContract) -> str:
     """
     JavaScript for Core Custom Code that pushes the hover payload on mouseover.
@@ -1013,6 +1029,43 @@ def build_heal_hover_push_source(contract: TrackingContract) -> str:
     )
 
 
+def build_heal_gesture_push_source(contract: TrackingContract) -> str:
+    """JavaScript for Core Custom Code that pushes a gesture payload (no click element)."""
+    raw_event = str(contract.datalayer_event_name or "").strip()
+    root = str(contract.datalayer_root or "").strip() or "gesture"
+    if not raw_event:
+        return ""
+
+    provenance = contract.provenance if isinstance(contract.provenance, dict) else {}
+    from core.contract.data_layer_globals import inject_push_js, resolve_namespace
+
+    namespace = resolve_namespace(
+        observed=provenance.get("data_layer_namespace"),
+        platform=getattr(contract, "platform", None),
+    )
+
+    filter_key = str(contract.interaction_filter_key or "").strip().lower() or "swipe"
+    label = filter_key.replace("_", " ").strip() or "swipe"
+    event_name = json.dumps(raw_event)
+    root_json = json.dumps(root)
+    category = _expected_category_literal(contract) or "Gesture"
+    category_json = json.dumps(category)
+    label_json = json.dumps(label)
+    correlation_line = ""
+    if not contract_prohibits_extra_payload_fields(contract):
+        correlation_line = (
+            f"payload.{HEAL_CORRELATION_FIELD} = 'xdrh-' + "
+            "Date.now().toString(36) + '-' + "
+            "Math.random().toString(36).slice(2, 8);\n"
+        )
+    return (
+        f"var payload = {{ event: {event_name}, {root_json}: "
+        f"{{ label: {label_json}, category: {category_json}, subtype: {category_json} }} }};\n"
+        f"{correlation_line}"
+        f"{inject_push_js('payload', namespace=namespace)}"
+    )
+
+
 def stamp_heal_rule_scope_on_metric(
     metric: Dict[str, Any],
     contract: TrackingContract,
@@ -1056,6 +1109,9 @@ def stamp_heal_rule_scope_on_metric(
     hover_interaction = is_hover_interaction(
         filter_key, str(contract.event_trigger_type or "")
     )
+    gesture_interaction = is_gesture_interaction(
+        filter_key, str(contract.event_trigger_type or "")
+    )
     form_like = (
         filter_key in _INPUT_FAMILY_FILTER_KEYS
         or filter_key in _SELECTION_CHANGE_FAMILY_FILTER_KEYS
@@ -1079,6 +1135,8 @@ def stamp_heal_rule_scope_on_metric(
         meta.pop("heal_condition_source", None)
     if scroll_interaction:
         push_source = build_heal_scroll_push_source(contract)
+    elif gesture_interaction:
+        push_source = build_heal_gesture_push_source(contract)
     elif hover_interaction:
         push_source = build_heal_hover_push_source(contract)
     elif form_like and filter_key not in (
@@ -1167,7 +1225,9 @@ __all__ = [
     "element_selector_is_weak",
     "is_audit_stamp_selector",
     "is_family_scoped_filter_key",
+    "build_heal_gesture_push_source",
     "is_feedback_impression_interaction",
+    "is_gesture_interaction",
     "is_hover_interaction",
     "resolve_element_selector_for_heal",
     "resolve_production_selectors_from_element",

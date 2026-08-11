@@ -506,6 +506,8 @@ def _gtm_event_name_from_heal_row(row: Dict[str, Any]) -> str:
     # into a click listener that never fires when the toast only appears.
     if filter_key in GTM_FEEDBACK_INTERACTION_FILTER_KEYS:
         return filter_key
+    if filter_key in GTM_GESTURE_INTERACTION_FILTER_KEYS:
+        return filter_key
     contract = row.get("expected_contract")
     if isinstance(contract, dict):
         name = str(contract.get("datalayer_event_name") or "").strip()
@@ -602,7 +604,8 @@ def _is_gtm_click_event_definition(event_def: Dict[str, Any]) -> bool:
     if event_name in GTM_FEEDBACK_CLICK_FILTER_KEYS:
         return True
     if event_name in GTM_GESTURE_INTERACTION_FILTER_KEYS:
-        return True
+        # Swipe / drag / pinch use gesture inject, not click.
+        return False
     if _is_gtm_auth_event_definition(event_def):
         return True
     if not event_name:
@@ -640,7 +643,8 @@ def _ensure_gtm_click_link_parameters(
         is_input = _is_gtm_input_event_definition(probe)
         is_click = _is_gtm_click_event_definition(probe)
         is_visibility = _is_gtm_visibility_event_definition(probe)
-        if is_click or is_visibility:
+        is_gesture = str(ed.get("event_name") or "").strip().lower() in GTM_GESTURE_INTERACTION_FILTER_KEYS
+        if is_click or is_visibility or is_gesture:
             has_text = any(
                 str(v).strip().lower() in {"link_text", "linktext", "text", "label"}
                 or "text" in str(k).lower()
@@ -678,7 +682,7 @@ def _ensure_gtm_click_link_parameters(
             ):
                 params["field_name"] = "field_name"
             ed["parameters"] = params
-        elif is_click:
+        elif is_click or is_visibility or is_gesture:
             ed["parameters"] = params
         out.append(ed)
     return out
@@ -747,6 +751,9 @@ def _collect_gtm_click_inject_specs(
             continue
         if filter_key in GTM_FEEDBACK_IMPRESSION_FILTER_KEYS:
             # Toast / status feedback use visibility inject (appearance), not click.
+            continue
+        if filter_key in GTM_GESTURE_INTERACTION_FILTER_KEYS:
+            # Swipe / drag / pinch use gesture inject (touch/pointer), not click.
             continue
         event_name = _gtm_event_name_from_heal_row(row)
         if not event_name:
@@ -1056,6 +1063,101 @@ def _collect_gtm_visibility_inject_specs(
     return specs
 
 
+def _collect_gtm_gesture_inject_specs(
+    heal_rows: List[Dict[str, Any]],
+    event_definitions: List[Dict[str, Any]],
+) -> List[Dict[str, Any]]:
+    """Group CSS selectors by event for swipe/drag/pinch gesture inject."""
+    from core.heal.launch.core.launch_rule_scope import resolve_element_selector_for_heal
+
+    event_defs_by_name = {
+        str(ed.get("event_name") or "").strip(): ed
+        for ed in (event_definitions or [])
+        if isinstance(ed, dict) and str(ed.get("event_name") or "").strip()
+    }
+    selectors_by_event: Dict[str, List[str]] = {}
+    filter_key_by_event: Dict[str, str] = {}
+
+    for row in heal_rows or []:
+        if not isinstance(row, dict):
+            continue
+        filter_key = _gtm_click_filter_key_from_row(row)
+        if filter_key not in GTM_GESTURE_INTERACTION_FILTER_KEYS:
+            continue
+        event_name = _gtm_event_name_from_heal_row(row) or filter_key
+        if not event_name:
+            continue
+        element = _gtm_element_metadata_from_row(row)
+        selector = resolve_element_selector_for_heal(filter_key, element)
+        if not selector:
+            continue
+        bucket = selectors_by_event.setdefault(event_name, [])
+        filter_key_by_event.setdefault(event_name, filter_key)
+        for part in [p.strip() for p in selector.split(",") if p.strip()]:
+            if part not in bucket:
+                bucket.append(part)
+
+    specs: List[Dict[str, Any]] = []
+    for event_name, selectors in selectors_by_event.items():
+        if not selectors:
+            continue
+        event_def = event_defs_by_name.get(event_name) or {
+            "event_name": event_name,
+            "parameters": {"link_text": "link_text", "link_url": "link_url"},
+        }
+        fields = _gtm_click_push_field_keys(event_def)
+        specs.append(
+            {
+                "event_name": event_name,
+                "filter_key": filter_key_by_event.get(event_name) or event_name,
+                "selectors": selectors,
+                "text_key": fields["text"],
+                "url_key": fields["url"],
+            }
+        )
+    return specs
+
+
+def _gtm_gesture_source_html(
+    event_name: str,
+    selectors: List[str],
+    *,
+    filter_key: str = "swipe",
+    text_key: str = "link_text",
+    url_key: str = "link_url",
+) -> str:
+    """Custom HTML: real swipe/drag/pinch → dataLayer.push (not carousel-arrow click)."""
+    from core.platform.aep_websdk.rules import GESTURE_EVENT_SOURCE_BY_FILTER_KEY
+
+    key = str(filter_key or event_name or "swipe").strip().lower() or "swipe"
+    factory = GESTURE_EVENT_SOURCE_BY_FILTER_KEY.get(key) or GESTURE_EVENT_SOURCE_BY_FILTER_KEY["swipe"]
+    selector = ", ".join(str(s).strip() for s in selectors if str(s).strip())
+    source = factory(selector) if selector else factory()
+    event_json = json.dumps(str(event_name or key).strip() or "swipe")
+    text_key_json = json.dumps(str(text_key or "link_text").strip() or "link_text")
+    url_key_json = json.dumps(str(url_key or "link_url").strip() or "link_url")
+    label_json = json.dumps(key.replace("_", " "))
+    guard = re.sub(r"[^a-zA-Z0-9_]", "_", str(event_name or key))
+    return (
+        "<script>\n"
+        "(function(){\n"
+        f"  if (window.__aaGestureHealInstalled_{guard}) return;\n"
+        f"  window.__aaGestureHealInstalled_{guard} = true;\n"
+        "  window.dataLayer = window.dataLayer || [];\n"
+        f"  var textKey = {text_key_json};\n"
+        f"  var urlKey = {url_key_json};\n"
+        "  function trigger(){\n"
+        f"    var payload = {{ event: {event_json} }};\n"
+        f"    payload[textKey] = {label_json};\n"
+        "    payload[urlKey] = (window.location && window.location.href) || '';\n"
+        "    window.dataLayer.push(payload);\n"
+        "  }\n"
+        f"  {source}\n"
+        "})();\n"
+        "</script>"
+    )
+
+
 def _gtm_visibility_source_html(
     event_name: str,
     selectors: List[str],
@@ -1176,6 +1278,38 @@ def _extract_selectors_from_click_source_html(html: str) -> List[str]:
     return out
 
 
+def _normalize_css_selector_token(selector: str) -> str:
+    return str(selector or "").strip().lower().replace('"', "'")
+
+
+def _gtm_gesture_family_selector_parts() -> set:
+    """CSS tokens used by swipe/drag/pinch inject — must not live on click_source."""
+    from core.heal.launch.core.launch_rule_scope import resolve_element_selector_for_heal
+
+    parts: set = set()
+    for key in GTM_GESTURE_INTERACTION_FILTER_KEYS:
+        raw = resolve_element_selector_for_heal(key, {}) or ""
+        for part in str(raw).split(","):
+            token = _normalize_css_selector_token(part)
+            if token:
+                parts.add(token)
+    return parts
+
+
+def _drop_gesture_selectors(selectors: List[str]) -> List[str]:
+    gesture = _gtm_gesture_family_selector_parts()
+    out: List[str] = []
+    for item in selectors or []:
+        selector = str(item or "").strip()
+        if not selector:
+            continue
+        if _normalize_css_selector_token(selector) in gesture:
+            continue
+        if selector not in out:
+            out.append(selector)
+    return out
+
+
 def _merge_gtm_click_selectors(
     existing: List[str],
     incoming: List[str],
@@ -1191,7 +1325,7 @@ def _merge_gtm_click_selectors(
                 continue
             if selector not in merged:
                 merged.append(selector)
-    return merged
+    return _drop_gesture_selectors(merged)
 
 
 def _build_project_key(schema: Dict[str, Any], config_id: int, project: Optional[ProjectDB] = None) -> str:
@@ -3025,6 +3159,256 @@ def _execute_gtm_implementation_with_db_update(
                                 "INFO",
                                 f"Visibility source tag created for event '{event_name}' "
                                 f"({len(selectors)} selector(s))",
+                            )
+                        )
+
+                # Gesture inject: Custom HTML listens for real swipe/drag/pinch
+                # (touch + pointer), not carousel-arrow clicks.
+                gesture_specs = _collect_gtm_gesture_inject_specs(
+                    click_heal_rows, event_definitions
+                )
+                for spec in gesture_specs:
+                    event_name = str(spec.get("event_name") or "").strip()
+                    selectors = list(spec.get("selectors") or [])
+                    if not event_name or not selectors:
+                        continue
+                    source_tag_name = (
+                        f"AA|TAG|{project_key}|{_sanitize_key(event_name)}|gesture_source"
+                    )
+                    existing_source = existing_tags_by_name.get(source_tag_name)
+                    prior_html = _html_parameter_from_gtm_tag(existing_source)
+                    if (
+                        existing_source
+                        and existing_source.get("tagId")
+                        and not prior_html
+                    ):
+                        source_tag_id = str(existing_source.get("tagId"))
+                        fetch_resp = _gtm_request_with_retry(
+                            client,
+                            "GET",
+                            f"{base}/tags/{source_tag_id}",
+                            headers=headers,
+                        )
+                        if fetch_resp.status_code in [200, 201]:
+                            fetched = fetch_resp.json()
+                            if isinstance(fetched, dict):
+                                existing_tags_by_name[source_tag_name] = fetched
+                                existing_source = fetched
+                    source_tag_payload = {
+                        "name": source_tag_name,
+                        "type": "html",
+                        "parameter": [
+                            {
+                                "type": "template",
+                                "key": "html",
+                                "value": _gtm_gesture_source_html(
+                                    event_name,
+                                    selectors,
+                                    filter_key=str(spec.get("filter_key") or event_name),
+                                    text_key=str(spec.get("text_key") or "link_text"),
+                                    url_key=str(spec.get("url_key") or "link_url"),
+                                ),
+                            },
+                            {
+                                "type": "boolean",
+                                "key": "supportDocumentWrite",
+                                "value": "false",
+                            },
+                        ],
+                        "firingTriggerId": [pageview_trigger_id] if pageview_trigger_id else [],
+                        "tagFiringOption": "oncePerLoad",
+                    }
+                    if existing_source and existing_source.get("tagId"):
+                        source_tag_id = str(existing_source.get("tagId"))
+                        source_resp = _gtm_request_with_retry(
+                            client,
+                            "PUT",
+                            f"{base}/tags/{source_tag_id}",
+                            headers=headers,
+                            json_body=source_tag_payload,
+                        )
+                        if source_resp.status_code not in [200, 201]:
+                            raise RuntimeError(
+                                f"Gesture source tag update failed for {event_name}: "
+                                f"{source_resp.status_code} {source_resp.text}"
+                            )
+                        updated_tags += 1
+                        existing_tags_by_name[source_tag_name] = {
+                            **dict(existing_source),
+                            "name": source_tag_name,
+                            "tagId": source_tag_id,
+                            "parameter": source_tag_payload["parameter"],
+                        }
+                        record_updated(
+                            deploy_manifest,
+                            "tags",
+                            source_tag_id,
+                            source_tag_name,
+                            event_name=event_name,
+                        )
+                        logs.append(
+                            _gtm_log(
+                                "INFO",
+                                f"Gesture source tag updated for event '{event_name}' "
+                                f"({len(selectors)} selector(s))",
+                            )
+                        )
+                    else:
+                        source_resp = _gtm_request_with_retry(
+                            client,
+                            "POST",
+                            f"{base}/tags",
+                            headers=headers,
+                            json_body=source_tag_payload,
+                        )
+                        if source_resp.status_code not in [200, 201]:
+                            raise RuntimeError(
+                                f"Gesture source tag creation failed for {event_name}: "
+                                f"{source_resp.status_code} {source_resp.text}"
+                            )
+                        source_tag_id = str(source_resp.json().get("tagId", "")).strip()
+                        record_created(
+                            deploy_manifest,
+                            "tags",
+                            source_tag_id,
+                            source_tag_name,
+                            event_name=event_name,
+                        )
+                        created_tags += 1
+                        existing_tags_by_name[source_tag_name] = {
+                            "name": source_tag_name,
+                            "tagId": source_tag_id,
+                            "parameter": source_tag_payload["parameter"],
+                        }
+                        logs.append(
+                            _gtm_log(
+                                "INFO",
+                                f"Gesture source tag created for event '{event_name}' "
+                                f"({len(selectors)} selector(s))",
+                            )
+                        )
+                    # Neutralize a prior click_source for the same event so arrow
+                    # clicks no longer fire a fake swipe collect hit.
+                    stale_click_name = (
+                        f"AA|TAG|{project_key}|{_sanitize_key(event_name)}|click_source"
+                    )
+                    stale_click = existing_tags_by_name.get(stale_click_name)
+                    if stale_click and stale_click.get("tagId"):
+                        stale_id = str(stale_click.get("tagId"))
+                        noop_payload = {
+                            "name": stale_click_name,
+                            "type": "html",
+                            "parameter": [
+                                {
+                                    "type": "template",
+                                    "key": "html",
+                                    "value": (
+                                        "<script>/* swipe/gesture moved to "
+                                        "gesture_source — click inject disabled */</script>"
+                                    ),
+                                },
+                                {
+                                    "type": "boolean",
+                                    "key": "supportDocumentWrite",
+                                    "value": "false",
+                                },
+                            ],
+                            "firingTriggerId": [pageview_trigger_id] if pageview_trigger_id else [],
+                            "tagFiringOption": "oncePerLoad",
+                        }
+                        stale_resp = _gtm_request_with_retry(
+                            client,
+                            "PUT",
+                            f"{base}/tags/{stale_id}",
+                            headers=headers,
+                            json_body=noop_payload,
+                        )
+                        if stale_resp.status_code in [200, 201]:
+                            logs.append(
+                                _gtm_log(
+                                    "INFO",
+                                    f"Disabled click_source for gesture event '{event_name}'",
+                                )
+                            )
+
+                # Strip leftover carousel/swipe selectors from other click_source
+                # tags (e.g. swipe previously remapped onto cta_click).
+                gesture_event_slugs = {
+                    _sanitize_key(str(spec.get("event_name") or ""))
+                    for spec in gesture_specs
+                    if str(spec.get("event_name") or "").strip()
+                }
+                for click_name, click_tag in list(existing_tags_by_name.items()):
+                    name = str(click_name or "")
+                    if not name.endswith("|click_source"):
+                        continue
+                    event_slug = name[: -len("|click_source")].split("|")[-1]
+                    if event_slug in gesture_event_slugs:
+                        continue
+                    if not isinstance(click_tag, dict) or not click_tag.get("tagId"):
+                        continue
+                    prior_html = _html_parameter_from_gtm_tag(click_tag)
+                    if not prior_html and click_tag.get("tagId"):
+                        fetch_resp = _gtm_request_with_retry(
+                            client,
+                            "GET",
+                            f"{base}/tags/{click_tag.get('tagId')}",
+                            headers=headers,
+                        )
+                        if fetch_resp.status_code in [200, 201]:
+                            fetched = fetch_resp.json()
+                            if isinstance(fetched, dict):
+                                existing_tags_by_name[name] = fetched
+                                click_tag = fetched
+                                prior_html = _html_parameter_from_gtm_tag(fetched)
+                    prior_selectors = _extract_selectors_from_click_source_html(prior_html)
+                    cleaned = _drop_gesture_selectors(prior_selectors)
+                    if not prior_selectors or cleaned == prior_selectors:
+                        continue
+                    # Keep the deployed event name inside the HTML payload.
+                    html_match = re.search(
+                        r"var\s+eventName\s*=\s*(\"[^\"]*\"|'[^']*')",
+                        prior_html or "",
+                    )
+                    click_event_name = event_slug
+                    if html_match:
+                        try:
+                            click_event_name = json.loads(html_match.group(1))
+                        except (TypeError, ValueError, json.JSONDecodeError):
+                            click_event_name = event_slug
+                    cleaned_payload = {
+                        "name": name,
+                        "type": "html",
+                        "parameter": [
+                            {
+                                "type": "template",
+                                "key": "html",
+                                "value": _gtm_click_source_html(
+                                    str(click_event_name or event_slug),
+                                    cleaned,
+                                ),
+                            },
+                            {
+                                "type": "boolean",
+                                "key": "supportDocumentWrite",
+                                "value": "false",
+                            },
+                        ],
+                        "firingTriggerId": [pageview_trigger_id] if pageview_trigger_id else [],
+                        "tagFiringOption": "oncePerLoad",
+                    }
+                    clean_resp = _gtm_request_with_retry(
+                        client,
+                        "PUT",
+                        f"{base}/tags/{click_tag.get('tagId')}",
+                        headers=headers,
+                        json_body=cleaned_payload,
+                    )
+                    if clean_resp.status_code in [200, 201]:
+                        logs.append(
+                            _gtm_log(
+                                "INFO",
+                                f"Removed gesture selectors from click_source '{name}'",
                             )
                         )
 

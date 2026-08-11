@@ -749,25 +749,65 @@ def _gesture_match_helper_js() -> str:
 
 
 def gesture_swipe_event_source(selector: str = _GESTURE_SWIPE_SELECTOR) -> str:
-    """Custom-code EVENT: horizontal swipe on carousel/swipe surfaces (gesture_probe parity)."""
+    """Custom-code EVENT: horizontal swipe on carousel/swipe surfaces (gesture_probe parity).
+
+    Fires on a real swipe (touch or pointer drag ≥ 40px), not on a click of the
+    carousel next/prev controls. Debounced so touch + pointer do not double-fire.
+    """
     sel = json.dumps(str(selector or _GESTURE_SWIPE_SELECTOR))
     return (
         "var SELECTOR = " + sel + ";\n"
         "var startX = 0, startY = 0, tracking = false;\n"
         + _gesture_match_helper_js()
-        + "document.addEventListener('touchstart', function (e) {\n"
+        + "function isControl(el){\n"
+        "  while (el && el.nodeType === 1) {\n"
+        "    try {\n"
+        "      if (el.matches && el.matches("
+        "'.swiper-button-next, .swiper-button-prev, .slick-arrow, "
+        "[class*=\"carousel-control\"], [class*=\"carousel-nav\"], "
+        "button[aria-label*=\"next\" i], button[aria-label*=\"prev\" i], "
+        "button[aria-label*=\"previous\" i]'"
+        ")) return true;\n"
+        "    } catch (e) {}\n"
+        "    el = el.parentElement;\n"
+        "  }\n"
+        "  return false;\n"
+        "}\n"
+        "function fire(){\n"
+        "  var now = Date.now();\n"
+        "  var prev = window.__aaSwipeHealLastFire || 0;\n"
+        "  if (now - prev < 400) return;\n"
+        "  window.__aaSwipeHealLastFire = now;\n"
+        "  trigger();\n"
+        "}\n"
+        "function begin(x, y){ startX = x; startY = y; tracking = true; }\n"
+        "function finish(x, y, target){\n"
+        "  if (!tracking) return;\n"
+        "  tracking = false;\n"
+        "  if (isControl(target)) return;\n"
+        "  if (!match(target)) return;\n"
+        "  var dx = x - startX, dy = y - startY;\n"
+        "  if (Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy)) { fire(); }\n"
+        "}\n"
+        "document.addEventListener('touchstart', function (e) {\n"
         "  if (!match(e.target)) return;\n"
         "  var t = e.changedTouches && e.changedTouches[0];\n"
         "  if (!t) return;\n"
-        "  startX = t.clientX; startY = t.clientY; tracking = true;\n"
+        "  begin(t.clientX, t.clientY);\n"
         "}, true);\n"
         "document.addEventListener('touchend', function (e) {\n"
-        "  if (!tracking || !match(e.target)) { tracking = false; return; }\n"
-        "  tracking = false;\n"
         "  var t = e.changedTouches && e.changedTouches[0];\n"
-        "  if (!t) return;\n"
-        "  var dx = t.clientX - startX, dy = t.clientY - startY;\n"
-        "  if (Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy)) { trigger(); }\n"
+        "  if (!t) { tracking = false; return; }\n"
+        "  finish(t.clientX, t.clientY, e.target);\n"
+        "}, true);\n"
+        "document.addEventListener('pointerdown', function (e) {\n"
+        "  if (e.pointerType === 'touch') return;\n"
+        "  if (!match(e.target)) return;\n"
+        "  begin(e.clientX, e.clientY);\n"
+        "}, true);\n"
+        "document.addEventListener('pointerup', function (e) {\n"
+        "  if (e.pointerType === 'touch') return;\n"
+        "  finish(e.clientX, e.clientY, e.target);\n"
         "}, true);"
     )
 
@@ -862,6 +902,15 @@ _GESTURE_TRIGGER_SOURCES = {
     "gesturepinch": gesture_pinch_event_source,
     "gesturepull": gesture_pull_event_source,
     "gesturelongpress": gesture_long_press_event_source,
+}
+
+# Launch / GTM heal filter keys → the same custom-code factories AEP uses.
+GESTURE_EVENT_SOURCE_BY_FILTER_KEY = {
+    "swipe": gesture_swipe_event_source,
+    "drag_and_drop": gesture_drag_event_source,
+    "pinch_zoom": gesture_pinch_event_source,
+    "pull_to_refresh": gesture_pull_event_source,
+    "long_press": gesture_long_press_event_source,
 }
 
 

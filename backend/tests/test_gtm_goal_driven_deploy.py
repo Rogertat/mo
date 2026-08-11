@@ -875,8 +875,12 @@ def test_gtm_gesture_family_inject_uses_family_selectors():
     from core.heal.launch.core.launch_rule_scope import resolve_element_selector_for_heal
     from core.platform.gtm.heal_executor import (
         _collect_gtm_click_inject_specs,
+        _collect_gtm_gesture_inject_specs,
+        _drop_gesture_selectors,
         _ensure_gtm_click_link_parameters,
+        _gtm_gesture_source_html,
         _is_gtm_click_event_definition,
+        _merge_gtm_click_selectors,
     )
 
     assert "swiper" in resolve_element_selector_for_heal("swipe", {}).lower() or "carousel" in resolve_element_selector_for_heal("swipe", {}).lower()
@@ -884,7 +888,7 @@ def test_gtm_gesture_family_inject_uses_family_selectors():
     assert "pinch" in resolve_element_selector_for_heal("pinch_zoom", {}).lower() or "leaflet" in resolve_element_selector_for_heal("pinch_zoom", {}).lower()
     assert "pull" in resolve_element_selector_for_heal("pull_to_refresh", {}).lower() or "ptr" in resolve_element_selector_for_heal("pull_to_refresh", {}).lower()
     assert "long-press" in resolve_element_selector_for_heal("long_press", {}).lower() or "context-menu" in resolve_element_selector_for_heal("long_press", {}).lower()
-    assert _is_gtm_click_event_definition({"event_name": "swipe", "parameters": {}})
+    assert _is_gtm_click_event_definition({"event_name": "swipe", "parameters": {}}) is False
 
     keys = (
         "swipe",
@@ -907,10 +911,34 @@ def test_gtm_gesture_family_inject_uses_family_selectors():
     ensured = _ensure_gtm_click_link_parameters(
         [{"event_name": r["expected_contract"]["datalayer_event_name"], "parameters": {}} for r in heal_rows]
     )
-    specs = _collect_gtm_click_inject_specs(heal_rows, ensured)
+    assert _collect_gtm_click_inject_specs(heal_rows, ensured) == []
+    specs = _collect_gtm_gesture_inject_specs(heal_rows, ensured)
     by_event = {spec["event_name"]: spec for spec in specs}
     for key in keys:
         assert key in by_event
+        assert ensured[keys.index(key)]["parameters"].get("link_text") == "link_text"
     assert any("swiper" in s.lower() or "carousel" in s.lower() for s in by_event["swipe"]["selectors"])
     assert any("draggable" in s.lower() for s in by_event["drag_and_drop"]["selectors"])
+
+    html = _gtm_gesture_source_html(
+        "swipe",
+        by_event["swipe"]["selectors"],
+        filter_key="swipe",
+    )
+    assert "touchstart" in html
+    assert "pointerdown" in html
+    assert "Math.abs(dx) > 40" in html
+    assert "swiper-button-next" in html
+    assert "dataLayer.push" in html
+    assert "addEventListener('click'" not in html
+    assert "event: \"swipe\"" in html or "event: 'swipe'" in html
+
+    merged = _merge_gtm_click_selectors(
+        [".cta-apply", ".swiper", "[class*='carousel']"],
+        [".hero-cta"],
+    )
+    assert ".cta-apply" in merged
+    assert ".hero-cta" in merged
+    assert ".swiper" not in merged
+    assert _drop_gesture_selectors([".swiper", ".apply-now"]) == [".apply-now"]
 

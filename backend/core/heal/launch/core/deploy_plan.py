@@ -407,8 +407,11 @@ def _allowed_triggers_for_heal_selection(
             "click_to_top",
             "dropdown",
             "location",
-        } | auth_click_keys | selection_click_keys | navigation_click_keys | popup_click_keys | media_click_keys | feedback_click_keys | gesture_click_keys:
+        } | auth_click_keys | selection_click_keys | navigation_click_keys | popup_click_keys | media_click_keys | feedback_click_keys:
             allowed_triggers.add("click")
+        elif filter_key in gesture_click_keys:
+            # Keep click so a prior Core Click swipe rule is selected and replaced.
+            allowed_triggers.update({"click", "gesture", "swipe"})
         elif filter_key in feedback_impression_keys:
             allowed_triggers.update({"viewport", "enters-viewport", "impression", "click"})
         elif filter_key in input_change_keys | selection_change_keys:
@@ -443,8 +446,10 @@ def _allowed_triggers_for_heal_selection(
             allowed_triggers.update({"mouseover", "hover"})
         elif interaction == "Form":
             # Auth family is click-inject (submit/toggle), not focus/submit form listening.
-            if filter_key in auth_click_keys | selection_click_keys | navigation_click_keys | popup_click_keys | media_click_keys | feedback_click_keys | gesture_click_keys:
+            if filter_key in auth_click_keys | selection_click_keys | navigation_click_keys | popup_click_keys | media_click_keys | feedback_click_keys:
                 allowed_triggers.add("click")
+            elif filter_key in gesture_click_keys:
+                allowed_triggers.update({"click", "gesture", "swipe"})
             elif filter_key in input_change_keys | selection_change_keys:
                 allowed_triggers.add("change")
             else:
