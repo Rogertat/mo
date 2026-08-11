@@ -35,7 +35,7 @@ def test_swipe_source_requires_real_drag_and_ignores_arrow_click():
     assert "pointerdown" in source
     assert "Math.abs(dx) > 40" in source
     assert "swiper-button-next" in source
-    assert "__aaSwipeHealLastFire" in source
+    assert "__aaSwipeHealLastFireByNs" in source
     assert "addEventListener('click'" not in source
 
 

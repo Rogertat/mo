@@ -1132,7 +1132,13 @@ def _gtm_gesture_source_html(
     key = str(filter_key or event_name or "swipe").strip().lower() or "swipe"
     factory = GESTURE_EVENT_SOURCE_BY_FILTER_KEY.get(key) or GESTURE_EVENT_SOURCE_BY_FILTER_KEY["swipe"]
     selector = ", ".join(str(s).strip() for s in selectors if str(s).strip())
-    source = factory(selector) if selector else factory()
+    if key == "swipe":
+        source = factory(selector, debounce_key="gtm") if selector else factory(debounce_key="gtm")
+    else:
+        source = factory(selector) if selector else factory()
+    # Launch Core custom-code provides trigger(); GTM Custom HTML must not use that
+    # name (tag sequencing / compiled container can shadow it and drop the push).
+    source = source.replace("trigger();", "aaFireGesture();").replace("trigger()", "aaFireGesture()")
     event_json = json.dumps(str(event_name or key).strip() or "swipe")
     text_key_json = json.dumps(str(text_key or "link_text").strip() or "link_text")
     url_key_json = json.dumps(str(url_key or "link_url").strip() or "link_url")
@@ -1144,10 +1150,11 @@ def _gtm_gesture_source_html(
         f"  if (window.__aaGestureHealInstalled_{guard}) return;\n"
         f"  window.__aaGestureHealInstalled_{guard} = true;\n"
         "  window.dataLayer = window.dataLayer || [];\n"
+        f"  var eventName = {event_json};\n"
         f"  var textKey = {text_key_json};\n"
         f"  var urlKey = {url_key_json};\n"
-        "  function trigger(){\n"
-        f"    var payload = {{ event: {event_json} }};\n"
+        "  function aaFireGesture(){\n"
+        "    var payload = { event: eventName };\n"
         f"    payload[textKey] = {label_json};\n"
         "    payload[urlKey] = (window.location && window.location.href) || '';\n"
         "    window.dataLayer.push(payload);\n"

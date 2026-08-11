@@ -748,16 +748,23 @@ def _gesture_match_helper_js() -> str:
     )
 
 
-def gesture_swipe_event_source(selector: str = _GESTURE_SWIPE_SELECTOR) -> str:
+def gesture_swipe_event_source(
+    selector: str = _GESTURE_SWIPE_SELECTOR,
+    *,
+    debounce_key: str = "aep",
+) -> str:
     """Custom-code EVENT: horizontal swipe on carousel/swipe surfaces (gesture_probe parity).
 
     Fires on a real swipe (touch or pointer drag ≥ 40px), not on a click of the
-    carousel next/prev controls. Debounced so touch + pointer do not double-fire.
+    carousel next/prev controls. Debounced per platform so AEP/Launch/GTM on the
+    same page do not swallow each other's beacons.
     """
     sel = json.dumps(str(selector or _GESTURE_SWIPE_SELECTOR))
+    ns = json.dumps(str(debounce_key or "aep").strip() or "aep")
     return (
         "var SELECTOR = " + sel + ";\n"
-        "var startX = 0, startY = 0, tracking = false;\n"
+        "var DEBOUNCE_NS = " + ns + ";\n"
+        "var startX = 0, startY = 0, tracking = false, startEl = null;\n"
         + _gesture_match_helper_js()
         + "function isControl(el){\n"
         "  while (el && el.nodeType === 1) {\n"
@@ -775,35 +782,40 @@ def gesture_swipe_event_source(selector: str = _GESTURE_SWIPE_SELECTOR) -> str:
         "}\n"
         "function fire(){\n"
         "  var now = Date.now();\n"
-        "  var prev = window.__aaSwipeHealLastFire || 0;\n"
+        "  var store = window.__aaSwipeHealLastFireByNs = window.__aaSwipeHealLastFireByNs || {};\n"
+        "  var prev = store[DEBOUNCE_NS] || 0;\n"
         "  if (now - prev < 400) return;\n"
-        "  window.__aaSwipeHealLastFire = now;\n"
+        "  store[DEBOUNCE_NS] = now;\n"
         "  trigger();\n"
         "}\n"
-        "function begin(x, y){ startX = x; startY = y; tracking = true; }\n"
+        "function begin(x, y, el){ startX = x; startY = y; tracking = true; startEl = el || null; }\n"
         "function finish(x, y, target){\n"
         "  if (!tracking) return;\n"
         "  tracking = false;\n"
-        "  if (isControl(target)) return;\n"
-        "  if (!match(target)) return;\n"
+        "  var el = startEl || target;\n"
+        "  startEl = null;\n"
+        "  if (isControl(target) || isControl(el)) return;\n"
+        "  if (!match(el) && !match(target)) return;\n"
         "  var dx = x - startX, dy = y - startY;\n"
         "  if (Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy)) { fire(); }\n"
         "}\n"
         "document.addEventListener('touchstart', function (e) {\n"
-        "  if (!match(e.target)) return;\n"
+        "  var hit = match(e.target);\n"
+        "  if (!hit) return;\n"
         "  var t = e.changedTouches && e.changedTouches[0];\n"
         "  if (!t) return;\n"
-        "  begin(t.clientX, t.clientY);\n"
+        "  begin(t.clientX, t.clientY, hit);\n"
         "}, true);\n"
         "document.addEventListener('touchend', function (e) {\n"
         "  var t = e.changedTouches && e.changedTouches[0];\n"
-        "  if (!t) { tracking = false; return; }\n"
+        "  if (!t) { tracking = false; startEl = null; return; }\n"
         "  finish(t.clientX, t.clientY, e.target);\n"
         "}, true);\n"
         "document.addEventListener('pointerdown', function (e) {\n"
         "  if (e.pointerType === 'touch') return;\n"
-        "  if (!match(e.target)) return;\n"
-        "  begin(e.clientX, e.clientY);\n"
+        "  var hit = match(e.target);\n"
+        "  if (!hit) return;\n"
+        "  begin(e.clientX, e.clientY, hit);\n"
         "}, true);\n"
         "document.addEventListener('pointerup', function (e) {\n"
         "  if (e.pointerType === 'touch') return;\n"
@@ -942,6 +954,10 @@ def event_settings_for(trigger: str, element_selector: str = "") -> Dict[str, An
         return {"source": horizontal_scroll_depth_event_source()}
     if t in _GESTURE_TRIGGER_SOURCES:
         factory = _GESTURE_TRIGGER_SOURCES[t]
+        if t == "gestureswipe":
+            return {
+                "source": factory(sel, debounce_key="aep") if sel else factory(debounce_key="aep")
+            }
         return {"source": factory(sel) if sel else factory()}
     if not sel:
         return default_event_settings(trigger)
@@ -1191,7 +1207,7 @@ def default_event_settings(trigger: str) -> Dict[str, Any]:
             "bubbleFireIfChildFired": True,
         }
     if t == "gestureswipe":
-        return {"source": gesture_swipe_event_source()}
+        return {"source": gesture_swipe_event_source(debounce_key="aep")}
     if t == "gesturedrag":
         return {"source": gesture_drag_event_source()}
     if t == "gesturepinch":

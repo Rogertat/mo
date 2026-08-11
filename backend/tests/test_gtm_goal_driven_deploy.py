@@ -930,8 +930,12 @@ def test_gtm_gesture_family_inject_uses_family_selectors():
     assert "Math.abs(dx) > 40" in html
     assert "swiper-button-next" in html
     assert "dataLayer.push" in html
+    assert "aaFireGesture" in html
+    assert '"gtm"' in html
+    assert "__aaSwipeHealLastFireByNs" in html
+    assert "function trigger(" not in html
     assert "addEventListener('click'" not in html
-    assert "event: \"swipe\"" in html or "event: 'swipe'" in html
+    assert "eventName" in html
 
     merged = _merge_gtm_click_selectors(
         [".cta-apply", ".swiper", "[class*='carousel']"],

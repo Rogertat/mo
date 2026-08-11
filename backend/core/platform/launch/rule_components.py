@@ -925,7 +925,14 @@ def build_rule_component_payloads(
         if factory is None:
             factory = GESTURE_EVENT_SOURCE_BY_FILTER_KEY["swipe"]
         selector = str(rule.get("element_selector") or "").strip()
-        event_source = factory(selector) if selector else factory()
+        if filter_key == "swipe":
+            event_source = (
+                factory(selector, debounce_key="launch")
+                if selector
+                else factory(debounce_key="launch")
+            )
+        else:
+            event_source = factory(selector) if selector else factory()
         payloads.append(
             {
                 "delegate_descriptor_id": DELEGATE_CORE_CUSTOM_CODE_EVENT,
