@@ -621,7 +621,7 @@ def resolve_element_selector_for_heal(
     selector = str(element.get("selector") or "").strip()
     if selector and _looks_like_css_selector(selector):
         if not is_audit_stamp_selector(selector):
-            return selector
+        return selector
         production = resolve_production_selectors_from_element(element)
         if production:
             return ", ".join(production)
