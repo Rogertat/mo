@@ -189,9 +189,12 @@ _SELECTION_FAMILY_SELECTORS: Dict[str, str] = {
 # Navigation — aligned with AEP Core Click selectors (menuclick, breadcrumbclick, …).
 _NAVIGATION_FAMILY_SELECTORS: Dict[str, str] = {
     "hamburger_menu": (
-        'button[class*="hamburger" i], [data-menu-toggle], '
-        'button[class*="menu-toggle" i], '
-        'button[aria-label*="menu" i][aria-expanded]'
+        "[aria-label*='menu' i], [aria-label*='toggle' i], "
+        ".hamburger, .hamburger-menu, button[class*='hamburger' i], "
+        "[class*='hamburger' i], [data-menu-toggle], "
+        "button[class*='menu-toggle' i], .navbar-toggler, "
+        "button[aria-expanded][aria-controls], "
+        "button[aria-label*='menu' i][aria-expanded]"
     ),
     "menu_navigation": (
         "nav:not([role='banner']) a[href], "

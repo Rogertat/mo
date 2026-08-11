@@ -754,9 +754,7 @@ def _data_layer_paths_from_contract(contract: Dict[str, Any]) -> List[List[str]]
 
 async def _perform_interaction(page, contract: Dict[str, Any]) -> None:
     """Delegate to per-bucket proof driver registry."""
-    driver_key = str(contract.get("proof_driver_key") or "").strip()
-    if not driver_key:
-        driver_key = get_proof_driver_key_for_row(contract)
+    driver_key = get_proof_driver_key_for_row(contract)
     await perform_proof_interaction(
         page,
         driver_key,

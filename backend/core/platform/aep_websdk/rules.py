@@ -1163,9 +1163,14 @@ def default_event_settings(trigger: str) -> Dict[str, Any]:
         }
     if t == "hamburgerclick":
         return {
-            "elementSelector": 'button[class*="hamburger" i], [data-menu-toggle], '
-                               'button[class*="menu-toggle" i], '
-                               'button[aria-label*="menu" i][aria-expanded]',
+            "elementSelector": (
+                "[aria-label*='menu' i], [aria-label*='toggle' i], "
+                ".hamburger, .hamburger-menu, "
+                'button[class*="hamburger" i], [class*="hamburger" i], '
+                "[data-menu-toggle], button[class*='menu-toggle' i], "
+                ".navbar-toggler, button[aria-expanded][aria-controls], "
+                "button[aria-label*='menu' i][aria-expanded]"
+            ),
             "bubbleFireIfParent": True,
             "bubbleFireIfChildFired": True,
         }

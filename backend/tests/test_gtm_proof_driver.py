@@ -112,6 +112,73 @@ async def test_gtm_heal_proof_passes_when_swipe_event_observed():
 
 
 @pytest.mark.asyncio
+async def test_gtm_heal_proof_passes_when_hamburger_event_observed():
+    driver = GtmProofDriver()
+    result = await driver.verify(
+        "https://example.com/home",
+        {
+            "flow": "gtm_heal",
+            "heal_context": {
+                "heal_rows": [
+                    {
+                        "scenario_id": "cdp_gtm_hamburger_menu_1",
+                        "interaction_filter_key": "hamburger_menu",
+                        "expected_contract": {"datalayer_event_name": "hamburger_menu"},
+                    }
+                ]
+            },
+            "expected_events": ["hamburger_menu"],
+            "page_data": {
+                "detected": True,
+                "gtm_container_detected": True,
+                "data_layer": [{"event": "hamburger_menu"}],
+                "ga4_events": [{"en": "hamburger_menu"}],
+                "formtype": [{"Form": "No"}],
+            },
+        },
+    )
+    assert result["status"] == "passed"
+    assert "hamburger_menu" in result["evidence"]["required_events"]
+
+
+def test_gtm_proof_actions_include_navigation_filter_keys():
+    from core.platform.gtm.heal_proof_driver import _proof_actions_from_contract
+
+    actions = _proof_actions_from_contract(
+        {
+            "flow": "gtm_heal",
+            "heal_context": {
+                "heal_rows": [
+                    {
+                        "scenario_id": "cdp_gtm_hamburger_menu_1",
+                        "interaction_filter_key": "hamburger_menu",
+                        "expected_contract": {"datalayer_event_name": "hamburger_menu"},
+                    }
+                ]
+            },
+            "expected_events": ["hamburger_menu"],
+        }
+    )
+    assert "hamburger_menu" in actions
+
+    derived = _proof_actions_from_contract(
+        {
+            "flow": "gtm_heal",
+            "heal_context": {
+                "heal_rows": [
+                    {
+                        "scenario_id": "cdp_gtm_hamburger_menu_1",
+                        "category": "Tag Presence Audit",
+                    }
+                ]
+            },
+        }
+    )
+    assert "hamburger_menu" in derived
+    assert "clickinteraction" not in derived
+
+
+@pytest.mark.asyncio
 async def test_gtm_heal_proof_fails_when_swipe_event_missing():
     driver = GtmProofDriver()
     result = await driver.verify(

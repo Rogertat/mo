@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any, Awaitable, Callable, Dict, Mapping, Optional
 
 from core.heal.launch.core.proof_drivers.scripts import (
@@ -99,6 +100,107 @@ def _is_gesture_proof_row(row: Mapping[str, Any]) -> bool:
     )
 
 
+_HOVER_PROOF_FILTER_KEYS = frozenset(
+    {"hover", "hover_tooltip", "hover_dropdown", "hover_zoom", "hover_animation"}
+)
+_SCROLL_PROOF_FILTER_KEYS = frozenset(
+    {
+        "scroll",
+        "horizontal_scroll",
+        "infinite_scroll",
+        "sticky_scroll",
+        "scroll_reveal_animation",
+        "parallax_scroll",
+    }
+)
+_FORM_PROOF_FILTER_KEYS = frozenset(
+    {
+        "form",
+        "text_input",
+        "checkbox_selection",
+        "radio_button_selection",
+        "date_picker",
+        "file_upload",
+        "otp_input",
+        "sort_selection",
+        "multi_select_dropdown",
+    }
+)
+_SEARCH_PROOF_FILTER_KEYS = frozenset({"search"})
+_VIDEO_PROOF_FILTER_KEYS = frozenset({"video_play_pause"})
+_PAGE_LOAD_PROOF_FILTER_KEYS = frozenset({"page_load", "pageload"})
+_CDP_SCENARIO_PREFIXES = (
+    "cdp_launch_",
+    "cdp_gtm_",
+    "cdp_aep_websdk_",
+    "cdp_aep_",
+)
+
+
+def filter_key_from_heal_row(row: Mapping[str, Any]) -> str:
+    """Resolve the interaction filter key from the row or a CDP scenario id.
+
+    ``cdp_launch_hamburger_menu_1`` must map to ``hamburger_menu`` even when the
+    heal row is categorized as Tag Presence (which would otherwise page-load).
+    """
+    key = str(row.get("interaction_filter_key") or "").strip().lower()
+    if key:
+        return key
+    scenario = str(row.get("scenario_id") or "").strip().lower()
+    if not scenario:
+        return ""
+    try:
+        from core.heal.launch.core.scenario_registry import (
+            interaction_filter_key_for_scenario,
+        )
+
+        resolved = str(interaction_filter_key_for_scenario(scenario) or "").strip().lower()
+        if resolved:
+            return resolved
+    except Exception:
+        pass
+    for prefix in _CDP_SCENARIO_PREFIXES:
+        if scenario.startswith(prefix):
+            return re.sub(r"_\d+$", "", scenario[len(prefix) :])
+    return ""
+
+
+def _driver_key_from_filter_key(filter_key: Any) -> Optional[str]:
+    """Map an interaction filter key to a proof driver.
+
+    CDP heal rows are often categorized as Tag Presence, which would otherwise
+    resolve to page_load and never click hamburger/menu/CTA. Filter key wins.
+    """
+    key = str(filter_key or "").strip().lower()
+    if not key or key in _PAGE_LOAD_PROOF_FILTER_KEYS:
+        return None
+    try:
+        from core.heal.launch.core.launch_rule_scope import is_gesture_interaction
+
+        if is_gesture_interaction(key):
+            return "gesture"
+    except Exception:
+        if key in {
+            "swipe",
+            "drag_and_drop",
+            "pinch_zoom",
+            "pull_to_refresh",
+            "long_press",
+        }:
+            return "gesture"
+    if key in _HOVER_PROOF_FILTER_KEYS:
+        return "hover"
+    if key in _SCROLL_PROOF_FILTER_KEYS:
+        return "scroll"
+    if key in _SEARCH_PROOF_FILTER_KEYS:
+        return "search"
+    if key in _FORM_PROOF_FILTER_KEYS:
+        return "form"
+    if key in _VIDEO_PROOF_FILTER_KEYS:
+        return "video"
+    return "click"
+
+
 def _is_auth_click_proof_row(row: Mapping[str, Any]) -> bool:
     filter_key = str(row.get("interaction_filter_key") or "").strip().lower()
     if filter_key in _AUTH_CLICK_PROOF_FILTER_KEYS:
@@ -114,7 +216,7 @@ def _is_auth_click_proof_row(row: Mapping[str, Any]) -> bool:
             "login",
             "signup",
             "password_toggle",
-            "otp",
+            "otp_verification",
             "forgot_password",
             "social_login",
         )
@@ -135,6 +237,9 @@ def resolve_proof_driver_key(
     # Gesture inject listens for real swipe/drag — Hover/Click proof never fires it.
     if _is_gesture_proof_row(row):
         return "gesture"
+    from_filter = _driver_key_from_filter_key(filter_key_from_heal_row(row))
+    if from_filter:
+        return from_filter
 
     explicit = str(proof_driver_key or row.get("proof_driver_key") or "").strip().lower()
     if explicit in PROOF_DRIVER_KEYS:
@@ -155,6 +260,9 @@ def get_proof_driver_key_for_row(row: Mapping[str, Any]) -> str:
         return "click"
     if _is_gesture_proof_row(row):
         return "gesture"
+    from_filter = _driver_key_from_filter_key(filter_key_from_heal_row(row))
+    if from_filter:
+        return from_filter
     try:
         profile = get_profile_for_row(row)
         return profile.proof_driver_key
@@ -182,14 +290,23 @@ async def perform_proof_interaction(
     if negative_control:
         await neutral_scroll_interaction(page, context)
         return
-    if _is_gesture_proof_row(context if isinstance(context, dict) else {}):
+    ctx = dict(context) if isinstance(context, dict) else {}
+    filter_key = filter_key_from_heal_row(ctx)
+    if filter_key and not str(ctx.get("interaction_filter_key") or "").strip():
+        ctx["interaction_filter_key"] = filter_key
+    if _is_gesture_proof_row(ctx):
         driver_key = "gesture"
+    else:
+        from_filter = _driver_key_from_filter_key(filter_key)
+        if from_filter:
+            driver_key = from_filter
     script = get_interaction_script(driver_key)
-    await script(page, context)
+    await script(page, ctx)
 
 
 __all__ = [
     "PROOF_DRIVER_KEYS",
+    "filter_key_from_heal_row",
     "get_interaction_script",
     "get_proof_driver_key_for_row",
     "perform_proof_interaction",

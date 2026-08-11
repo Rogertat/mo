@@ -166,8 +166,58 @@ def _contract_needs_gesture_drive(expected_contract: Any) -> bool:
     return False
 
 
+def _known_interaction_filter_keys() -> Set[str]:
+    try:
+        from core.audit.interaction_filter_defaults import default_filter_keys
+
+        return {
+            str(item.get("key") or "").strip().lower()
+            for item in default_filter_keys()
+            if str(item.get("key") or "").strip()
+        }
+    except Exception:
+        return set()
+
+
+def _needs_proof_drive(name: str) -> bool:
+    """True when post-heal proof must exercise the page (not a passive page_view)."""
+    norm = _normalize_event_name(name)
+    if not norm:
+        return False
+    if norm in {"page_load", "pageload", "page_view", "pageview", "gtm.js", "gtm.load", "gtm.dom"}:
+        return False
+    known = _known_interaction_filter_keys()
+    if known:
+        return norm in known
+    return True
+
+
 def _proof_actions_from_contract(expected_contract: Any) -> List[str]:
-    return ["swipe"] if _contract_needs_gesture_drive(expected_contract) else []
+    """Filter keys the live GTM collect should drive (not generic event names)."""
+    actions: List[str] = []
+    seen: Set[str] = set()
+
+    def add(raw: Any) -> None:
+        key = _normalize_event_name(raw)
+        if not key or key in seen or not _needs_proof_drive(key):
+            return
+        seen.add(key)
+        actions.append(key)
+
+    from core.heal.launch.core.proof_drivers.registry import filter_key_from_heal_row
+
+    for row in _iter_heal_rows(expected_contract):
+        add(filter_key_from_heal_row(row if isinstance(row, dict) else {}))
+        contract = row.get("expected_contract") if isinstance(row, dict) else None
+        if isinstance(contract, dict):
+            add(contract.get("interaction_filter_key"))
+            add(filter_key_from_heal_row(contract))
+        add(row.get("datalayer_event_name") or row.get("event_name") if isinstance(row, dict) else "")
+    for name in _expected_event_names(expected_contract):
+        add(name)
+    if not actions and _contract_needs_gesture_drive(expected_contract):
+        add("swipe")
+    return actions
 
 
 def _gesture_selector_from_contract(expected_contract: Any) -> str:
@@ -350,24 +400,35 @@ class GtmProofDriver:
         observed = sorted(ga4_lower | {e for e in dl_events if e})
 
         expected_events = _expected_event_names(expected_contract)
-        # Passive page collect cannot fire clicks/forms. Gesture heals are driven
-        # during collect (real swipe) so those events ARE required.
-        if heal_proof:
+        # Injected page_data cannot drive clicks. Live collect drives the healed
+        # interaction (hamburger, swipe, hover, …) so those events ARE required.
+        page_data_injected = _page_cell_from_contract(expected_contract, target_url) is not None
+        if heal_proof and not page_data_injected:
+            required_events = list(expected_events)
+            if not required_events:
+                required_events = list(_proof_actions_from_contract(expected_contract))
+            skipped_interaction_events: List[str] = []
+        elif heal_proof:
             required_events = [
                 name for name in expected_events if _is_page_load_provable_event(name)
             ]
             skipped_interaction_events = [
                 name for name in expected_events if not _is_page_load_provable_event(name)
             ]
-            driven_gesture_events = [
-                name for name in skipped_interaction_events if _is_gesture_event_name(name)
+            driven_events = [
+                name
+                for name in skipped_interaction_events
+                if _is_gesture_event_name(name)
+                or _normalize_event_name(name)
+                in {_normalize_event_name(item) for item in observed}
             ]
-            if driven_gesture_events:
-                required_events = list(required_events) + driven_gesture_events
+            if driven_events:
+                required_events = list(required_events) + driven_events
                 skipped_interaction_events = [
                     name
                     for name in skipped_interaction_events
-                    if not _is_gesture_event_name(name)
+                    if _normalize_event_name(name)
+                    not in {_normalize_event_name(item) for item in driven_events}
                 ]
             elif _contract_needs_gesture_drive(expected_contract) and not any(
                 _is_gesture_event_name(name) for name in required_events

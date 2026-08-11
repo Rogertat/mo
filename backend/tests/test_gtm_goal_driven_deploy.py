@@ -650,7 +650,10 @@ def test_gtm_navigation_family_inject_uses_family_selectors():
     )
 
     assert "nav:not([role='banner'])" in resolve_element_selector_for_heal("menu_navigation", {})
-    assert "hamburger" in resolve_element_selector_for_heal("hamburger_menu", {}).lower()
+    hamburger = resolve_element_selector_for_heal("hamburger_menu", {}).lower()
+    assert "hamburger" in hamburger
+    assert "aria-label" in hamburger and "menu" in hamburger
+    assert "navbar-toggler" in hamburger
     assert "breadcrumb" in resolve_element_selector_for_heal("breadcrumb_navigation", {}).lower()
     assert ".pagination" in resolve_element_selector_for_heal("pagination", {})
     assert "aside a[href]" in resolve_element_selector_for_heal("sidebar_navigation", {})

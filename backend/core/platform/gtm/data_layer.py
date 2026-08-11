@@ -391,35 +391,28 @@ class GtmDataLayerService:
                         for item in (proof_actions or [])
                         if str(item).strip()
                     ]
-                    if any(
-                        token in item
-                        for item in actions
-                        for token in (
-                            "swipe",
-                            "gesture",
-                            "drag",
-                            "pinch",
-                            "pull",
-                            "long_press",
-                        )
-                    ):
-                        try:
-                            from core.heal.gesture_proof import perform_proof_gesture
+                    if actions:
+                        from core.heal.proof_actions import drive_heal_proof_action
 
-                            await perform_proof_gesture(
-                                page,
-                                {
-                                    "interaction_filter_key": "swipe",
-                                    "element_selector": str(gesture_selector or "").strip(),
-                                },
-                            )
-                            await asyncio.sleep(1.5)
-                        except Exception as gesture_exc:
-                            logger.warning(
-                                "GTM heal proof swipe drive failed for %s: %s",
-                                url,
-                                gesture_exc,
-                            )
+                        selector = str(gesture_selector or "").strip()
+                        for action in actions:
+                            try:
+                                await drive_heal_proof_action(
+                                    page,
+                                    {
+                                        "interaction_filter_key": action,
+                                        "element_selector": selector,
+                                        "scenario_id": action,
+                                    },
+                                )
+                            except Exception as action_exc:
+                                logger.warning(
+                                    "GTM heal proof drive failed for %s action=%s: %s",
+                                    url,
+                                    action,
+                                    action_exc,
+                                )
+                        await asyncio.sleep(1.5)
 
                     probe = await page.evaluate(GTM_PAGE_PROBE_JS)
                     if not isinstance(probe, dict):
