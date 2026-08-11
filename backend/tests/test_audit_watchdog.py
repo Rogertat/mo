@@ -15,6 +15,7 @@ from core.audit.deep_scan.page_ledger import (
 from core.jobs.audit_watchdog import (
     _platforms_from_audit,
     _snapshot_audit_for_watchdog,
+    abort_if_no_page_worker,
     check_orchestrate_task_failure,
     enforce_run_deadline,
     maybe_dispatch_aggregate,
@@ -392,3 +393,106 @@ def test_domain_busy_retries_instead_of_losing_task(monkeypatch):
     assert snap.queued_count == 0
     reset_domain_concurrency_gate_for_tests()
     clear_page_ledger("wd-busy")
+
+
+@pytest.mark.unit
+def test_abort_if_no_page_worker_fails_queued_pages(monkeypatch):
+    monkeypatch.setenv("AUDIT_DEEP_DURABLE_ORCHESTRATION", "1")
+    monkeypatch.setenv("AUDIT_REQUIRE_PAGE_WORKER", "1")
+    monkeypatch.setenv("AUDIT_DEEP_PAGE_LEDGER_REDIS", "false")
+    clear_page_ledger("wd-no-page")
+    ledger = get_page_ledger("wd-no-page", lease_ttl_seconds=60)
+    ledger.enqueue_urls(["https://a.example/queued"])
+
+    with patch(
+        "core.jobs.audit_worker_health.page_workers_available",
+        return_value={
+            "inspect_ok": True,
+            "has_page_worker": False,
+            "page_consumers": [],
+        },
+    ), patch("core.jobs.audit_watchdog.abort_durable_run") as abort:
+        abort.return_value = {"ok": True, "reason": "no_audit_page_worker"}
+        out = abort_if_no_page_worker(
+            audit_session_id="wd-no-page",
+            audit_id=850,
+        )
+    assert out is not None
+    abort.assert_called_once()
+    assert abort.call_args.kwargs["audit_session_id"] == "wd-no-page"
+    assert "no_audit_page_worker" in abort.call_args.kwargs["reason"]
+    clear_page_ledger("wd-no-page")
+
+
+@pytest.mark.unit
+def test_abort_if_no_page_worker_skips_when_consumers_present(monkeypatch):
+    monkeypatch.setenv("AUDIT_DEEP_DURABLE_ORCHESTRATION", "1")
+    monkeypatch.setenv("AUDIT_REQUIRE_PAGE_WORKER", "1")
+    monkeypatch.setenv("AUDIT_DEEP_PAGE_LEDGER_REDIS", "false")
+    clear_page_ledger("wd-has-page")
+    ledger = get_page_ledger("wd-has-page", lease_ttl_seconds=60)
+    ledger.enqueue_urls(["https://a.example/queued"])
+
+    with patch(
+        "core.jobs.audit_worker_health.page_workers_available",
+        return_value={
+            "inspect_ok": True,
+            "has_page_worker": True,
+            "page_consumers": ["audit-page-1@HOST"],
+        },
+    ), patch("core.jobs.audit_watchdog.abort_durable_run") as abort:
+        out = abort_if_no_page_worker(
+            audit_session_id="wd-has-page",
+            audit_id=851,
+        )
+    assert out is None
+    abort.assert_not_called()
+    clear_page_ledger("wd-has-page")
+
+
+@pytest.mark.unit
+def test_run_watchdog_once_aborts_when_page_worker_missing():
+    audit_row = SimpleNamespace(
+        id=850,
+        audit_session_id="wd-sess",
+        created_date=datetime.now(timezone.utc),
+        overall_status="RUNNING",
+        technical_details={"durable_orchestration": True, "platforms": ["aep"]},
+        evidence_summary={},
+        interaction_scope=None,
+    )
+
+    class _FakeSessionCM:
+        def __enter__(self):
+            return object()
+
+        def __exit__(self, *args):
+            return False
+
+    with patch(
+        "database.get_db_session",
+        return_value=_FakeSessionCM(),
+    ), patch(
+        "core.jobs.audit_watchdog.list_running_durable_audits",
+        return_value=[audit_row],
+    ), patch(
+        "core.jobs.audit_watchdog.check_orchestrate_task_failure",
+        return_value={"aborted": False},
+    ), patch(
+        "core.jobs.audit_watchdog.enforce_run_deadline",
+        return_value={"enforced": False},
+    ), patch(
+        "core.jobs.audit_watchdog.abort_if_no_page_worker",
+        return_value={"ok": True, "reason": "no_audit_page_worker"},
+    ) as missing, patch(
+        "core.jobs.audit_watchdog.redispatch_queued_pages",
+    ) as redisp, patch(
+        "core.jobs.audit_watchdog.maybe_dispatch_aggregate",
+    ) as agg:
+        summary = run_watchdog_once()
+
+    assert summary["audits"] == 1
+    assert summary["page_worker_missing"] == 1
+    missing.assert_called_once()
+    redisp.assert_not_called()
+    agg.assert_not_called()

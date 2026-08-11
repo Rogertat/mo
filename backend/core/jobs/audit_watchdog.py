@@ -126,6 +126,54 @@ def _snapshot_audit_for_watchdog(audit: Any) -> Any:
     )
 
 
+def abort_if_no_page_worker(
+    *,
+    audit_session_id: str,
+    audit_id: int,
+    require_queued_pages: bool = True,
+) -> Optional[Dict[str, Any]]:
+    """Fail-loud when queued pages cannot be consumed (Launch/GTM/AEP).
+
+    Returns the abort result dict, or None when the run should continue.
+    """
+    from core.jobs.audit_worker_health import (
+        NO_PAGE_WORKER_REASON,
+        page_workers_available,
+        require_page_worker_on_enqueue,
+    )
+
+    if not require_page_worker_on_enqueue():
+        return None
+    try:
+        avail = page_workers_available()
+    except Exception as inspect_exc:
+        logger.debug("page-worker inspect skipped: %s", inspect_exc)
+        return None
+    if not avail.get("inspect_ok") or avail.get("has_page_worker"):
+        return None
+    if require_queued_pages:
+        try:
+            snap = get_page_ledger(audit_session_id).snapshot()
+            queued = int(getattr(snap, "queued_count", 0) or 0)
+            leased = int(getattr(snap, "leased_count", 0) or 0)
+            if queued <= 0 and leased <= 0:
+                return None
+        except Exception as ledger_exc:
+            logger.debug("page-worker ledger check skipped: %s", ledger_exc)
+            return None
+    logger.error(
+        "Aborting durable run session=%s audit_id=%s: %s",
+        audit_session_id,
+        audit_id,
+        NO_PAGE_WORKER_REASON,
+    )
+    return abort_durable_run(
+        audit_session_id=audit_session_id,
+        audit_id=audit_id,
+        reason=NO_PAGE_WORKER_REASON,
+    )
+
+
 def abort_durable_run(
     *,
     audit_session_id: str,
@@ -492,6 +540,7 @@ def run_watchdog_once(*, cooldown_s: Optional[float] = None) -> Dict[str, Any]:
         "discovering_failed": 0,
         "aggregate_redispatched": 0,
         "aggregate_terminal_failed": 0,
+        "page_worker_missing": 0,
         "errors": [],
     }
     try:
@@ -535,6 +584,13 @@ def run_watchdog_once(*, cooldown_s: Optional[float] = None) -> Dict[str, Any]:
             deadline = enforce_run_deadline(audit=audit)
             if deadline.get("enforced"):
                 summary["deadlines"] += 1
+                continue
+            missing_page = abort_if_no_page_worker(
+                audit_session_id=session_id,
+                audit_id=audit_id,
+            )
+            if missing_page:
+                summary["page_worker_missing"] += 1
                 continue
             platforms = _platforms_from_audit(audit)
             scope = _interaction_scope_from_audit(audit)

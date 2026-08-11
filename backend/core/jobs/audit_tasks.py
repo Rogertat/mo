@@ -21,7 +21,7 @@ from core.jobs.audit_task_config import (
     is_cancel_requested,
     load_audit_task_limits,
 )
-from core.jobs.audit_watchdog import redispatch_queued_pages
+from core.jobs.audit_watchdog import abort_if_no_page_worker, redispatch_queued_pages
 from core.jobs.domain_concurrency import get_domain_concurrency_gate
 from core.realtime.audit_progress_bridge import publish_progress_event
 from core.audit.page_scan.cdp_runner import (
@@ -1076,6 +1076,17 @@ def orchestrate_page_scan_task(
         interaction_scope=interaction_scope,
         max_new_tasks=len(page_urls),
     )
+    aborted = abort_if_no_page_worker(
+        audit_session_id=audit_session_id,
+        audit_id=int(audit_id),
+    )
+    if aborted:
+        return {
+            "ok": False,
+            "reason": "no_audit_page_worker",
+            "audit_session_id": audit_session_id,
+            "scan_type": "page_scan",
+        }
     publish_progress_event(
         audit_session_id,
         durable_progress_event(

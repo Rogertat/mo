@@ -129,7 +129,7 @@ def _preflight_or_block_enqueue(
     """Return a result dict when Celery enqueue must be skipped/blocked; else None."""
     from core.jobs.audit_worker_health import check_enqueue_preflight
 
-    preflight = check_enqueue_preflight()
+    preflight = check_enqueue_preflight(scan_type=scan_type)
     if preflight.get("ok"):
         _log_enqueue_crawl_event(
             audit_session_id=audit_session_id,
@@ -146,6 +146,8 @@ def _preflight_or_block_enqueue(
                 "broker_url": preflight.get("broker_url"),
                 "known_workers": preflight.get("known_workers") or [],
                 "foreign_workers": preflight.get("foreign_workers") or [],
+                "has_page_worker": preflight.get("has_page_worker"),
+                "page_consumers": preflight.get("page_consumers") or [],
             },
             project_id=int(getattr(request, "project_id", 0) or 0) or None,
         )
@@ -210,6 +212,8 @@ def _preflight_or_block_enqueue(
             "broker_url": preflight.get("broker_url"),
             "known_workers": preflight.get("known_workers") or [],
             "foreign_workers": preflight.get("foreign_workers") or [],
+            "has_page_worker": preflight.get("has_page_worker"),
+            "page_consumers": preflight.get("page_consumers") or [],
         },
         project_id=int(getattr(request, "project_id", 0) or 0) or None,
     )
