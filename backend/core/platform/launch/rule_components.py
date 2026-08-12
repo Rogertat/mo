@@ -95,6 +95,7 @@ def heal_uses_click_trigger(rule: Dict[str, Any]) -> bool:
         heal_uses_scroll_inject_trigger(rule)
         or heal_uses_hover_inject_trigger(rule)
         or heal_uses_impression_inject_trigger(rule)
+        or heal_uses_gesture_inject_trigger(rule)
     ):
         return False
     return True
@@ -131,6 +132,18 @@ def heal_uses_impression_inject_trigger(rule: Dict[str, Any]) -> bool:
     from core.heal.launch.core.launch_rule_scope import is_feedback_impression_interaction
 
     return is_feedback_impression_interaction(
+        str(rule.get("interaction_filter_key") or ""),
+        str(rule.get("trigger_type") or ""),
+    )
+
+
+def heal_uses_gesture_inject_trigger(rule: Dict[str, Any]) -> bool:
+    """True when inject mode uses Core custom-code swipe/drag/pinch (not click)."""
+    if str(rule.get("trigger_mode") or "").strip().lower() != "inject":
+        return False
+    from core.heal.launch.core.launch_rule_scope import is_gesture_interaction
+
+    return is_gesture_interaction(
         str(rule.get("interaction_filter_key") or ""),
         str(rule.get("trigger_type") or ""),
     )
@@ -241,6 +254,7 @@ def classify_rule_components_trigger_mode(
     has_hover_event = False
     has_scroll_event = False
     has_impression_event = False
+    has_gesture_event = False
     has_push_action = False
     event_key = ""
     element_selector = ""
@@ -272,6 +286,12 @@ def classify_rule_components_trigger_mode(
             source = str(settings.get("source") or "")
             if "milestones" in source or "scrollPercent" in source:
                 has_scroll_event = True
+            elif (
+                "touchstart" in source
+                or "pointerdown" in source
+                or "dragstart" in source
+            ):
+                has_gesture_event = True
         elif delegate_id == DELEGATE_CUSTOM_CODE_ACTION:
             source = str(settings.get("source") or "")
             if _DATALAYER_PUSH_SOURCE_RE.search(source):
@@ -282,6 +302,7 @@ def classify_rule_components_trigger_mode(
         or has_hover_event
         or has_scroll_event
         or has_impression_event
+        or has_gesture_event
         or has_push_action
     ):
         mode, reason = "blocked", "mixed_event_sources"
@@ -295,6 +316,8 @@ def classify_rule_components_trigger_mode(
         mode, reason = "inject", "legacy_core_enters_viewport_push"
     elif has_scroll_event and has_push_action:
         mode, reason = "inject", "legacy_core_scroll_push"
+    elif has_gesture_event and has_push_action:
+        mode, reason = "inject", "legacy_core_gesture_push"
     else:
         mode, reason = "blocked", "unrecognized_component_chain"
 
@@ -350,6 +373,7 @@ __all__ = [
     "validate_rules_send_beacon_readiness",
     "validate_trigger_mode_intent",
     "heal_uses_click_trigger",
+    "heal_uses_gesture_inject_trigger",
     "heal_uses_hover_inject_trigger",
     "heal_uses_impression_inject_trigger",
     "heal_uses_scroll_inject_trigger",
@@ -843,6 +867,7 @@ def build_rule_component_payloads(
     use_click_trigger = heal_uses_click_trigger(rule)
     use_hover_trigger = heal_uses_hover_inject_trigger(rule)
     use_impression_trigger = heal_uses_impression_inject_trigger(rule)
+    use_gesture_trigger = heal_uses_gesture_inject_trigger(rule)
     use_scroll_inject = heal_uses_scroll_inject_trigger(rule)
     payloads: List[Dict[str, Any]] = []
 
@@ -867,6 +892,51 @@ def build_rule_component_payloads(
             {
                 "delegate_descriptor_id": DELEGATE_CORE_CUSTOM_CODE_EVENT,
                 "name": f"Scroll depth — {metric_name}",
+                "order": None,
+                "settings": {"source": event_source},
+                "extension_id": core_id,
+            }
+        )
+        payloads.append(
+            {
+                "delegate_descriptor_id": DELEGATE_CUSTOM_CODE_ACTION,
+                "name": "Push data layer",
+                "order": 0,
+                "settings": {
+                    "language": "javascript",
+                    "source": str(rule.get("heal_datalayer_push_source") or "").strip(),
+                },
+                "extension_id": core_id,
+            }
+        )
+        set_variables_order = 1
+        send_beacon_order = 2
+        clear_variables_order = 3
+    elif use_gesture_trigger:
+        if not core_id:
+            raise ValueError(
+                f"Cannot build gesture-inject heal rule for '{rule.get('name')}': "
+                f"missing '{EXTENSION_CORE}' extension."
+            )
+        from core.platform.aep_websdk.rules import GESTURE_EVENT_SOURCE_BY_FILTER_KEY
+
+        filter_key = str(rule.get("interaction_filter_key") or "").strip().lower() or "swipe"
+        factory = GESTURE_EVENT_SOURCE_BY_FILTER_KEY.get(filter_key)
+        if factory is None:
+            factory = GESTURE_EVENT_SOURCE_BY_FILTER_KEY["swipe"]
+        selector = str(rule.get("element_selector") or "").strip()
+        if filter_key == "swipe":
+            event_source = (
+                factory(selector, debounce_key="launch")
+                if selector
+                else factory(debounce_key="launch")
+            )
+        else:
+            event_source = factory(selector) if selector else factory()
+        payloads.append(
+            {
+                "delegate_descriptor_id": DELEGATE_CORE_CUSTOM_CODE_EVENT,
+                "name": f"Gesture — {metric_name}",
                 "order": None,
                 "settings": {"source": event_source},
                 "extension_id": core_id,
@@ -1015,6 +1085,7 @@ def build_rule_component_payloads(
         and not use_scroll_inject
         and not use_impression_trigger
         and not use_hover_trigger
+        and not use_gesture_trigger
     ):
         # Recover family/subtype gates when observed merges dropped stamp metadata.
         condition_source = _synthesize_listen_condition_source(rule)
@@ -1027,6 +1098,7 @@ def build_rule_component_payloads(
         and not use_scroll_inject
         and not use_impression_trigger
         and not use_hover_trigger
+        and not use_gesture_trigger
     ):
         payloads.append(
             {
@@ -1538,8 +1610,8 @@ def validate_rule_components_have_send_beacon(
         return None
 
     delegate_ids = {_component_delegate_id(component) for component in components}
-    if heal_uses_scroll_inject_trigger(rule):
-        # Scroll heals: Core custom-code milestones → push adobeDataLayer → Set → Beacon → Clear.
+    if heal_uses_scroll_inject_trigger(rule) or heal_uses_gesture_inject_trigger(rule):
+        # Scroll / gesture heals: Core custom-code event → push adobeDataLayer → Set → Beacon → Clear.
         required = {
             DELEGATE_CORE_CUSTOM_CODE_EVENT,
             DELEGATE_CUSTOM_CODE_ACTION,

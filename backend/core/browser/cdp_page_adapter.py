@@ -103,16 +103,26 @@ class CdpLocator:
         except Exception:
             return False
 
-    async def click(self, timeout: float = 5000, **_kwargs: Any) -> None:
+    async def click(self, timeout: float = 5000, **kwargs: Any) -> None:
         _ = timeout
+        prevent_navigation = bool(kwargs.get("prevent_navigation"))
         if self._has_text:
             script = f"""
             (() => {{
               const nodes = Array.from(document.querySelectorAll({json.dumps(self._selector)}));
               const needle = {json.dumps(self._has_text)};
-              const el = nodes.find((n) => (n.textContent || '').includes(needle));
+              const matches = nodes.filter((n) => (n.textContent || '').includes(needle));
+              const visible = matches.find((el) => {{
+                const r = el.getBoundingClientRect();
+                const st = window.getComputedStyle(el);
+                return r.width > 0 && r.height > 0 && st.display !== 'none' && st.visibility !== 'hidden';
+              }});
+              const el = visible || matches[0];
               if (!el) return false;
               el.scrollIntoView({{block: 'center', inline: 'nearest'}});
+              if ({json.dumps(prevent_navigation)} && el.tagName === 'A') {{
+                el.addEventListener('click', (evt) => {{ evt.preventDefault(); }}, {{ capture: true, once: true }});
+              }}
               el.click();
               return true;
             }})()
@@ -121,7 +131,11 @@ class CdpLocator:
         else:
             from core.audit.cdp_slice.runtime import click_selector
 
-            ok = await click_selector(self._page.tab, self._selector)
+            ok = await click_selector(
+                self._page.tab,
+                self._selector,
+                prevent_navigation=prevent_navigation,
+            )
         if not ok:
             raise TimeoutError(f"CDP click failed for selector: {self._selector}")
 
