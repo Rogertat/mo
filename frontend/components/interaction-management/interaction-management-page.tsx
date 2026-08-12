@@ -1,7 +1,7 @@
 "use client"
 
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react"
-import { ArrowRightLeft, ChevronDown, ChevronRight, Layers, Loader2, Pencil, Plus, Search, Trash2 } from "lucide-react"
+import { ArrowRightLeft, ChevronDown, ChevronRight, Layers, Loader2, Search } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Input } from "@/components/ui/input"
@@ -23,31 +23,16 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { Switch } from "@/components/ui/switch"
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog"
 import { toast } from "@/components/ui/use-toast"
 import { ProjectPagination } from "@/components/project-pagination"
-import { InteractionFormDialog } from "@/components/interaction-management/interaction-form-dialog"
 import {
-  createInteractionEntry,
-  deleteInteractionEntry,
   disableInteractionEntry,
   enableInteractionEntry,
   fetchInteractionCatalog,
   groupInteractionsByCategory,
   moveCategoryToTier,
   moveInteractionToTier,
-  patchInteractionEntry,
   type InteractionCategoryNode,
-  type InteractionEntryInput,
   type InteractionManagementEntry,
   type InteractionProfileType,
 } from "@/lib/interaction-management"
@@ -103,8 +88,6 @@ type CategoryRowProps = Readonly<{
   onToggleActive: (entry: InteractionManagementEntry) => void
   onMoveTier: (entry: InteractionManagementEntry, tierKey: string) => void
   onMoveCategoryTier: (category: InteractionCategoryNode, tierKey: string) => void
-  onEdit: (entry: InteractionManagementEntry) => void
-  onDelete: (entry: InteractionManagementEntry) => void
 }>
 
 function CategoryRow({
@@ -117,8 +100,6 @@ function CategoryRow({
   onToggleActive,
   onMoveTier,
   onMoveCategoryTier,
-  onEdit,
-  onDelete,
 }: CategoryRowProps) {
   const Chevron = expanded ? ChevronDown : ChevronRight
   const [interactionPage, setInteractionPage] = useState(1)
@@ -246,26 +227,6 @@ function CategoryRow({
                         aria-label={`${item.is_active ? "Disable" : "Enable"} ${item.name}`}
                         className="data-[state=checked]:bg-green-600"
                       />
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon"
-                        className="h-8 w-8"
-                        title="Edit"
-                        onClick={() => onEdit(item)}
-                      >
-                        <Pencil className="h-3.5 w-3.5" />
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon"
-                        className="h-8 w-8 text-destructive hover:text-destructive"
-                        title="Delete"
-                        onClick={() => onDelete(item)}
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </Button>
                     </div>
                   </div>
               ))}
@@ -303,12 +264,6 @@ export function InteractionManagementPage() {
   const [isLoading, setIsLoading] = useState(true)
   const [search, setSearch] = useState("")
   const [expandedKeys, setExpandedKeys] = useState<Set<string>>(() => new Set())
-  const [formOpen, setFormOpen] = useState(false)
-  const [formMode, setFormMode] = useState<"create" | "edit">("create")
-  const [editing, setEditing] = useState<InteractionManagementEntry | null>(null)
-  const [defaultCategory, setDefaultCategory] = useState<string | null>(null)
-  const [deleteTarget, setDeleteTarget] = useState<InteractionManagementEntry | null>(null)
-  const [isDeleting, setIsDeleting] = useState(false)
   const [familyPage, setFamilyPage] = useState(1)
   const [familyPageSize, setFamilyPageSize] = useState(10)
 
@@ -355,14 +310,6 @@ export function InteractionManagementPage() {
   useEffect(() => {
     setFamilyPage(1)
   }, [search, familyPageSize])
-
-  const categoryOptions = useMemo(() => {
-    const set = new Set<string>()
-    for (const item of interactions) {
-      if (item.category) set.add(item.category)
-    }
-    return [...set].sort((a, b) => a.localeCompare(b))
-  }, [interactions])
 
   const hierarchyCategories = useMemo(() => {
     if (catalogCategories.length) return catalogCategories
@@ -432,40 +379,6 @@ export function InteractionManagementPage() {
       else next.add(categoryKey)
       return next
     })
-  }
-
-  const openCreate = (categoryName?: string | null) => {
-    setFormMode("create")
-    setEditing(null)
-    setDefaultCategory(categoryName || null)
-    setFormOpen(true)
-  }
-
-  const openEdit = (entry: InteractionManagementEntry) => {
-    setFormMode("edit")
-    setEditing(entry)
-    setDefaultCategory(null)
-    setFormOpen(true)
-  }
-
-  const handleSubmit = async (payload: InteractionEntryInput) => {
-    try {
-      if (formMode === "edit" && editing) {
-        await patchInteractionEntry(editing.id, payload)
-        toast({ title: "Interaction updated" })
-      } else {
-        await createInteractionEntry(payload)
-        toast({ title: "Interaction added" })
-      }
-      await loadCatalog()
-    } catch (error) {
-      toast({
-        title: formMode === "edit" ? "Failed to update interaction" : "Failed to add interaction",
-        description: error instanceof Error ? error.message : "Unknown error",
-        variant: "destructive",
-      })
-      throw error
-    }
   }
 
   const toggleActive = async (entry: InteractionManagementEntry) => {
@@ -563,44 +476,8 @@ export function InteractionManagementPage() {
     }
   }
 
-  const confirmDelete = async () => {
-    if (!deleteTarget) return
-    setIsDeleting(true)
-    try {
-      await deleteInteractionEntry(deleteTarget.id)
-      toast({ title: "Interaction deleted" })
-      setDeleteTarget(null)
-      await loadCatalog()
-    } catch (error) {
-      toast({
-        title: "Failed to delete interaction",
-        description: error instanceof Error ? error.message : "Unknown error",
-        variant: "destructive",
-      })
-    } finally {
-      setIsDeleting(false)
-    }
-  }
-
-  const hierarchySubtitle =
-    profileType === "default"
-      ? "Default profile — category / interaction hierarchy"
-      : `${profileLabel} — category / interaction hierarchy`
-
   return (
     <div className="space-y-6">
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-        <p className="text-sm font-mono text-muted-foreground max-w-3xl">{hierarchySubtitle}</p>
-        <Button
-          type="button"
-          className="bg-green-600 hover:bg-green-700 shrink-0"
-          onClick={() => openCreate(null)}
-        >
-          <Plus className="h-4 w-4 mr-2" />
-          Add interaction
-        </Button>
-      </div>
-
       <div className="rounded-lg border bg-card p-4 space-y-4">
         <div>
           <Label className="text-sm font-semibold">Profile Type</Label>
@@ -689,7 +566,7 @@ export function InteractionManagementPage() {
               <div className="px-4 py-12 text-center text-sm text-muted-foreground">
                 {profileType === "default"
                   ? "No categories match your search."
-                  : `No interactions configured for ${profileLabel} yet. Click Add interaction to get started.`}
+                  : `No interactions configured for ${profileLabel} yet.`}
               </div>
             ) : (
               pagedFamilies.map((category) => (
@@ -704,8 +581,6 @@ export function InteractionManagementPage() {
                   onToggleActive={(entry) => void toggleActive(entry)}
                   onMoveTier={(entry, next) => void handleMoveTier(entry, next)}
                   onMoveCategoryTier={(cat, next) => void handleMoveCategoryTier(cat, next)}
-                  onEdit={openEdit}
-                  onDelete={setDeleteTarget}
                 />
               ))
             )}
@@ -728,52 +603,6 @@ export function InteractionManagementPage() {
           ) : null}
         </div>
       )}
-
-      <InteractionFormDialog
-        open={formOpen}
-        onOpenChange={setFormOpen}
-        mode={formMode}
-        profileType={profileType}
-        tierKey={tierKey}
-        existingKeys={interactions.map((item) => item.interaction_key)}
-        initial={editing}
-        categoryOptions={categoryOptions}
-        defaultCategory={formMode === "create" ? defaultCategory : null}
-        onSubmit={handleSubmit}
-      />
-
-      <AlertDialog
-        open={!!deleteTarget}
-        onOpenChange={(open) => {
-          if (!open) setDeleteTarget(null)
-        }}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Delete interaction?</AlertDialogTitle>
-            <AlertDialogDescription>
-              This permanently removes{" "}
-              <span className="font-medium text-foreground">
-                {deleteTarget?.name || "this interaction"}
-              </span>{" "}
-              from the {profileLabel} profile. You can add it again later if needed.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={isDeleting}>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-              disabled={isDeleting}
-              onClick={(e) => {
-                e.preventDefault()
-                void confirmDelete()
-              }}
-            >
-              {isDeleting ? "Deleting..." : "Delete"}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
     </div>
   )
 }
