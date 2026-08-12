@@ -26,6 +26,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
 import { toast } from "@/components/ui/use-toast"
+import { ProjectPagination } from "@/components/project-pagination"
 import { InteractionFormDialog } from "@/components/interaction-management/interaction-form-dialog"
 import {
   createInteractionEntry,
@@ -42,6 +43,9 @@ import {
   type InteractionManagementEntry,
   type InteractionProfileType,
 } from "@/lib/interaction-management"
+
+const FAMILY_PAGE_SIZE_OPTIONS = [5, 10, 20, 50] as const
+const INTERACTION_PAGE_SIZE_OPTIONS = [5, 10, 20, 50] as const
 
 type CategoryRowProps = Readonly<{
   category: InteractionCategoryNode
@@ -71,6 +75,26 @@ function CategoryRow({
   onDelete,
 }: CategoryRowProps) {
   const Chevron = expanded ? ChevronDown : ChevronRight
+  const [interactionPage, setInteractionPage] = useState(1)
+  const [interactionPageSize, setInteractionPageSize] = useState<number>(10)
+
+  const interactionTotal = category.interactions.length
+  const interactionTotalPages = Math.max(1, Math.ceil(interactionTotal / interactionPageSize) || 1)
+
+  useEffect(() => {
+    setInteractionPage(1)
+  }, [category.category_key, interactionTotal, interactionPageSize, expanded])
+
+  useEffect(() => {
+    if (interactionPage > interactionTotalPages) {
+      setInteractionPage(interactionTotalPages)
+    }
+  }, [interactionPage, interactionTotalPages])
+
+  const pagedInteractions = useMemo(() => {
+    const start = (interactionPage - 1) * interactionPageSize
+    return category.interactions.slice(start, start + interactionPageSize)
+  }, [category.interactions, interactionPage, interactionPageSize])
 
   return (
     <div className="border-b border-[#E5E7EB] last:border-b-0">
@@ -125,86 +149,103 @@ function CategoryRow({
 
       {expanded ? (
         <div className="border-t border-[#F3F4F6] bg-white">
-          {category.interactions.length === 0 ? (
+          {interactionTotal === 0 ? (
             <p className="px-4 py-3 pl-11 text-sm text-muted-foreground">
               No interactions in this category.
             </p>
           ) : (
-            category.interactions.map((item) => {
-              // Rows in this view belong to the selected catalog tier.
-              const rowTierKey =
-                currentTierKey || item.tier_key || item.profile_key || "tier_1"
-              return (
-              <div
-                key={item.id}
-                className="flex flex-wrap items-center gap-3 border-b border-[#F3F4F6] px-4 py-3 pl-11 last:border-b-0"
-              >
-                <div className="min-w-0 flex-1 basis-[12rem]">
-                  <div className="text-sm font-medium text-foreground">{item.name}</div>
-                  <code className="mt-0.5 block text-[11px] font-mono text-muted-foreground">
-                    {item.interaction_key}
-                  </code>
-                </div>
-                <div className="flex shrink-0 flex-wrap items-center gap-2">
-                  {showTierSwitch ? (
-                    <Select
-                      value={rowTierKey}
-                      onValueChange={(value) => onMoveTier(item, value)}
-                    >
-                      <SelectTrigger
-                        className="h-8 w-[9.5rem] text-xs"
-                        aria-label={`Move ${item.name} to another tier`}
-                        onClick={(e) => e.stopPropagation()}
+            <>
+              {pagedInteractions.map((item) => {
+                const rowTierKey =
+                  currentTierKey || item.tier_key || item.profile_key || "tier_1"
+                return (
+                  <div
+                    key={item.id}
+                    className="flex flex-wrap items-center gap-3 border-b border-[#F3F4F6] px-4 py-3 pl-11 last:border-b-0"
+                  >
+                    <div className="min-w-0 flex-1 basis-[12rem]">
+                      <div className="text-sm font-medium text-foreground">{item.name}</div>
+                      <code className="mt-0.5 block text-[11px] font-mono text-muted-foreground">
+                        {item.interaction_key}
+                      </code>
+                    </div>
+                    <div className="flex shrink-0 flex-wrap items-center gap-2">
+                      {showTierSwitch ? (
+                        <Select
+                          value={rowTierKey}
+                          onValueChange={(value) => onMoveTier(item, value)}
+                        >
+                          <SelectTrigger
+                            className="h-8 w-[9.5rem] text-xs"
+                            aria-label={`Move ${item.name} to another tier`}
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            <SelectValue placeholder="Tier" />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {tiers.map((tier) => (
+                              <SelectItem key={tier.key} value={tier.key}>
+                                {tier.name}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      ) : null}
+                      <span
+                        className={[
+                          "text-xs font-medium",
+                          item.is_active ? "text-green-700" : "text-muted-foreground",
+                        ].join(" ")}
                       >
-                        <SelectValue placeholder="Tier" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {tiers.map((tier) => (
-                          <SelectItem key={tier.key} value={tier.key}>
-                            {tier.name}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  ) : null}
-                  <span
-                    className={[
-                      "text-xs font-medium",
-                      item.is_active ? "text-green-700" : "text-muted-foreground",
-                    ].join(" ")}
-                  >
-                    {item.is_active ? "Enabled" : "Disabled"}
-                  </span>
-                  <Switch
-                    checked={item.is_active}
-                    onCheckedChange={() => onToggleActive(item)}
-                    aria-label={`${item.is_active ? "Disable" : "Enable"} ${item.name}`}
-                    className="data-[state=checked]:bg-green-600"
+                        {item.is_active ? "Enabled" : "Disabled"}
+                      </span>
+                      <Switch
+                        checked={item.is_active}
+                        onCheckedChange={() => onToggleActive(item)}
+                        aria-label={`${item.is_active ? "Disable" : "Enable"} ${item.name}`}
+                        className="data-[state=checked]:bg-green-600"
+                      />
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        className="h-8 w-8"
+                        title="Edit"
+                        onClick={() => onEdit(item)}
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        className="h-8 w-8 text-destructive hover:text-destructive"
+                        title="Delete"
+                        onClick={() => onDelete(item)}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </Button>
+                    </div>
+                  </div>
+                )
+              })}
+              {interactionTotal > INTERACTION_PAGE_SIZE_OPTIONS[0] || interactionTotalPages > 1 ? (
+                <div className="border-t border-[#F3F4F6] px-4 py-3 pl-11">
+                  <ProjectPagination
+                    currentPage={interactionPage}
+                    totalPages={interactionTotalPages}
+                    totalCount={interactionTotal}
+                    pageSize={interactionPageSize}
+                    onPageChange={setInteractionPage}
+                    onPageSizeChange={(size) => {
+                      setInteractionPageSize(size)
+                      setInteractionPage(1)
+                    }}
+                    pageSizeOptions={INTERACTION_PAGE_SIZE_OPTIONS}
                   />
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon"
-                    className="h-8 w-8"
-                    title="Edit"
-                    onClick={() => onEdit(item)}
-                  >
-                    <Pencil className="h-3.5 w-3.5" />
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon"
-                    className="h-8 w-8 text-destructive hover:text-destructive"
-                    title="Delete"
-                    onClick={() => onDelete(item)}
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </Button>
                 </div>
-              </div>
-              )
-            })
+              ) : null}
+            </>
           )}
         </div>
       ) : null}
@@ -228,6 +269,8 @@ export function InteractionManagementPage() {
   const [defaultCategory, setDefaultCategory] = useState<string | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<InteractionManagementEntry | null>(null)
   const [isDeleting, setIsDeleting] = useState(false)
+  const [familyPage, setFamilyPage] = useState(1)
+  const [familyPageSize, setFamilyPageSize] = useState(10)
 
   const loadCatalog = useCallback(async () => {
     setIsLoading(true)
@@ -266,7 +309,12 @@ export function InteractionManagementPage() {
   useEffect(() => {
     setExpandedKeys(new Set())
     setSearch("")
+    setFamilyPage(1)
   }, [profileType, tierKey])
+
+  useEffect(() => {
+    setFamilyPage(1)
+  }, [search, familyPageSize])
 
   const categoryOptions = useMemo(() => {
     const set = new Set<string>()
@@ -306,6 +354,19 @@ export function InteractionManagementPage() {
       })
       .filter((item): item is InteractionCategoryNode => item != null)
   }, [hierarchyCategories, search])
+
+  const familyTotalPages = Math.max(1, Math.ceil(filteredCategories.length / familyPageSize) || 1)
+
+  useEffect(() => {
+    if (familyPage > familyTotalPages) {
+      setFamilyPage(familyTotalPages)
+    }
+  }, [familyPage, familyTotalPages])
+
+  const pagedFamilies = useMemo(() => {
+    const start = (familyPage - 1) * familyPageSize
+    return filteredCategories.slice(start, start + familyPageSize)
+  }, [filteredCategories, familyPage, familyPageSize])
 
   useEffect(() => {
     const q = search.trim().toLowerCase()
@@ -581,31 +642,49 @@ export function InteractionManagementPage() {
           Loading interactions...
         </div>
       ) : (
-        <div className="overflow-hidden rounded-lg border border-[#D1D5DB] bg-white">
-          {filteredCategories.length === 0 ? (
-            <div className="px-4 py-12 text-center text-sm text-muted-foreground">
-              {profileType === "default"
-                ? "No categories match your search."
-                : `No interactions configured for ${profileLabel} yet. Click Add interaction to get started.`}
-            </div>
-          ) : (
-            filteredCategories.map((category) => (
-              <CategoryRow
-                key={category.category_key}
-                category={category}
-                expanded={expandedKeys.has(category.category_key)}
-                showTierSwitch={profileType === "domain"}
-                currentTierKey={tierKey}
-                tiers={tiers}
-                onToggle={() => toggleCategory(category.category_key)}
-                onToggleActive={(entry) => void toggleActive(entry)}
-                onMoveTier={(entry, next) => void handleMoveTier(entry, next)}
-                onMoveCategoryTier={(cat, next) => void handleMoveCategoryTier(cat, next)}
-                onEdit={openEdit}
-                onDelete={setDeleteTarget}
+        <div className="space-y-3">
+          <div className="overflow-hidden rounded-lg border border-[#D1D5DB] bg-white">
+            {filteredCategories.length === 0 ? (
+              <div className="px-4 py-12 text-center text-sm text-muted-foreground">
+                {profileType === "default"
+                  ? "No categories match your search."
+                  : `No interactions configured for ${profileLabel} yet. Click Add interaction to get started.`}
+              </div>
+            ) : (
+              pagedFamilies.map((category) => (
+                <CategoryRow
+                  key={category.category_key}
+                  category={category}
+                  expanded={expandedKeys.has(category.category_key)}
+                  showTierSwitch={profileType === "domain"}
+                  currentTierKey={tierKey}
+                  tiers={tiers}
+                  onToggle={() => toggleCategory(category.category_key)}
+                  onToggleActive={(entry) => void toggleActive(entry)}
+                  onMoveTier={(entry, next) => void handleMoveTier(entry, next)}
+                  onMoveCategoryTier={(cat, next) => void handleMoveCategoryTier(cat, next)}
+                  onEdit={openEdit}
+                  onDelete={setDeleteTarget}
+                />
+              ))
+            )}
+          </div>
+          {filteredCategories.length > 0 ? (
+            <div className="rounded-lg border border-[#D1D5DB] bg-white px-4 py-3">
+              <ProjectPagination
+                currentPage={familyPage}
+                totalPages={familyTotalPages}
+                totalCount={filteredCategories.length}
+                pageSize={familyPageSize}
+                onPageChange={setFamilyPage}
+                onPageSizeChange={(size) => {
+                  setFamilyPageSize(size)
+                  setFamilyPage(1)
+                }}
+                pageSizeOptions={FAMILY_PAGE_SIZE_OPTIONS}
               />
-            ))
-          )}
+            </div>
+          ) : null}
         </div>
       )}
 
