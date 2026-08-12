@@ -2,46 +2,26 @@ import asyncio
 import json
 import platform
 import sys
-from multiprocessing.managers import BaseManager
 from pathlib import Path
-from queue import Queue
-from threading import Thread
+
+from celery import Celery
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-q = Queue()
-
-
-def get_queue():
-    return q
-
-
-BaseManager.register("get_queue", callable=get_queue)
-manager = BaseManager(address=("127.0.0.1", 50017), authkey=b"queue")
-Thread(target=manager.get_server().serve_forever, daemon=True).start()
+app = Celery("tasks", broker="redis://10.100.21.224:6379/7")
 
 import nodriver as uc
 from nodriver import cdp
 
-from core.audit.cdp_slice.aep_catalog import aep_specs_by_key
+from experiments.platforms.base import platform_slice
 from database import get_db_session
 from models.analytics_presence import AnalyticsPresenceAuditDB, AnalyticsPresenceScenarioDB
 
 BUCKET = []
-SPECS = aep_specs_by_key()
 
 
 def on_request(event):
     BUCKET.append(str(getattr(event.request, "url", "") or ""))
-
-
-def is_tracking(url, audit_type):
-    u = url.lower()
-    if audit_type == "aep_websdk":
-        return "/ee/" in u and ("/interact" in u or "/collect" in u)
-    if audit_type == "launch":
-        return "/b/ss/" in u
-    return "g/collect" in u or "/collect?" in u or u.endswith("/collect")
 
 
 async def pick(tab, selector):
@@ -77,6 +57,8 @@ async def act(tab, spec):
 
 
 async def visit(url, audit_id, scope, audit_type):
+    slice = platform_slice(audit_type)
+    specs = slice.specs(scope)
     browser = await uc.start()
     tab = await browser.get("about:blank")
     await tab.send(cdp.network.enable())
@@ -86,13 +68,13 @@ async def visit(url, audit_id, scope, audit_type):
         n = 0
         passed = 0
         for key in scope:
-            spec = SPECS.get(key)
+            spec = specs.get(key)
             if spec is None:
                 continue
             before = len(BUCKET)
             await act(tab, spec)
             await asyncio.sleep(2)
-            hits = [u for u in BUCKET[before:] if is_tracking(u, audit_type)]
+            hits = [u for u in BUCKET[before:] if slice.is_tracking(u)]
             n += 1
             if hits:
                 passed += 1
@@ -118,7 +100,7 @@ async def visit(url, audit_id, scope, audit_type):
         db.commit()
     await browser.stop()
 
-
+@app.task
 def handle(item):
     payload = json.loads(item)
     req = payload["request"]
@@ -137,5 +119,3 @@ def handle(item):
     )
 
 
-while True:
-    handle(q.get())

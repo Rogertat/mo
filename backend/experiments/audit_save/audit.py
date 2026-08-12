@@ -7,7 +7,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from core.audit.manual_presence_run import insert_running_presence_audit
 from database import get_db_session
-from experiments.queue_insert import enqueue_message
+from experiments.queue_log import handle
 from models.analytics_presence_schemas import AnalyticsPresenceAuditRequest
 
 request = {
@@ -89,9 +89,9 @@ request = {
   "discovery_mode": "prescriptive",
   "scan_type": "page_scan",
   "audit_types": [
-    "aep_websdk"
+    "gtm"
   ],
-  "audit_type": "aep_websdk"
+  "audit_type": "gtm"
 }
 
 
@@ -109,7 +109,7 @@ def insert_audit(req):
             audit_types_requested=None,
         )
         audit_id = int(record.id)
-    enqueue_message(
+    handle.delay(
         json.dumps(
             {
                 "request": req,
