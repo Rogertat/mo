@@ -154,9 +154,6 @@ function CategoryRow({
           <Chevron className="h-4 w-4 shrink-0 text-muted-foreground" />
           <div className="min-w-0 flex-1">
             <div className="text-sm font-semibold text-foreground">{category.category}</div>
-            <span className="mt-0.5 block text-xs text-muted-foreground">
-              {category.interaction_count} total
-            </span>
           </div>
         </button>
         <div className="flex shrink-0 items-center gap-2">
