@@ -32,6 +32,9 @@ TIER_PROFILES: List[Dict[str, str]] = [
 
 VALID_TIER_KEYS = frozenset(item["key"] for item in TIER_PROFILES)
 
+# Retired audit filter keys that must never appear in Interaction Management catalogs.
+RETIRED_INTERACTION_KEYS: frozenset[str] = frozenset({"cta"})
+
 INDUSTRY_OPTIONS: List[Dict[str, str]] = [
     {"key": "banking", "name": "Banking"},
     {"key": "ecommerce", "name": "E-commerce"},
@@ -131,10 +134,20 @@ TIER_INTERACTION_KEYS: Dict[str, Set[str]] = {
     "not_applicable": NOT_APPLICABLE_INTERACTION_KEYS,
 }
 
+CANONICAL_INTERACTION_KEYS: frozenset[str] = frozenset(
+    key for keys in TIER_INTERACTION_KEYS.values() for key in keys
+)
+
+
+def is_retired_interaction_key(interaction_key: str) -> bool:
+    return str(interaction_key or "").strip().lower() in RETIRED_INTERACTION_KEYS
+
 
 def default_tier_for_interaction_key(interaction_key: str) -> str:
     """Return the seeded tier bucket for a filter key (fallback: not_applicable)."""
     key = str(interaction_key or "").strip().lower()
+    if key in RETIRED_INTERACTION_KEYS:
+        return ""
     for tier_key, keys in TIER_INTERACTION_KEYS.items():
         if key in keys:
             return tier_key
@@ -299,6 +312,12 @@ def seed_rows_from_filter_keys(filter_keys: List[Any]) -> List[Dict[str, Any]]:
     """Build Default-profile seed rows from audit interaction filter keys."""
     rows: List[Dict[str, Any]] = []
     for index, item in enumerate(filter_keys):
+        if isinstance(item, dict):
+            key = str(item.get("key") or "").strip().lower()
+        else:
+            key = str(getattr(item, "key", None) or "").strip().lower()
+        if not key or is_retired_interaction_key(key):
+            continue
         row = _row_from_filter_item(
             item,
             index=index,
@@ -321,9 +340,14 @@ def seed_rows_for_tier_profiles(filter_keys: List[Any]) -> List[Dict[str, Any]]:
             key = str(item.get("key") or "").strip().lower()
         else:
             key = str(getattr(item, "key", None) or "").strip().lower()
-        if not key:
+        if not key or is_retired_interaction_key(key):
+            continue
+        # Only the curated catalog (~70 keys) is managed in tiers — skip legacy extras.
+        if key not in CANONICAL_INTERACTION_KEYS:
             continue
         tier_key = default_tier_for_interaction_key(key)
+        if not tier_key:
+            continue
         profile_key = make_tier_profile_key(tier_key)
         row = _row_from_filter_item(
             item,

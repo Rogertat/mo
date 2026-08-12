@@ -29,6 +29,7 @@ from db.query.interaction_management_queries import (
     get_entry_by_id,
     list_domains,
     list_entries,
+    purge_retired_interaction_entries,
     seed_domains_if_empty,
     seed_entries_for_profiles_if_empty,
     seed_entries_if_empty,
@@ -79,6 +80,7 @@ def bootstrap_interaction_management() -> int:
             )
         tier_synced = sync_missing_tier_entries(session, tier_rows)
         deduped = enforce_unique_tier_interaction_keys(session)
+        purged = purge_retired_interaction_entries(session)
         backfilled = backfill_entry_domain_tier_fields(session)
         total = (
             domain_inserted
@@ -87,18 +89,20 @@ def bootstrap_interaction_management() -> int:
             + tier_inserted
             + tier_synced
             + deduped
+            + purged
             + backfilled
         )
         if total:
             logger.info(
                 "Interaction Management bootstrap: domains=%s default=%s synced=%s "
-                "tier=%s tier_synced=%s deduped=%s backfilled=%s",
+                "tier=%s tier_synced=%s deduped=%s purged=%s backfilled=%s",
                 domain_inserted,
                 inserted,
                 synced,
                 tier_inserted,
                 tier_synced,
                 deduped,
+                purged,
                 backfilled,
             )
         return total
@@ -124,6 +128,7 @@ def list_profile_interactions(
         selected["profile_type"] == PROFILE_TYPE_DEFAULT
         and selected["profile_key"] == "default"
     ):
+        purge_retired_interaction_entries(session)
         sync_missing_default_entries(session, _build_seed_rows(session))
     elif selected["profile_type"] == PROFILE_TYPE_DOMAIN:
         # Ensure the selected tier profile exists (seed once if empty).
@@ -135,6 +140,7 @@ def list_profile_interactions(
             profile_key=selected["profile_key"],
         )
         # Repair duplicates from older sync-after-move behavior, then sync new keys only.
+        purge_retired_interaction_entries(session)
         enforce_unique_tier_interaction_keys(session)
         sync_missing_tier_entries(session, tier_rows)
 

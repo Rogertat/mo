@@ -153,6 +153,38 @@ def test_seed_rows_omit_scan_types_and_platforms():
     assert rows[0]["category_key"] == "click"
 
 
+def test_seed_rows_skip_retired_cta_key():
+    from core.interaction_management.defaults import (
+        seed_rows_for_tier_profiles,
+        seed_rows_from_filter_keys,
+    )
+
+    filter_keys = [
+        {
+            "key": "cta",
+            "label": "CTA click",
+            "taxonomy_category_label": "Click Interactions",
+            "taxonomy_category_key": "click",
+            "is_active": False,
+            "sort_order": 0,
+        },
+        {
+            "key": "button_click",
+            "label": "Button click",
+            "taxonomy_category_label": "Click Interactions",
+            "taxonomy_category_key": "click",
+            "is_active": True,
+            "sort_order": 1,
+        },
+    ]
+    default_rows = seed_rows_from_filter_keys(filter_keys)
+    assert [row["interaction_key"] for row in default_rows] == ["button_click"]
+
+    tier_rows = seed_rows_for_tier_profiles(filter_keys)
+    assert all(row["interaction_key"] != "cta" for row in tier_rows)
+    assert any(row["interaction_key"] == "button_click" for row in tier_rows)
+
+
 def test_create_and_patch_payloads_reject_removed_fields():
     created = InteractionEntryCreatePayload(
         interaction_key="button_click",

@@ -412,6 +412,25 @@ def enforce_unique_tier_interaction_keys(session: Session) -> int:
     return removed
 
 
+def purge_retired_interaction_entries(session: Session) -> int:
+    """Delete Interaction Management rows for retired keys (e.g. legacy ``cta``)."""
+    from core.interaction_management.defaults import RETIRED_INTERACTION_KEYS
+
+    if not RETIRED_INTERACTION_KEYS:
+        return 0
+    rows = session.exec(select(InteractionManagementEntryDB)).all()
+    removed = 0
+    for row in rows:
+        key = str(row.interaction_key or "").strip().lower()
+        if key not in RETIRED_INTERACTION_KEYS:
+            continue
+        session.delete(row)
+        removed += 1
+    if removed:
+        session.commit()
+    return removed
+
+
 def sync_missing_default_entries(session: Session, seed_rows: List[Dict[str, Any]]) -> int:
     """Insert any registry keys that are missing from the Default profile."""
     existing = {
