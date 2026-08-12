@@ -471,9 +471,9 @@ AEP_INTERACTION_SPECS: List[AepInteractionSpec] = [
         "toast_notifications",
         "Toast notifications",
         LABEL_FEEDBACK_INTERACTIONS,
-        "click",
-        ".toast button, .notification button, [class*='toast'] button, [class*='snackbar'] button, "
-        ".toast, .notification, [class*='toast']",
+        "observe",
+        ".toast, .notification, [class*='toast'], [class*='snackbar'], "
+        "[class*='notification'], [role='status'][aria-live]",
     ),
     AepInteractionSpec(
         "confirmation_dialogs",

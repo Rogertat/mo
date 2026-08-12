@@ -24,6 +24,8 @@ from core.heal.launch.core.deploy_plan import resolve_scoped_project_data_for_he
 from core.platform.gtm.api_client import (
     create_container_workspace,
     get_live_container_version_id,
+    gtm_http_timeout,
+    gtm_request_with_retry,
     persist_workspace_on_config,
     resolve_or_create_deploy_workspace,
     workspace_api_base,
@@ -34,6 +36,8 @@ from core.platform.gtm.deploy_catalog import (
 )
 from core.platform.gtm.ga4_collect_utils import (
     GTM_AUTH_INTERACTION_FILTER_KEYS,
+    GTM_FEEDBACK_CLICK_FILTER_KEYS,
+    GTM_FEEDBACK_IMPRESSION_FILTER_KEYS,
     GTM_FEEDBACK_INTERACTION_FILTER_KEYS,
     GTM_GESTURE_INTERACTION_FILTER_KEYS,
     GTM_INPUT_INTERACTION_FILTER_KEYS,
@@ -211,7 +215,7 @@ def _token_from_refresh(client_id: str, client_secret: str, refresh_token: str) 
         "refresh_token": refresh_token,
         "grant_type": "refresh_token",
     }
-    with httpx.Client(timeout=20.0) as client:
+    with httpx.Client(timeout=gtm_http_timeout()) as client:
         resp = client.post(
             "https://oauth2.googleapis.com/token",
             data=token_payload,
@@ -223,52 +227,8 @@ def _token_from_refresh(client_id: str, client_secret: str, refresh_token: str) 
         return str(data["access_token"])
 
 
-def _gtm_request_with_retry(
-    client: httpx.Client,
-    method: str,
-    url: str,
-    *,
-    headers: Optional[Dict[str, str]] = None,
-    json_body: Optional[Dict[str, Any]] = None,
-    params: Optional[Dict[str, str]] = None,
-    max_retries: int = 5,
-    base_backoff_seconds: float = 2.0,
-    min_pacing_seconds: float = 2.1,
-) -> httpx.Response:
-    """Make GTM API request with rate-limit retry and pacing."""
-    last_response: Optional[httpx.Response] = None
-
-    for attempt in range(max_retries + 1):
-        response = client.request(
-            method,
-            url,
-            headers=headers,
-            json=json_body,
-            params=params,
-        )
-        last_response = response
-
-        if response.status_code != 429:
-            time.sleep(min_pacing_seconds)
-            return response
-
-        if attempt < max_retries:
-            sleep_seconds = base_backoff_seconds * (2 ** attempt)
-            retry_after = response.headers.get("Retry-After")
-            if retry_after:
-                try:
-                    sleep_seconds = max(sleep_seconds, float(retry_after))
-                except ValueError:
-                    pass
-            time.sleep(sleep_seconds)
-            continue
-
-        time.sleep(min_pacing_seconds)
-        return response
-
-    if last_response is None:
-        raise RuntimeError("No GTM response received")
-    return last_response
+# Back-compat alias used throughout this module.
+_gtm_request_with_retry = gtm_request_with_retry
 
 
 def _gtm_normalize_container_version_rel_path(raw_path: str) -> Optional[str]:
@@ -540,6 +500,12 @@ def _gtm_element_metadata_from_row(row: Dict[str, Any]) -> Dict[str, Any]:
 def _gtm_event_name_from_heal_row(row: Dict[str, Any]) -> str:
     if not isinstance(row, dict):
         return ""
+    filter_key = _gtm_click_filter_key_from_row(row)
+    # Feedback / toast must keep their own event name. Define Goals often stamps
+    # ``cta_click`` on unrelated rows; remapping toast onto that merges toast CSS
+    # into a click listener that never fires when the toast only appears.
+    if filter_key in GTM_FEEDBACK_INTERACTION_FILTER_KEYS:
+        return filter_key
     contract = row.get("expected_contract")
     if isinstance(contract, dict):
         name = str(contract.get("datalayer_event_name") or "").strip()
@@ -548,7 +514,6 @@ def _gtm_event_name_from_heal_row(row: Dict[str, Any]) -> str:
     direct_name = str(row.get("datalayer_event_name") or "").strip()
     if direct_name:
         return direct_name
-    filter_key = _gtm_click_filter_key_from_row(row)
     if filter_key in GTM_AUTH_INTERACTION_FILTER_KEYS:
         return filter_key
     if filter_key in GTM_INPUT_INTERACTION_FILTER_KEYS:
@@ -562,8 +527,6 @@ def _gtm_event_name_from_heal_row(row: Dict[str, Any]) -> str:
     if filter_key in GTM_POPUP_INTERACTION_FILTER_KEYS:
         return filter_key
     if filter_key in GTM_MEDIA_INTERACTION_FILTER_KEYS:
-        return filter_key
-    if filter_key in GTM_FEEDBACK_INTERACTION_FILTER_KEYS:
         return filter_key
     if filter_key in GTM_GESTURE_INTERACTION_FILTER_KEYS:
         return filter_key
@@ -608,6 +571,14 @@ def _is_gtm_auth_event_definition(event_def: Dict[str, Any]) -> bool:
     return False
 
 
+def _is_gtm_visibility_event_definition(event_def: Dict[str, Any]) -> bool:
+    """True when a GTM heal event is toast/status feedback (visibility inject)."""
+    if not isinstance(event_def, dict):
+        return False
+    event_name = str(event_def.get("event_name") or "").strip().lower()
+    return event_name in GTM_FEEDBACK_IMPRESSION_FILTER_KEYS
+
+
 def _is_gtm_click_event_definition(event_def: Dict[str, Any]) -> bool:
     """True when a GTM heal event is a click/CTA interaction (not scroll/page)."""
     if not isinstance(event_def, dict):
@@ -625,7 +596,10 @@ def _is_gtm_click_event_definition(event_def: Dict[str, Any]) -> bool:
         return True
     if event_name in GTM_MEDIA_INTERACTION_FILTER_KEYS:
         return True
-    if event_name in GTM_FEEDBACK_INTERACTION_FILTER_KEYS:
+    if event_name in GTM_FEEDBACK_IMPRESSION_FILTER_KEYS:
+        # Toast / status surfaces use visibility inject, not click.
+        return False
+    if event_name in GTM_FEEDBACK_CLICK_FILTER_KEYS:
         return True
     if event_name in GTM_GESTURE_INTERACTION_FILTER_KEYS:
         return True
@@ -665,7 +639,8 @@ def _ensure_gtm_click_link_parameters(
         is_auth = _is_gtm_auth_event_definition(probe)
         is_input = _is_gtm_input_event_definition(probe)
         is_click = _is_gtm_click_event_definition(probe)
-        if is_click:
+        is_visibility = _is_gtm_visibility_event_definition(probe)
+        if is_click or is_visibility:
             has_text = any(
                 str(v).strip().lower() in {"link_text", "linktext", "text", "label"}
                 or "text" in str(k).lower()
@@ -770,12 +745,20 @@ def _collect_gtm_click_inject_specs(
         if filter_key in GTM_INPUT_INTERACTION_FILTER_KEYS | GTM_SELECTION_CHANGE_INTERACTION_FILTER_KEYS:
             # Input / selection-change families use change inject, not click.
             continue
+        if filter_key in GTM_FEEDBACK_IMPRESSION_FILTER_KEYS:
+            # Toast / status feedback use visibility inject (appearance), not click.
+            continue
         event_name = _gtm_event_name_from_heal_row(row)
         if not event_name:
-            for name, ed in event_defs_by_name.items():
-                if _is_gtm_click_event_definition(ed):
-                    event_name = name
-                    break
+            # Never invent an event from unrelated Define Goals click defs when the
+            # heal row already has a known family filter key (avoids toast → cta_click).
+            if filter_key in GTM_INJECT_INTERACTION_FILTER_KEYS:
+                event_name = filter_key
+            else:
+                for name, ed in event_defs_by_name.items():
+                    if _is_gtm_click_event_definition(ed):
+                        event_name = name
+                        break
         if not event_name:
             continue
         element = _gtm_element_metadata_from_row(row)
@@ -1016,6 +999,146 @@ def _gtm_click_source_html(
         )
         + "    window.dataLayer.push(payload);\n"
         "  }, true);\n"
+        "})();\n"
+        "</script>"
+    )
+
+
+def _collect_gtm_visibility_inject_specs(
+    heal_rows: List[Dict[str, Any]],
+    event_definitions: List[Dict[str, Any]],
+) -> List[Dict[str, Any]]:
+    """Group CSS selectors by event for toast/status visibility (appearance) inject."""
+    from core.heal.launch.core.launch_rule_scope import resolve_element_selector_for_heal
+
+    event_defs_by_name = {
+        str(ed.get("event_name") or "").strip(): ed
+        for ed in (event_definitions or [])
+        if isinstance(ed, dict) and str(ed.get("event_name") or "").strip()
+    }
+    selectors_by_event: Dict[str, List[str]] = {}
+
+    for row in heal_rows or []:
+        if not isinstance(row, dict):
+            continue
+        filter_key = _gtm_click_filter_key_from_row(row)
+        if filter_key not in GTM_FEEDBACK_IMPRESSION_FILTER_KEYS:
+            continue
+        event_name = _gtm_event_name_from_heal_row(row) or filter_key
+        if not event_name:
+            continue
+        element = _gtm_element_metadata_from_row(row)
+        selector = resolve_element_selector_for_heal(filter_key, element)
+        if not selector:
+            continue
+        bucket = selectors_by_event.setdefault(event_name, [])
+        for part in [p.strip() for p in selector.split(",") if p.strip()]:
+            if part not in bucket:
+                bucket.append(part)
+
+    specs: List[Dict[str, Any]] = []
+    for event_name, selectors in selectors_by_event.items():
+        if not selectors:
+            continue
+        event_def = event_defs_by_name.get(event_name) or {
+            "event_name": event_name,
+            "parameters": {"link_text": "link_text", "link_url": "link_url"},
+        }
+        fields = _gtm_click_push_field_keys(event_def)
+        specs.append(
+            {
+                "event_name": event_name,
+                "selectors": selectors,
+                "text_key": fields["text"],
+                "url_key": fields["url"],
+            }
+        )
+    return specs
+
+
+def _gtm_visibility_source_html(
+    event_name: str,
+    selectors: List[str],
+    *,
+    text_key: str = "link_text",
+    url_key: str = "link_url",
+) -> str:
+    """Custom HTML: toast/status CSS appears → dataLayer push (no click required)."""
+    event_json = json.dumps(str(event_name or "toast_notifications").strip() or "toast_notifications")
+    selectors_json = json.dumps([str(s).strip() for s in selectors if str(s).strip()])
+    text_key_json = json.dumps(str(text_key or "link_text").strip() or "link_text")
+    url_key_json = json.dumps(str(url_key or "link_url").strip() or "link_url")
+    guard = re.sub(r"[^a-zA-Z0-9_]", "_", str(event_name or "toast_notifications"))
+    return (
+        "<script>\n"
+        "(function(){\n"
+        f"  if (window.__aaVisibilityHealInstalled_{guard}) return;\n"
+        f"  window.__aaVisibilityHealInstalled_{guard} = true;\n"
+        "  window.dataLayer = window.dataLayer || [];\n"
+        f"  var selectors = {selectors_json};\n"
+        f"  var eventName = {event_json};\n"
+        f"  var textKey = {text_key_json};\n"
+        f"  var urlKey = {url_key_json};\n"
+        "  var seen = typeof WeakSet !== 'undefined' ? new WeakSet() : null;\n"
+        "  var seenList = [];\n"
+        "  function already(el){\n"
+        "    if (!el) return true;\n"
+        "    if (seen) {\n"
+        "      if (seen.has(el)) return true;\n"
+        "      seen.add(el);\n"
+        "      return false;\n"
+        "    }\n"
+        "    for (var i = 0; i < seenList.length; i++) {\n"
+        "      if (seenList[i] === el) return true;\n"
+        "    }\n"
+        "    seenList.push(el);\n"
+        "    return false;\n"
+        "  }\n"
+        "  function fire(el){\n"
+        "    if (!el || already(el)) return;\n"
+        "    var text = String(\n"
+        "      el.getAttribute('aria-label') || el.getAttribute('title') ||\n"
+        "      el.textContent || el.innerText || ''\n"
+        "    ).replace(/\\s+/g, ' ').trim();\n"
+        "    var payload = { event: eventName };\n"
+        "    payload[textKey] = text;\n"
+        "    payload[urlKey] = (window.location && window.location.href) || '';\n"
+        "    window.dataLayer.push(payload);\n"
+        "  }\n"
+        "  function matchNode(node){\n"
+        "    if (!node || node.nodeType !== 1) return null;\n"
+        "    for (var i = 0; i < selectors.length; i++) {\n"
+        "      try {\n"
+        "        if (node.matches && node.matches(selectors[i])) return node;\n"
+        "      } catch (e) {}\n"
+        "    }\n"
+        "    return null;\n"
+        "  }\n"
+        "  function scan(root){\n"
+        "    var scope = root && root.querySelectorAll ? root : document;\n"
+        "    for (var i = 0; i < selectors.length; i++) {\n"
+        "      try {\n"
+        "        var nodes = scope.querySelectorAll(selectors[i]);\n"
+        "        for (var j = 0; j < nodes.length; j++) fire(nodes[j]);\n"
+        "      } catch (e) {}\n"
+        "    }\n"
+        "  }\n"
+        "  scan(document);\n"
+        "  if (typeof MutationObserver === 'undefined') return;\n"
+        "  var mo = new MutationObserver(function(muts){\n"
+        "    for (var i = 0; i < muts.length; i++) {\n"
+        "      var added = muts[i].addedNodes || [];\n"
+        "      for (var j = 0; j < added.length; j++) {\n"
+        "        var n = added[j];\n"
+        "        var direct = matchNode(n);\n"
+        "        if (direct) fire(direct);\n"
+        "        if (n && n.querySelectorAll) scan(n);\n"
+        "      }\n"
+        "    }\n"
+        "  });\n"
+        "  mo.observe(document.documentElement || document.body, {\n"
+        "    childList: true, subtree: true\n"
+        "  });\n"
         "})();\n"
         "</script>"
     )
@@ -1399,7 +1522,7 @@ def _execute_gtm_implementation_with_db_update(
         }
         base = f"https://tagmanager.googleapis.com/tagmanager/v2/accounts/{account_id}/containers/{container_id}/workspaces/{workspace_id}"
 
-        with httpx.Client(timeout=30.0) as client:
+        with httpx.Client(timeout=gtm_http_timeout()) as client:
             # Server GTM: single trigger + single GA4 tag; no Define Goals catalog.
             event_definitions: List[Dict[str, Any]] = []
             if deploy_type != "server":
@@ -1430,10 +1553,27 @@ def _execute_gtm_implementation_with_db_update(
                         heal_context or {},
                     )
                 event_definitions = build_gtm_event_definitions_from_project_data(effective_project_data)
+                heal_row_defs = build_gtm_event_definitions_from_heal_rows(
+                    list((heal_context or {}).get("heal_rows") or [])
+                )
                 if not event_definitions:
-                    event_definitions = build_gtm_event_definitions_from_heal_rows(
-                        list((heal_context or {}).get("heal_rows") or [])
-                    )
+                    event_definitions = list(heal_row_defs)
+                elif heal_row_defs:
+                    # Merge heal-row events (e.g. toast_notifications) so a Define Goals
+                    # catalog that only has cta_click still deploys the healed event's
+                    # trigger + GA4 tag + visibility/click source.
+                    existing = {
+                        str(ed.get("event_name") or "").strip().lower()
+                        for ed in event_definitions
+                        if isinstance(ed, dict)
+                    }
+                    for ed in heal_row_defs:
+                        if not isinstance(ed, dict):
+                            continue
+                        name = str(ed.get("event_name") or "").strip().lower()
+                        if name and name not in existing:
+                            event_definitions.append(ed)
+                            existing.add(name)
                 event_definitions = _ensure_gtm_scroll_percent_parameters(event_definitions)
                 event_definitions = _ensure_gtm_click_link_parameters(event_definitions)
                 if not event_definitions:
@@ -2756,6 +2896,134 @@ def _execute_gtm_implementation_with_db_update(
                             _gtm_log(
                                 "INFO",
                                 f"Change source tag created for event '{event_name}' "
+                                f"({len(selectors)} selector(s))",
+                            )
+                        )
+
+                # Toast / status visibility inject: Custom HTML watches DOM for
+                # matching elements (MutationObserver) → dataLayer.push on appear.
+                visibility_specs = _collect_gtm_visibility_inject_specs(
+                    click_heal_rows, event_definitions
+                )
+                for spec in visibility_specs:
+                    event_name = str(spec.get("event_name") or "").strip()
+                    selectors = list(spec.get("selectors") or [])
+                    if not event_name or not selectors:
+                        continue
+                    source_tag_name = (
+                        f"AA|TAG|{project_key}|{_sanitize_key(event_name)}|visibility_source"
+                    )
+                    existing_source = existing_tags_by_name.get(source_tag_name)
+                    prior_html = _html_parameter_from_gtm_tag(existing_source)
+                    if (
+                        existing_source
+                        and existing_source.get("tagId")
+                        and not prior_html
+                    ):
+                        source_tag_id = str(existing_source.get("tagId"))
+                        fetch_resp = _gtm_request_with_retry(
+                            client,
+                            "GET",
+                            f"{base}/tags/{source_tag_id}",
+                            headers=headers,
+                        )
+                        if fetch_resp.status_code in [200, 201]:
+                            fetched = fetch_resp.json()
+                            if isinstance(fetched, dict):
+                                existing_tags_by_name[source_tag_name] = fetched
+                                existing_source = fetched
+                                prior_html = _html_parameter_from_gtm_tag(fetched)
+                    prior_selectors = _extract_selectors_from_click_source_html(prior_html)
+                    selectors = _merge_gtm_click_selectors(prior_selectors, selectors)
+                    source_tag_payload = {
+                        "name": source_tag_name,
+                        "type": "html",
+                        "parameter": [
+                            {
+                                "type": "template",
+                                "key": "html",
+                                "value": _gtm_visibility_source_html(
+                                    event_name,
+                                    selectors,
+                                    text_key=str(spec.get("text_key") or "link_text"),
+                                    url_key=str(spec.get("url_key") or "link_url"),
+                                ),
+                            },
+                            {
+                                "type": "boolean",
+                                "key": "supportDocumentWrite",
+                                "value": "false",
+                            },
+                        ],
+                        "firingTriggerId": [pageview_trigger_id] if pageview_trigger_id else [],
+                        "tagFiringOption": "oncePerLoad",
+                    }
+                    if existing_source and existing_source.get("tagId"):
+                        source_tag_id = str(existing_source.get("tagId"))
+                        source_resp = _gtm_request_with_retry(
+                            client,
+                            "PUT",
+                            f"{base}/tags/{source_tag_id}",
+                            headers=headers,
+                            json_body=source_tag_payload,
+                        )
+                        if source_resp.status_code not in [200, 201]:
+                            raise RuntimeError(
+                                f"Visibility source tag update failed for {event_name}: "
+                                f"{source_resp.status_code} {source_resp.text}"
+                            )
+                        updated_tags += 1
+                        existing_tags_by_name[source_tag_name] = {
+                            **dict(existing_source),
+                            "name": source_tag_name,
+                            "tagId": source_tag_id,
+                            "parameter": source_tag_payload["parameter"],
+                        }
+                        record_updated(
+                            deploy_manifest,
+                            "tags",
+                            source_tag_id,
+                            source_tag_name,
+                            event_name=event_name,
+                        )
+                        logs.append(
+                            _gtm_log(
+                                "INFO",
+                                f"Visibility source tag updated for event '{event_name}' "
+                                f"({len(selectors)} selector(s))",
+                            )
+                        )
+                    else:
+                        source_resp = _gtm_request_with_retry(
+                            client,
+                            "POST",
+                            f"{base}/tags",
+                            headers=headers,
+                            json_body=source_tag_payload,
+                        )
+                        if source_resp.status_code not in [200, 201]:
+                            raise RuntimeError(
+                                f"Visibility source tag creation failed for {event_name}: "
+                                f"{source_resp.status_code} {source_resp.text}"
+                            )
+                        source_tag_id = str(source_resp.json().get("tagId", "")).strip()
+                        record_created(
+                            deploy_manifest,
+                            "tags",
+                            source_tag_id,
+                            source_tag_name,
+                            event_name=event_name,
+                        )
+                        created_tags += 1
+                        existing_tags_by_name[source_tag_name] = {
+                            "name": source_tag_name,
+                            "tagId": source_tag_id,
+                            "parameter": source_tag_payload["parameter"],
+                        }
+                        logs.append(
+                            _gtm_log(
+                                "INFO",
+                                f"Visibility source tag created for event '{event_name}' "
                                 f"({len(selectors)} selector(s))",
                             )
                         )

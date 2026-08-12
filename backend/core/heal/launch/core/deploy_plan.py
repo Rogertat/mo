@@ -373,12 +373,14 @@ def _allowed_triggers_for_heal_selection(
         "gallery_interaction",
     }
     feedback_click_keys = {
+        "confirmation_dialogs",
+    }
+    feedback_impression_keys = {
         "loading_indicators",
         "progress_bars",
         "success_messages",
         "error_messages",
         "toast_notifications",
-        "confirmation_dialogs",
     }
     gesture_click_keys = {
         "swipe",
@@ -407,6 +409,8 @@ def _allowed_triggers_for_heal_selection(
             "location",
         } | auth_click_keys | selection_click_keys | navigation_click_keys | popup_click_keys | media_click_keys | feedback_click_keys | gesture_click_keys:
             allowed_triggers.add("click")
+        elif filter_key in feedback_impression_keys:
+            allowed_triggers.update({"viewport", "enters-viewport", "impression", "click"})
         elif filter_key in input_change_keys | selection_change_keys:
             allowed_triggers.add("change")
         elif filter_key in {

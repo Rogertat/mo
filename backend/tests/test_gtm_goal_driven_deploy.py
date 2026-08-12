@@ -764,30 +764,64 @@ def test_gtm_media_family_inject_uses_family_selectors():
     assert any("[data-gallery]" in s for s in by_event["gallery_interaction"]["selectors"])
 
 
+def test_gtm_toast_heal_row_keeps_toast_event_when_remapped_to_cta_click():
+    from core.platform.gtm.deploy_catalog import build_gtm_event_definitions_from_heal_rows
+
+    defs = build_gtm_event_definitions_from_heal_rows(
+        [
+            {
+                "expected_contract": {
+                    "platform": "gtm",
+                    "datalayer_event_name": "cta_click",
+                    "interaction_filter_key": "toast_notifications",
+                    "dimension_mappings": [
+                        {"name": "Link Text", "data_layer_path": "link_text"},
+                    ],
+                }
+            }
+        ]
+    )
+    names = {str(d.get("event_name") or "") for d in defs}
+    assert "toast_notifications" in names
+    assert "cta_click" not in names
+
+
 def test_gtm_feedback_family_inject_uses_family_selectors():
     from core.heal.launch.core.launch_rule_scope import resolve_element_selector_for_heal
     from core.platform.gtm.heal_executor import (
         _collect_gtm_click_inject_specs,
+        _collect_gtm_visibility_inject_specs,
         _ensure_gtm_click_link_parameters,
+        _gtm_visibility_source_html,
         _is_gtm_click_event_definition,
+        _is_gtm_visibility_event_definition,
     )
 
     assert "toast" in resolve_element_selector_for_heal("toast_notifications", {}).lower()
+    assert "notification" in resolve_element_selector_for_heal("toast_notifications", {}).lower()
     assert "dialog" in resolve_element_selector_for_heal("confirmation_dialogs", {}).lower()
     assert "spinner" in resolve_element_selector_for_heal("loading_indicators", {}).lower()
     assert "progress" in resolve_element_selector_for_heal("progress_bars", {}).lower()
     assert "alert" in resolve_element_selector_for_heal("error_messages", {}).lower()
     assert "success" in resolve_element_selector_for_heal("success_messages", {}).lower()
-    assert _is_gtm_click_event_definition({"event_name": "toast_notifications", "parameters": {}})
+    assert _is_gtm_visibility_event_definition(
+        {"event_name": "toast_notifications", "parameters": {}}
+    )
+    assert not _is_gtm_click_event_definition(
+        {"event_name": "toast_notifications", "parameters": {}}
+    )
+    assert _is_gtm_click_event_definition(
+        {"event_name": "confirmation_dialogs", "parameters": {}}
+    )
 
-    keys = (
+    impression_keys = (
         "toast_notifications",
-        "confirmation_dialogs",
         "loading_indicators",
         "progress_bars",
         "success_messages",
         "error_messages",
     )
+    click_keys = ("confirmation_dialogs",)
     heal_rows = [
         {
             "expected_contract": {
@@ -797,17 +831,44 @@ def test_gtm_feedback_family_inject_uses_family_selectors():
             },
             "element_metadata": {},
         }
-        for key in keys
+        for key in impression_keys + click_keys
+    ]
+    # Define Goals remapping toast → cta_click must not steal the toast event name.
+    remapped = [
+        {
+            "expected_contract": {
+                "platform": "gtm",
+                "datalayer_event_name": "cta_click",
+                "interaction_filter_key": "toast_notifications",
+            },
+            "element_metadata": {},
+        }
     ]
     ensured = _ensure_gtm_click_link_parameters(
         [{"event_name": r["expected_contract"]["datalayer_event_name"], "parameters": {}} for r in heal_rows]
+        + [{"event_name": "cta_click", "parameters": {}}]
     )
-    specs = _collect_gtm_click_inject_specs(heal_rows, ensured)
-    by_event = {spec["event_name"]: spec for spec in specs}
-    for key in keys:
-        assert key in by_event
-    assert any("toast" in s.lower() for s in by_event["toast_notifications"]["selectors"])
-    assert any("dialog" in s.lower() for s in by_event["confirmation_dialogs"]["selectors"])
+    click_specs = _collect_gtm_click_inject_specs(heal_rows + remapped, ensured)
+    click_by_event = {spec["event_name"]: spec for spec in click_specs}
+    assert "confirmation_dialogs" in click_by_event
+    assert "toast_notifications" not in click_by_event
+    assert "cta_click" not in click_by_event or all(
+        "toast" not in s.lower() for s in click_by_event.get("cta_click", {}).get("selectors", [])
+    )
+
+    vis_specs = _collect_gtm_visibility_inject_specs(heal_rows + remapped, ensured)
+    vis_by_event = {spec["event_name"]: spec for spec in vis_specs}
+    for key in impression_keys:
+        assert key in vis_by_event
+    assert "toast_notifications" in vis_by_event
+    assert any("toast" in s.lower() for s in vis_by_event["toast_notifications"]["selectors"])
+    html = _gtm_visibility_source_html(
+        "toast_notifications",
+        vis_by_event["toast_notifications"]["selectors"],
+    )
+    assert "MutationObserver" in html
+    assert "toast_notifications" in html
+    assert "dataLayer.push" in html
 
 
 def test_gtm_gesture_family_inject_uses_family_selectors():
