@@ -34,6 +34,7 @@ import {
   enableInteractionEntry,
   fetchInteractionCatalog,
   groupInteractionsByCategory,
+  moveCategoryToTier,
   moveInteractionToTier,
   patchInteractionEntry,
   type InteractionCategoryNode,
@@ -51,6 +52,7 @@ type CategoryRowProps = Readonly<{
   onToggle: () => void
   onToggleActive: (entry: InteractionManagementEntry) => void
   onMoveTier: (entry: InteractionManagementEntry, tierKey: string) => void
+  onMoveCategoryTier: (category: InteractionCategoryNode, tierKey: string) => void
   onEdit: (entry: InteractionManagementEntry) => void
   onDelete: (entry: InteractionManagementEntry) => void
 }>
@@ -64,6 +66,7 @@ function CategoryRow({
   onToggle,
   onToggleActive,
   onMoveTier,
+  onMoveCategoryTier,
   onEdit,
   onDelete,
 }: CategoryRowProps) {
@@ -71,20 +74,44 @@ function CategoryRow({
 
   return (
     <div className="border-b border-[#E5E7EB] last:border-b-0">
-      <button
-        type="button"
-        className="flex w-full items-center gap-3 px-4 py-3.5 text-left hover:bg-muted/30"
-        onClick={onToggle}
-        aria-expanded={expanded}
-      >
-        <Chevron className="h-4 w-4 shrink-0 text-muted-foreground" />
-        <div className="min-w-0 flex-1">
-          <div className="text-sm font-semibold text-foreground">{category.category}</div>
-          <code className="mt-0.5 block text-[11px] font-mono text-muted-foreground">
-            {category.category_key}
-          </code>
-        </div>
+      <div className="flex w-full items-center gap-3 px-4 py-3.5">
+        <button
+          type="button"
+          className="flex min-w-0 flex-1 items-center gap-3 text-left hover:opacity-90"
+          onClick={onToggle}
+          aria-expanded={expanded}
+        >
+          <Chevron className="h-4 w-4 shrink-0 text-muted-foreground" />
+          <div className="min-w-0 flex-1">
+            <div className="text-sm font-semibold text-foreground">{category.category}</div>
+            <code className="mt-0.5 block text-[11px] font-mono text-muted-foreground">
+              {category.category_key}
+            </code>
+          </div>
+        </button>
         <div className="flex shrink-0 items-center gap-2">
+          {showTierSwitch ? (
+            <Select
+              value={currentTierKey}
+              onValueChange={(value) => onMoveCategoryTier(category, value)}
+            >
+              <SelectTrigger
+                className="h-8 w-[9.5rem] text-xs"
+                aria-label={`Move entire ${category.category} family to another tier`}
+                title="Move entire family to another tier"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <SelectValue placeholder="Tier" />
+              </SelectTrigger>
+              <SelectContent>
+                {tiers.map((tier) => (
+                  <SelectItem key={tier.key} value={tier.key}>
+                    {tier.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          ) : null}
           <span className="text-xs text-muted-foreground">{category.interaction_count} total</span>
           <Badge
             variant="outline"
@@ -94,7 +121,7 @@ function CategoryRow({
             {category.active_count} enabled
           </Badge>
         </div>
-      </button>
+      </div>
 
       {expanded ? (
         <div className="border-t border-[#F3F4F6] bg-white">
@@ -401,6 +428,40 @@ export function InteractionManagementPage() {
     }
   }
 
+  const handleMoveCategoryTier = async (
+    category: InteractionCategoryNode,
+    nextTierKey: string
+  ) => {
+    const nextLabel = tiers.find((t) => t.key === nextTierKey)?.name || nextTierKey
+    if (tierKey === nextTierKey) {
+      toast({
+        title: "Already in that tier",
+        description: `${category.category} is already in ${nextLabel}.`,
+      })
+      return
+    }
+    try {
+      const result = await moveCategoryToTier({
+        categoryKey: category.category_key,
+        fromTierKey: tierKey,
+        tierKey: nextTierKey,
+      })
+      toast({
+        title: "Family tier updated",
+        description:
+          result.message ||
+          `Moved ${result.moved} interaction(s) in ${category.category} to ${nextLabel}.`,
+      })
+      await loadCatalog()
+    } catch (error) {
+      toast({
+        title: "Failed to switch family tier",
+        description: error instanceof Error ? error.message : "Unknown error",
+        variant: "destructive",
+      })
+    }
+  }
+
   const confirmDelete = async () => {
     if (!deleteTarget) return
     setIsDeleting(true)
@@ -492,8 +553,8 @@ export function InteractionManagementPage() {
               <span className="font-medium text-foreground">
                 {tiers.find((t) => t.key === tierKey)?.name || tierKey}
               </span>
-              . Use the per-row Tier dropdown to move an interaction (e.g. Button click from Tier
-              1 → Tier 2). Enable/disable only affects this tier for Tier-based audits.
+              . Use the family Tier dropdown to move an entire category, or the per-row dropdown for
+              a single interaction. Selecting the current tier shows that it is already there.
             </p>
           </div>
         ) : (
@@ -539,6 +600,7 @@ export function InteractionManagementPage() {
                 onToggle={() => toggleCategory(category.category_key)}
                 onToggleActive={(entry) => void toggleActive(entry)}
                 onMoveTier={(entry, next) => void handleMoveTier(entry, next)}
+                onMoveCategoryTier={(cat, next) => void handleMoveCategoryTier(cat, next)}
                 onEdit={openEdit}
                 onDelete={setDeleteTarget}
               />

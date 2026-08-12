@@ -349,3 +349,49 @@ def test_enforce_unique_tier_keeps_non_seed_copy(monkeypatch):
     removed = q.enforce_unique_tier_interaction_keys(_Session())
     assert removed == 1
     assert deleted == [1]
+
+
+def test_move_category_to_tier_moves_each_entry(monkeypatch):
+    from core.interaction_management import service as svc
+
+    class _Row:
+        def __init__(self, id_):
+            self.id = id_
+            self.category_key = "click"
+            self.interaction_key = f"k{id_}"
+
+    moved_ids = []
+
+    monkeypatch.setattr(
+        svc,
+        "list_entries",
+        lambda *_a, **_k: [_Row(1), _Row(2), _Row(3)],
+    )
+
+    def _move(_session, entry_id, *, target_tier_key):
+        moved_ids.append((entry_id, target_tier_key))
+        return {"id": entry_id, "tier_key": target_tier_key}
+
+    monkeypatch.setattr(svc, "move_interaction_to_tier", _move)
+
+    result = svc.move_category_to_tier(
+        None,
+        category_key="click",
+        from_tier_key="tier_1",
+        target_tier_key="tier_2",
+    )
+    assert result["moved"] == 3
+    assert moved_ids == [(1, "tier_2"), (2, "tier_2"), (3, "tier_2")]
+
+
+def test_move_category_same_tier_is_noop():
+    from core.interaction_management import service as svc
+
+    result = svc.move_category_to_tier(
+        None,
+        category_key="click",
+        from_tier_key="tier_2",
+        target_tier_key="tier_2",
+    )
+    assert result["moved"] == 0
+    assert "already" in result["message"].lower()

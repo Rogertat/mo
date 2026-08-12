@@ -321,6 +321,43 @@ export async function moveInteractionToTier(
   return (await response.json()) as InteractionManagementEntry
 }
 
+/** Move every interaction in a category/family from one tier to another. */
+export async function moveCategoryToTier(payload: {
+  categoryKey: string
+  fromTierKey: string
+  tierKey: string
+}): Promise<{
+  category_key: string
+  from_tier_key: string
+  tier_key: string
+  moved: number
+  message?: string
+}> {
+  const response = await fetch(
+    `${API_CONFIG.BASE_URL}/interaction-management/interactions/move-category-tier`,
+    {
+      method: "POST",
+      headers: getAuthRequestHeaders(),
+      credentials: "include",
+      body: JSON.stringify({
+        category_key: payload.categoryKey,
+        from_tier_key: payload.fromTierKey,
+        tier_key: payload.tierKey,
+      }),
+    }
+  )
+  if (!response.ok) {
+    throw new Error(await readError(response))
+  }
+  return (await response.json()) as {
+    category_key: string
+    from_tier_key: string
+    tier_key: string
+    moved: number
+    message?: string
+  }
+}
+
 export async function deleteInteractionEntry(entryId: number): Promise<void> {
   const response = await fetch(
     `${API_CONFIG.BASE_URL}/interaction-management/interactions/${entryId}`,

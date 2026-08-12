@@ -79,6 +79,30 @@ class InteractionMoveTierPayload(BaseModel):
         return cleaned
 
 
+class InteractionMoveCategoryTierPayload(BaseModel):
+    """Move every interaction in a category from one tier catalog to another."""
+
+    category_key: str = Field(..., min_length=1, max_length=64)
+    from_tier_key: str = Field(..., min_length=1, max_length=32)
+    tier_key: str = Field(..., min_length=1, max_length=32)
+
+    @field_validator("category_key")
+    @classmethod
+    def normalize_category_key(cls, value: str) -> str:
+        cleaned = (value or "").strip().lower()
+        if not cleaned:
+            raise ValueError("category_key is required")
+        return cleaned
+
+    @field_validator("from_tier_key", "tier_key")
+    @classmethod
+    def normalize_tier_fields(cls, value: str) -> str:
+        cleaned = (value or "").strip().lower()
+        if not cleaned:
+            raise ValueError("tier key is required")
+        return cleaned
+
+
 class InteractionBulkSavePayload(BaseModel):
     profile_type: str = PROFILE_TYPE_DEFAULT
     profile_key: str = "default"

@@ -353,6 +353,71 @@ def _delete_other_tier_copies(
         delete_entry(session, sibling)
 
 
+def move_category_to_tier(
+    session: Session,
+    *,
+    category_key: str,
+    from_tier_key: str,
+    target_tier_key: str,
+) -> Dict[str, Any]:
+    """Move all Tier-profile interactions in a category from one tier to another."""
+    category = str(category_key or "").strip().lower()
+    if not category:
+        raise ValueError("category_key is required")
+
+    source = normalize_selected_profile(
+        PROFILE_TYPE_DOMAIN,
+        None,
+        tier_key=from_tier_key,
+    )
+    target = normalize_selected_profile(
+        PROFILE_TYPE_DOMAIN,
+        None,
+        tier_key=target_tier_key,
+    )
+    if source["profile_key"] == target["profile_key"]:
+        return {
+            "category_key": category,
+            "from_tier_key": source["tier_key"],
+            "tier_key": target["tier_key"],
+            "moved": 0,
+            "skipped": 0,
+            "message": f"Category is already in {target['profile_label']}",
+        }
+
+    source_rows = list_entries(
+        session,
+        profile_type=PROFILE_TYPE_DOMAIN,
+        profile_key=source["profile_key"],
+    )
+    to_move = [
+        row
+        for row in source_rows
+        if str(row.category_key or "").strip().lower() == category
+    ]
+    if not to_move:
+        raise ValueError(
+            f"No interactions found for category '{category}' in {source['profile_label']}"
+        )
+
+    moved = 0
+    for row in list(to_move):
+        entry_id = int(row.id or 0)
+        if not entry_id:
+            continue
+        move_interaction_to_tier(session, entry_id, target_tier_key=target["tier_key"])
+        moved += 1
+
+    return {
+        "category_key": category,
+        "from_tier_key": source["tier_key"],
+        "tier_key": target["tier_key"],
+        "moved": moved,
+        "skipped": 0,
+        "message": f"Moved {moved} interaction(s) to {target['profile_label']}",
+    }
+
+
 def remove_interaction(session: Session, entry_id: int) -> bool:
     row = get_entry_by_id(session, entry_id)
     if not row:

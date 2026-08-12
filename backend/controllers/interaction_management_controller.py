@@ -15,6 +15,7 @@ from core.interaction_management.service import (
     create_interaction,
     list_audit_interaction_scope,
     list_profile_interactions,
+    move_category_to_tier,
     move_interaction_to_tier,
     patch_interaction,
     remove_interaction,
@@ -29,6 +30,7 @@ from models.interaction_management_api_schemas import (
     InteractionDomainCreatePayload,
     InteractionEntryCreatePayload,
     InteractionEntryPatchPayload,
+    InteractionMoveCategoryTierPayload,
     InteractionMoveTierPayload,
 )
 
@@ -193,6 +195,27 @@ def move_interaction_tier(
     require_admin(current_user)
     try:
         return move_interaction_to_tier(db, entry_id, target_tier_key=payload.tier_key)
+    except ValueError as exc:
+        message = str(exc)
+        status = 404 if "not found" in message.lower() else 400
+        raise HTTPException(status_code=status, detail=message) from exc
+
+
+@router.post("/interactions/move-category-tier", response_model=Dict[str, Any])
+def move_category_tier(
+    payload: InteractionMoveCategoryTierPayload,
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """Move an entire category/family of Tier interactions to another tier."""
+    require_admin(current_user)
+    try:
+        return move_category_to_tier(
+            db,
+            category_key=payload.category_key,
+            from_tier_key=payload.from_tier_key,
+            target_tier_key=payload.tier_key,
+        )
     except ValueError as exc:
         message = str(exc)
         status = 404 if "not found" in message.lower() else 400
