@@ -10,6 +10,7 @@ import 'jspdf-autotable';
 import type { AnalyticsPresenceAudit, AnalyticsPresenceScenario } from '@/lib/audit-api';
 import { getDarkSeverityForCategory } from '@/lib/audit-severity-utils';
 import { mapScenarioToCategory } from '@/lib/audit-scenario-category-utils';
+import { regionalGeneratedLabel } from '@/lib/regional-time';
 import {
   getGtmAuditImpact,
   getGtmAuditRecommendation,
@@ -530,7 +531,7 @@ export function transformAuditData(
   return {
     header: {
       title: 'ANALYTICS AUDIT REPORT',
-      generated: new Date().toLocaleString(),
+      generated: regionalGeneratedLabel(),
       url: auditData.url ?? 'N/A',
       healthScore: auditData.health_score ?? 0,
       status: auditData.status_label ?? auditData.overall_status ?? 'Unknown',

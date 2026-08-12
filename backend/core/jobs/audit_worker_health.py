@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import os
 import re
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from core.jobs.audit_task_config import (
     AUDIT_QUEUES,
@@ -17,6 +17,7 @@ from core.jobs.audit_task_config import (
     schedule_api_loop_enabled,
     schedule_beat_enabled,
 )
+from core.jobs.infra_clock import check_infra_clock_skew
 
 logger = logging.getLogger(__name__)
 
@@ -29,6 +30,11 @@ _KNOWN_WORKER_PREFIXES = (
 
 # Hostname-style ids (e.g. celery@1c2d308a5d2c) often mean a foreign container.
 _FOREIGN_HEX_HOST = re.compile(r"^celery@[0-9a-f]{8,}$", re.IGNORECASE)
+
+NO_PAGE_WORKER_REASON = (
+    "no_audit_page_worker: start run-audit-worker.bat "
+    "(audit-page-N consumes audit-page). Page/Deep scan cannot run."
+)
 
 
 def classify_audit_workers(worker_names: List[str]) -> Dict[str, List[str]]:
@@ -137,6 +143,8 @@ def audit_worker_health(*, inspect_workers: bool = True) -> Dict[str, Any]:
 
     foreign = list(probe.get("foreign_workers") or [])
     warnings = _foreign_worker_warnings(foreign)
+    clock = check_infra_clock_skew()
+    warnings.extend(clock.get("warnings") or [])
     if schedule_beat_enabled() is False and schedule_api_loop_enabled():
         # Informational — not a failure; ops often run FastAPI schedule loop.
         pass
@@ -147,7 +155,9 @@ def audit_worker_health(*, inspect_workers: bool = True) -> Dict[str, Any]:
         )
 
     degraded = bool(
-        (durable_orchestration_enabled() and not broker_ok) or foreign
+        (durable_orchestration_enabled() and not broker_ok)
+        or foreign
+        or not clock.get("ok", True)
     )
     status = "ok"
     if degraded:
@@ -180,6 +190,7 @@ def audit_worker_health(*, inspect_workers: bool = True) -> Dict[str, Any]:
             "active_queues": probe.get("active_queues") or {},
         },
         "warnings": warnings,
+        "clock": clock,
         "limits": {
             "discovery_soft": limits.discovery_soft,
             "discovery_hard": limits.discovery_hard,
@@ -226,7 +237,66 @@ def require_control_worker_on_enqueue() -> bool:
     return raw.lower() in ("1", "true", "yes", "on")
 
 
-def check_enqueue_preflight(*, inspect_timeout: float = 2.0) -> Dict[str, Any]:
+def require_page_worker_on_enqueue() -> bool:
+    """When true, refuse Page/Deep enqueue if no ``audit-page`` consumer is up."""
+    raw = (os.getenv("AUDIT_REQUIRE_PAGE_WORKER") or "").strip()
+    if not raw:
+        return durable_orchestration_enabled()
+    return raw.lower() in ("1", "true", "yes", "on")
+
+
+def scan_type_requires_page_worker(scan_type: str) -> bool:
+    """Page and Deep scans dispatch ``audit.scan_page``; Tag Scan does not."""
+    from core.audit.scan_types import SCAN_TYPE_DEEP, SCAN_TYPE_PAGE
+
+    return str(scan_type or "").strip() in {SCAN_TYPE_PAGE, SCAN_TYPE_DEEP}
+
+
+def collect_page_consumers(
+    known_workers: List[str],
+    active_queues: Dict[str, List[str]],
+) -> List[str]:
+    """Workers named ``audit-page-*`` or consuming the ``audit-page`` queue."""
+    ordered: List[str] = []
+    seen = set()
+    for worker, queues in (active_queues or {}).items():
+        if "audit-page" not in (queues or []):
+            continue
+        name = str(worker or "").strip()
+        if name and name not in seen:
+            seen.add(name)
+            ordered.append(name)
+    for raw in known_workers or []:
+        name = str(raw or "").strip()
+        if name.startswith("audit-page-") and name not in seen:
+            seen.add(name)
+            ordered.append(name)
+    return ordered
+
+
+def page_workers_available(
+    health: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Inspect snapshot: whether any worker can consume ``audit.scan_page``."""
+    snapshot = health if health is not None else audit_worker_health(
+        inspect_workers=True
+    )
+    workers = snapshot.get("workers") or {}
+    known = list(workers.get("known") or [])
+    queues = workers.get("active_queues") or {}
+    consumers = collect_page_consumers(known, queues)
+    return {
+        "inspect_ok": bool(workers.get("inspect_ok")),
+        "has_page_worker": bool(consumers),
+        "page_consumers": consumers,
+    }
+
+
+def check_enqueue_preflight(
+    *,
+    inspect_timeout: float = 2.0,
+    scan_type: str = "",
+) -> Dict[str, Any]:
     """Decide whether it is safe to put work on shared audit-* Celery queues.
 
     Foreign workers (e.g. ``celery@1c2d308a5d2c``) can steal ``audit.orchestrate_*``
@@ -249,6 +319,9 @@ def check_enqueue_preflight(*, inspect_timeout: float = 2.0) -> Dict[str, Any]:
             str(w).startswith(p) for p in _KNOWN_WORKER_PREFIXES
         )
     ]
+    active_queues = (health.get("workers") or {}).get("active_queues") or {}
+    page_consumers = collect_page_consumers(known, active_queues)
+    has_page = bool(page_consumers)
 
     result: Dict[str, Any] = {
         "ok": True,
@@ -261,6 +334,8 @@ def check_enqueue_preflight(*, inspect_timeout: float = 2.0) -> Dict[str, Any]:
         "orchestrator_consumers": orchestrator_consumers,
         "foreign_on_orchestrator": foreign_on_orchestrator,
         "has_control_worker": has_control,
+        "has_page_worker": has_page,
+        "page_consumers": page_consumers,
         "warnings": list(health.get("warnings") or []),
     }
 
@@ -285,6 +360,16 @@ def check_enqueue_preflight(*, inspect_timeout: float = 2.0) -> Dict[str, Any]:
             "no_audit_control_worker: start run-audit-worker.bat "
             "(audit-control consumes audit-orchestrator)."
         )
+        return result
+
+    if (
+        scan_type_requires_page_worker(scan_type)
+        and require_page_worker_on_enqueue()
+        and inspect_ok
+        and not has_page
+    ):
+        result["ok"] = False
+        result["reason"] = NO_PAGE_WORKER_REASON
         return result
 
     return result

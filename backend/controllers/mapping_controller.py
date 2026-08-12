@@ -5,6 +5,7 @@ from sqlmodel import Session, select
 from typing import List, Optional, Dict, Any
 from datetime import datetime, timezone, timedelta
 from models import MapGoalIndustryDB, Industry as IndustryDB
+from models.base import utc_now
 import json
 import uuid
 import logging
@@ -3150,8 +3151,8 @@ def get_analytics_status(
         response = {
             "status": "completed",
             "message": "Analytics testing completed successfully",
-            "started_at": datetime.now().isoformat(),
-            "completed_at": datetime.now().isoformat()
+            "started_at": utc_now().isoformat(),
+            "completed_at": utc_now().isoformat()
         }
         
         return response
@@ -3256,7 +3257,7 @@ def get_analytics_logs(
     Get the logs of an analytics testing job
     """
     try:
-        current_time = datetime.now()
+        current_time = utc_now()
         time_str = current_time.strftime("%I:%M:%S %p")
         
         logs = [

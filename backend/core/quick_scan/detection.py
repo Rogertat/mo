@@ -7,6 +7,7 @@ import json
 import logging
 import re
 from datetime import datetime
+from models.base import utc_now
 from typing import Any, Dict, List, Optional, Set
 
 from core.platform.aep_websdk.scan_detector import aep_websdk_present
@@ -398,7 +399,7 @@ def compile_results(
         "ga_detected": ga_detected,
         "ga_requests": state.ga_requests,
         "js_objects": js_check,
-        "scan_timestamp": datetime.now().isoformat(),
+        "scan_timestamp": utc_now().isoformat(),
     }
 
 

@@ -78,7 +78,7 @@ class ProfileProofDriver:
         url = normalize_heal_proof_url(row.get("source_url") or row.get("url"))
         correlation_id = str(row.get("_correlation_id") or "")
         is_control = bool(row.get("_control"))
-        driver_key = resolve_proof_driver_key(row)
+        driver_key = get_proof_driver_key_for_row(row)
         wait_ms = proof_wait_ms_for_row(row)
         datalayer_event_name = str(row.get("datalayer_event_name") or "")
         event_id = row.get("event_id")
@@ -102,6 +102,8 @@ class ProfileProofDriver:
         page.on("request", on_request)
         await page.add_init_script(DATA_LAYER_HOOK_SCRIPT)
 
+        from core.heal.launch.core.proof_drivers.registry import filter_key_from_heal_row
+
         context = {
             "source_url": url,
             "scenario_id": row.get("scenario_id"),
@@ -114,7 +116,8 @@ class ProfileProofDriver:
                 else None
             )
             or row.get("element_selector"),
-            "interaction_filter_key": row.get("interaction_filter_key"),
+            "interaction_filter_key": filter_key_from_heal_row(row)
+            or row.get("interaction_filter_key"),
             "datalayer_event_name": datalayer_event_name,
         }
 
@@ -183,13 +186,20 @@ def proof_wait_ms_for_row(row: Dict[str, Any]) -> int:
     """Read proof_wait_ms from row or resolve from interaction profile."""
     explicit = row.get("proof_wait_ms")
     if explicit is not None:
-        return int(explicit)
-    try:
-        from core.heal.launch.interactions.registry import get_profile_for_row
+        wait = int(explicit)
+    else:
+        try:
+            from core.heal.launch.interactions.registry import get_profile_for_row
 
-        return get_profile_for_row(row).proof_wait_ms
-    except (KeyError, ValueError):
-        return 500
+            wait = get_profile_for_row(row).proof_wait_ms
+        except (KeyError, ValueError):
+            wait = 500
+    driver = get_proof_driver_key_for_row(row)
+    if driver == "gesture":
+        return max(wait, 1200)
+    if driver != "page_load":
+        return max(wait, 1500)
+    return wait
 
 
 __all__ = [

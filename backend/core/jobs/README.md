@@ -120,6 +120,31 @@ enforce run deadline). See ``docs/v2/AUDIT_SCHEDULER_CELERY_REDIS.md``.
 py -m core.jobs.audit_worker_health
 ```
 
+### Clock sync (Celery drift warnings)
+
+Celery may log ``Substantial drift … may mean clocks are out of sync`` when **solo**
+page/discovery workers block on Chrome/CDP and gossip heartbeats stall — that is
+often a **false positive**, not bad NTP.
+
+Verify real infrastructure skew (local host vs Redis ``TIME`` on the broker):
+
+```bat
+scripts\check-clock-sync.ps1
+py -m core.jobs.infra_clock
+```
+
+If skew exceeds 2s, resync Windows (**Administrator** shell):
+
+```bat
+scripts\fix-windows-clock-sync.ps1
+```
+
+Also ensure the **Redis host** runs NTP/chrony. After any clock fix, restart
+``run-audit-worker.bat`` and ``run-audit-beat.bat``.
+
+Windows page/discovery workers use ``--without-gossip`` so long scans do not emit
+misleading drift warnings; health still uses ``inspect.ping()`` / ``active_queues()``.
+
 ## Queues
 
 | Queue | Task |
@@ -151,6 +176,24 @@ entries = list_dead_letters(audit_session_id)
 `scan_page_task` calls ``record_dead_letter`` when a page fails terminally
 (after retries) or returns a soft-fail collection result. Entries are
 inspectable; requeue is an operator/tooling concern (not automatic).
+
+## Pipeline hop logs
+
+Structured checkpoints for claim → enqueue → lease → complete → aggregate.
+Grep worker/API/Beat logs:
+
+```text
+audit_trace event=hop_claim
+audit_trace event=hop_enqueue
+audit_trace event=hop_lease
+audit_trace event=hop_complete
+audit_trace event=hop_fail
+audit_trace event=hop_aggregate_dispatch
+audit_trace event=hop_aggregate
+```
+
+Filter one run with ``scan_id`` / ``audit_session_id`` in the same line.
+Helper: ``core.jobs.audit_worker_trace.log_pipeline_hop``.
 
 ## After-start mode markers
 

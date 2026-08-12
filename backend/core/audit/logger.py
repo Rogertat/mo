@@ -12,6 +12,9 @@ from datetime import datetime, timezone
 from typing import Dict, List, Any, Optional
 from pathlib import Path
 
+from models.base import utc_now
+from util.utc_time import utc_filename_stamp
+
 from core.audit.step_tracker import (
     AuditStepTracker,
     STATUS_FAILURE,
@@ -34,7 +37,7 @@ class AuditLogger:
         self.task_id = task_id
         self.audit_type = str(audit_type or "launch").strip().lower() or "launch"
         self.logs: List[Dict[str, Any]] = []
-        self.start_time = datetime.now(timezone.utc)
+        self.start_time = utc_now()
         self.current_url = None
         self._step_trackers: Dict[str, AuditStepTracker] = {}
         self._step_tracker_lock = threading.Lock()
@@ -174,7 +177,7 @@ class AuditLogger:
             return
 
         logs_dir = get_crawl_logs_dir(self.audit_type)
-        date_str = datetime.now().strftime("%Y%m%d_%H%M%S")
+        date_str = utc_filename_stamp()
         log_file = logs_dir / f"audit_{date_str}_{self.audit_session_id}.txt"
         self.log_file_path = log_file
 
@@ -195,7 +198,7 @@ class AuditLogger:
         """Log a message with structured data"""
         effective_url = self._resolve_log_url(url, data)
         log_entry = {
-            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "timestamp": utc_now().isoformat(),
             "audit_session_id": self.audit_session_id,
             "level": level.upper(),
             "message": message,
@@ -333,7 +336,7 @@ class AuditLogger:
                 "payload": {
                     "level": level.upper(),
                     "message": message,
-                    "timestamp": datetime.now(timezone.utc).isoformat(),
+                    "timestamp": utc_now().isoformat(),
                     "audit_session_id": self.audit_session_id,
                     "project_id": self.project_id,
                     "url": effective_url,
@@ -526,7 +529,7 @@ class AuditLogger:
                     "scenario_id": scenario_id,
                     "status": status,
                     "evidence": evidence or [],
-                    "timestamp": datetime.now(timezone.utc).isoformat(),
+                    "timestamp": utc_now().isoformat(),
                     "audit_session_id": self.audit_session_id,
                     "project_id": self.project_id,
                     "url": self.current_url,
@@ -538,7 +541,7 @@ class AuditLogger:
     
     def audit_complete(self, health_score: int, total_scenarios: int, passed: int, failed: int, warnings: int):
         """Log audit completion"""
-        duration = (datetime.now(timezone.utc) - self.start_time).total_seconds()
+        duration = (utc_now() - self.start_time).total_seconds()
         
         self.success("Analytics presence audit completed", {
             "health_score": health_score,
@@ -566,7 +569,7 @@ class AuditLogger:
                     "failed_scenarios": failed,
                     "warning_scenarios": warnings,
                     "duration_seconds": duration,
-                    "timestamp": datetime.now(timezone.utc).isoformat(),
+                    "timestamp": utc_now().isoformat(),
                     "audit_session_id": self.audit_session_id,
                     "project_id": self.project_id,
                     "url": self.current_url,
@@ -583,7 +586,7 @@ class AuditLogger:
     
     def get_summary(self) -> Dict[str, Any]:
         """Get audit summary"""
-        duration = (datetime.now(timezone.utc) - self.start_time).total_seconds()
+        duration = (utc_now() - self.start_time).total_seconds()
         
         return {
             "audit_session_id": self.audit_session_id,
@@ -647,10 +650,10 @@ class AuditLogManager:
                             ts_str = ts.isoformat()
                         else:
                             from datetime import datetime, timezone as _tz
-                            ts_str = datetime.now(_tz.utc).isoformat()
+                            ts_str = utc_now().isoformat()
                     except Exception:
                         from datetime import datetime, timezone as _tz
-                        ts_str = datetime.now(_tz.utc).isoformat()
+                        ts_str = utc_now().isoformat()
 
                     logs.append({
                         "timestamp": ts_str,
@@ -697,7 +700,7 @@ class AuditLogManager:
     @staticmethod
     def cleanup_old_logs(days: int = 30):
         """Clean up audit logs older than specified days"""
-        cutoff_time = datetime.now(timezone.utc).timestamp() - (days * 24 * 60 * 60)
+        cutoff_time = utc_now().timestamp() - (days * 24 * 60 * 60)
 
         for logs_dir in AuditLogManager._audit_file_search_dirs():
             if not logs_dir.exists():

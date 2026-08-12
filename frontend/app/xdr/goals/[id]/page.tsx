@@ -36,6 +36,7 @@ import {
   type IdentityNamespaceSelection,
 } from "@/components/identity-namespace-selector";
 import { useParams, useSearchParams, useNavigate } from "react-router-dom";
+import { useRegionalTime } from "@/context/regional-time-context";
 import {
   getProjectById,
   type Project,
@@ -1332,6 +1333,7 @@ function getAdobeFallbackEventName(name: string): string {
 }
 
 export default function GoalDefinition() {
+  const { formatDate } = useRegionalTime();
   const params = useParams();
   const projectId = Number.parseInt(params.id as string);
   const [project, setProject] = useState<Project | null>(null);
@@ -2540,15 +2542,6 @@ export default function GoalDefinition() {
       // Fetch project complete details and store in sessionStorage
       const result = await getProjectCompleteDetailsAction(project.id);
       if (result.success && result.data) {
-        // Format date as 'Month DD, YYYY'
-        const formatDate = (dateStr: string) => {
-          const date = new Date(dateStr);
-          return date.toLocaleDateString("en-US", {
-            year: "numeric",
-            month: "long",
-            day: "2-digit",
-          });
-        };
         const details = {
           goals: result.data.goals ?? [],
           project_title: project.name,

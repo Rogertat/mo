@@ -86,6 +86,13 @@ async def _act_click(page: Any, _payload: Dict[str, Any]) -> None:
     await page.click("a, button", timeout=5000)
 
 
+async def _act_gesture(page: Any, payload: Dict[str, Any]) -> None:
+    """Replay a ≥40px swipe/drag so custom-code gesture rules fire during proof."""
+    from core.heal.gesture_proof import perform_proof_gesture
+
+    await perform_proof_gesture(page, payload)
+
+
 async def _act_hover(page: Any, _payload: Dict[str, Any]) -> None:
     await page.hover("a, button", timeout=5000)
 
@@ -219,13 +226,12 @@ _DEFAULT_ACTIONS: Dict[str, Action] = {
     "pageload": _act_pageload,
     "submit": _act_submit,
     "searchsubmit": _act_searchsubmit,
-    # Gesture custom-code rules: click the scoped control so proof can still exercise the page;
-    # full touch simulation is deferred to live gesture hardware checks.
-    "gestureswipe": _act_click,
-    "gesturedrag": _act_click,
-    "gesturepinch": _act_click,
-    "gesturepull": _act_click,
-    "gesturelongpress": _act_click,
+    # Gesture custom-code rules fire on real swipe/drag, not click.
+    "gestureswipe": _act_gesture,
+    "gesturedrag": _act_gesture,
+    "gesturepinch": _act_gesture,
+    "gesturepull": _act_gesture,
+    "gesturelongpress": _act_gesture,
 }
 
 

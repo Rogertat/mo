@@ -23,6 +23,10 @@ type AuditWizardInteractionPickerProps = {
   readonly auditType?: string
   readonly className?: string
   /**
+   * When set, only these interaction keys are offered (tier / default catalog).
+   */
+  readonly allowedKeys?: readonly string[]
+  /**
    * `default` — scrollable category list + detail pane.
    * `split` — one category at a time with left/right navigation (no nested scroll box).
    */
@@ -52,6 +56,7 @@ export function AuditWizardInteractionPicker({
   onChange,
   auditType,
   className,
+  allowedKeys,
   layout = "default",
   hideHeading = false,
 }: AuditWizardInteractionPickerProps) {
@@ -130,22 +135,37 @@ export function AuditWizardInteractionPicker({
     return entry.supported
   }
 
-  const supportedFilterOptions = useMemo(
-    () => filterOptions.filter((item) => isKeySupported(item.key)),
-    [filterOptions, capabilityByKey]
-  )
+  const supportedFilterOptions = useMemo(() => {
+    const allowed =
+      allowedKeys && allowedKeys.length > 0
+        ? new Set(allowedKeys.map((key) => key.trim().toLowerCase()).filter(Boolean))
+        : null
+    return filterOptions.filter((item) => {
+      if (!isKeySupported(item.key)) return false
+      if (!allowed) return true
+      return allowed.has(item.key.trim().toLowerCase())
+    })
+  }, [filterOptions, capabilityByKey, allowedKeys])
 
   useEffect(() => {
-    if (!capabilities) return
-    const filtered = value.filter((key) => isKeySupported(key))
+    if (!capabilities && !allowedKeys?.length) return
+    const allowed =
+      allowedKeys && allowedKeys.length > 0
+        ? new Set(allowedKeys.map((key) => key.trim().toLowerCase()).filter(Boolean))
+        : null
+    const filtered = value.filter((key) => {
+      if (!isKeySupported(key)) return false
+      if (!allowed) return true
+      return allowed.has(key.trim().toLowerCase())
+    })
     if (filtered.length !== value.length) {
       onChange(filtered)
     }
-  }, [capabilities, capabilityByKey])
+  }, [capabilities, capabilityByKey, allowedKeys])
 
   const taxonomyGroups = useMemo(
-    () => groupFilterKeysByCategory(filterOptions),
-    [filterOptions]
+    () => groupFilterKeysByCategory(supportedFilterOptions),
+    [supportedFilterOptions]
   )
 
   const normalizedSearch = searchQuery.trim().toLowerCase()

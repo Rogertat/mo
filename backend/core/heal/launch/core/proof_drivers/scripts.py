@@ -107,14 +107,16 @@ async def _trusted_selector_click(page, selector: str, *, label: str = "") -> bo
                         filtered = filter_fn(has_text=label)
                         count_fn = getattr(filtered, "count", None)
                         if callable(count_fn) and int(await count_fn()) > 0:
-                            await filtered.first.click(timeout=5000, force=True)
+                            await filtered.first.click(
+                                timeout=5000, force=True, prevent_navigation=True
+                            )
                             return True
                     except Exception:  # noqa: BLE001
                         pass
             count_fn = getattr(loc, "count", None)
             if callable(count_fn) and int(await count_fn()) <= 0:
                 return False
-            await loc.first.click(timeout=5000, force=True)
+            await loc.first.click(timeout=5000, force=True, prevent_navigation=True)
             return True
         click_fn = getattr(page, "click", None)
         if callable(click_fn):
@@ -123,6 +125,13 @@ async def _trusted_selector_click(page, selector: str, *, label: str = "") -> bo
     except Exception:  # noqa: BLE001
         return False
     return False
+
+
+async def gesture_interaction(page, context: Dict[str, Any]) -> None:
+    """Replay a real swipe/drag so custom-code gesture heals fire during proof."""
+    from core.heal.gesture_proof import perform_proof_gesture
+
+    await perform_proof_gesture(page, context if isinstance(context, dict) else {})
 
 
 async def click_interaction(page, context: Dict[str, Any]) -> None:
@@ -136,8 +145,13 @@ async def click_interaction(page, context: Dict[str, Any]) -> None:
     # tokens like "card_listing" as querySelector targets.
     from core.heal.launch.core.launch_rule_scope import (
         is_feedback_impression_interaction,
+        is_gesture_interaction,
         resolve_element_selector_for_heal,
     )
+
+    if is_gesture_interaction(filter_key) or "swipe" in scenario_id:
+        await gesture_interaction(page, context)
+        return
 
     element_for_selector = {
         **element,
@@ -198,15 +212,19 @@ async def click_interaction(page, context: Dict[str, Any]) -> None:
         clicked = await page.evaluate(
             """
             (sel) => {
-              const all = Array.from(document.querySelectorAll(sel));
+              let all = [];
+              try { all = Array.from(document.querySelectorAll(sel)); } catch (e) { return false; }
               const target = all.find((node) => {
                 const r = node.getBoundingClientRect();
-                return r.width > 0 && r.height > 0;
+                const st = window.getComputedStyle(node);
+                return r.width > 0 && r.height > 0 && st.display !== 'none' && st.visibility !== 'hidden';
               }) || all[0];
               if (!target) return false;
-              target.dispatchEvent(
-                new MouseEvent('click', { bubbles: true, cancelable: true, view: window })
-              );
+              target.scrollIntoView({ block: 'center', inline: 'nearest' });
+              if (target.tagName === 'A') {
+                target.addEventListener('click', (evt) => { evt.preventDefault(); }, { capture: true, once: true });
+              }
+              target.click();
               return true;
             }
             """,

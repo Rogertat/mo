@@ -2,11 +2,15 @@ import logging
 import logging.handlers
 import os
 from pathlib import Path
-from datetime import datetime
+from datetime import datetime, timezone
 import json
 
+from util.utc_time import ensure_process_utc, utc_filename_stamp
 
-LOG_FORMAT_STANDARD = "%(asctime)s - %(name)s - %(levelname)s - %(message)s"
+ensure_process_utc()
+
+LOG_FORMAT_STANDARD = "%(asctime)s UTC - %(name)s - %(levelname)s - %(message)s"
+LOG_DATEFMT_UTC = "%Y-%m-%d %H:%M:%S"
 
 # Set ENABLE_LOGS=true to emit logs to console and a per-run text file (default: false).
 # Set INTERACTION_LOG=true (with ENABLE_LOGS) to emit crawl/heal .txt run files (default: false).
@@ -184,14 +188,28 @@ def get_current_celery_log_path() -> Path | None:
 
 
 def _generate_run_log_path(logs_dir: Path, prefix: str = "application") -> Path:
-    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    timestamp = utc_filename_stamp()
     return logs_dir / f"{prefix}_{timestamp}.log"
 
 
 def _generate_celery_log_path(logs_dir: Path) -> Path:
     """Unique per process so concurrent solo workers do not clobber one file."""
-    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    timestamp = utc_filename_stamp()
     return logs_dir / f"celery_{timestamp}_{os.getpid()}.log"
+
+
+class UtcFormatter(logging.Formatter):
+    """Format log record timestamps in UTC."""
+
+    def formatTime(self, record, datefmt=None):
+        dt = datetime.fromtimestamp(record.created, tz=timezone.utc)
+        if datefmt:
+            return dt.strftime(datefmt)
+        return dt.isoformat(timespec="seconds")
+
+
+def _make_utc_formatter(fmt: str) -> UtcFormatter:
+    return UtcFormatter(fmt, datefmt=LOG_DATEFMT_UTC)
 
 
 def attach_celery_file_handler(logger: logging.Logger | None = None) -> Path | None:
@@ -215,12 +233,7 @@ def attach_celery_file_handler(logger: logging.Logger | None = None) -> Path | N
     path = _generate_celery_log_path(celery_dir)
     handler = logging.FileHandler(path, mode="w", encoding="utf-8")
     handler.setLevel(logging.INFO)
-    handler.setFormatter(
-        logging.Formatter(
-            LOG_FORMAT_STANDARD,
-            datefmt="%Y-%m-%d %H:%M:%S",
-        )
-    )
+    handler.setFormatter(_make_utc_formatter(LOG_FORMAT_STANDARD))
     target.addHandler(handler)
     _celery_file_handler = handler
     _current_celery_log_path = path
@@ -256,10 +269,7 @@ def _configure_heal_domain_logging(logger_name: str) -> None:
     handler = SafeUnicodeStreamHandler()
     handler.setLevel(logging.INFO)
     handler.setFormatter(
-        logging.Formatter(
-            "%(asctime)s - HEAL - %(levelname)s - %(message)s",
-            datefmt="%Y-%m-%d %H:%M:%S",
-        )
+        _make_utc_formatter("%(asctime)s UTC - HEAL - %(levelname)s - %(message)s")
     )
     heal_logger.addHandler(handler)
 
@@ -287,10 +297,7 @@ def _configure_api_access_logging() -> None:
     handler = SafeUnicodeStreamHandler()
     handler.setLevel(logging.INFO)
     handler.setFormatter(
-        logging.Formatter(
-            "%(asctime)s - API - %(levelname)s - %(message)s",
-            datefmt="%Y-%m-%d %H:%M:%S",
-        )
+        _make_utc_formatter("%(asctime)s UTC - API - %(levelname)s - %(message)s")
     )
     api_logger.addHandler(handler)
 
@@ -314,7 +321,7 @@ class SafeUnicodeStreamHandler(logging.StreamHandler):
             self.handleError(record)
 
 
-class ColoredFormatter(logging.Formatter):
+class ColoredFormatter(UtcFormatter):
     """Colored formatter for console output"""
     
     # ANSI color codes
@@ -341,12 +348,14 @@ class ColoredFormatter(logging.Formatter):
         
         return formatted
 
-class JSONFormatter(logging.Formatter):
+class JSONFormatter(UtcFormatter):
     """JSON formatter for structured logging"""
     
     def format(self, record):
         log_entry = {
-            "timestamp": datetime.fromtimestamp(record.created).isoformat(),
+            "timestamp": datetime.fromtimestamp(
+                record.created, tz=timezone.utc
+            ).isoformat(),
             "level": record.levelname,
             "logger": record.name,
             "message": record.getMessage(),
@@ -401,17 +410,14 @@ def _configure_root_logging(
     logging.disable(logging.NOTSET)
     root_logger.setLevel(logging.INFO)
 
-    text_formatter = logging.Formatter(
-        LOG_FORMAT_STANDARD,
-        datefmt="%Y-%m-%d %H:%M:%S",
-    )
+    text_formatter = _make_utc_formatter(LOG_FORMAT_STANDARD)
 
     console_handler = SafeUnicodeStreamHandler()
     console_handler.setLevel(logging.INFO)
     console_handler.setFormatter(
         ColoredFormatter(
             LOG_FORMAT_STANDARD,
-            datefmt="%Y-%m-%d %H:%M:%S",
+            datefmt=LOG_DATEFMT_UTC,
         )
     )
     root_logger.addHandler(console_handler)

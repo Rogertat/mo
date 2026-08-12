@@ -987,12 +987,25 @@ async def wait_for_expected_beacon(
     return matched
 
 
-async def click_selector(tab: Any, selector: str) -> bool:
+async def click_selector(
+    tab: Any, selector: str, *, prevent_navigation: bool = False
+) -> bool:
     script = f"""
     (() => {{
-      const el = document.querySelector({json.dumps(selector)});
+      let nodes = [];
+      try {{ nodes = Array.from(document.querySelectorAll({json.dumps(selector)})); }}
+      catch (e) {{ return false; }}
+      const visible = nodes.find((el) => {{
+        const r = el.getBoundingClientRect();
+        const st = window.getComputedStyle(el);
+        return r.width > 0 && r.height > 0 && st.display !== 'none' && st.visibility !== 'hidden';
+      }});
+      const el = visible || nodes[0];
       if (!el) return false;
       el.scrollIntoView({{block: 'center', inline: 'nearest'}});
+      if ({json.dumps(bool(prevent_navigation))} && el.tagName === 'A') {{
+        el.addEventListener('click', (evt) => {{ evt.preventDefault(); }}, {{ capture: true, once: true }});
+      }}
       el.click();
       return true;
     }})()

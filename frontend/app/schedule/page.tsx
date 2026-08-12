@@ -30,6 +30,13 @@ import { ScanTypePicker } from "@/components/ui/scan-type-picker"
 import { AuditWizardInteractionPicker } from "@/components/ui/audit-wizard-interaction-picker"
 import { ManualUrlEntryPanel, normalizeManualUrlList } from "@/components/manual-url-entry-panel"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
 import { SmartScanStep } from "@/components/smart-scan-step"
 import { AuditApiService, type AuditSchedule, type QuickScanResponse } from "@/lib/audit-api"
 import { ProjectsApi, type Project } from "@/lib/api/projects-api"
@@ -69,7 +76,16 @@ import {
 } from "@/lib/schedule-ui"
 import { getStoredUserRole, isViewerRole } from "@/lib/user-roles"
 import { scheduleAuditTypeSelectOptions } from "@/lib/audit-reaudit-dialog-types"
+import {
+  fetchAuditInteractionScope,
+  type AuditInteractionScopeMode,
+} from "@/lib/interaction-management"
 import { cn } from "@/lib/utils"
+import { useRegionalTime } from "@/context/regional-time-context"
+import {
+  dateTimeLocalToUtcIso,
+  isPastRegionalDateTimeInput,
+} from "@/lib/regional-time"
 
 type DiagnoseStatus = "idle" | "preparing" | "scanning" | "ready" | "failed" | "no_tools"
 
@@ -86,41 +102,22 @@ function withUrlScheme(value: string): string {
     : `https://${trimmed}`
 }
 
-function parseBackendDateTime(value?: string | null): Date | null {
-  if (!value) return null
-  const hasTimezone = /(?:Z|[+-]\d{2}:\d{2})$/.test(value)
-  const normalized = hasTimezone ? value : `${value}Z`
-  const date = new Date(normalized)
-  if (Number.isNaN(date.getTime())) return null
-  return date
-}
-
-function formatDateTime(value?: string | null): string {
-  const date = parseBackendDateTime(value)
-  if (!date) return "—"
-  return date.toLocaleString(undefined, {
-    year: "numeric",
-    month: "short",
-    day: "2-digit",
-    hour: "numeric",
-    minute: "2-digit",
-    hour12: true,
-  })
-}
-
-function nowLocalDateTimeInput(): string {
-  const now = new Date()
-  const local = new Date(now.getTime() - now.getTimezoneOffset() * 60000)
-  return local.toISOString().slice(0, 16)
-}
-
-function isPastDateTimeInput(value: string): boolean {
-  if (!value) return false
-  return new Date(value).getTime() < Date.now()
-}
-
 function resolveAllInteractionKeys(): string[] {
   return getActiveFilterKeysSync().map((item) => item.key)
+}
+
+async function loadCatalogInteractionKeys(
+  mode: AuditInteractionScopeMode,
+  selectedTier: string
+): Promise<{ keys: string[]; tiers: { key: string; name: string }[] }> {
+  const scope = await fetchAuditInteractionScope({
+    mode,
+    tierKey: mode === "tier" ? selectedTier : undefined,
+  })
+  return {
+    keys: Array.isArray(scope.interaction_keys) ? scope.interaction_keys : [],
+    tiers: Array.isArray(scope.tiers) && scope.tiers.length ? scope.tiers : [],
+  }
 }
 
 function showsInteractionPicker(scanType: ScanType): boolean {
@@ -138,6 +135,7 @@ function getCreateWizardSteps(scanType: ScanType): CreateWizardStep[] {
 export default function SchedulePage() {
   const navigate = useNavigate()
   const { toast } = useToast()
+  const { formatDateTime, nowDateTimeInput, ianaTimeZone } = useRegionalTime()
   const isViewerUser = isViewerRole(getStoredUserRole())
 
   const [schedules, setSchedules] = useState<AuditSchedule[]>([])
@@ -157,6 +155,16 @@ export default function SchedulePage() {
   const [auditType, setAuditType] = useState("aep_websdk")
   const [toolOptions, setToolOptions] = useState<{ value: string; label: string }[]>([])
   const [interactionScope, setInteractionScope] = useState<string[]>([])
+  const [scopeMode, setScopeMode] = useState<AuditInteractionScopeMode>("default")
+  const [tierKey, setTierKey] = useState("tier_1")
+  const [tierOptions, setTierOptions] = useState<{ key: string; name: string }[]>([
+    { key: "tier_1", name: "Tier 1" },
+    { key: "tier_2", name: "Tier 2" },
+    { key: "tier_3", name: "Tier 3" },
+    { key: "not_applicable", name: "Non Relevant" },
+  ])
+  const [catalogKeys, setCatalogKeys] = useState<string[] | null>(null)
+  const [scopeLoading, setScopeLoading] = useState(false)
   const [scheduleType, setScheduleType] = useState<"once" | "interval_days">("once")
   const [runAt, setRunAt] = useState("")
   const [intervalDays, setIntervalDays] = useState(7)
@@ -207,6 +215,37 @@ export default function SchedulePage() {
     setInteractionScope(scope)
   }, [])
 
+  const refreshCatalogScope = useCallback(
+    async (
+      mode: AuditInteractionScopeMode,
+      selectedTier: string,
+      { autoSelect }: { autoSelect: boolean }
+    ) => {
+      setScopeLoading(true)
+      try {
+        const { keys, tiers } = await loadCatalogInteractionKeys(mode, selectedTier)
+        if (tiers.length) setTierOptions(tiers)
+        setCatalogKeys(keys)
+        if (autoSelect) {
+          setInteractionScope(keys)
+        } else {
+          setInteractionScope((prev) => prev.filter((key) => keys.includes(key)))
+        }
+      } catch (error) {
+        console.warn("Failed to load interaction catalog scope", error)
+        await ensureAuditInteractionFiltersLoaded()
+        const fallback = resolveAllInteractionKeys()
+        setCatalogKeys(mode === "default" ? fallback : [])
+        if (autoSelect && mode === "default") {
+          setInteractionScope(fallback)
+        }
+      } finally {
+        setScopeLoading(false)
+      }
+    },
+    []
+  )
+
   const applyScanTypeChange = (next: ScanType) => {
     setScanType(next)
     if (next !== SCAN_TYPE_PAGE) {
@@ -219,12 +258,11 @@ export default function SchedulePage() {
       return
     }
     if (scanTypeAutoSelectsInteractions(next)) {
-      void ensureAuditInteractionFiltersLoaded().then(() => {
-        setInteractionScope(resolveAllInteractionKeys())
-      })
+      void refreshCatalogScope(scopeMode, tierKey, { autoSelect: true })
       return
     }
     setInteractionScope([])
+    void refreshCatalogScope(scopeMode, tierKey, { autoSelect: false })
   }
 
   const validateWizardStep = (step: CreateWizardStep): string | null => {
@@ -262,11 +300,14 @@ export default function SchedulePage() {
     setCreateStep(wizardSteps[idx - 1]!)
   }
 
-  const goWizardNext = () => {
+  const goWizardNext = async () => {
     const error = validateWizardStep(createStep)
     if (error) {
       toast({ title: "Almost there", description: error, variant: "destructive" })
       return
+    }
+    if (createStep === "scan" && scanTypeAutoSelectsInteractions(scanType)) {
+      await refreshCatalogScope(scopeMode, tierKey, { autoSelect: true })
     }
     const idx = wizardSteps.indexOf(createStep)
     if (idx < 0 || idx >= wizardSteps.length - 1) return
@@ -274,16 +315,14 @@ export default function SchedulePage() {
   }
 
   useEffect(() => {
-    if (!showCreate || !scanTypeAutoSelectsInteractions(scanType) || !canConfigureSchedule) return
-    let cancelled = false
-    void ensureAuditInteractionFiltersLoaded().then(() => {
-      if (cancelled) return
-      setInteractionScope((prev) => (prev.length > 0 ? prev : resolveAllInteractionKeys()))
-    })
-    return () => {
-      cancelled = true
+    if (!canConfigureSchedule) return
+    if (createStep === "interactions" && scanType === SCAN_TYPE_PAGE) {
+      void refreshCatalogScope(scopeMode, tierKey, { autoSelect: false })
     }
-  }, [showCreate, scanType, canConfigureSchedule])
+    if (createStep === "scan" && scanType === SCAN_TYPE_DEEP) {
+      void refreshCatalogScope(scopeMode, tierKey, { autoSelect: true })
+    }
+  }, [canConfigureSchedule, createStep, scanType, scopeMode, tierKey, refreshCatalogScope])
 
   const loadData = async () => {
     setIsLoading(true)
@@ -330,6 +369,10 @@ export default function SchedulePage() {
     setManualUrls([""])
     setManualUrlError("")
     setInteractionScope([])
+    setScopeMode("default")
+    setTierKey("tier_1")
+    setCatalogKeys(null)
+    setScopeLoading(false)
     setIntervalDays(7)
     setCreateStep("tool")
     resetDiagnoseState()
@@ -496,7 +539,7 @@ export default function SchedulePage() {
       })
       return
     }
-    if (runAt && isPastDateTimeInput(runAt)) {
+    if (runAt && isPastRegionalDateTimeInput(runAt, ianaTimeZone)) {
       toast({ title: "Invalid date/time", description: "Schedule time cannot be in the past.", variant: "destructive" })
       return
     }
@@ -510,9 +553,15 @@ export default function SchedulePage() {
       let scopeToSend: string[] | undefined
       if (scanType === SCAN_TYPE_TAG) {
         scopeToSend = undefined
-      } else if (scanTypeAutoSelectsInteractions(scanType) || scanType === SCAN_TYPE_DEEP) {
-        await ensureAuditInteractionFiltersLoaded()
-        scopeToSend = resolveAllInteractionKeys()
+      } else if (scanTypeAutoSelectsInteractions(scanType)) {
+        try {
+          const { keys } = await loadCatalogInteractionKeys(scopeMode, tierKey)
+          scopeToSend = keys.length > 0 ? keys : interactionScope
+        } catch {
+          await ensureAuditInteractionFiltersLoaded()
+          const keys = resolveAllInteractionKeys()
+          scopeToSend = keys.length > 0 ? keys : interactionScope
+        }
       } else {
         scopeToSend = interactionScope
       }
@@ -554,8 +603,12 @@ export default function SchedulePage() {
         interaction_scope: scopeToSend?.length ? scopeToSend : undefined,
         schedule_type: scheduleType,
           run_at: (() => {
-            if (scheduleType === "once") return new Date(runAt).toISOString()
-            if (runAt) return new Date(runAt).toISOString()
+            if (scheduleType === "once") {
+              return dateTimeLocalToUtcIso(runAt, ianaTimeZone) ?? undefined
+            }
+            if (runAt) {
+              return dateTimeLocalToUtcIso(runAt, ianaTimeZone) ?? undefined
+            }
             return undefined
           })(),
         interval_days: scheduleType === "interval_days" ? intervalDays : undefined,
@@ -860,15 +913,155 @@ export default function SchedulePage() {
                         ) : null}
                       </div>
                     ) : null}
+
+                    {scanType === SCAN_TYPE_DEEP ? (
+                      <div className="space-y-3">
+                        <div className="rounded-md border border-blue-200 bg-blue-50 p-2.5 text-xs text-blue-900">
+                          Deep Scan includes interactions from the selected catalog automatically.
+                        </div>
+                        <div className="space-y-2 rounded-lg border border-gray-200 bg-gray-50 p-3">
+                          <p className="text-xs font-semibold text-gray-900">Interaction catalog</p>
+                          <RadioGroup
+                            value={scopeMode}
+                            onValueChange={(value) => {
+                              const mode = value as AuditInteractionScopeMode
+                              setScopeMode(mode)
+                              void refreshCatalogScope(mode, tierKey, { autoSelect: true })
+                            }}
+                            className="space-y-1.5"
+                          >
+                            <label className="flex cursor-pointer items-start gap-2 rounded-md border border-transparent bg-white/60 px-2.5 py-2 hover:border-gray-200">
+                              <RadioGroupItem
+                                value="default"
+                                id="schedule-deep-scope-default"
+                                className="mt-0.5 h-3.5 w-3.5 border-gray-300 text-[#249E5E]"
+                              />
+                              <div>
+                                <div className="text-xs font-medium text-gray-900">Default audit</div>
+                                <p className="text-[11px] text-gray-500">
+                                  Use all enabled Default interactions from Settings.
+                                </p>
+                              </div>
+                            </label>
+                            <label className="flex cursor-pointer items-start gap-2 rounded-md border border-transparent bg-white/60 px-2.5 py-2 hover:border-gray-200">
+                              <RadioGroupItem
+                                value="tier"
+                                id="schedule-deep-scope-tier"
+                                className="mt-0.5 h-3.5 w-3.5 border-gray-300 text-[#249E5E]"
+                              />
+                              <div>
+                                <div className="text-xs font-medium text-gray-900">Tier-based audit</div>
+                                <p className="text-[11px] text-gray-500">
+                                  Only interactions assigned to the selected tier.
+                                </p>
+                              </div>
+                            </label>
+                          </RadioGroup>
+                          {scopeMode === "tier" ? (
+                            <div className="space-y-1.5 pt-1">
+                              <p className="text-[11px] font-medium text-gray-700">Tier</p>
+                              <Select
+                                value={tierKey}
+                                onValueChange={(value) => {
+                                  setTierKey(value)
+                                  void refreshCatalogScope("tier", value, { autoSelect: true })
+                                }}
+                              >
+                                <SelectTrigger className="h-8 bg-white text-xs">
+                                  <SelectValue placeholder="Select tier" />
+                                </SelectTrigger>
+                                <SelectContent>
+                                  {tierOptions.map((tier) => (
+                                    <SelectItem key={tier.key} value={tier.key}>
+                                      {tier.name}
+                                    </SelectItem>
+                                  ))}
+                                </SelectContent>
+                              </Select>
+                            </div>
+                          ) : null}
+                          <p className="text-[11px] text-gray-500">
+                            {scopeLoading
+                              ? "Loading interactions…"
+                              : `${interactionScope.length} interaction(s) selected for this scan.`}
+                          </p>
+                        </div>
+                      </div>
+                    ) : null}
                   </div>
                 ) : null}
 
                 {createStep === "interactions" ? (
-                  <AuditWizardInteractionPicker
-                    value={interactionScope}
-                    onChange={handleInteractionScopeChange}
-                    auditType={auditType}
-                  />
+                  <div className="space-y-4">
+                    <div className="space-y-2 rounded-lg border border-gray-200 bg-gray-50 p-3">
+                      <p className="text-xs font-semibold text-gray-900">Interaction catalog</p>
+                      <RadioGroup
+                        value={scopeMode}
+                        onValueChange={(value) => {
+                          const mode = value as AuditInteractionScopeMode
+                          setScopeMode(mode)
+                          void refreshCatalogScope(mode, tierKey, { autoSelect: false })
+                        }}
+                        className="space-y-1.5"
+                      >
+                        <label className="flex cursor-pointer items-start gap-2 rounded-md border border-transparent bg-white/60 px-2.5 py-2 hover:border-gray-200">
+                          <RadioGroupItem
+                            value="default"
+                            id="schedule-page-scope-default"
+                            className="mt-0.5 h-3.5 w-3.5 border-gray-300 text-[#249E5E]"
+                          />
+                          <div>
+                            <div className="text-xs font-medium text-gray-900">Default audit</div>
+                            <p className="text-[11px] text-gray-500">
+                              Choose from enabled Default interactions.
+                            </p>
+                          </div>
+                        </label>
+                        <label className="flex cursor-pointer items-start gap-2 rounded-md border border-transparent bg-white/60 px-2.5 py-2 hover:border-gray-200">
+                          <RadioGroupItem
+                            value="tier"
+                            id="schedule-page-scope-tier"
+                            className="mt-0.5 h-3.5 w-3.5 border-gray-300 text-[#249E5E]"
+                          />
+                          <div>
+                            <div className="text-xs font-medium text-gray-900">Tier-based audit</div>
+                            <p className="text-[11px] text-gray-500">
+                              Only show interactions configured for the selected tier.
+                            </p>
+                          </div>
+                        </label>
+                      </RadioGroup>
+                      {scopeMode === "tier" ? (
+                        <div className="space-y-1.5 pt-1">
+                          <p className="text-[11px] font-medium text-gray-700">Tier</p>
+                          <Select
+                            value={tierKey}
+                            onValueChange={(value) => {
+                              setTierKey(value)
+                              void refreshCatalogScope("tier", value, { autoSelect: false })
+                            }}
+                          >
+                            <SelectTrigger className="h-8 bg-white text-xs">
+                              <SelectValue placeholder="Select tier" />
+                            </SelectTrigger>
+                            <SelectContent>
+                              {tierOptions.map((tier) => (
+                                <SelectItem key={tier.key} value={tier.key}>
+                                  {tier.name}
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                        </div>
+                      ) : null}
+                    </div>
+                    <AuditWizardInteractionPicker
+                      value={interactionScope}
+                      onChange={handleInteractionScopeChange}
+                      auditType={auditType}
+                      allowedKeys={catalogKeys ?? undefined}
+                    />
+                  </div>
                 ) : null}
 
                 {createStep === "timing" ? (
@@ -888,6 +1081,20 @@ export default function SchedulePage() {
                             Interactions:{" "}
                             <span className="font-medium text-gray-900">
                               {interactionScope.length}
+                              {scopeMode === "tier"
+                                ? ` · ${tierOptions.find((t) => t.key === tierKey)?.name || tierKey}`
+                                : " · Default"}
+                            </span>
+                          </>
+                        ) : scanType === SCAN_TYPE_DEEP ? (
+                          <>
+                            {" · "}
+                            Interactions:{" "}
+                            <span className="font-medium text-gray-900">
+                              Catalog ({interactionScope.length})
+                              {scopeMode === "tier"
+                                ? ` · ${tierOptions.find((t) => t.key === tierKey)?.name || tierKey}`
+                                : " · Default"}
                             </span>
                           </>
                         ) : null}
@@ -921,7 +1128,7 @@ export default function SchedulePage() {
                       <Input
                         type="datetime-local"
                         value={runAt}
-                        min={nowLocalDateTimeInput()}
+                        min={nowDateTimeInput()}
                         onChange={(e) => setRunAt(e.target.value)}
                       />
                     </div>
@@ -1036,14 +1243,14 @@ export default function SchedulePage() {
                           <div className="text-sm">
                             Every {schedule.interval_days ?? "—"} day(s)
                             <div className="text-xs text-muted-foreground">
-                              Next: {formatDateTime(schedule.next_run_at || schedule.run_at)}
+                              Next: {formatDateTime(schedule.next_run_at || schedule.run_at) || "—"}
                             </div>
                           </div>
                         ) : (
                           <div className="text-sm">
                             One-time
                             <div className="text-xs text-muted-foreground">
-                              {formatDateTime(schedule.run_at || schedule.next_run_at)}
+                              {formatDateTime(schedule.run_at || schedule.next_run_at) || "—"}
                             </div>
                           </div>
                         )}
@@ -1067,7 +1274,7 @@ export default function SchedulePage() {
                               )}
                               {schedule.last_run_at && (
                                 <div className="text-[11px] text-muted-foreground mt-1">
-                                  Last run: {formatDateTime(schedule.last_run_at)}
+                                  Last run: {formatDateTime(schedule.last_run_at) || "—"}
                                 </div>
                               )}
                             </>

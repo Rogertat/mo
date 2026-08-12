@@ -1,7 +1,8 @@
 "use client"
 
 import * as React from "react"
-
+import { formatRegionalDateTime } from "@/lib/regional-time"
+import { useRegionalTime } from "@/context/regional-time-context"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -254,7 +255,7 @@ function RequestRecheckBanner({ recheck }: Readonly<{ recheck: DeployRecheckResp
       {formatRecheckSummary(recheck)}
       {recheck.last_verified_at ? (
         <span className="block text-[0.65rem] text-muted-foreground">
-          Last verified {new Date(recheck.last_verified_at).toLocaleString()}
+          Last verified {formatRegionalDateTime(recheck.last_verified_at)}
         </span>
       ) : null}
     </div>
@@ -342,7 +343,7 @@ function RequestCardSummary(props: Readonly<{
       </div>
       <div className="text-xs text-muted-foreground">
         Requested by {request.requested_by_email ?? "unknown"}
-        {request.created_at ? ` on ${new Date(request.created_at).toLocaleString()}` : ""}
+        {request.created_at ? ` on ${formatRegionalDateTime(request.created_at)}` : ""}
       </div>
       {lines.length ? (
         <ul className="mt-1 space-y-0.5 text-xs text-muted-foreground">
@@ -782,6 +783,7 @@ async function submitRollbackForRequest(options: {
 }
 
 export default function ApprovalsPage() {
+  useRegionalTime()
   const role = getStoredUserRole()
   const isAdmin = isAdminRole(role)
   const isViewer = isViewerRole(role)
