@@ -7,7 +7,8 @@ import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Input } from "@/components/ui/input"
 import { Tag, AlertTriangle, TrendingUp, RefreshCw, FileDown, Search, CheckCircle, Clock, XCircle, ArrowUpDown, ArrowUp, ArrowDown, X, Eye, Filter, ArrowDownWideNarrow, FileSearch } from "lucide-react"
-import { asString, firstString } from "@/lib/as-string"
+import { formatRegionalDate, formatRegionalTime } from "@/lib/regional-time"
+import { useRegionalTime } from "@/context/regional-time-context"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -64,6 +65,7 @@ import {
   appendAepWebSdkToLabel,
 } from "@/lib/quick-scan-detected-tools"
 import { getStoredUserRole, isViewerRole } from "@/lib/user-roles"
+import { asString, firstString } from "@/lib/as-string"
 
 /** Project list item shape used by audit dashboard (includes latest_status, latest_health_score from API). */
 interface AuditProjectItem {
@@ -264,6 +266,7 @@ function resolveDetectedToolsBaseLabel(
 export function AuditDashboard({ onStartAudit, projectId, projectName, projects = [], isLoading = false, onProjectRefresh }: AuditDashboardProps) {
   const navigate = useNavigate()
   const { toast } = useToast()
+  const { formatDate } = useRegionalTime()
   // Approval gate: viewers observe everything read-only — no run/schedule/cancel.
   const isViewerUser = isViewerRole(getStoredUserRole())
   const [platformFilter, setPlatformFilter] = useState<string>("all")
@@ -1176,7 +1179,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
           {scanTypeLabel}
         </td>
         <td className={cn(auditTableCellClass, "text-[13px] text-[#5F6368]", auditTableEllipsisClass)}>
-          {project.created_date ? new Date(project.created_date).toLocaleDateString() : "N/A"}
+          {project.created_date ? formatDate(project.created_date) || "N/A" : "N/A"}
         </td>
         <td className={cn(auditTableCellClass, auditTableEllipsisClass)}>
           {renderHealthScoreCell(project)}

@@ -7,7 +7,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { SidebarTrigger } from "@/components/ui/sidebar"
 import { Separator } from "@/components/ui/separator"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
-import { Shield, Pencil, Trash2, Check, Search, Users, Settings, Save, ChevronLeft, ChevronDown, ChevronUp, ScrollText, Network, KeyRound, GitBranch, Palette, MousePointerClick } from "lucide-react"
+import { Shield, Pencil, Trash2, Check, Search, Users, Settings, Save, ChevronLeft, ChevronDown, ChevronUp, ScrollText, Network, KeyRound, GitBranch, Palette, MousePointerClick, Globe } from "lucide-react"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { Checkbox } from "@/components/ui/checkbox"
 import { useState, useEffect, useCallback } from "react"
@@ -29,6 +29,8 @@ import {
 import { toast } from "@/components/ui/use-toast"
 import { Badge } from "@/components/ui/badge"
 import { SettingsActivityLog } from "@/components/settings-activity-log"
+import { RegionalSettings } from "@/components/settings/regional-settings"
+import { useRegionalTime } from "@/context/regional-time-context"
 import { HealInteractionMappingsSettings } from "@/components/heal-interaction-mappings-settings"
 import { InteractionManagementPage } from "@/components/interaction-management/interaction-management-page"
 import { WhiteLabelingSettings } from "@/components/white-label/white-labeling"
@@ -39,6 +41,7 @@ type SettingsTab =
   | "integrations"
   | "activity"
   | "password"
+  | "regional"
   | "heal_mappings"
   | "white_labeling"
   | "interactions"
@@ -48,6 +51,7 @@ const SETTINGS_TABS = new Set<SettingsTab>([
   "integrations",
   "activity",
   "password",
+  "regional",
   "heal_mappings",
   "white_labeling",
   "interactions",
@@ -59,6 +63,7 @@ function parseSettingsTab(value: string | null): SettingsTab | null {
 }
 
 export default function SettingsPage() {
+  const { formatDateTime } = useRegionalTime()
   const [searchParams, setSearchParams] = useSearchParams()
   const [settingsTab, setSettingsTab] = useState<SettingsTab>(
     () => parseSettingsTab(searchParams.get("tab")) ?? "integrations",
@@ -398,9 +403,7 @@ export default function SettingsPage() {
       (typeof anyU.created_date?.toString === "function" ? String(anyU.created_date) : undefined) ??
       (typeof anyU.createdAt === "string" ? anyU.createdAt : undefined)
     if (!candidate) return "—"
-    const d = new Date(candidate)
-    if (Number.isNaN(d.getTime())) return "—"
-    return d.toLocaleDateString(undefined, { year: "numeric", month: "2-digit", day: "2-digit" })
+    return formatDateTime(candidate) || "—"
   }
 
   const filteredUsers = users
@@ -529,6 +532,20 @@ export default function SettingsPage() {
             >
               <ScrollText className="h-4 w-4" />
               Activity
+            </button>
+
+            <button
+              type="button"
+              onClick={() => selectSettingsTab("regional")}
+              className={[
+                "inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-md transition-colors whitespace-nowrap shrink-0",
+                settingsTab === "regional"
+                  ? "bg-green-600 text-white shadow"
+                  : "text-muted-foreground hover:text-foreground",
+              ].join(" ")}
+            >
+              <Globe className="h-4 w-4" />
+              Regional
             </button>
 
             {!isAdmin && (
@@ -1184,6 +1201,8 @@ export default function SettingsPage() {
         </div>
       )}
 
+      {settingsTab === "regional" && <RegionalSettings />}
+
       {isAdmin && settingsTab === "heal_mappings" && (
         <HealInteractionMappingsSettings />
       )}
@@ -1537,7 +1556,7 @@ export default function SettingsPage() {
                       <div className="text-xs text-muted-foreground space-y-1">
                         <p>Source: {webProxySource === "database" ? "Saved in Settings" : "Not configured"}</p>
                         {webProxyUpdatedAt ? (
-                          <p>Last updated: {new Date(webProxyUpdatedAt).toLocaleString()}</p>
+                          <p>Last updated: {formatDateTime(webProxyUpdatedAt) || "—"}</p>
                         ) : null}
                         {webProxyUpdatedBy ? <p>Updated by: {webProxyUpdatedBy}</p> : null}
                       </div>
@@ -1606,7 +1625,7 @@ export default function SettingsPage() {
 
                         <div className="text-xs text-muted-foreground space-y-1">
                           <p>Source: {inactivePixelSource === "database" ? "Saved in Settings" : "Not configured"}</p>
-                          {inactivePixelUpdatedAt ? <p>Last updated: {new Date(inactivePixelUpdatedAt).toLocaleString()}</p> : null}
+                          {inactivePixelUpdatedAt ? <p>Last updated: {formatDateTime(inactivePixelUpdatedAt) || "—"}</p> : null}
                           {inactivePixelUpdatedBy ? <p>Updated by: {inactivePixelUpdatedBy}</p> : null}
                         </div>
                       </>

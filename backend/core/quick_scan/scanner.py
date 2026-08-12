@@ -6,6 +6,7 @@ import asyncio
 import logging
 import time
 from datetime import datetime
+from models.base import utc_now
 from typing import Any, Dict, Optional
 from urllib.parse import urlparse
 
@@ -93,7 +94,7 @@ class QuickAnalyticsScanService:
 
     async def scan(self, url: str, scan_session_id: Optional[str] = None) -> Dict[str, Any]:
         start_time = time.time()
-        start_datetime = datetime.now()
+        start_datetime = utc_now()
         self._timing = {}
 
         logger.info("Starting quick analytics scan for URL: %s", url)
@@ -154,7 +155,7 @@ class QuickAnalyticsScanService:
             results["scan_duration_seconds"] = round(duration_seconds, 2)
             results["scan_duration_formatted"] = format_duration(duration_seconds)
             results["scan_start_time"] = start_datetime.isoformat()
-            results["scan_end_time"] = datetime.now().isoformat()
+            results["scan_end_time"] = utc_now().isoformat()
             results["timing_breakdown"] = dict(self._timing)
 
             _ensure_not_cancelled(scan_session_id)
@@ -185,7 +186,7 @@ class QuickAnalyticsScanService:
                 "scan_duration_seconds": round(duration_seconds, 2),
                 "scan_duration_formatted": format_duration(duration_seconds),
                 "scan_start_time": start_datetime.isoformat(),
-                "scan_end_time": datetime.now().isoformat(),
+                "scan_end_time": utc_now().isoformat(),
                 "timing_breakdown": dict(self._timing),
                 **empty_failure_result(url),
             }
@@ -222,7 +223,7 @@ class QuickAnalyticsScanService:
                 "scan_duration_seconds": round(duration_seconds, 2),
                 "scan_duration_formatted": duration_formatted,
                 "scan_start_time": start_datetime.isoformat(),
-                "scan_end_time": datetime.now().isoformat(),
+                "scan_end_time": utc_now().isoformat(),
                 "timing_breakdown": dict(self._timing),
                 **empty_failure_result(url),
             }

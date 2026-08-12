@@ -19,6 +19,7 @@ import { Switch } from "@/components/ui/switch"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { toast } from "@/components/ui/use-toast"
 import { useWhiteLabel } from "@/components/white-label/provider"
+import { REGIONAL_TIMEZONE_OPTIONS } from "@/lib/regional-time"
 import {
   clearWhiteLabelAsset,
   DEFAULT_WHITE_LABEL_CONFIG,
@@ -828,14 +829,9 @@ export function WhiteLabelingSettings({ embedded: _embedded = false }: Readonly<
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                      {[
-                        "UTC+05:30 Chennai",
-                        "UTC+00:00 London",
-                        "UTC-05:00 New York",
-                        "UTC+08:00 Singapore",
-                      ].map((v) => (
-                        <SelectItem key={v} value={v}>
-                          {v}
+                      {REGIONAL_TIMEZONE_OPTIONS.map((opt) => (
+                        <SelectItem key={opt.id} value={opt.id}>
+                          {opt.label}
                         </SelectItem>
                       ))}
                     </SelectContent>

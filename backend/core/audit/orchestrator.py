@@ -7,6 +7,7 @@ import asyncio
 import logging
 from collections import OrderedDict
 from datetime import datetime
+from models.base import utc_now
 from typing import Dict, List, Any, Optional, Tuple
 
 import httpx
@@ -3015,7 +3016,7 @@ class ComprehensiveAuditService:
             "active_tags": passed_scenarios,
             "failed_tags": failed_scenarios,
             "coverage_rate": health_score,
-            "last_audit": datetime.now().strftime("%b %d, %Y"),
+            "last_audit": utc_now().strftime("%b %d, %Y"),
             "data_quality": health_score,
             "tag_load_speed": round(random.uniform(1.5, 4.0), 1),
             "error_rate": round((failed_scenarios / total_scenarios * 100) if total_scenarios > 0 else 0, 1),
@@ -3224,7 +3225,7 @@ class ComprehensiveAuditService:
             "active_tags": passed_scenarios,
             "failed_tags": failed_scenarios,
             "coverage_rate": health_score,
-            "last_audit": datetime.now().strftime("%b %d, %Y"),
+            "last_audit": utc_now().strftime("%b %d, %Y"),
             "data_quality": health_score,
             "tag_load_speed": round(random.uniform(1.5, 4.0), 1),
             "error_rate": round((failed_scenarios / total_scenarios * 100) if total_scenarios > 0 else 0, 1),

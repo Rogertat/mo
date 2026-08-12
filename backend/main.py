@@ -71,6 +71,10 @@ import json
 import socket
 from typing import Dict, List, Optional, Any
 
+from util.utc_time import ensure_process_utc
+
+ensure_process_utc()
+
 # Set display for GUI applications (critical for server environment)
 if not os.getenv("DISPLAY"):
     os.environ["DISPLAY"] = ":99"

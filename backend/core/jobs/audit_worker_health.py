@@ -17,6 +17,7 @@ from core.jobs.audit_task_config import (
     schedule_api_loop_enabled,
     schedule_beat_enabled,
 )
+from core.jobs.infra_clock import check_infra_clock_skew
 
 logger = logging.getLogger(__name__)
 
@@ -142,6 +143,8 @@ def audit_worker_health(*, inspect_workers: bool = True) -> Dict[str, Any]:
 
     foreign = list(probe.get("foreign_workers") or [])
     warnings = _foreign_worker_warnings(foreign)
+    clock = check_infra_clock_skew()
+    warnings.extend(clock.get("warnings") or [])
     if schedule_beat_enabled() is False and schedule_api_loop_enabled():
         # Informational — not a failure; ops often run FastAPI schedule loop.
         pass
@@ -152,7 +155,9 @@ def audit_worker_health(*, inspect_workers: bool = True) -> Dict[str, Any]:
         )
 
     degraded = bool(
-        (durable_orchestration_enabled() and not broker_ok) or foreign
+        (durable_orchestration_enabled() and not broker_ok)
+        or foreign
+        or not clock.get("ok", True)
     )
     status = "ok"
     if degraded:
@@ -185,6 +190,7 @@ def audit_worker_health(*, inspect_workers: bool = True) -> Dict[str, Any]:
             "active_queues": probe.get("active_queues") or {},
         },
         "warnings": warnings,
+        "clock": clock,
         "limits": {
             "discovery_soft": limits.discovery_soft,
             "discovery_hard": limits.discovery_hard,

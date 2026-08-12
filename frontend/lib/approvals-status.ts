@@ -1,3 +1,4 @@
+import { formatRegionalDateTime } from "@/lib/regional-time"
 import { asString } from "@/lib/as-string"
 import type { DeployRequest, DeployRunStatus } from '@/lib/api/approvals-api';
 
@@ -26,15 +27,13 @@ const TERMINAL_RUN_STATUSES: ReadonlySet<DeployRunStatus> = new Set([
 ]);
 
 function formatTimestamp(value: string | null | undefined): string {
-  if (!value) return '';
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return '';
-  return date.toLocaleString(undefined, {
-    month: 'short',
-    day: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
+  return formatRegionalDateTime(value, {
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: true,
+  })
 }
 
 function withTime(label: string, value: string | null | undefined): string {

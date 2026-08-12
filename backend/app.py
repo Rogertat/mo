@@ -5,6 +5,7 @@ from typing import List, Optional, Dict, Any
 import httpx
 import asyncio
 from datetime import datetime, timedelta
+from models.base import utc_now
 import re
 from urllib.parse import urlparse
 import logging
@@ -290,7 +291,7 @@ class AdobeAuthService:
         if not expires_at:
             return False
         
-        return datetime.now() < expires_at
+        return utc_now() < expires_at
     
     @staticmethod
     async def _fetch_new_token() -> str:
@@ -317,7 +318,7 @@ class AdobeAuthService:
             token_data = response.json()
             
             # Store token with expiration
-            expires_at = datetime.now() + timedelta(seconds=token_data["expires_in"] - 300)
+            expires_at = utc_now() + timedelta(seconds=token_data["expires_in"] - 300)
             token_storage.update({
                 "access_token": token_data["access_token"],
                 "token_type": token_data["token_type"],
@@ -1348,7 +1349,7 @@ async def database_health_check():
         return {
             "database": "unhealthy",
             "error": str(e),
-            "timestamp": datetime.now().isoformat()
+            "timestamp": utc_now().isoformat()
         }
 
 @app.get("/health/pool")
@@ -1362,7 +1363,7 @@ async def connection_pool_status():
         return {
             "status": "error",
             "error": str(e),
-            "timestamp": datetime.now().isoformat()
+            "timestamp": utc_now().isoformat()
         }
 
 if __name__ == "__main__":

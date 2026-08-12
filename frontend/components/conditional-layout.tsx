@@ -9,6 +9,7 @@ import { Toaster } from "@/components/ui/toaster"
 import { TipsProvider } from "@/context/tips-context"
 import { ProgressProvider } from "@/context/progress-context"
 import { WhiteLabelProvider } from "@/components/white-label/provider"
+import { RegionalTimeProvider } from "@/context/regional-time-context"
 import { deferToIdle } from "@/lib/performance-utils"
 
 // Inline placeholder so server and client output identical JSX (no shared reference).
@@ -49,23 +50,29 @@ const ConditionalProviders = ({ children }: { children: React.ReactNode }) => {
 
   // Login page: minimal providers + branding
   if (isPublicAuthPage) {
-    return <WhiteLabelProvider>{children}</WhiteLabelProvider>
+    return (
+      <WhiteLabelProvider>
+        <RegionalTimeProvider>{children}</RegionalTimeProvider>
+      </WhiteLabelProvider>
+    )
   }
 
   // Non-login: full component stack. ProgressProvider wraps routes that use useProgress (xdr/goals, auto-tag, xrapper).
   return (
     <Suspense fallback={getPlaceholder()}>
       <WhiteLabelProvider>
-        <QueryProvider>
-          <AuthGuard>
-            <ProgressProvider>
-              <TipsProvider>
-                <LayoutWrapper>{children}</LayoutWrapper>
-              </TipsProvider>
-            </ProgressProvider>
-          </AuthGuard>
-          <Toaster />
-        </QueryProvider>
+        <RegionalTimeProvider>
+          <QueryProvider>
+            <AuthGuard>
+              <ProgressProvider>
+                <TipsProvider>
+                  <LayoutWrapper>{children}</LayoutWrapper>
+                </TipsProvider>
+              </ProgressProvider>
+            </AuthGuard>
+            <Toaster />
+          </QueryProvider>
+        </RegionalTimeProvider>
       </WhiteLabelProvider>
     </Suspense>
   )

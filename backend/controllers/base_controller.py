@@ -3662,7 +3662,7 @@ async def save_config_file(request: Request):
         return {
             "status": "success",
             "message": "Config file updated successfully",
-            "timestamp": datetime.now().isoformat()
+            "timestamp": utc_now().isoformat()
         }
         
     except Exception as e:
@@ -3806,7 +3806,7 @@ def update_audit(
         db_audit.status = audit_update.status
     
     # Update the updated_date
-    db_audit.updated_date = datetime.now()
+    db_audit.updated_date = utc_now()
     
     db.add(db_audit)
     db.commit()
@@ -4752,7 +4752,7 @@ def update_audit_log(audit_log_id: int, audit_log_update: AuditLogUpdate, db: Se
         db_audit_log.full_analysis = audit_log_update.full_analysis
     
     # Update the updated_date
-    db_audit_log.updated_date = datetime.now()
+    db_audit_log.updated_date = utc_now()
     
     db.add(db_audit_log)
     db.commit()
@@ -5461,7 +5461,7 @@ def get_analytics_presence_audit_dashboard(
             )
 
     def _build_summary(rows: List[Dict[str, Any]], *, row_count: int) -> Dict[str, Any]:
-        now = datetime.utcnow()
+        now = utc_now()
         month_start = datetime(now.year, now.month, 1)
         quarter_month = ((now.month - 1) // 3) * 3 + 1
         quarter_start = datetime(now.year, quarter_month, 1)

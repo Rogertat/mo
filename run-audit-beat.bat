@@ -6,6 +6,7 @@ REM See OPERATOR_FASTAPI_ONLY_AUDITS.md / run-backend-fastapi-only.bat.
 REM Loads backend/.env automatically (REDIS_URL, AUDIT_SCHEDULE_BEAT_*, ...).
 REM Requires Redis + a worker listening on audit-orchestrator.
 cd /d "%~dp0backend"
+set TZ=UTC
 if exist "venv1\Scripts\activate.bat" call venv1\Scripts\activate.bat
 
 set "PY_EXE=py"
