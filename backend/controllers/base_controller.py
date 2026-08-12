@@ -5879,6 +5879,57 @@ def get_analytics_presence_audit_scenarios(audit_id: int, db: Session = Depends(
 
 
 @router.get(
+    "/api/analytics-presence-audit/{audit_id}/results-by-website-menu",
+    tags=["AnalyticsPresenceAudit"],
+    summary="Results by website menu (URL hierarchy)",
+)
+def get_analytics_presence_results_by_website_menu(
+    audit_id: int,
+    include_pages: bool = Query(
+        True,
+        description="Include page URL lists under each menu leaf (Home / Personal Loan / …).",
+    ),
+    max_pages_per_node: Optional[int] = Query(
+        None,
+        ge=1,
+        le=5000,
+        description="Optional cap on pages returned per menu node (full url count still reported).",
+    ),
+    db: Session = Depends(get_db_readonly),
+):
+    """Segregate existing audit ``source_url`` rows into a website-menu tree.
+
+    Example for ``https://xerago.ai/`` + loan product URLs:
+
+    - **Home** → only the site root (``xerago.ai``)
+    - **Loans → Personal Loan / Car Loan / …** → URLs under ``/loans/...``
+
+    Metrics match Johari labels: Accurate (PASS), Mistracked (WARN),
+    Dark Data (FAIL), Unutilized (ORPHAN).
+    """
+    audit = db.get(AnalyticsPresenceAuditDB, audit_id)
+    if audit is None:
+        raise HTTPException(status_code=404, detail=MSG_AUDIT_NOT_FOUND)
+
+    statement = (
+        select(AnalyticsPresenceScenarioDB)
+        .where(AnalyticsPresenceScenarioDB.audit_id == audit_id)
+        .order_by(AnalyticsPresenceScenarioDB.id)
+    )
+    scenarios = db.exec(statement).all()
+
+    from core.audit.website_menu_results import build_website_menu_tree
+
+    return build_website_menu_tree(
+        audit_id=int(audit.id),
+        audit_url=str(audit.url or ""),
+        scenarios=scenarios,
+        include_pages=include_pages,
+        max_pages_per_node=max_pages_per_node,
+    )
+
+
+@router.get(
     "/api/analytics-presence-audit/by-session/{audit_session_id}/export/excel",
     response_class=Response,
     tags=["AnalyticsPresenceAudit"],
