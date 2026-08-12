@@ -257,20 +257,21 @@ def build_website_menu_tree(
             child_node["pages_truncated"] = max(0, len(pages) - len(child_node["pages"]))
         sections[section]["children"].append(child_node)
 
-    # Attach aggregated metrics to each section
+    # Attach aggregated metrics to each section, then sort by URL count desc.
     menu: List[Dict[str, Any]] = []
     all_bucket = _PageBucket()
 
-    def _section_sort_key(item: Tuple[str, Dict[str, Any]]) -> Tuple[int, str]:
-        key, node = item
-        if key == "home":
-            return (0, "")
-        return (1, str(node.get("label") or key).lower())
-
-    for section_key, node in sorted(sections.items(), key=_section_sort_key):
+    for section_key, node in sections.items():
         bucket = section_buckets[section_key]
         all_bucket.merge(bucket)
-        children = sorted(node["children"], key=lambda c: str(c.get("label") or "").lower())
+        # Children: most URLs first, then label for stable ties.
+        children = sorted(
+            node["children"],
+            key=lambda c: (
+                -int(c.get("urls") or 0),
+                str(c.get("label") or "").lower(),
+            ),
+        )
         metrics = _metrics_dict(bucket, include_pages=include_pages and not children)
         if include_pages and children:
             # Parent keeps url/interaction totals; page lists live on children.
@@ -294,6 +295,14 @@ def build_website_menu_tree(
                 "children": children,
             }
         )
+
+    # Top-level sections: most URLs first (descending), label tie-break.
+    menu.sort(
+        key=lambda n: (
+            -int(n.get("urls") or 0),
+            str(n.get("label") or "").lower(),
+        )
+    )
 
     return {
         "audit_id": audit_id,
