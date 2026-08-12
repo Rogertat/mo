@@ -4489,6 +4489,8 @@ async def run_adobe_heal_runtime_proof(
         from core.audit.step_tracker import log_verification_step, resolve_audit_logger_for_original_audit
         from core.proof.adapters import run_adobe_runtime_proof_via_canonical
 
+        config_id = int(request.config_id) if request.config_id else None
+        implementation_id = str(request.implementation_id or "").strip() or None
         result = await run_adobe_runtime_proof_via_canonical(
             project_data=request.project_data,
             heal_rows=list(request.heal_rows or []),
@@ -4497,8 +4499,10 @@ async def run_adobe_heal_runtime_proof(
             heal_url=request.heal_url,
             project_id=request.project_id,
             original_audit_id=request.original_audit_id,
-            # Manual UI proof remains read-only unless callers supply ids later.
-            persist=False,
+            config_id=config_id,
+            implementation_id=implementation_id,
+            # Persist when config + implementation are supplied (AEP/GTM parity).
+            persist=bool(config_id and implementation_id),
         )
         verify_logger = resolve_audit_logger_for_original_audit(
             request.original_audit_id,
@@ -5266,32 +5270,8 @@ async def run_gtm_heal_runtime_proof(
     mirrors ``/aep/heal-runtime-proof`` for the post-heal UI verify path.
     """
     try:
-        from core.heal.gtm.proof_policy import gtm_deferred_proof_enabled
-        from env_defaults import env_gtm_heal_proof_enabled
-
-        # Post-heal UI must not fail successful GTM publishes when GTM proof is off.
-        if not env_gtm_heal_proof_enabled() or not gtm_deferred_proof_enabled(
-            proof_requested=True
-        ):
-            logger.info(
-                "GTM heal-runtime-proof skipped (gtm_heal_proof_enabled=%s)",
-                env_gtm_heal_proof_enabled(),
-            )
-            return {
-                "status": "skipped",
-                "reason": "gtm_heal_proof_disabled",
-                "verification_status": "PUBLISHED_UNVERIFIED",
-                "proof_ran": False,
-                "proof": {
-                    "all_pass": True,
-                    "url": None,
-                    "evidence": {},
-                    "expected_events": [],
-                    "missing_expected_events": [],
-                    "observed_events": [],
-                },
-            }
-
+        # Interactive UI verify always runs (AEP parity). Deferred post-publish
+        # scheduling remains gated by GTM_HEAL_PROOF_ENABLED / proof_requested.
         config = db.get(AutotagConfigureDB, request.config_id)
         if not config:
             raise HTTPException(status_code=404, detail=f"Configuration with ID {request.config_id} not found")

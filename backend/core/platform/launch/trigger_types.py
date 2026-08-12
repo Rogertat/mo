@@ -127,6 +127,8 @@ PATH_ROOT_DEFAULT_TRIGGER_LABEL: Dict[str, str] = {
     "scroll": "Scroll",
     "video": "Click",
     "page": "Page Load",
+    # Hover inject uses the hover.* data-layer root (not clickInteraction).
+    "hover": "Hover",
 }
 
 __all__ = [
@@ -269,6 +271,8 @@ def _infer_from_datalayer_event_name(metric: Dict[str, Any], event: Dict[str, An
             continue
         if "scroll" in text:
             return "Scroll"
+        if "hover" in text:
+            return "Hover"
         if "click" in text:
             return "Click"
         if any(token in text for token in ("pageload", "pageview", "page_load", "page-view", "page load")):

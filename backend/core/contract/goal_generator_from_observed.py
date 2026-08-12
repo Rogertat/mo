@@ -847,12 +847,14 @@ def _trigger_type_for_root(root: str, interaction_filter_key: str) -> str:
     filter_key = str(interaction_filter_key or "").strip().lower()
     if filter_key == "form":
         return "Focus"
-    if filter_key == "scroll":
+    if filter_key == "scroll" or "scroll" in filter_key:
         return "Scroll"
     if filter_key == "page_load":
         return "Page Load"
-    if filter_key in {"search", "hover"}:
+    if filter_key == "search":
         return "Click"
+    if "hover" in filter_key:
+        return "Hover"
     return "Click"
 
 

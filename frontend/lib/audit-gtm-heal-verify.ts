@@ -4,6 +4,7 @@
  */
 import { API_CONFIG, getAuthRequestHeaders } from "@/lib/api-config"
 import {
+  updateHealRecordVerification,
   type HealVerificationResult,
   type HealVerificationStatus,
 } from "@/lib/audit-heal-records"
@@ -168,15 +169,13 @@ export async function runGtmHealRuntimeProof(input: {
 }
 
 /**
- * After GTM Auto Heal publish: intentionally does **not** run runtime proof.
+ * After GTM Auto Heal publish: drive interactions and confirm expected GA4 /
+ * dataLayer events (mirrors AEP `/interact` post-heal verify).
  *
- * Auto-running `/gtm/heal-runtime-proof` after deploy false-fails successful
- * publishes (CDN lag / hover inject timing) and surfaces
- * "Verification failed — expected GTM / dataLayer event missing…".
- * Heal rows stay ``published_unverified``. Use ``runGtmHealRuntimeProof`` from a
- * dedicated verify action if product re-enables interactive proof later.
+ * Uses a longer default settle window than AEP so container CDN publish can
+ * propagate before capture.
  */
-export async function runGtmPostHealVerification(_input: {
+export async function runGtmPostHealVerification(input: {
   projectId: number
   configId: number
   rowKeys: string[]
@@ -185,11 +184,58 @@ export async function runGtmPostHealVerification(_input: {
   settleMs?: number
   signal?: AbortSignal
 }): Promise<GtmHealVerificationSummary> {
-  void _input
+  if (input.signal?.aborted) {
+    return { rowResults: {}, error: "aborted" }
+  }
+
+  const settleMs = input.settleMs ?? 10000
+  if (settleMs > 0) {
+    await new Promise<void>((resolve, reject) => {
+      const timer = window.setTimeout(() => resolve(), settleMs)
+      const onAbort = () => {
+        window.clearTimeout(timer)
+        reject(new DOMException("Aborted", "AbortError"))
+      }
+      if (input.signal) {
+        if (input.signal.aborted) {
+          onAbort()
+          return
+        }
+        input.signal.addEventListener("abort", onAbort, { once: true })
+      }
+    }).catch((err) => {
+      if (err instanceof DOMException && err.name === "AbortError") {
+        throw err
+      }
+      throw err
+    })
+  }
+
+  if (input.signal?.aborted) {
+    return { rowResults: {}, error: "aborted" }
+  }
+
+  const proof = await runGtmHealRuntimeProof({
+    projectId: input.projectId,
+    configId: input.configId,
+    signal: input.signal,
+  })
+
+  const beforeSnapshots = input.beforeSnapshots ?? {}
+  const rowResults = buildGtmHealVerificationResults({
+    beforeSnapshots,
+    rowKeys: input.rowKeys,
+    proof,
+  })
+
+  if (Object.keys(rowResults).length > 0) {
+    updateHealRecordVerification(input.projectId, rowResults)
+  }
+
   return {
-    rowResults: {},
-    verificationStatus: "published_unverified",
-    error: null,
+    rowResults,
+    verificationStatus: mapCanonicalVerificationStatus(proof.verification_status),
+    error: proof.reason ?? null,
   }
 }
 

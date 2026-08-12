@@ -125,6 +125,9 @@ class AdobeHealRuntimeProofRequest(BaseModel):
     original_audit_id: Optional[int] = None
     row_keys: List[str] = Field(default_factory=list)
     heal_url: Optional[str] = None
+    # When both are set, persist VERIFYING → terminal status like AEP/GTM UI proof.
+    config_id: Optional[int] = None
+    implementation_id: Optional[str] = None
 
 class AdobeSendBeaconPreviewRequest(BaseModel):
     """Preview scoped heal rules and Send Beacon component chain without Adobe API calls."""

@@ -22,6 +22,7 @@ export type RuntimeProofRowResult = {
 export type RuntimeProofResponse = {
   skipped?: boolean
   reason?: string
+  verification_status?: string
   row_results?: Record<string, RuntimeProofRowResult>
 }
 
@@ -111,6 +112,12 @@ export async function runAdobeHealRuntimeProof(input: {
   projectData: Record<string, unknown>
   healRows: Array<Record<string, unknown>>
   libraryBuildSkipped?: boolean
+  rowKeys?: string[]
+  healUrl?: string
+  originalAuditId?: number
+  configId?: number
+  implementationId?: string
+  signal?: AbortSignal
 }): Promise<RuntimeProofResponse> {
   const response = await fetch(`${API_CONFIG.AUTOTAG_API_BASE}/adobe/heal/runtime-proof`, {
     method: "POST",
@@ -120,11 +127,18 @@ export async function runAdobeHealRuntimeProof(input: {
       project_data: input.projectData,
       heal_rows: input.healRows,
       library_build_skipped: Boolean(input.libraryBuildSkipped),
+      row_keys: input.rowKeys ?? [],
+      heal_url: input.healUrl,
+      original_audit_id: input.originalAuditId,
+      config_id: input.configId,
+      implementation_id: input.implementationId,
     }),
+    signal: input.signal,
   })
 
   const data = (await response.json().catch(() => ({}))) as RuntimeProofResponse & {
     detail?: string
+    verification_status?: string
   }
   if (!response.ok) {
     throw new Error(data.detail ?? `Runtime heal proof failed: ${response.status}`)

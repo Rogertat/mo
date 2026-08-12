@@ -1,5 +1,7 @@
 import {
   applyAdobeHealVerificationToAuditView,
+  buildAdobeRuntimeHealVerificationResults,
+  buildAdobeVerificationBanner,
   buildBeforeSnapshotsFromHealRows,
   buildHealVerificationResults,
   deriveVerificationStatus,
@@ -373,5 +375,75 @@ describe("audit-adobe-heal-verify", () => {
     expect(patched.scenarios[0]?.recommendation).toBe(
       "Adobe Launch container is properly configured"
     )
+  })
+
+  it("maps Launch runtime proof rows to verified heal status", () => {
+    const storageKey =
+      "https://example.com/::Interaction Tracking Audit::click_1::0"
+    const results = buildAdobeRuntimeHealVerificationResults({
+      rowKeys: [storageKey],
+      beforeSnapshots: {
+        [storageKey]: {
+          scenarioId: "click_1",
+          status: "FAIL",
+          url: "https://example.com/",
+          category: "Interaction Tracking Audit",
+        },
+      },
+      proof: {
+        verification_status: "VERIFIED",
+        row_results: {
+          [storageKey]: {
+            storage_key: storageKey,
+            scenario_id: "click_1",
+            proof_status: "verified",
+            layers: {
+              network_beacon: true,
+              payload_mapping: true,
+              data_layer_runtime: false,
+            },
+          },
+        },
+      },
+    })
+    expect(results[storageKey]?.verificationStatus).toBe("verified")
+    expect(results[storageKey]?.afterStatus).toBe("PASS")
+  })
+
+  it("maps failed Launch runtime proof to failed heal status", () => {
+    const storageKey = "https://example.com/::cta::cta_1::0"
+    const results = buildAdobeRuntimeHealVerificationResults({
+      rowKeys: [storageKey],
+      beforeSnapshots: {
+        [storageKey]: {
+          scenarioId: "cta_1",
+          status: "FAIL",
+          url: "https://example.com/",
+        },
+      },
+      proof: {
+        row_results: {
+          [storageKey]: {
+            proof_status: "failed",
+            errors: ["No Adobe Analytics /b/ss/ beacon observed after interaction"],
+          },
+        },
+      },
+    })
+    expect(results[storageKey]?.verificationStatus).toBe("failed")
+    expect(results[storageKey]?.afterStatus).toBe("FAIL")
+  })
+
+  it("builds Adobe verification banners from statuses", () => {
+    expect(
+      buildAdobeVerificationBanner({
+        verificationStatuses: ["verified", "verified"],
+      })?.kind
+    ).toBe("passed")
+    expect(
+      buildAdobeVerificationBanner({
+        verificationStatuses: ["failed"],
+      })?.kind
+    ).toBe("failed")
   })
 })

@@ -200,8 +200,14 @@ import {
   buildHealVerificationResultsFromRecords,
   isHealVerificationSuccessful,
   runAdobePostHealVerification,
+  runAdobePostHealRuntimeVerification,
+  buildAdobeVerificationBanner,
 } from "@/lib/audit-adobe-heal-verify"
 import { runAepPostHealVerification, buildAepVerificationBanner } from "@/lib/audit-aep-heal-verify"
+import {
+  runGtmPostHealVerification,
+  buildGtmVerificationBanner,
+} from "@/lib/audit-gtm-heal-verify"
 import { ADOBE_HEAL_ENABLE_POST_DEPLOY_REAUDIT } from "@/lib/audit-adobe-heal-config"
 import {
   clearActiveDeployment,
@@ -821,7 +827,7 @@ function healVerifyRunningMessage(platform: string): string {
   if (platform === "gtm") {
     return "Verifying healed interactions — checking GTM / GA4 / dataLayer…"
   }
-  return "Re-auditing healed URLs to verify Adobe Launch fixes…"
+  return "Verifying healed interactions — checking Adobe Analytics /b/ss/ beacons…"
 }
 
 function healVerificationStatusClass(status: string | undefined): string {
@@ -1068,7 +1074,7 @@ export function AuditResults({
       scenarioIds: string[]
       beforeSnapshots?: Record<
         string,
-        { scenarioId: string; status: string; url: string }
+        { scenarioId: string; status: string; url: string; category?: string }
       >
       deployAllGoals?: boolean
       rows?: Array<{
@@ -1079,6 +1085,16 @@ export function AuditResults({
         status?: string
         evidence?: string[]
         recommendation?: string
+        source_url?: string
+        interaction_filter_key?: string | null
+        gap_code?: string | null
+        expected_contract?: Record<string, unknown> | null
+        observed_contract?: Record<string, unknown> | null
+        element_context?: Record<string, unknown> | null
+        element_metadata?: Record<string, unknown> | null
+        prescriptive_mode?: boolean
+        row_key?: string
+        storage_key?: string
       }>
     }
     result: { implementationId: string; configId: number }
@@ -3899,14 +3915,93 @@ export function AuditResults({
       setSelectedIssuesByUrl({})
       lastHealDeployRef.current = null
 
-      // Never auto-run GTM post-heal runtime proof here. Even with VITE_GTM_HEAL_PROOF_ENABLED,
-      // container/CDN lag + hover inject timing mark successful publishes as
-      // "Verification failed — expected GTM / dataLayer event missing…".
-      // Heal records stay published_unverified; use a dedicated verify action later if needed.
-      healVerifyAbortRef.current?.abort()
+      // Prove GTM / GA4 / dataLayer like AEP /interact post-heal verify.
       setHealVerifyError(null)
       setHealScoreDeltaBanner(null)
-      setHealVerifyRunning(false)
+      setHealVerifyRunning(true)
+      healVerifyAbortRef.current?.abort()
+      const healVerifyController = new AbortController()
+      healVerifyAbortRef.current = healVerifyController
+      const healVerifySignal = healVerifyController.signal
+
+      runGtmPostHealVerification({
+        projectId: pid,
+        configId: payload.result.configId,
+        rowKeys: payload.batch.rowKeys,
+        beforeSnapshots: payload.batch.beforeSnapshots ?? {},
+        signal: healVerifySignal,
+      })
+        .then(async (summary) => {
+          if (healVerifySignal.aborted) return
+          setHealRecords(readHealRecords(pid))
+          const values = Object.values(summary.rowResults)
+          const localVerified = values.filter((r) => r.verificationStatus === "verified").length
+          const localFailed = values.filter((r) =>
+            r.verificationStatus === "failed" ||
+            r.verificationStatus === "partial" ||
+            r.verificationStatus === "inconclusive"
+          ).length
+
+          const applyBanner = (statuses: Array<string | null | undefined>) => {
+            const banner = buildGtmVerificationBanner({
+              verificationStatuses: statuses,
+              fallbackVerified: localVerified,
+              fallbackFailed: localFailed,
+              fallbackError: summary.error,
+            })
+            if (!banner) {
+              if (summary.error) setHealVerifyError(summary.error)
+              return
+            }
+            if (banner.kind === "passed") {
+              setHealVerifyError(null)
+              setHealScoreDeltaBanner(banner.message)
+            } else {
+              setHealScoreDeltaBanner(null)
+              setHealVerifyError(banner.message)
+            }
+          }
+
+          applyBanner(payload.batch.rowKeys.map((key) => readHealRecords(pid)[key]?.verificationStatus))
+
+          try {
+            const res = await getAutotagByProject(pid)
+            if (healVerifySignal.aborted) return
+            const merged = mergeHealRecordsFromBackend(pid, res)
+            setHealRecords(merged)
+            applyBanner(payload.batch.rowKeys.map((key) => merged[key]?.verificationStatus))
+          } catch {
+            // Local heal records already hold verification; backend sync is best-effort.
+          }
+        })
+        .catch((err) => {
+          if (isHealVerificationAborted(err)) return
+          if (err instanceof DOMException && err.name === "AbortError") return
+          const message =
+            err instanceof Error ? err.message : "GTM post-heal verification failed."
+          setHealScoreDeltaBanner(null)
+          setHealVerifyError(message)
+          const failedResults: Record<string, HealVerificationResult> = {}
+          for (const key of payload.batch.rowKeys) {
+            const snap = payload.batch.beforeSnapshots?.[key]
+            failedResults[key] = {
+              scenarioId: String(snap?.scenarioId ?? ""),
+              url: String(snap?.url ?? key.split("::")[0] ?? ""),
+              beforeStatus: String(snap?.status ?? "FAIL"),
+              afterStatus: "FAIL",
+              verificationStatus: "failed",
+              proofErrors: [message],
+            }
+          }
+          if (Object.keys(failedResults).length) {
+            updateHealRecordVerification(pid, failedResults)
+          }
+          setHealRecords(readHealRecords(pid))
+        })
+        .finally(() => {
+          setHealVerifyRunning(false)
+        })
+        .catch(() => {})
       return
     }
 
@@ -4039,9 +4134,124 @@ export function AuditResults({
         .catch(() => setHealRecords(readHealRecords(pid)))
       setSelectedIssuesByUrl({})
       lastHealDeployRef.current = null
+
+      // AEP-style runtime proof (/b/ss/) after publish. Full re-audit remains opt-in.
       if (!ADOBE_HEAL_ENABLE_POST_DEPLOY_REAUDIT) {
+        setHealVerifyError(null)
+        setHealScoreDeltaBanner(null)
+        setHealVerifyRunning(true)
+        healVerifyAbortRef.current?.abort()
+        const healVerifyController = new AbortController()
+        healVerifyAbortRef.current = healVerifyController
+        const healVerifySignal = healVerifyController.signal
+
+        runAdobePostHealRuntimeVerification({
+          projectId: pid,
+          configId: payload.result.configId,
+          implementationId: payload.result.implementationId,
+          rowKeys: payload.batch.rowKeys,
+          beforeSnapshots: payload.batch.beforeSnapshots ?? {},
+          auditCategories: payload.batch.categories,
+          scenarioIds: payload.batch.scenarioIds,
+          healRows: (payload.batch.rows ?? []).map((row) => ({
+            scenario_id: row.scenario_id,
+            category: row.category,
+            scenario_title: row.scenario_title,
+            source_url:
+              row.source_url ??
+              (payload.batch.url !== "__all__" ? payload.batch.url : undefined),
+            interaction_filter_key: row.interaction_filter_key,
+            gap_code: row.gap_code,
+            expected_contract: row.expected_contract,
+            observed_contract: row.observed_contract,
+            element_context: row.element_context,
+            element_metadata: row.element_metadata,
+            prescriptive_mode: row.prescriptive_mode,
+            status: row.status,
+            row_key: row.row_key,
+            storage_key: row.storage_key,
+          })),
+          deployAllGoals: payload.batch.deployAllGoals,
+          healUrl: payload.batch.url !== "__all__" ? payload.batch.url : undefined,
+          originalAuditId: auditData?.id,
+          signal: healVerifySignal,
+        })
+          .then(async (summary) => {
+            if (healVerifySignal.aborted) return
+            setHealRecords(readHealRecords(pid))
+            const values = Object.values(summary.rowResults)
+            const localVerified = values.filter((r) => r.verificationStatus === "verified").length
+            const localFailed = values.filter((r) =>
+              r.verificationStatus === "failed" ||
+              r.verificationStatus === "partial" ||
+              r.verificationStatus === "inconclusive"
+            ).length
+
+            const applyBanner = (statuses: Array<string | null | undefined>) => {
+              const banner = buildAdobeVerificationBanner({
+                verificationStatuses: statuses,
+                fallbackVerified: localVerified,
+                fallbackFailed: localFailed,
+                fallbackError: summary.error,
+              })
+              if (!banner) {
+                if (summary.error) setHealVerifyError(summary.error)
+                return
+              }
+              if (banner.kind === "passed") {
+                setHealVerifyError(null)
+                setHealScoreDeltaBanner(banner.message)
+              } else {
+                setHealScoreDeltaBanner(null)
+                setHealVerifyError(banner.message)
+              }
+            }
+
+            applyBanner(
+              payload.batch.rowKeys.map((key) => readHealRecords(pid)[key]?.verificationStatus)
+            )
+
+            try {
+              const res = await getAutotagByProject(pid)
+              if (healVerifySignal.aborted) return
+              const merged = mergeAdobeHealRecordsFromBackend(pid, res)
+              setHealRecords(merged)
+              applyBanner(payload.batch.rowKeys.map((key) => merged[key]?.verificationStatus))
+            } catch {
+              // Local heal records already hold verification; backend sync is best-effort.
+            }
+          })
+          .catch((err) => {
+            if (isHealVerificationAborted(err)) return
+            if (err instanceof DOMException && err.name === "AbortError") return
+            const message =
+              err instanceof Error ? err.message : "Adobe Launch post-heal verification failed."
+            setHealScoreDeltaBanner(null)
+            setHealVerifyError(message)
+            const failedResults: Record<string, HealVerificationResult> = {}
+            for (const key of payload.batch.rowKeys) {
+              const snap = payload.batch.beforeSnapshots?.[key]
+              failedResults[key] = {
+                scenarioId: String(snap?.scenarioId ?? ""),
+                url: String(snap?.url ?? key.split("::")[0] ?? ""),
+                beforeStatus: String(snap?.status ?? "FAIL"),
+                afterStatus: "FAIL",
+                verificationStatus: "failed",
+                proofErrors: [message],
+              }
+            }
+            if (Object.keys(failedResults).length) {
+              updateHealRecordVerification(pid, failedResults)
+            }
+            setHealRecords(readHealRecords(pid))
+          })
+          .finally(() => {
+            setHealVerifyRunning(false)
+          })
+          .catch(() => {})
         return
       }
+
       setHealVerifyError(null)
       setHealScoreDeltaBanner(null)
       if (!auditData?.id) {
