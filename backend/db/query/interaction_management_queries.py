@@ -7,6 +7,10 @@ from typing import Any, Dict, List, Optional
 
 from sqlmodel import Session, select
 
+from core.interaction_management.defaults import (
+    CANONICAL_INTERACTION_KEYS,
+    is_retired_interaction_key,
+)
 from models.interaction_management import (
     InteractionManagementDomainDB,
     InteractionManagementEntryDB,
@@ -342,6 +346,8 @@ def sync_missing_tier_entries(session: Session, seed_rows: List[Dict[str, Any]])
         }
         for item in rows:
             key = str(item["interaction_key"])
+            if is_retired_interaction_key(key) or key not in CANONICAL_INTERACTION_KEYS:
+                continue
             if key in existing or key in assigned_anywhere:
                 continue
             session.add(

@@ -100,7 +100,7 @@ class InteractionManagementEntryDB(SQLModel, table=True):
     Profile overlay (optional):
       Default
         or
-      Tier (1 / 2 / 3 / Not Applicable)
+      Tier (1 / 2 / 3 / Non Relevant)
 
     Tier rows use:
       profile_type=domain  (legacy storage name; UI label is Tier)

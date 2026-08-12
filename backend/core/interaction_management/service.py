@@ -8,8 +8,10 @@ from typing import Any, Dict, List, Optional
 from sqlmodel import Session
 
 from core.interaction_management.defaults import (
+    CANONICAL_INTERACTION_KEYS,
     SEED_DOMAINS,
     TIER_PROFILES,
+    is_retired_interaction_key,
     normalize_selected_profile,
     profile_catalog,
     seed_rows_for_tier_profiles,
@@ -45,6 +47,23 @@ from models.interaction_management import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+def _filter_catalog_interactions(
+    interactions: List[Dict[str, Any]],
+    *,
+    profile_type: str,
+) -> List[Dict[str, Any]]:
+    """Drop retired keys; tier catalogs only expose the canonical interaction set."""
+    filtered: List[Dict[str, Any]] = []
+    for item in interactions:
+        key = str(item.get("interaction_key") or "").strip().lower()
+        if not key or is_retired_interaction_key(key):
+            continue
+        if profile_type == PROFILE_TYPE_DOMAIN and key not in CANONICAL_INTERACTION_KEYS:
+            continue
+        filtered.append(item)
+    return filtered
 
 
 def _build_seed_rows(session: Session) -> List[Dict[str, Any]]:
@@ -143,13 +162,17 @@ def list_profile_interactions(
         purge_retired_interaction_entries(session)
         enforce_unique_tier_interaction_keys(session)
         sync_missing_tier_entries(session, tier_rows)
+        purge_retired_interaction_entries(session)
 
     entries = list_entries(
         session,
         profile_type=selected["profile_type"],
         profile_key=selected["profile_key"],
     )
-    interactions = [entry_to_dict(row) for row in entries]
+    interactions = _filter_catalog_interactions(
+        [entry_to_dict(row) for row in entries],
+        profile_type=selected["profile_type"],
+    )
     categories = group_interactions_by_category(interactions)
 
     return {

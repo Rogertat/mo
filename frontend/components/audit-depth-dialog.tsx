@@ -197,7 +197,7 @@ export function AuditDepthDialog({
     { key: "tier_1", name: "Tier 1" },
     { key: "tier_2", name: "Tier 2" },
     { key: "tier_3", name: "Tier 3" },
-    { key: "not_applicable", name: "Not Applicable" },
+    { key: "not_applicable", name: "Non Relevant" },
   ])
   const [catalogKeys, setCatalogKeys] = useState<string[] | null>(null)
   const [scopeLoading, setScopeLoading] = useState(false)

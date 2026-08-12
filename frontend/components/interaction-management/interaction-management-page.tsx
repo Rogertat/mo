@@ -627,7 +627,7 @@ export function InteractionManagementPage() {
               <div>
                 <div className="text-sm font-medium">Tier</div>
                 <p className="text-xs text-muted-foreground">
-                  Split interactions across Tier 1 / 2 / 3 / Not Applicable. Enable/disable and
+                  Split interactions across Tier 1 / 2 / 3 / Non Relevant. Enable/disable and
                   tier switches here never change the Default catalog.
                 </p>
               </div>

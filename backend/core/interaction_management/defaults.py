@@ -27,7 +27,7 @@ TIER_PROFILES: List[Dict[str, str]] = [
     {"key": "tier_1", "name": "Tier 1"},
     {"key": "tier_2", "name": "Tier 2"},
     {"key": "tier_3", "name": "Tier 3"},
-    {"key": "not_applicable", "name": "Not Applicable"},
+    {"key": "not_applicable", "name": "Non Relevant"},
 ]
 
 VALID_TIER_KEYS = frozenset(item["key"] for item in TIER_PROFILES)
@@ -189,7 +189,7 @@ def profile_catalog(domains: Optional[List[Dict[str, Any]]] = None) -> Dict[str,
             {
                 "key": PROFILE_TYPE_DOMAIN,
                 "name": "Tier",
-                "description": "Split interactions into Tier 1 / 2 / 3 / Not Applicable for tier-based audits.",
+                "description": "Split interactions into Tier 1 / 2 / 3 / Non Relevant for tier-based audits.",
                 "available": True,
             },
         ],
@@ -332,7 +332,7 @@ def seed_rows_from_filter_keys(filter_keys: List[Any]) -> List[Dict[str, Any]]:
 
 
 def seed_rows_for_tier_profiles(filter_keys: List[Any]) -> List[Dict[str, Any]]:
-    """Split registry interactions across Tier 1/2/3/Not Applicable profiles."""
+    """Split registry interactions across Tier 1/2/3/Non Relevant profiles."""
     rows: List[Dict[str, Any]] = []
     for index, item in enumerate(filter_keys):
         key = ""

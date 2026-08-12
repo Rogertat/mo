@@ -84,6 +84,20 @@ def test_profile_catalog_exposes_tier_without_domain_requirement():
         "tier_3",
         "not_applicable",
     ]
+    not_applicable = next(tier for tier in catalog["tiers"] if tier["key"] == "not_applicable")
+    assert not_applicable["name"] == "Non Relevant"
+
+
+def test_filter_catalog_interactions_drops_retired_cta_from_tier():
+    from core.interaction_management.service import _filter_catalog_interactions
+    from models.interaction_management import PROFILE_TYPE_DOMAIN
+
+    rows = [
+        {"interaction_key": "cta", "name": "CTA click"},
+        {"interaction_key": "success_messages", "name": "Success messages"},
+    ]
+    filtered = _filter_catalog_interactions(rows, profile_type=PROFILE_TYPE_DOMAIN)
+    assert [row["interaction_key"] for row in filtered] == ["success_messages"]
 
 
 def test_normalize_selected_profile_is_tier_only():
