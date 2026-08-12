@@ -11,6 +11,7 @@ from sqlmodel import Field, SQLModel
 from models.base import utc_now
 
 PROFILE_TYPE_DEFAULT = "default"
+# Stored value remains "domain" for DB compatibility; UI/API label is "Tier".
 PROFILE_TYPE_DOMAIN = "domain"
 
 VALID_PROFILE_TYPES = frozenset({PROFILE_TYPE_DEFAULT, PROFILE_TYPE_DOMAIN})
@@ -19,23 +20,47 @@ VALID_PROFILE_TYPES = frozenset({PROFILE_TYPE_DEFAULT, PROFILE_TYPE_DOMAIN})
 DEFAULT_PLATFORMS = ["adobe_launch", "gtm", "aep"]
 
 DOMAIN_TIER_SEPARATOR = "__"
+TIER_ONLY_KEYS = frozenset({"tier_1", "tier_2", "tier_3", "not_applicable"})
+
+
+def make_tier_profile_key(tier_key: str) -> str:
+    """Compose storage key for a tier-only profile (no domain)."""
+    tier = (tier_key or "").strip().lower() or "tier_1"
+    if tier not in TIER_ONLY_KEYS and not tier.startswith("tier_"):
+        tier = "tier_1"
+    return tier
+
+
+def parse_tier_profile_key(profile_key: str) -> Optional[str]:
+    """Return tier key from a tier-only or legacy ``domain__tier`` profile key."""
+    key = (profile_key or "").strip().lower()
+    if not key or key == "default":
+        return None
+    if DOMAIN_TIER_SEPARATOR in key:
+        _domain, tier = key.split(DOMAIN_TIER_SEPARATOR, 1)
+        return tier or "tier_1"
+    if key in TIER_ONLY_KEYS or key.startswith("tier_"):
+        return key
+    return None
 
 
 def make_domain_tier_key(domain_key: str, tier_key: str) -> str:
-    """Compose storage key for a real domain + tier classification."""
+    """Compose storage key. Empty domain → tier-only key."""
     domain = (domain_key or "").strip().lower()
     tier = (tier_key or "").strip().lower() or "tier_1"
     if not domain:
-        raise ValueError("domain_key is required for domain profiles")
+        return make_tier_profile_key(tier)
     return f"{domain}{DOMAIN_TIER_SEPARATOR}{tier}"
 
 
 def parse_domain_tier_key(profile_key: str) -> Tuple[Optional[str], Optional[str]]:
-    """Split ``xerabank__tier_1`` into (``xerabank``, ``tier_1``)."""
+    """Split ``xerabank__tier_1`` or return ``(None, tier_1)`` for tier-only keys."""
     key = (profile_key or "").strip().lower()
     if not key or key == "default":
         return None, None
     if DOMAIN_TIER_SEPARATOR not in key:
+        if key in TIER_ONLY_KEYS or key.startswith("tier_"):
+            return None, key
         return key, "tier_1"
     domain, tier = key.split(DOMAIN_TIER_SEPARATOR, 1)
     return domain or None, tier or "tier_1"
@@ -75,12 +100,12 @@ class InteractionManagementEntryDB(SQLModel, table=True):
     Profile overlay (optional):
       Default
         or
-      Domain (e.g. XeraBank) → Tier (1 / 2 / 3)
+      Tier (1 / 2 / 3 / Not Applicable)
 
-    Domain rows use:
-      profile_type=domain
-      profile_key=``{domain_key}__{tier_key}``  (e.g. xerabank__tier_1)
-      domain_key / tier_key stored explicitly for queries and UI.
+    Tier rows use:
+      profile_type=domain  (legacy storage name; UI label is Tier)
+      profile_key=``tier_1`` | ``tier_2`` | ``tier_3`` | ``not_applicable``
+      tier_key stored explicitly; domain_key is optional/legacy.
     """
 
     __tablename__ = "interaction_management_entries"
@@ -136,10 +161,11 @@ def domain_to_dict(row: InteractionManagementDomainDB) -> Dict[str, Any]:
 def entry_to_dict(row: InteractionManagementEntryDB) -> Dict[str, Any]:
     domain_key = row.domain_key
     tier_key = row.tier_key
-    if row.profile_type == PROFILE_TYPE_DOMAIN and (not domain_key or not tier_key):
+    if row.profile_type == PROFILE_TYPE_DOMAIN:
+        # profile_key is the source of truth for which tier owns this row.
         parsed_domain, parsed_tier = parse_domain_tier_key(row.profile_key)
         domain_key = domain_key or parsed_domain
-        tier_key = tier_key or parsed_tier
+        tier_key = parsed_tier or tier_key
     return {
         "id": row.id,
         "profile_type": row.profile_type,

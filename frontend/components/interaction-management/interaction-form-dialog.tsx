@@ -25,7 +25,6 @@ type InteractionFormDialogProps = Readonly<{
   onOpenChange: (open: boolean) => void
   mode: "create" | "edit"
   profileType: InteractionProfileType
-  domainKey: string
   tierKey: string
   existingKeys: readonly string[]
   initial?: InteractionManagementEntry | null
@@ -75,7 +74,6 @@ export function InteractionFormDialog({
   onOpenChange,
   mode,
   profileType,
-  domainKey,
   tierKey,
   existingKeys,
   initial,
@@ -135,7 +133,6 @@ export function InteractionFormDialog({
         is_active: form.is_active,
         description: form.description.trim() || null,
         profile_type: profileType,
-        domain_key: profileType === "domain" ? domainKey : undefined,
         tier_key: profileType === "domain" ? tierKey : undefined,
       })
       onOpenChange(false)

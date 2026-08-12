@@ -163,7 +163,6 @@ export async function fetchInteractionCatalog(params: {
     profile_type: params.profileType,
   })
   if (params.profileType === "domain") {
-    if (params.domainKey) query.set("domain_key", params.domainKey)
     if (params.tierKey) query.set("tier_key", params.tierKey)
   }
   const response = await fetch(
@@ -178,6 +177,39 @@ export async function fetchInteractionCatalog(params: {
     throw new Error(await readError(response))
   }
   return (await response.json()) as InteractionManagementCatalog
+}
+
+export type AuditInteractionScopeMode = "default" | "tier"
+
+export type AuditInteractionScopeResponse = {
+  mode: AuditInteractionScopeMode
+  tier_key: string
+  profile_label: string
+  interaction_keys: string[]
+  total: number
+  tiers: { key: string; name: string }[]
+}
+
+export async function fetchAuditInteractionScope(params: {
+  mode: AuditInteractionScopeMode
+  tierKey?: string
+}): Promise<AuditInteractionScopeResponse> {
+  const query = new URLSearchParams({ mode: params.mode })
+  if (params.mode === "tier" && params.tierKey) {
+    query.set("tier_key", params.tierKey)
+  }
+  const response = await fetch(
+    `${API_CONFIG.BASE_URL}/interaction-management/audit-scope?${query}`,
+    {
+      method: "GET",
+      headers: getAuthRequestHeaders(),
+      credentials: "include",
+    }
+  )
+  if (!response.ok) {
+    throw new Error(await readError(response))
+  }
+  return (await response.json()) as AuditInteractionScopeResponse
 }
 
 export async function createInteractionDomain(
@@ -261,6 +293,26 @@ export async function disableInteractionEntry(
       method: "POST",
       headers: getAuthRequestHeaders(),
       credentials: "include",
+    }
+  )
+  if (!response.ok) {
+    throw new Error(await readError(response))
+  }
+  return (await response.json()) as InteractionManagementEntry
+}
+
+/** Move a Tier-catalog interaction to another tier (Default catalog is untouched). */
+export async function moveInteractionToTier(
+  entryId: number,
+  tierKey: string
+): Promise<InteractionManagementEntry> {
+  const response = await fetch(
+    `${API_CONFIG.BASE_URL}/interaction-management/interactions/${entryId}/move-tier`,
+    {
+      method: "POST",
+      headers: getAuthRequestHeaders(),
+      credentials: "include",
+      body: JSON.stringify({ tier_key: tierKey }),
     }
   )
   if (!response.ok) {

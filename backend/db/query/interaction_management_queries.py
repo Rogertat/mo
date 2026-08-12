@@ -81,20 +81,20 @@ def list_entries(
     session: Session,
     *,
     profile_type: str = PROFILE_TYPE_DEFAULT,
-    profile_key: str = "default",
+    profile_key: Optional[str] = "default",
 ) -> List[InteractionManagementEntryDB]:
-    return list(
-        session.exec(
-            select(InteractionManagementEntryDB)
-            .where(InteractionManagementEntryDB.profile_type == profile_type)
-            .where(InteractionManagementEntryDB.profile_key == profile_key)
-            .order_by(
-                InteractionManagementEntryDB.category,
-                InteractionManagementEntryDB.sort_order,
-                InteractionManagementEntryDB.name,
-            )
-        ).all()
+    stmt = (
+        select(InteractionManagementEntryDB)
+        .where(InteractionManagementEntryDB.profile_type == profile_type)
+        .order_by(
+            InteractionManagementEntryDB.category,
+            InteractionManagementEntryDB.sort_order,
+            InteractionManagementEntryDB.name,
+        )
     )
+    if profile_key is not None:
+        stmt = stmt.where(InteractionManagementEntryDB.profile_key == profile_key)
+    return list(session.exec(stmt).all())
 
 
 def count_entries(
@@ -104,6 +104,20 @@ def count_entries(
     profile_key: str = "default",
 ) -> int:
     return len(list_entries(session, profile_type=profile_type, profile_key=profile_key))
+
+
+def list_interaction_keys_for_profile_type(
+    session: Session,
+    *,
+    profile_type: str,
+) -> set[str]:
+    """All interaction_key values present for a profile type (any profile_key)."""
+    rows = list_entries(session, profile_type=profile_type, profile_key=None)
+    return {
+        str(row.interaction_key).strip()
+        for row in rows
+        if str(row.interaction_key or "").strip()
+    }
 
 
 def get_entry(
@@ -133,11 +147,11 @@ def _entry_domain_fields(payload: Dict[str, Any]) -> Dict[str, Optional[str]]:
 
     domain_key = (payload.get("domain_key") or "").strip().lower() or None
     tier_key = (payload.get("tier_key") or "").strip().lower() or None
-    if not domain_key or not tier_key:
+    if not tier_key:
         parsed_domain, parsed_tier = parse_domain_tier_key(profile_key)
         domain_key = domain_key or parsed_domain
-        tier_key = tier_key or parsed_tier or "tier_1"
-    composed = make_domain_tier_key(str(domain_key), str(tier_key))
+        tier_key = parsed_tier or "tier_1"
+    composed = make_domain_tier_key(str(domain_key or ""), str(tier_key))
     return {"domain_key": domain_key, "tier_key": tier_key, "profile_key": composed}
 
 
@@ -182,6 +196,16 @@ def update_entry(
         row.is_active = bool(payload["is_active"])
     if "sort_order" in payload and payload["sort_order"] is not None:
         row.sort_order = int(payload["sort_order"])
+    if "profile_key" in payload and payload["profile_key"] is not None:
+        row.profile_key = str(payload["profile_key"]).strip().lower()
+    if "tier_key" in payload:
+        row.tier_key = (
+            str(payload["tier_key"]).strip().lower() if payload["tier_key"] else None
+        )
+    if "domain_key" in payload:
+        row.domain_key = (
+            str(payload["domain_key"]).strip().lower() if payload["domain_key"] else None
+        )
     row.updated_at = datetime.now(timezone.utc)
     session.add(row)
     session.commit()
@@ -245,6 +269,147 @@ def seed_entries_if_empty(session: Session, seed_rows: List[Dict[str, Any]]) -> 
     if inserted:
         session.commit()
     return inserted
+
+
+def seed_entries_for_profiles_if_empty(
+    session: Session,
+    seed_rows: List[Dict[str, Any]],
+    *,
+    profile_type: str,
+    profile_key: str,
+) -> int:
+    """Insert seed rows for one profile when that profile has no entries yet."""
+    if count_entries(session, profile_type=profile_type, profile_key=profile_key) > 0:
+        return 0
+    now = datetime.now(timezone.utc)
+    inserted = 0
+    for item in seed_rows:
+        if str(item.get("profile_type") or "") != profile_type:
+            continue
+        if str(item.get("profile_key") or "") != profile_key:
+            continue
+        session.add(
+            InteractionManagementEntryDB(
+                profile_type=profile_type,
+                profile_key=profile_key,
+                domain_key=item.get("domain_key"),
+                tier_key=item.get("tier_key"),
+                interaction_key=str(item["interaction_key"]),
+                name=str(item.get("name") or item["interaction_key"]),
+                category=item.get("category"),
+                category_key=item.get("category_key"),
+                is_active=bool(item.get("is_active", True)),
+                sort_order=int(item.get("sort_order") or 0),
+                description=item.get("description"),
+                created_at=now,
+                updated_at=now,
+            )
+        )
+        inserted += 1
+    if inserted:
+        session.commit()
+    return inserted
+
+
+def sync_missing_tier_entries(session: Session, seed_rows: List[Dict[str, Any]]) -> int:
+    """Insert missing registry keys into their seeded tier profile.
+
+    Never re-seed a key that already exists on *any* tier profile (so moving
+    Tier 1 → Tier 2 does not recreate the row under Tier 1 on the next list).
+    """
+    now = datetime.now(timezone.utc)
+    inserted = 0
+    by_profile: Dict[str, List[Dict[str, Any]]] = {}
+    for item in seed_rows:
+        if str(item.get("profile_type") or "") != PROFILE_TYPE_DOMAIN:
+            continue
+        profile_key = str(item.get("profile_key") or "").strip().lower()
+        if not profile_key:
+            continue
+        by_profile.setdefault(profile_key, []).append(item)
+
+    # Keys already assigned to any tier catalog (including after user moves).
+    assigned_anywhere = list_interaction_keys_for_profile_type(
+        session, profile_type=PROFILE_TYPE_DOMAIN
+    )
+
+    for profile_key, rows in by_profile.items():
+        existing = {
+            row.interaction_key
+            for row in list_entries(
+                session, profile_type=PROFILE_TYPE_DOMAIN, profile_key=profile_key
+            )
+        }
+        for item in rows:
+            key = str(item["interaction_key"])
+            if key in existing or key in assigned_anywhere:
+                continue
+            session.add(
+                InteractionManagementEntryDB(
+                    profile_type=PROFILE_TYPE_DOMAIN,
+                    profile_key=profile_key,
+                    domain_key=None,
+                    tier_key=item.get("tier_key") or profile_key,
+                    interaction_key=key,
+                    name=str(item.get("name") or key),
+                    category=item.get("category"),
+                    category_key=item.get("category_key"),
+                    is_active=bool(item.get("is_active", True)),
+                    sort_order=int(item.get("sort_order") or 0),
+                    description=item.get("description"),
+                    created_at=now,
+                    updated_at=now,
+                )
+            )
+            inserted += 1
+            existing.add(key)
+            assigned_anywhere.add(key)
+    if inserted:
+        session.commit()
+    return inserted
+
+
+def enforce_unique_tier_interaction_keys(session: Session) -> int:
+    """Keep each interaction_key in at most one Tier profile.
+
+    If duplicates exist (e.g. sync re-seeded after a move), prefer the row that
+    is *not* on the seeded default tier; otherwise keep the newest updated_at.
+    """
+    from core.interaction_management.defaults import default_tier_for_interaction_key
+
+    rows = list_entries(session, profile_type=PROFILE_TYPE_DOMAIN, profile_key=None)
+    by_key: Dict[str, List[InteractionManagementEntryDB]] = {}
+    for row in rows:
+        key = str(row.interaction_key or "").strip()
+        if not key:
+            continue
+        by_key.setdefault(key, []).append(row)
+
+    removed = 0
+    for key, group in by_key.items():
+        if len(group) <= 1:
+            continue
+        seed_tier = default_tier_for_interaction_key(key)
+        non_seed = [
+            row
+            for row in group
+            if str(row.profile_key or "").strip().lower() != seed_tier
+            and str(row.tier_key or "").strip().lower() != seed_tier
+        ]
+        candidates = non_seed or group
+
+        def _sort_key(row: InteractionManagementEntryDB) -> datetime:
+            return row.updated_at or row.created_at or datetime.min.replace(tzinfo=timezone.utc)
+
+        keep = max(candidates, key=_sort_key)
+        for row in group:
+            if row.id == keep.id:
+                continue
+            session.delete(row)
+            removed += 1
+    if removed:
+        session.commit()
+    return removed
 
 
 def sync_missing_default_entries(session: Session, seed_rows: List[Dict[str, Any]]) -> int:

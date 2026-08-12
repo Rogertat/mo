@@ -9,8 +9,10 @@ from sqlmodel import Session
 
 from core.interaction_management.defaults import (
     SEED_DOMAINS,
+    TIER_PROFILES,
     normalize_selected_profile,
     profile_catalog,
+    seed_rows_for_tier_profiles,
     seed_rows_from_filter_keys,
 )
 from core.interaction_management.hierarchy import group_interactions_by_category
@@ -21,18 +23,22 @@ from db.query.interaction_management_queries import (
     create_domain,
     create_entry,
     delete_entry,
+    enforce_unique_tier_interaction_keys,
     get_domain_by_key,
     get_entry,
     get_entry_by_id,
     list_domains,
     list_entries,
     seed_domains_if_empty,
+    seed_entries_for_profiles_if_empty,
     seed_entries_if_empty,
     sync_missing_default_entries,
+    sync_missing_tier_entries,
     update_entry,
 )
 from models.interaction_management import (
     PROFILE_TYPE_DEFAULT,
+    PROFILE_TYPE_DOMAIN,
     domain_to_dict,
     entry_to_dict,
 )
@@ -45,25 +51,54 @@ def _build_seed_rows(session: Session) -> List[Dict[str, Any]]:
     return seed_rows_from_filter_keys(filter_keys)
 
 
+def _build_tier_seed_rows(session: Session) -> List[Dict[str, Any]]:
+    filter_keys = list_filter_key_rows(session)
+    return seed_rows_for_tier_profiles(filter_keys)
+
+
 def _domains_payload(session: Session) -> List[Dict[str, Any]]:
     return [domain_to_dict(row) for row in list_domains(session, active_only=True)]
 
 
 def bootstrap_interaction_management() -> int:
-    """Seed domains + Default profile interactions; backfill domain/tier columns."""
+    """Seed Default + Tier profiles; backfill legacy domain/tier columns."""
     with DatabaseSessionManager() as session:
         domain_inserted = seed_domains_if_empty(session, SEED_DOMAINS)
         seed_rows = _build_seed_rows(session)
         inserted = seed_entries_if_empty(session, seed_rows)
         synced = sync_missing_default_entries(session, seed_rows)
+
+        tier_rows = _build_tier_seed_rows(session)
+        tier_inserted = 0
+        for tier in TIER_PROFILES:
+            tier_inserted += seed_entries_for_profiles_if_empty(
+                session,
+                tier_rows,
+                profile_type=PROFILE_TYPE_DOMAIN,
+                profile_key=tier["key"],
+            )
+        tier_synced = sync_missing_tier_entries(session, tier_rows)
+        deduped = enforce_unique_tier_interaction_keys(session)
         backfilled = backfill_entry_domain_tier_fields(session)
-        total = domain_inserted + inserted + synced + backfilled
+        total = (
+            domain_inserted
+            + inserted
+            + synced
+            + tier_inserted
+            + tier_synced
+            + deduped
+            + backfilled
+        )
         if total:
             logger.info(
-                "Interaction Management bootstrap: domains=%s entries=%s synced=%s backfilled=%s",
+                "Interaction Management bootstrap: domains=%s default=%s synced=%s "
+                "tier=%s tier_synced=%s deduped=%s backfilled=%s",
                 domain_inserted,
                 inserted,
                 synced,
+                tier_inserted,
+                tier_synced,
+                deduped,
                 backfilled,
             )
         return total
@@ -78,19 +113,11 @@ def list_profile_interactions(
     tier_key: Optional[str] = None,
 ) -> Dict[str, Any]:
     domains = _domains_payload(session)
-    default_domain = domains[0]["key"] if domains else "xerabank"
-    domain_name = None
-    if domain_key:
-        match = next((item for item in domains if item["key"] == domain_key), None)
-        domain_name = match["name"] if match else None
-
     selected = normalize_selected_profile(
         profile_type,
         profile_key,
         domain_key=domain_key,
         tier_key=tier_key,
-        domain_name=domain_name,
-        default_domain_key=default_domain,
     )
 
     if (
@@ -98,6 +125,18 @@ def list_profile_interactions(
         and selected["profile_key"] == "default"
     ):
         sync_missing_default_entries(session, _build_seed_rows(session))
+    elif selected["profile_type"] == PROFILE_TYPE_DOMAIN:
+        # Ensure the selected tier profile exists (seed once if empty).
+        tier_rows = _build_tier_seed_rows(session)
+        seed_entries_for_profiles_if_empty(
+            session,
+            tier_rows,
+            profile_type=PROFILE_TYPE_DOMAIN,
+            profile_key=selected["profile_key"],
+        )
+        # Repair duplicates from older sync-after-move behavior, then sync new keys only.
+        enforce_unique_tier_interaction_keys(session)
+        sync_missing_tier_entries(session, tier_rows)
 
     entries = list_entries(
         session,
@@ -116,6 +155,66 @@ def list_profile_interactions(
     }
 
 
+def list_audit_interaction_scope(
+    session: Session,
+    *,
+    mode: str = "default",
+    tier_key: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Active interaction keys for the audit wizard (Default or Tier-based)."""
+    cleaned_mode = (mode or "default").strip().lower()
+    if cleaned_mode in {"tier", "domain", PROFILE_TYPE_DOMAIN}:
+        selected = normalize_selected_profile(
+            PROFILE_TYPE_DOMAIN,
+            None,
+            tier_key=tier_key or "tier_1",
+        )
+        # Seed/sync so first-time tier audits see the split catalog.
+        tier_rows = _build_tier_seed_rows(session)
+        seed_entries_for_profiles_if_empty(
+            session,
+            tier_rows,
+            profile_type=PROFILE_TYPE_DOMAIN,
+            profile_key=selected["profile_key"],
+        )
+        entries = list_entries(
+            session,
+            profile_type=PROFILE_TYPE_DOMAIN,
+            profile_key=selected["profile_key"],
+        )
+        keys = [
+            str(row.interaction_key).strip()
+            for row in entries
+            if bool(row.is_active) and str(row.interaction_key or "").strip()
+        ]
+        return {
+            "mode": "tier",
+            "tier_key": selected["tier_key"],
+            "profile_label": selected["profile_label"],
+            "interaction_keys": keys,
+            "total": len(keys),
+            "tiers": TIER_PROFILES,
+        }
+
+    sync_missing_default_entries(session, _build_seed_rows(session))
+    entries = list_entries(
+        session, profile_type=PROFILE_TYPE_DEFAULT, profile_key="default"
+    )
+    keys = [
+        str(row.interaction_key).strip()
+        for row in entries
+        if bool(row.is_active) and str(row.interaction_key or "").strip()
+    ]
+    return {
+        "mode": "default",
+        "tier_key": "",
+        "profile_label": "Default",
+        "interaction_keys": keys,
+        "total": len(keys),
+        "tiers": TIER_PROFILES,
+    }
+
+
 def create_domain_record(session: Session, payload: Dict[str, Any]) -> Dict[str, Any]:
     key = str(payload["key"]).strip().lower()
     if get_domain_by_key(session, key):
@@ -125,26 +224,11 @@ def create_domain_record(session: Session, payload: Dict[str, Any]) -> Dict[str,
 
 
 def create_interaction(session: Session, payload: Dict[str, Any]) -> Dict[str, Any]:
-    domains = _domains_payload(session)
-    default_domain = domains[0]["key"] if domains else "xerabank"
-    domain_name = None
-    domain_key = payload.get("domain_key")
-    if domain_key:
-        match = next((item for item in domains if item["key"] == domain_key), None)
-        domain_name = match["name"] if match else None
-        if not match:
-            # Allow create against a newly typed domain key only if it exists in registry.
-            raise ValueError(
-                f"Unknown domain '{domain_key}'. Create the domain first, then add interactions."
-            )
-
     selected = normalize_selected_profile(
         payload.get("profile_type"),
         payload.get("profile_key"),
         domain_key=payload.get("domain_key"),
         tier_key=payload.get("tier_key"),
-        domain_name=domain_name,
-        default_domain_key=default_domain,
     )
     interaction_key = str(payload["interaction_key"]).strip()
     existing = get_entry(
@@ -159,6 +243,9 @@ def create_interaction(session: Session, payload: Dict[str, Any]) -> Dict[str, A
             f"{selected['profile_label']}"
         )
     data = {**payload, **selected}
+    # Tier profiles do not require a domain.
+    if selected["profile_type"] == PROFILE_TYPE_DOMAIN:
+        data["domain_key"] = selected.get("domain_key") or None
     row = create_entry(session, data)
     return entry_to_dict(row)
 
@@ -181,7 +268,89 @@ def set_interaction_active(
     *,
     is_active: bool,
 ) -> Optional[Dict[str, Any]]:
+    """Toggle active only on this entry's profile (Default and Tier catalogs are isolated)."""
     return patch_interaction(session, entry_id, {"is_active": is_active})
+
+
+def move_interaction_to_tier(
+    session: Session,
+    entry_id: int,
+    *,
+    target_tier_key: str,
+) -> Dict[str, Any]:
+    """Move a Tier-profile interaction to another tier (does not touch Default).
+
+    After the move, the interaction must exist under only the target tier.
+    """
+    row = get_entry_by_id(session, entry_id)
+    if not row:
+        raise ValueError(f"Interaction entry '{entry_id}' not found")
+    if row.profile_type != PROFILE_TYPE_DOMAIN:
+        raise ValueError(
+            "Only Tier-profile interactions can be switched between tiers. "
+            "Default interactions are managed separately."
+        )
+
+    selected = normalize_selected_profile(
+        PROFILE_TYPE_DOMAIN,
+        None,
+        tier_key=target_tier_key,
+    )
+    target_key = selected["profile_key"]
+    target_tier = selected["tier_key"]
+    interaction_key = str(row.interaction_key or "").strip()
+    if row.profile_key == target_key:
+        # Still strip any accidental duplicates of this key on other tiers.
+        _delete_other_tier_copies(session, interaction_key, keep_id=int(row.id or 0))
+        return entry_to_dict(row)
+
+    existing = get_entry(
+        session,
+        profile_type=PROFILE_TYPE_DOMAIN,
+        profile_key=target_key,
+        interaction_key=interaction_key,
+    )
+    if existing:
+        # Destination already has this key — keep destination, drop source.
+        if row.is_active and not existing.is_active:
+            update_entry(session, existing, {"is_active": True})
+        keep_id = int(existing.id or 0)
+        delete_entry(session, row)
+        _delete_other_tier_copies(session, interaction_key, keep_id=keep_id)
+        refreshed = get_entry_by_id(session, keep_id)
+        return entry_to_dict(refreshed or existing)
+
+    updated = update_entry(
+        session,
+        row,
+        {
+            "profile_key": target_key,
+            "tier_key": target_tier,
+            "domain_key": None,
+        },
+    )
+    keep_id = int(updated.id or 0)
+    _delete_other_tier_copies(session, interaction_key, keep_id=keep_id)
+    refreshed = get_entry_by_id(session, keep_id)
+    return entry_to_dict(refreshed or updated)
+
+
+def _delete_other_tier_copies(
+    session: Session,
+    interaction_key: str,
+    *,
+    keep_id: int,
+) -> None:
+    """Remove the same interaction_key from every Tier profile except keep_id."""
+    if not interaction_key or not keep_id:
+        return
+    siblings = list_entries(session, profile_type=PROFILE_TYPE_DOMAIN, profile_key=None)
+    for sibling in siblings:
+        if int(sibling.id or 0) == keep_id:
+            continue
+        if str(sibling.interaction_key or "").strip() != interaction_key:
+            continue
+        delete_entry(session, sibling)
 
 
 def remove_interaction(session: Session, entry_id: int) -> bool:

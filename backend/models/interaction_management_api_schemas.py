@@ -67,6 +67,18 @@ class InteractionEntryPatchPayload(BaseModel):
     description: Optional[str] = Field(default=None, max_length=512)
 
 
+class InteractionMoveTierPayload(BaseModel):
+    tier_key: str = Field(..., min_length=1, max_length=32)
+
+    @field_validator("tier_key")
+    @classmethod
+    def normalize_tier_key(cls, value: str) -> str:
+        cleaned = (value or "").strip().lower()
+        if not cleaned:
+            raise ValueError("tier_key is required")
+        return cleaned
+
+
 class InteractionBulkSavePayload(BaseModel):
     profile_type: str = PROFILE_TYPE_DEFAULT
     profile_key: str = "default"

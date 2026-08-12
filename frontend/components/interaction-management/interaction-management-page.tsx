@@ -28,34 +28,29 @@ import {
 import { toast } from "@/components/ui/use-toast"
 import { InteractionFormDialog } from "@/components/interaction-management/interaction-form-dialog"
 import {
-  createInteractionDomain,
   createInteractionEntry,
   deleteInteractionEntry,
   disableInteractionEntry,
   enableInteractionEntry,
   fetchInteractionCatalog,
   groupInteractionsByCategory,
+  moveInteractionToTier,
   patchInteractionEntry,
   type InteractionCategoryNode,
-  type InteractionDomain,
   type InteractionEntryInput,
   type InteractionManagementEntry,
   type InteractionProfileType,
 } from "@/lib/interaction-management"
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog"
 
 type CategoryRowProps = Readonly<{
   category: InteractionCategoryNode
   expanded: boolean
+  showTierSwitch: boolean
+  currentTierKey: string
+  tiers: { key: string; name: string }[]
   onToggle: () => void
   onToggleActive: (entry: InteractionManagementEntry) => void
+  onMoveTier: (entry: InteractionManagementEntry, tierKey: string) => void
   onEdit: (entry: InteractionManagementEntry) => void
   onDelete: (entry: InteractionManagementEntry) => void
 }>
@@ -63,8 +58,12 @@ type CategoryRowProps = Readonly<{
 function CategoryRow({
   category,
   expanded,
+  showTierSwitch,
+  currentTierKey,
+  tiers,
   onToggle,
   onToggleActive,
+  onMoveTier,
   onEdit,
   onDelete,
 }: CategoryRowProps) {
@@ -104,18 +103,43 @@ function CategoryRow({
               No interactions in this category.
             </p>
           ) : (
-            category.interactions.map((item) => (
+            category.interactions.map((item) => {
+              // Rows in this view belong to the selected catalog tier.
+              const rowTierKey =
+                currentTierKey || item.tier_key || item.profile_key || "tier_1"
+              return (
               <div
                 key={item.id}
-                className="flex items-center gap-3 border-b border-[#F3F4F6] px-4 py-3 pl-11 last:border-b-0"
+                className="flex flex-wrap items-center gap-3 border-b border-[#F3F4F6] px-4 py-3 pl-11 last:border-b-0"
               >
-                <div className="min-w-0 flex-1">
+                <div className="min-w-0 flex-1 basis-[12rem]">
                   <div className="text-sm font-medium text-foreground">{item.name}</div>
                   <code className="mt-0.5 block text-[11px] font-mono text-muted-foreground">
                     {item.interaction_key}
                   </code>
                 </div>
-                <div className="flex shrink-0 items-center gap-2">
+                <div className="flex shrink-0 flex-wrap items-center gap-2">
+                  {showTierSwitch ? (
+                    <Select
+                      value={rowTierKey}
+                      onValueChange={(value) => onMoveTier(item, value)}
+                    >
+                      <SelectTrigger
+                        className="h-8 w-[9.5rem] text-xs"
+                        aria-label={`Move ${item.name} to another tier`}
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <SelectValue placeholder="Tier" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {tiers.map((tier) => (
+                          <SelectItem key={tier.key} value={tier.key}>
+                            {tier.name}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  ) : null}
                   <span
                     className={[
                       "text-xs font-medium",
@@ -152,7 +176,8 @@ function CategoryRow({
                   </Button>
                 </div>
               </div>
-            ))
+              )
+            })
           )}
         </div>
       ) : null}
@@ -162,11 +187,8 @@ function CategoryRow({
 
 export function InteractionManagementPage() {
   const [profileType, setProfileType] = useState<InteractionProfileType>("default")
-  const [domainKey, setDomainKey] = useState("xerabank")
   const [tierKey, setTierKey] = useState("tier_1")
-  const [domains, setDomains] = useState<InteractionDomain[]>([])
   const [tiers, setTiers] = useState<{ key: string; name: string }[]>([])
-  const [industries, setIndustries] = useState<{ key: string; name: string }[]>([])
   const [profileLabel, setProfileLabel] = useState("Default")
   const [interactions, setInteractions] = useState<InteractionManagementEntry[]>([])
   const [catalogCategories, setCatalogCategories] = useState<InteractionCategoryNode[]>([])
@@ -179,40 +201,21 @@ export function InteractionManagementPage() {
   const [defaultCategory, setDefaultCategory] = useState<string | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<InteractionManagementEntry | null>(null)
   const [isDeleting, setIsDeleting] = useState(false)
-  const [domainDialogOpen, setDomainDialogOpen] = useState(false)
-  const [newDomainName, setNewDomainName] = useState("")
-  const [newDomainKey, setNewDomainKey] = useState("")
-  const [newDomainIndustry, setNewDomainIndustry] = useState("banking")
-  const [isCreatingDomain, setIsCreatingDomain] = useState(false)
-  const [domainKeyManual, setDomainKeyManual] = useState(false)
-
-  const selectedDomain = useMemo(
-    () => domains.find((item) => item.key === domainKey) || null,
-    [domains, domainKey]
-  )
 
   const loadCatalog = useCallback(async () => {
     setIsLoading(true)
     try {
       const catalog = await fetchInteractionCatalog({
         profileType,
-        domainKey: profileType === "domain" ? domainKey : undefined,
         tierKey: profileType === "domain" ? tierKey : undefined,
       })
-      setDomains(catalog.domains || [])
       setTiers(catalog.tiers || [])
-      setIndustries(catalog.industries || [])
       setProfileLabel(catalog.selected?.profile_label || "Default")
       const rows = catalog.interactions || []
       setInteractions(rows)
       setCatalogCategories(
         catalog.categories?.length ? catalog.categories : groupInteractionsByCategory(rows)
       )
-      if (catalog.domains?.length) {
-        setDomainKey((current) =>
-          catalog.domains.some((d) => d.key === current) ? current : catalog.domains[0].key
-        )
-      }
       if (catalog.tiers?.length) {
         setTierKey((current) =>
           catalog.tiers.some((t) => t.key === current) ? current : catalog.tiers[0].key
@@ -227,7 +230,7 @@ export function InteractionManagementPage() {
     } finally {
       setIsLoading(false)
     }
-  }, [profileType, domainKey, tierKey])
+  }, [profileType, tierKey])
 
   useEffect(() => {
     loadCatalog().catch(() => {})
@@ -236,7 +239,7 @@ export function InteractionManagementPage() {
   useEffect(() => {
     setExpandedKeys(new Set())
     setSearch("")
-  }, [profileType, domainKey, tierKey])
+  }, [profileType, tierKey])
 
   const categoryOptions = useMemo(() => {
     const set = new Set<string>()
@@ -341,15 +344,57 @@ export function InteractionManagementPage() {
     try {
       if (entry.is_active) {
         await disableInteractionEntry(entry.id)
-        toast({ title: "Interaction disabled" })
+        toast({
+          title: "Interaction disabled",
+          description:
+            entry.profile_type === "default"
+              ? "Applies to Default audits only — Tier catalogs are unchanged."
+              : "Applies to this tier only — Default audits are unchanged.",
+        })
       } else {
         await enableInteractionEntry(entry.id)
-        toast({ title: "Interaction enabled" })
+        toast({
+          title: "Interaction enabled",
+          description:
+            entry.profile_type === "default"
+              ? "Applies to Default audits only — Tier catalogs are unchanged."
+              : "Applies to this tier only — Default audits are unchanged.",
+        })
       }
       await loadCatalog()
     } catch (error) {
       toast({
         title: "Failed to update status",
+        description: error instanceof Error ? error.message : "Unknown error",
+        variant: "destructive",
+      })
+    }
+  }
+
+  const handleMoveTier = async (entry: InteractionManagementEntry, nextTierKey: string) => {
+    const current =
+      (profileType === "domain" ? tierKey : "") ||
+      entry.tier_key ||
+      entry.profile_key ||
+      ""
+    const nextLabel = tiers.find((t) => t.key === nextTierKey)?.name || nextTierKey
+    if (current === nextTierKey) {
+      toast({
+        title: "Already in that tier",
+        description: `${entry.name} is already in ${nextLabel}.`,
+      })
+      return
+    }
+    try {
+      await moveInteractionToTier(entry.id, nextTierKey)
+      toast({
+        title: "Tier updated",
+        description: `${entry.name} moved to ${nextLabel}. Default catalog is unchanged.`,
+      })
+      await loadCatalog()
+    } catch (error) {
+      toast({
+        title: "Failed to switch tier",
         description: error instanceof Error ? error.message : "Unknown error",
         variant: "destructive",
       })
@@ -372,49 +417,6 @@ export function InteractionManagementPage() {
       })
     } finally {
       setIsDeleting(false)
-    }
-  }
-
-  const slugifyDomain = (value: string) =>
-    value
-      .trim()
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, "_")
-      .replace(/(?:^_+|_+$)/g, "")
-
-  const handleCreateDomain = async () => {
-    const key = (domainKeyManual ? newDomainKey : slugifyDomain(newDomainName)).trim()
-    if (!newDomainName.trim() || !key) {
-      toast({
-        title: "Domain name required",
-        description: "Enter a domain name such as XeraBank.",
-        variant: "destructive",
-      })
-      return
-    }
-    setIsCreatingDomain(true)
-    try {
-      const created = await createInteractionDomain({
-        key,
-        name: newDomainName.trim(),
-        industry: newDomainIndustry || null,
-      })
-      toast({ title: "Domain created", description: `${created.name} is ready.` })
-      setDomainDialogOpen(false)
-      setNewDomainName("")
-      setNewDomainKey("")
-      setDomainKeyManual(false)
-      setDomainKey(created.key)
-      setProfileType("domain")
-      await loadCatalog()
-    } catch (error) {
-      toast({
-        title: "Failed to create domain",
-        description: error instanceof Error ? error.message : "Unknown error",
-        variant: "destructive",
-      })
-    } finally {
-      setIsCreatingDomain(false)
     }
   }
 
@@ -450,16 +452,18 @@ export function InteractionManagementPage() {
               <div>
                 <div className="text-sm font-medium">Default</div>
                 <p className="text-xs text-muted-foreground">
-                  Shared baseline for every website and project.
+                  Shared baseline for Default audits. Enable/disable here never changes Tier
+                  catalogs.
                 </p>
               </div>
             </label>
             <label className="flex items-start gap-3 rounded-md border px-3 py-3 cursor-pointer hover:bg-muted/40">
-              <RadioGroupItem value="domain" id="profile-domain" className="mt-0.5" />
+              <RadioGroupItem value="domain" id="profile-tier" className="mt-0.5" />
               <div>
-                <div className="text-sm font-medium">Domain + Tier</div>
+                <div className="text-sm font-medium">Tier</div>
                 <p className="text-xs text-muted-foreground">
-                  Real domains (XeraBank, …) with Tier 1/2/3 and categorized interactions.
+                  Split interactions across Tier 1 / 2 / 3 / Not Applicable. Enable/disable and
+                  tier switches here never change the Default catalog.
                 </p>
               </div>
             </label>
@@ -467,60 +471,37 @@ export function InteractionManagementPage() {
         </div>
 
         {profileType === "domain" ? (
-          <div className="space-y-4">
-            <div className="grid gap-4 sm:grid-cols-[1fr_1fr_auto] max-w-3xl items-end">
-              <div className="space-y-2">
-                <Label>Select Domain</Label>
-                <Select value={domainKey} onValueChange={setDomainKey}>
-                  <SelectTrigger>
-                    <SelectValue placeholder="Select domain" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {domains.map((domain) => (
-                      <SelectItem key={domain.key} value={domain.key}>
-                        {domain.name}
-                        {domain.industry ? ` (${domain.industry})` : ""}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="space-y-2">
-                <Label>Tier Classification</Label>
-                <Select value={tierKey} onValueChange={setTierKey}>
-                  <SelectTrigger>
-                    <SelectValue placeholder="Select tier" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {tiers.map((tier) => (
-                      <SelectItem key={tier.key} value={tier.key}>
-                        {tier.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-              <Button type="button" variant="outline" onClick={() => setDomainDialogOpen(true)}>
-                <Plus className="h-4 w-4 mr-2" />
-                Add domain
-              </Button>
+          <div className="space-y-3 max-w-md">
+            <div className="space-y-2">
+              <Label>Tier Classification</Label>
+              <Select value={tierKey} onValueChange={setTierKey}>
+                <SelectTrigger>
+                  <SelectValue placeholder="Select tier" />
+                </SelectTrigger>
+                <SelectContent>
+                  {tiers.map((tier) => (
+                    <SelectItem key={tier.key} value={tier.key}>
+                      {tier.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </div>
-            {selectedDomain ? (
-              <p className="text-xs text-muted-foreground">
-                Managing <span className="font-medium text-foreground">{selectedDomain.name}</span>
-                {selectedDomain.industry ? (
-                  <>
-                    {" "}
-                    · industry{" "}
-                    <span className="font-medium text-foreground">{selectedDomain.industry}</span>
-                  </>
-                ) : null}
-                {" · "}
+            <p className="text-xs text-muted-foreground">
+              Viewing{" "}
+              <span className="font-medium text-foreground">
                 {tiers.find((t) => t.key === tierKey)?.name || tierKey}
-              </p>
-            ) : null}
+              </span>
+              . Use the per-row Tier dropdown to move an interaction (e.g. Button click from Tier
+              1 → Tier 2). Enable/disable only affects this tier for Tier-based audits.
+            </p>
           </div>
-        ) : null}
+        ) : (
+          <p className="text-xs text-muted-foreground max-w-2xl">
+            Enable/disable on Default only affects Default audits. Tier-based audits use their own
+            catalogs.
+          </p>
+        )}
       </div>
 
       <div className="relative w-full max-w-xl">
@@ -544,7 +525,7 @@ export function InteractionManagementPage() {
             <div className="px-4 py-12 text-center text-sm text-muted-foreground">
               {profileType === "default"
                 ? "No categories match your search."
-                : `No interactions configured for ${profileLabel} yet. Click Add interaction to create one.`}
+                : `No interactions configured for ${profileLabel} yet. Click Add interaction to get started.`}
             </div>
           ) : (
             filteredCategories.map((category) => (
@@ -552,8 +533,12 @@ export function InteractionManagementPage() {
                 key={category.category_key}
                 category={category}
                 expanded={expandedKeys.has(category.category_key)}
+                showTierSwitch={profileType === "domain"}
+                currentTierKey={tierKey}
+                tiers={tiers}
                 onToggle={() => toggleCategory(category.category_key)}
                 onToggleActive={(entry) => void toggleActive(entry)}
+                onMoveTier={(entry, next) => void handleMoveTier(entry, next)}
                 onEdit={openEdit}
                 onDelete={setDeleteTarget}
               />
@@ -567,7 +552,6 @@ export function InteractionManagementPage() {
         onOpenChange={setFormOpen}
         mode={formMode}
         profileType={profileType}
-        domainKey={domainKey}
         tierKey={tierKey}
         existingKeys={interactions.map((item) => item.interaction_key)}
         initial={editing}
@@ -608,83 +592,6 @@ export function InteractionManagementPage() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-
-      <Dialog
-        open={domainDialogOpen}
-        onOpenChange={(open) => {
-          setDomainDialogOpen(open)
-          if (!open) {
-            setNewDomainName("")
-            setNewDomainKey("")
-            setDomainKeyManual(false)
-          }
-        }}
-      >
-        <DialogContent className="max-w-md">
-          <DialogHeader>
-            <DialogTitle>Add Domain</DialogTitle>
-            <DialogDescription>
-              Create a real domain (e.g. XeraBank). Then manage Tier 1/2/3 interaction sets under it.
-            </DialogDescription>
-          </DialogHeader>
-          <div className="space-y-4 py-2">
-            <div className="space-y-2">
-              <Label htmlFor="domain-name">Domain Name</Label>
-              <Input
-                id="domain-name"
-                value={newDomainName}
-                placeholder="XeraBank"
-                onChange={(e) => {
-                  const name = e.target.value
-                  setNewDomainName(name)
-                  if (!domainKeyManual) setNewDomainKey(slugifyDomain(name))
-                }}
-              />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="domain-key">Domain Key</Label>
-              <Input
-                id="domain-key"
-                value={newDomainKey}
-                className="font-mono text-sm"
-                placeholder="xerabank"
-                onChange={(e) => {
-                  setDomainKeyManual(true)
-                  setNewDomainKey(slugifyDomain(e.target.value))
-                }}
-              />
-            </div>
-            <div className="space-y-2">
-              <Label>Industry Type (optional)</Label>
-              <Select value={newDomainIndustry} onValueChange={setNewDomainIndustry}>
-                <SelectTrigger>
-                  <SelectValue placeholder="Select industry" />
-                </SelectTrigger>
-                <SelectContent>
-                  {industries.map((industry) => (
-                    <SelectItem key={industry.key} value={industry.key}>
-                      {industry.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-          </div>
-          <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => setDomainDialogOpen(false)}>
-              Cancel
-            </Button>
-            <Button
-              type="button"
-              className="bg-green-600 hover:bg-green-700"
-              disabled={isCreatingDomain}
-              onClick={() => void handleCreateDomain()}
-            >
-              {isCreatingDomain ? "Creating..." : "Create domain"}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
     </div>
   )
 }
