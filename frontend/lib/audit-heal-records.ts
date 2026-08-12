@@ -652,10 +652,11 @@ export function saveHealRecordsForBatch(
   const existing = readHealRecords(projectId)
   const healedAt = new Date().toISOString()
   const actorFields = healActorEventFields()
+  // GTM post-heal runtime proof is off by default — avoid "verifying" rows that
+  // the UI later surfaces as Verification failed after a skipped/failed proof call.
+  // AEP still uses verifying while deferred Edge proof runs.
   const initialVerificationStatus: HealVerificationStatus =
-    batch.platform === "adobe_launch" ||
-    batch.platform === "aep_websdk" ||
-    batch.platform === "gtm"
+    batch.platform === "aep_websdk" || batch.platform === "adobe_launch"
       ? "verifying"
       : "published_unverified"
   batch.rowKeys.forEach((key) => {

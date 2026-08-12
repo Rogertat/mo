@@ -202,10 +202,6 @@ import {
   runAdobePostHealVerification,
 } from "@/lib/audit-adobe-heal-verify"
 import { runAepPostHealVerification, buildAepVerificationBanner } from "@/lib/audit-aep-heal-verify"
-import {
-  runGtmPostHealVerification,
-  buildGtmVerificationBanner,
-} from "@/lib/audit-gtm-heal-verify"
 import { ADOBE_HEAL_ENABLE_POST_DEPLOY_REAUDIT } from "@/lib/audit-adobe-heal-config"
 import {
   clearActiveDeployment,
@@ -3903,88 +3899,14 @@ export function AuditResults({
       setSelectedIssuesByUrl({})
       lastHealDeployRef.current = null
 
-      // Prove healed interactions via GTM / GA4 / dataLayer (mirrors AEP /interact proof).
+      // Never auto-run GTM post-heal runtime proof here. Even with VITE_GTM_HEAL_PROOF_ENABLED,
+      // container/CDN lag + hover inject timing mark successful publishes as
+      // "Verification failed — expected GTM / dataLayer event missing…".
+      // Heal records stay published_unverified; use a dedicated verify action later if needed.
+      healVerifyAbortRef.current?.abort()
       setHealVerifyError(null)
       setHealScoreDeltaBanner(null)
-      setHealVerifyRunning(true)
-      healVerifyAbortRef.current?.abort()
-      const healVerifyController = new AbortController()
-      healVerifyAbortRef.current = healVerifyController
-      const healVerifySignal = healVerifyController.signal
-
-      runGtmPostHealVerification({
-        projectId: pid,
-        configId: payload.result.configId,
-        rowKeys: payload.batch.rowKeys,
-        beforeSnapshots: payload.batch.beforeSnapshots ?? {},
-        signal: healVerifySignal,
-      })
-        .then(async (summary) => {
-          if (healVerifySignal.aborted) return
-          setHealRecords(readHealRecords(pid))
-          const values = Object.values(summary.rowResults)
-          const localVerified = values.filter((r) => r.verificationStatus === "verified").length
-          const localFailed = values.filter((r) => r.verificationStatus === "failed").length
-
-          const applyBanner = (statuses: Array<string | null | undefined>) => {
-            const banner = buildGtmVerificationBanner({
-              verificationStatuses: statuses,
-              fallbackVerified: localVerified,
-              fallbackFailed: localFailed,
-              fallbackError: summary.error,
-            })
-            if (!banner) {
-              if (summary.error) setHealVerifyError(summary.error)
-              return
-            }
-            if (banner.kind === "passed") {
-              setHealVerifyError(null)
-              setHealScoreDeltaBanner(banner.message)
-            } else {
-              setHealScoreDeltaBanner(null)
-              setHealVerifyError(banner.message)
-            }
-          }
-
-          applyBanner(payload.batch.rowKeys.map((key) => readHealRecords(pid)[key]?.verificationStatus))
-
-          try {
-            const res = await getAutotagByProject(pid)
-            if (healVerifySignal.aborted) return
-            const merged = mergeHealRecordsFromBackend(pid, res)
-            setHealRecords(merged)
-            applyBanner(payload.batch.rowKeys.map((key) => merged[key]?.verificationStatus))
-          } catch {
-            // Local heal records already hold verification; backend sync is best-effort.
-          }
-        })
-        .catch((err) => {
-          if (isHealVerificationAborted(err)) return
-          if (err instanceof DOMException && err.name === "AbortError") return
-          const message =
-            err instanceof Error ? err.message : "GTM post-heal verification failed."
-          setHealScoreDeltaBanner(null)
-          setHealVerifyError(message)
-          const failedResults: Record<string, HealVerificationResult> = {}
-          for (const key of payload.batch.rowKeys) {
-            const snap = payload.batch.beforeSnapshots?.[key]
-            failedResults[key] = {
-              scenarioId: String(snap?.scenarioId ?? ""),
-              url: String(snap?.url ?? key.split("::")[0] ?? ""),
-              beforeStatus: String(snap?.status ?? "FAIL"),
-              afterStatus: "FAIL",
-              verificationStatus: "failed",
-              proofErrors: [message],
-            }
-          }
-          if (Object.keys(failedResults).length) {
-            updateHealRecordVerification(pid, failedResults)
-          }
-          setHealRecords(readHealRecords(pid))
-        })
-        .finally(() => {
-          setHealVerifyRunning(false)
-        }).catch(() => {})
+      setHealVerifyRunning(false)
       return
     }
 

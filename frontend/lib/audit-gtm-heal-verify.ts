@@ -4,7 +4,6 @@
  */
 import { API_CONFIG, getAuthRequestHeaders } from "@/lib/api-config"
 import {
-  updateHealRecordVerification,
   type HealVerificationResult,
   type HealVerificationStatus,
 } from "@/lib/audit-heal-records"
@@ -44,6 +43,7 @@ function mapOverallProofStatus(
 ): HealVerificationStatus {
   const topStatus = mapCanonicalVerificationStatus(proof.verification_status)
   if (topStatus === "verified") return "verified"
+  if (topStatus === "published_unverified") return "published_unverified"
   if (topStatus === "failed" || topStatus === "partial" || topStatus === "inconclusive") {
     return topStatus
   }
@@ -51,7 +51,14 @@ function mapOverallProofStatus(
     .trim()
     .toLowerCase()
   if (raw === "passed" || raw === "pass") return "verified"
-  if (raw === "skipped" || raw === "unverifiable") return "failed"
+  if (raw === "skipped") {
+    const reason = String(proof.reason ?? "").trim().toLowerCase()
+    if (reason.includes("proof_disabled") || reason.includes("nothing to verify")) {
+      return "published_unverified"
+    }
+    return "published_unverified"
+  }
+  if (raw === "unverifiable") return "inconclusive"
   return "failed"
 }
 
@@ -84,8 +91,8 @@ export function buildGtmHealVerificationResults(input: {
       .filter(Boolean)
   )
   const proofStatus = String(input.proof.status ?? "").trim().toLowerCase()
-  const skippedOrUnverifiable =
-    proofStatus === "skipped" || proofStatus === "unverifiable"
+  const skippedWithoutFailure =
+    proofStatus === "skipped" || overall === "published_unverified"
 
   const keys =
     input.rowKeys.length > 0
@@ -99,20 +106,27 @@ export function buildGtmHealVerificationResults(input: {
     const rowEvent = expectedEventForSnapshot(snapshot)
 
     let verificationStatus: HealVerificationStatus
-    if (skippedOrUnverifiable) {
-      verificationStatus = "failed"
+    if (skippedWithoutFailure) {
+      verificationStatus = "published_unverified"
     } else if (overall === "verified") {
       verificationStatus = "verified"
     } else if (rowEvent && missing.size > 0 && !missing.has(rowEvent)) {
       // Overall failed due to other expected events; this row's event was observed.
       verificationStatus = "verified"
+    } else if (overall === "inconclusive" || overall === "partial") {
+      verificationStatus = overall
     } else {
       verificationStatus = "failed"
     }
 
     const afterStatus = verificationStatus === "verified" ? "PASS" : "FAIL"
     const errors: string[] = []
-    if (input.proof.reason) errors.push(String(input.proof.reason))
+    if (
+      input.proof.reason &&
+      verificationStatus !== "published_unverified"
+    ) {
+      errors.push(String(input.proof.reason))
+    }
 
     results[storageKey] = {
       scenarioId: scenarioId || storageKey,
@@ -154,10 +168,15 @@ export async function runGtmHealRuntimeProof(input: {
 }
 
 /**
- * After GTM Auto Heal publish: settle briefly, then confirm GTM / GA4 / dataLayer
- * evidence for healed rows and write verified/failed onto heal records.
+ * After GTM Auto Heal publish: intentionally does **not** run runtime proof.
+ *
+ * Auto-running `/gtm/heal-runtime-proof` after deploy false-fails successful
+ * publishes (CDN lag / hover inject timing) and surfaces
+ * "Verification failed — expected GTM / dataLayer event missing…".
+ * Heal rows stay ``published_unverified``. Use ``runGtmHealRuntimeProof`` from a
+ * dedicated verify action if product re-enables interactive proof later.
  */
-export async function runGtmPostHealVerification(input: {
+export async function runGtmPostHealVerification(_input: {
   projectId: number
   configId: number
   rowKeys: string[]
@@ -166,59 +185,11 @@ export async function runGtmPostHealVerification(input: {
   settleMs?: number
   signal?: AbortSignal
 }): Promise<GtmHealVerificationSummary> {
-  if (input.signal?.aborted) {
-    return { rowResults: {}, error: "aborted" }
-  }
-
-  // GTM publish/CDN can lag Adobe/AEP slightly — give the container time to serve.
-  const settleMs = input.settleMs ?? 8000
-  if (settleMs > 0) {
-    await new Promise<void>((resolve, reject) => {
-      const timer = window.setTimeout(() => resolve(), settleMs)
-      const onAbort = () => {
-        window.clearTimeout(timer)
-        reject(new DOMException("Aborted", "AbortError"))
-      }
-      if (input.signal) {
-        if (input.signal.aborted) {
-          onAbort()
-          return
-        }
-        input.signal.addEventListener("abort", onAbort, { once: true })
-      }
-    }).catch((err) => {
-      if (err instanceof DOMException && err.name === "AbortError") {
-        throw err
-      }
-      throw err
-    })
-  }
-
-  if (input.signal?.aborted) {
-    return { rowResults: {}, error: "aborted" }
-  }
-
-  const proof = await runGtmHealRuntimeProof({
-    projectId: input.projectId,
-    configId: input.configId,
-    signal: input.signal,
-  })
-
-  const beforeSnapshots = input.beforeSnapshots ?? {}
-  const rowResults = buildGtmHealVerificationResults({
-    beforeSnapshots,
-    rowKeys: input.rowKeys,
-    proof,
-  })
-
-  if (Object.keys(rowResults).length > 0) {
-    updateHealRecordVerification(input.projectId, rowResults)
-  }
-
+  void _input
   return {
-    rowResults,
-    verificationStatus: mapCanonicalVerificationStatus(proof.verification_status),
-    error: proof.reason ?? null,
+    rowResults: {},
+    verificationStatus: "published_unverified",
+    error: null,
   }
 }
 

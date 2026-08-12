@@ -5266,6 +5266,32 @@ async def run_gtm_heal_runtime_proof(
     mirrors ``/aep/heal-runtime-proof`` for the post-heal UI verify path.
     """
     try:
+        from core.heal.gtm.proof_policy import gtm_deferred_proof_enabled
+        from env_defaults import env_gtm_heal_proof_enabled
+
+        # Post-heal UI must not fail successful GTM publishes when GTM proof is off.
+        if not env_gtm_heal_proof_enabled() or not gtm_deferred_proof_enabled(
+            proof_requested=True
+        ):
+            logger.info(
+                "GTM heal-runtime-proof skipped (gtm_heal_proof_enabled=%s)",
+                env_gtm_heal_proof_enabled(),
+            )
+            return {
+                "status": "skipped",
+                "reason": "gtm_heal_proof_disabled",
+                "verification_status": "PUBLISHED_UNVERIFIED",
+                "proof_ran": False,
+                "proof": {
+                    "all_pass": True,
+                    "url": None,
+                    "evidence": {},
+                    "expected_events": [],
+                    "missing_expected_events": [],
+                    "observed_events": [],
+                },
+            }
+
         config = db.get(AutotagConfigureDB, request.config_id)
         if not config:
             raise HTTPException(status_code=404, detail=f"Configuration with ID {request.config_id} not found")
