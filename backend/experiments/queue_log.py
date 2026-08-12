@@ -44,17 +44,31 @@ def is_tracking(url, audit_type):
     return "g/collect" in u or "/collect?" in u or u.endswith("/collect")
 
 
+async def pick(tab, selector):
+    nodes = await tab.query_selector_all(selector)
+    for el in nodes or []:
+        try:
+            pos = await el.get_position()
+        except Exception:
+            continue
+        if pos is None:
+            continue
+        if (getattr(pos, "width", 0) or 0) > 0 and (getattr(pos, "height", 0) or 0) > 0:
+            return el
+    return None
+
+
 async def act(tab, spec):
     if spec.action in ("page_load", "observe"):
         return
     if spec.action in ("scroll", "scroll_h"):
         await tab.scroll_down()
         return
-    el = await tab.select(spec.selector)
+    el = await pick(tab, spec.selector)
     if el is None:
         return
     if spec.action == "hover":
-        await el.apply_mouse("move")
+        await el.mouse_move()
         return
     if spec.action in ("fill", "fill_submit", "form"):
         await el.send_keys("test")
