@@ -3902,7 +3902,11 @@ export function AuditResults({
       // Show Rollback immediately from localStorage; do not wait on by-project merge.
       setHealRecords(readHealRecords(pid))
       getAutotagByProject(pid)
-        .then((res) => setHealRecords(mergeHealRecordsFromBackend(pid, res)))
+        .then((res) => {
+          mergeHealRecordsFromBackend(pid, res)
+          markHealRecordsVerifying(pid, payload.batch.rowKeys)
+          setHealRecords(readHealRecords(pid))
+        })
         .catch(() => setHealRecords(readHealRecords(pid)))
       setSelectedIssuesByUrl({})
       lastHealDeployRef.current = null
@@ -3915,6 +3919,8 @@ export function AuditResults({
       const healVerifyController = new AbortController()
       healVerifyAbortRef.current = healVerifyController
       const healVerifySignal = healVerifyController.signal
+      markHealRecordsVerifying(pid, payload.batch.rowKeys)
+      setHealRecords(readHealRecords(pid))
 
       runGtmPostHealVerification({
         projectId: pid,

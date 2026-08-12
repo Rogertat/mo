@@ -167,6 +167,20 @@ def test_derive_analytics_proof_status_beacon_present_verified_even_if_payload_i
     )
 
 
+def test_derive_analytics_proof_status_beacon_present_verified_even_without_audit_improved():
+    """AEP parity: network signal alone is enough — audit_improved is diagnostic."""
+    assert (
+        derive_analytics_proof_status(
+            data_layer_pass=False,
+            beacon_present=True,
+            payload_complete=False,
+            audit_improved=False,
+            library_build_skipped=False,
+        )
+        == "verified"
+    )
+
+
 def test_derive_analytics_proof_status_strict_payload_does_not_block_beacon():
     assert (
         derive_analytics_proof_status(

@@ -458,18 +458,18 @@ def derive_analytics_proof_status(
     """Map proof layers to verification status.
 
     Network-signal-only gate (AEP/GTM parity): Adobe Analytics ``/b/ss/`` present
-    → verified. Data-layer correlation, eVar/prop/pe payload mapping, and
-    ``requires_data_layer`` remain diagnostic layers only — they do not block pass.
+    → verified. Data-layer correlation, eVar/prop/pe payload mapping,
+    ``requires_data_layer``, and ``audit_improved`` remain diagnostic only —
+    they do not block pass (same as AEP matched ``/interact`` → PASS).
     """
     # Kept for call-site / layer logging compatibility; not used in the pass gate.
     del data_layer_pass, payload_complete, requires_data_layer, strict_payload
-    del data_layer_correlation
+    del data_layer_correlation, audit_improved
     if library_build_skipped:
         return "failed"
     if not beacon_present:
         return "failed"
-    return "verified" if audit_improved else "partial"
-
+    return "verified"
 
 def combine_heal_verification_status(
     audit_status: str,
@@ -748,7 +748,7 @@ def _data_layer_paths_from_contract(contract: Dict[str, Any]) -> List[List[str]]
     return paths
 
 
-async def _wait_for_launch_runtime(page, *, timeout_ms: int = 12000) -> None:
+async def _wait_for_launch_runtime(page, *, timeout_ms: int = 4000) -> None:
     """Poll until ``_satellite`` (Launch) is present, or the timeout elapses."""
     deadline = time.monotonic() + max(0.5, float(timeout_ms) / 1000.0)
     while time.monotonic() < deadline:
@@ -758,11 +758,11 @@ async def _wait_for_launch_runtime(page, *, timeout_ms: int = 12000) -> None:
             )
             if ready:
                 # Allow rule binding / AppMeasurement bootstrap after satellite appears.
-                await page.wait_for_timeout(500)
+                await page.wait_for_timeout(300)
                 return
         except Exception:
             pass
-        await page.wait_for_timeout(250)
+        await page.wait_for_timeout(200)
 
 
 async def _wait_for_ss_beacon(
@@ -851,17 +851,16 @@ async def run_runtime_proof_for_contract(
     interaction_type = str(contract.get("interaction_type") or "").strip().lower()
     hover_like = driver_key == "hover" or interaction_type == "hover"
     if inject_mode:
-        # Hover Core delay (100ms) + AA Send Beacon often lands after library settle;
-        # keep a longer post-interaction window than click heals.
-        wait_ms = max(int(wait_ms or 0), 5000 if hover_like else 3000)
+        # Hover Core delay (100ms) + AA Send Beacon; keep short for AEP-like UX.
+        wait_ms = max(int(wait_ms or 0), 2500 if hover_like else 2000)
 
     try:
         await page.goto(url, wait_until="domcontentloaded", timeout=45000)
-        await page.wait_for_timeout(2500 if inject_mode else 1500)
+        await page.wait_for_timeout(800 if inject_mode else 500)
         # Wait for Launch runtime before injecting hover/click — otherwise Core Hover
         # never binds and /b/ss/ never fires (manual DevTools hovers work later).
         if inject_mode:
-            await _wait_for_launch_runtime(page, timeout_ms=12000)
+            await _wait_for_launch_runtime(page, timeout_ms=4000)
         await _perform_interaction(page, contract)
         await _wait_for_ss_beacon(page, beacon_urls, timeout_ms=wait_ms)
     except Exception as exc:

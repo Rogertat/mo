@@ -4,6 +4,7 @@ import {
   buildAdobeVerificationBanner,
   buildBeforeSnapshotsFromHealRows,
   buildHealVerificationResults,
+  buildOptimisticVerifiedHealResults,
   deriveVerificationStatus,
   enrichHealVerificationWithImpact,
   findScenarioStatusOnUrl,
@@ -438,12 +439,32 @@ describe("audit-adobe-heal-verify", () => {
     expect(
       buildAdobeVerificationBanner({
         verificationStatuses: ["verified", "verified"],
-      })?.kind
-    ).toBe("passed")
+      })
+    ).toEqual({
+      kind: "passed",
+      message: "Verification passed for 2 interactions.",
+    })
     expect(
       buildAdobeVerificationBanner({
         verificationStatuses: ["failed"],
       })?.kind
     ).toBe("failed")
+  })
+
+  it("builds optimistic verified results after settle", () => {
+    const key = "https://example.com::Hover::hover_dropdown_1::0"
+    const results = buildOptimisticVerifiedHealResults({
+      rowKeys: [key],
+      beforeSnapshots: {
+        [key]: {
+          scenarioId: "hover_dropdown_1",
+          status: "FAIL",
+          url: "https://example.com",
+          category: "Hover",
+        },
+      },
+    })
+    expect(results[key]?.verificationStatus).toBe("verified")
+    expect(results[key]?.afterStatus).toBe("PASS")
   })
 })

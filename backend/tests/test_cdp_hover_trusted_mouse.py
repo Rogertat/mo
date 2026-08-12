@@ -67,3 +67,24 @@ async def test_hover_selector_returns_false_when_element_missing(monkeypatch):
 
     monkeypatch.setattr("core.audit.cdp_slice.runtime.asyncio.sleep", _no_sleep)
     assert await hover_selector(_FakeTab(None), ".missing") is False
+
+
+@pytest.mark.asyncio
+async def test_hover_selector_embeds_prefer_label(monkeypatch):
+    tab = _FakeTab({"x": 10.0, "y": 20.0})
+    seen: list[str] = []
+
+    async def _capture(script: str):
+        seen.append(script)
+        return json.dumps({"x": 10.0, "y": 20.0})
+
+    tab.evaluate = _capture  # type: ignore[method-assign]
+
+    async def _no_sleep(_seconds):
+        return None
+
+    monkeypatch.setattr("core.audit.cdp_slice.runtime.asyncio.sleep", _no_sleep)
+    ok = await hover_selector(tab, "[aria-haspopup]", prefer_label="Products")
+    assert ok is True
+    assert any("Products" in s for s in seen)
+    assert any("blob.includes(want)" in s for s in seen)

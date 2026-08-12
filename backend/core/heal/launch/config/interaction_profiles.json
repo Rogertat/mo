@@ -73,7 +73,7 @@
       "requires_data_layer": true,
       "proof_driver_key": "hover",
       "infrastructure_only": false,
-      "proof_wait_ms": 4000
+      "proof_wait_ms": 2500
     },
     "Video": {
       "coarse_bucket": "Video",

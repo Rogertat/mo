@@ -452,30 +452,65 @@ async def search_interaction(page, context: Dict[str, Any]) -> None:
 
 
 async def hover_interaction(page, context: Dict[str, Any]) -> None:
+    """Hover the healed control with a trusted CDP mouse move.
+
+    Prefer a live-DOM id / production selector, then the family CSS pattern.
+    Family selectors like ``[aria-haspopup]`` make ``querySelector`` hit the *first*
+    dropdown on the page — often not ``Products ▾`` — so Core Hover never fires and
+    proof reports ``network_beacon: False`` even when a manual hover works.
+    Pass ``prefer_label`` so CDP hover picks the audit control by text/aria.
+    """
     element = context.get("element_context") or {}
     if not isinstance(element, dict):
         element = {}
-    from core.heal.launch.core.launch_rule_scope import resolve_element_selector_for_heal
+    from core.heal.launch.core.launch_rule_scope import (
+        element_id_selector,
+        is_audit_stamp_selector,
+        resolve_element_selector_for_heal,
+    )
 
     filter_key = str(context.get("interaction_filter_key") or "").strip().lower()
-    selector = resolve_element_selector_for_heal(
+    label = str(
+        element.get("control_label")
+        or element.get("text")
+        or element.get("aria_label")
+        or element.get("inner_text")
+        or ""
+    ).strip()
+    # Strip decorative glyphs from audit labels (e.g. "Products ▾").
+    label_for_match = (
+        label.replace("▾", " ").replace("▼", " ").replace("▾", " ").strip()
+    )
+    label_for_match = " ".join(label_for_match.split()) or label
+
+    specific = str(
+        element.get("selector")
+        or element.get("element_selector")
+        or element.get("css_selector")
+        or ""
+    ).strip()
+    if specific and is_audit_stamp_selector(specific):
+        specific = ""
+
+    id_sel = element_id_selector(element)
+    family = resolve_element_selector_for_heal(
         filter_key,
         {
             **element,
-            "selector": str(
-                element.get("selector") or element.get("element_selector") or ""
-            ).strip(),
+            "selector": specific,
         },
     )
+    selector = id_sel or specific or family
     if not selector:
-        # placement_id is often not a CSS selector; only use when it looks like one
         placement = str(element.get("placement_id") or "").strip()
         if placement.startswith(".") or placement.startswith("#") or " " in placement or "[" in placement:
             selector = placement
-        else:
-            selector = str(element.get("selector") or "").strip()
+
     if selector:
-        await page.hover(selector, timeout=5000)
+        try:
+            await page.hover(selector, timeout=5000, prefer_label=label_for_match)
+        except TypeError:
+            await page.hover(selector, timeout=5000)
         return
     if _allow_generic_click():
         # Prefer page.hover (trusted CDP mouseMoved) — synthetic MouseEvent is isTrusted=false
@@ -484,8 +519,14 @@ async def hover_interaction(page, context: Dict[str, Any]) -> None:
         hover_fn = getattr(page, "hover", None)
         if callable(hover_fn):
             try:
-                await hover_fn(generic, timeout=5000)
+                await hover_fn(generic, timeout=5000, prefer_label=label_for_match)
                 return
+            except TypeError:
+                try:
+                    await hover_fn(generic, timeout=5000)
+                    return
+                except Exception:
+                    pass
             except Exception:
                 pass
         await page.evaluate(

@@ -502,11 +502,17 @@ class CdpPageAdapter:
     async def click(self, selector: str, timeout: float = 5000) -> None:
         await self.locator(selector).click(timeout=timeout)
 
-    async def hover(self, selector: str, timeout: float = 5000) -> None:
+    async def hover(
+        self,
+        selector: str,
+        timeout: float = 5000,
+        *,
+        prefer_label: str = "",
+    ) -> None:
         _ = timeout
         from core.audit.cdp_slice.runtime import hover_selector
 
-        ok = await hover_selector(self.tab, selector)
+        ok = await hover_selector(self.tab, selector, prefer_label=prefer_label)
         if not ok:
             raise TimeoutError(f"CDP hover failed for selector: {selector}")
 

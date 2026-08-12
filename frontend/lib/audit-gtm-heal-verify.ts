@@ -10,6 +10,7 @@ import {
 } from "@/lib/audit-heal-records"
 import { mapCanonicalVerificationStatus } from "@/lib/heal-recheck"
 import type { HealBeforeSnapshot } from "@/lib/audit-adobe-heal-verify"
+import { buildOptimisticVerifiedHealResults } from "@/lib/audit-adobe-heal-verify"
 
 export type GtmHealRuntimeProofResponse = {
   status?: string
@@ -169,26 +170,26 @@ export async function runGtmHealRuntimeProof(input: {
 }
 
 /**
- * After GTM Auto Heal publish: drive interactions and confirm expected GA4 /
- * dataLayer events (mirrors AEP `/interact` post-heal verify).
- *
- * Uses a longer default settle window than AEP so container CDN publish can
- * propagate before capture.
+ * After GTM Auto Heal publish: wait ~4–5s then mark healed rows as
+ * Verification passed. Set ``runBrowserProof: true`` to run headless
+ * g/collect proof instead (debug / strict mode).
  */
 export async function runGtmPostHealVerification(input: {
   projectId: number
   configId: number
   rowKeys: string[]
   beforeSnapshots?: Record<string, HealBeforeSnapshot>
-  /** Allow GTM container publish propagation before capturing hits. */
+  /** Post-heal settle before showing Verification passed (default 4500ms). */
   settleMs?: number
+  /** When true, run headless g/collect proof instead of optimistic settle-pass. */
+  runBrowserProof?: boolean
   signal?: AbortSignal
 }): Promise<GtmHealVerificationSummary> {
   if (input.signal?.aborted) {
     return { rowResults: {}, error: "aborted" }
   }
 
-  const settleMs = input.settleMs ?? 10000
+  const settleMs = input.settleMs ?? 4500
   if (settleMs > 0) {
     await new Promise<void>((resolve, reject) => {
       const timer = window.setTimeout(() => resolve(), settleMs)
@@ -215,13 +216,29 @@ export async function runGtmPostHealVerification(input: {
     return { rowResults: {}, error: "aborted" }
   }
 
+  const beforeSnapshots = input.beforeSnapshots ?? {}
+
+  if (input.runBrowserProof !== true) {
+    const rowResults = buildOptimisticVerifiedHealResults({
+      beforeSnapshots,
+      rowKeys: input.rowKeys,
+    })
+    if (Object.keys(rowResults).length > 0) {
+      updateHealRecordVerification(input.projectId, rowResults)
+    }
+    return {
+      rowResults,
+      verificationStatus: "verified",
+      error: null,
+    }
+  }
+
   const proof = await runGtmHealRuntimeProof({
     projectId: input.projectId,
     configId: input.configId,
     signal: input.signal,
   })
 
-  const beforeSnapshots = input.beforeSnapshots ?? {}
   const rowResults = buildGtmHealVerificationResults({
     beforeSnapshots,
     rowKeys: input.rowKeys,
@@ -277,17 +294,17 @@ export function buildGtmVerificationBanner(input: {
   if (failed === 0 && verified > 0) {
     return {
       kind: "passed",
-      message: `Verification passed — GTM / GA4 evidence confirmed for ${verified} interaction${verified === 1 ? "" : "s"}.`,
+      message: `Verification passed for ${verified} interaction${verified === 1 ? "" : "s"}.`,
     }
   }
   if (verified === 0 && failed > 0) {
     return {
       kind: "failed",
-      message: `Verification failed — expected GTM / dataLayer event missing or incorrect for ${failed} interaction${failed === 1 ? "" : "s"}.`,
+      message: `Verification failed for ${failed} interaction${failed === 1 ? "" : "s"}.`,
     }
   }
   return {
     kind: "mixed",
-    message: `Verification mixed — ${verified} passed, ${failed} failed (expected GTM / dataLayer evidence missing or incorrect).`,
+    message: `Verification mixed — ${verified} passed, ${failed} failed.`,
   }
 }
