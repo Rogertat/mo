@@ -888,6 +888,72 @@ describe("audit-heal-records adobe verification", () => {
     ).toBe(true)
   })
 
+  it("preserves optimistic rollback when backend bumps completed_at during rollback save", () => {
+    const pageViewKey =
+      "https://xerabank.xerago.com/::Tag Presence Audit::adobe_page_view::0"
+
+    writeHealRecords(projectId, {
+      [pageViewKey]: {
+        rowKey: "Tag Presence Audit::adobe_page_view::0",
+        url: "https://xerabank.xerago.com/",
+        configId: 42,
+        healedAt: "2026-07-23T07:00:00.000Z",
+        issueTypes: ["Tag presence"],
+        categories: ["Tag Presence Audit"],
+        scenarioIds: ["adobe_page_view"],
+        platform: "adobe_launch",
+        rolledBack: true,
+        rolledBackAt: "2026-07-23T09:00:00.100Z",
+        verificationStatus: "verified",
+        history: [
+          {
+            action: "healed",
+            at: "2026-07-23T07:00:00.000Z",
+            implementationId: "adobe_impl_optimistic",
+            verificationStatus: "verified",
+          },
+          {
+            action: "rolled_back",
+            at: "2026-07-23T09:00:00.100Z",
+            implementationId: "adobe_impl_optimistic",
+          },
+        ],
+      },
+    })
+
+    const merged = mergeAdobeHealRecordsFromBackend(projectId, {
+      configurations: [
+        {
+          id: 42,
+          implementation_id: "adobe_impl_optimistic",
+          auto_tag_schema_details: {
+            adobe_heal_history: [
+              {
+                implementation_id: "adobe_impl_optimistic",
+                config_id: 42,
+                // Rollback save bumped completed_at a few seconds after local rollback.
+                completed_at: "2026-07-23T09:00:03.000Z",
+                row_keys: [pageViewKey],
+                heal_manifest: {
+                  deploy_status: "completed",
+                  rolled_back: false,
+                  heal_context: {
+                    row_keys: [pageViewKey],
+                    scenario_ids: ["adobe_page_view"],
+                  },
+                },
+              },
+            ],
+          },
+        },
+      ],
+    })
+
+    expect(merged[pageViewKey].rolledBack).toBe(true)
+    expect(merged[pageViewKey].implementationId).toBeUndefined()
+    expect(isHealRecordReadyForRollback(merged[pageViewKey], "adobe_launch")).toBe(false)
+  })
+
   it("keeps per-row inconclusive when impl-wide completion is VERIFIED", () => {
     const passKey =
       "https://example.com/::Form & Engagement::scroll_depth_tracking::0"

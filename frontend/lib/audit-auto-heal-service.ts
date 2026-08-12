@@ -728,7 +728,7 @@ export async function runAuditAutoHealDeploy(
             status: row.status,
           })),
           scoped_project_data: scopedProjectData,
-          auto_verify: shouldRequestHealProof("adobe_launch"),
+          auto_verify: false,
           publish_environment: publishEnvironment,
           original_audit_id: options?.originalAuditId,
           audit_session_id: options?.auditSessionId,
@@ -963,7 +963,7 @@ export async function runAuditAutoHealDeploy(
             options?.healUrl ??
             healRows.find((row) => row.source_url)?.source_url ??
             undefined,
-          auto_verify: shouldRequestHealProof("gtm"),
+          auto_verify: false,
           deploy_request_id: options?.deployRequestId,
         }),
       }

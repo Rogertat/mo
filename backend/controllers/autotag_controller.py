@@ -3873,7 +3873,7 @@ async def trigger_gtm_implementation(
                 heal_url=getattr(request, "heal_url", None),
             ),
             "scoped_project_data": request.scoped_project_data,
-            "proof_requested": bool(request.auto_verify),
+            "proof_requested": False,
         }
         from core.heal.gtm.heal_url import resolve_gtm_heal_url
         from core.heal.gtm.preview import assert_gtm_preview_fingerprint, build_gtm_heal_plan
@@ -4211,13 +4211,11 @@ async def trigger_adobe_implementation(
                 reject_invalid_session_credentials(actor_user_id)
             raise
 
-        from env_defaults import env_adobe_heal_post_reaudit_enabled
-
         heal_context = {
             **heal_context_preview,
             "scoped_project_data": request.scoped_project_data,
-            "proof_requested": bool(request.auto_verify),
-            "auto_verify": bool(request.auto_verify) and env_adobe_heal_post_reaudit_enabled(),
+            "proof_requested": False,
+            "auto_verify": False,
             "publish_environment": normalize_launch_publish_environment(
                 request.publish_environment
             ),

@@ -185,6 +185,7 @@ import {
   mergeAepHealRecordsFromBackend,
   mergeHealRecordsFromBackend,
   readHealRecords,
+  writeHealRecords,
   getRecordScenarioId,
   recordHealRollback,
   resolveHealRecordImplementationId,
@@ -758,6 +759,42 @@ function connectOrEmptyTitle(
   if (!deployConfigured) return connectTitle
   if (isEmpty) return emptyTitle
   return undefined
+}
+
+function isSessionExpiredErrorMessage(message: string): boolean {
+  const normalized = message.trim().toLowerCase()
+  return (
+    normalized === "token expired" ||
+    normalized === "invalid token" ||
+    normalized === "missing bearer token" ||
+    normalized === "your session expired or is invalid. please sign in again."
+  )
+}
+
+function isIntegrationTokenExpiredErrorMessage(message: string): boolean {
+  const normalized = message.trim().toLowerCase()
+  return (
+    normalized.includes("access token") ||
+    normalized.includes("refresh token") ||
+    normalized.includes("token expired") ||
+    normalized.includes("invalid_grant") ||
+    normalized.includes("invalid grant") ||
+    normalized.includes("oauth") ||
+    normalized.includes("reauthorize") ||
+    normalized.includes("re-authorize") ||
+    normalized.includes("reconnect")
+  )
+}
+
+function normalizeHealDeployErrorMessage(message: string, platform: string): string {
+  if (isSessionExpiredErrorMessage(message)) {
+    return "Your session expired. Please sign in again, then retry Auto Heal."
+  }
+  if (isIntegrationTokenExpiredErrorMessage(message)) {
+    const label = deployPlatformLabel(platform)
+    return `${label} access token expired or is no longer valid. Open Configuration → App Integrations, reconnect ${label}, then retry Auto Heal.`
+  }
+  return message
 }
 
 function healPublishEnvironmentHint(
@@ -3814,9 +3851,9 @@ export function AuditResults({
         rowKeys: healSnapshot.rowKeys ?? [],
       })
     } catch (err) {
-      setHealDeployError(
+      const rawMessage =
         err instanceof Error ? err.message : "Failed to start Auto Heal deploy."
-      )
+      setHealDeployError(normalizeHealDeployErrorMessage(rawMessage, deployPlatform))
     } finally {
       setHealDeploying(false)
     }
@@ -4314,20 +4351,50 @@ export function AuditResults({
     []
   )
 
+  const collectLocallyRolledBackStorageKeys = React.useCallback((pid: number) => {
+    return Object.entries(readHealRecords(pid))
+      .filter(([, record]) => record.rolledBack)
+      .map(([key]) => key)
+  }, [])
+
   /** Sync Auto Heal status from backend after rollback (same path as post-heal). */
   const refreshHealRecordsFromBackend = React.useCallback(
-    async (pid: number) => {
+    async (pid: number, rolledBackStorageKeys?: string[]) => {
       try {
         const res = await getAutotagByProject(pid)
+        let merged: Record<string, AuditHealRecord>
         if (deployPlatform === "aep_websdk") {
-          setHealRecords(mergeAepHealRecordsFromBackend(pid, res))
+          merged = mergeAepHealRecordsFromBackend(pid, res)
         } else if (deployPlatform === "gtm") {
-          setHealRecords(mergeHealRecordsFromBackend(pid, res))
+          merged = mergeHealRecordsFromBackend(pid, res)
         } else if (deployPlatform === "adobe_launch") {
-          setHealRecords(mergeAdobeHealRecordsFromBackend(pid, res))
+          merged = mergeAdobeHealRecordsFromBackend(pid, res)
         } else {
-          setHealRecords(readHealRecords(pid))
+          merged = readHealRecords(pid)
         }
+
+        if (rolledBackStorageKeys?.length) {
+          const local = readHealRecords(pid)
+          const next = { ...merged }
+          let changed = false
+          rolledBackStorageKeys.forEach((storageKey) => {
+            const localRecord = local[storageKey]
+            if (!localRecord?.rolledBack || next[storageKey]?.rolledBack) return
+            next[storageKey] = {
+              ...next[storageKey],
+              ...localRecord,
+              rolledBack: true,
+              implementationId: undefined,
+            }
+            changed = true
+          })
+          if (changed) {
+            merged = next
+            writeHealRecords(pid, merged)
+          }
+        }
+
+        setHealRecords(merged)
       } catch {
         setHealRecords(readHealRecords(pid))
       }
@@ -4543,15 +4610,16 @@ export function AuditResults({
           if (warnings.length > 0) {
             setRollbackProgressWarning(warnings[0])
           }
-          await refreshHealRecordsFromBackend(pid)
+          await refreshHealRecordsFromBackend(pid, collectLocallyRolledBackStorageKeys(pid))
         } else {
           setRollbackPhase("error")
           // Still sync — some impl groups may have finalized successfully.
-          await refreshHealRecordsFromBackend(pid)
+          await refreshHealRecordsFromBackend(pid, collectLocallyRolledBackStorageKeys(pid))
         }
       } finally {
         setRollingBackRowKey(null)
         setActiveRollbackStorageKeys([])
+        setActiveRollbackRowKeys([])
       }
       return
     }
@@ -4625,14 +4693,15 @@ export function AuditResults({
           setPendingBulkRollbackKeys(null)
           setPendingRollbackKey(null)
           setPendingRollback(null)
-          await refreshHealRecordsFromBackend(pid)
+          await refreshHealRecordsFromBackend(pid, collectLocallyRolledBackStorageKeys(pid))
         } else {
           setAepRollbackPhase("error")
-          await refreshHealRecordsFromBackend(pid)
+          await refreshHealRecordsFromBackend(pid, collectLocallyRolledBackStorageKeys(pid))
         }
       } finally {
         setRollingBackRowKey(null)
         setActiveRollbackStorageKeys([])
+        setActiveRollbackRowKeys([])
       }
       return
     }
@@ -4711,19 +4780,21 @@ export function AuditResults({
         setPendingBulkRollbackKeys(null)
         setPendingRollbackKey(null)
         setPendingRollback(null)
-        await refreshHealRecordsFromBackend(pid)
+        await refreshHealRecordsFromBackend(pid, collectLocallyRolledBackStorageKeys(pid))
       } else {
         setRollbackPhase("error")
-        await refreshHealRecordsFromBackend(pid)
+        await refreshHealRecordsFromBackend(pid, collectLocallyRolledBackStorageKeys(pid))
       }
     } finally {
       setRollingBackRowKey(null)
       setActiveRollbackStorageKeys([])
+      setActiveRollbackRowKeys([])
     }
   }, [
     activeRollbackRowKeys.length,
     deployPlatform,
     effectiveProjectId,
+    collectLocallyRolledBackStorageKeys,
     finalizePartialRollbackUi,
     finalizeRollbackBatchUi,
     healRecords,
@@ -5509,7 +5580,20 @@ export function AuditResults({
                   )}
                   {healDeployError ? (
                     <div className="mt-3 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
-                      {healDeployError}
+                      <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+                        <span>{healDeployError}</span>
+                        {isIntegrationTokenExpiredErrorMessage(healDeployError) ? (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            className="border-red-300 bg-white text-red-700 hover:bg-red-100"
+                            onClick={handleConnectDeploy}
+                          >
+                            Open App Integrations
+                          </Button>
+                        ) : null}
+                      </div>
                     </div>
                   ) : null}
                   {(() => {
@@ -6675,10 +6759,10 @@ export function AuditResults({
                                           Boolean(activeImplementationId) &&
                                           activeHealRowKeySet.has(healStorageKey)
                                         const isRowRollbackInProgress =
-                                          activeRollbackRowKeySet.has(healStorageKey) ||
-                                          (activeRollbackStorageKeys.includes(healStorageKey) &&
-                                            (rollbackPhase === "running" ||
-                                              aepRollbackPhase === "running"))
+                                          (activeRollbackRowKeySet.has(healStorageKey) ||
+                                            activeRollbackStorageKeys.includes(healStorageKey)) &&
+                                          (rollbackPhase === "running" ||
+                                            aepRollbackPhase === "running")
 
                                         if (isRowHealInProgress) {
                                           const progress = Math.round(
