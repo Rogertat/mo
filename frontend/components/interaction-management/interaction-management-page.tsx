@@ -1,12 +1,20 @@
 "use client"
 
-import { useCallback, useEffect, useMemo, useState } from "react"
-import { ChevronDown, ChevronRight, Loader2, Pencil, Plus, Search, Trash2 } from "lucide-react"
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react"
+import { ArrowRightLeft, ChevronDown, ChevronRight, Layers, Loader2, Pencil, Plus, Search, Trash2 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
 import {
   Select,
   SelectContent,
@@ -46,6 +54,44 @@ import {
 
 const FAMILY_PAGE_SIZE_OPTIONS = [5, 10, 20, 50] as const
 const INTERACTION_PAGE_SIZE_OPTIONS = [5, 10, 20, 50] as const
+
+function TierMoveMenu({
+  tiers,
+  currentTierKey,
+  onSelectTier,
+  trigger,
+  menuLabel,
+}: {
+  tiers: { key: string; name: string }[]
+  currentTierKey: string
+  onSelectTier: (tierKey: string) => void
+  trigger: ReactNode
+  menuLabel: string
+}) {
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>{trigger}</DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-48">
+        <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">
+          {menuLabel}
+        </DropdownMenuLabel>
+        <DropdownMenuSeparator />
+        {tiers.map((tier) => (
+          <DropdownMenuItem
+            key={tier.key}
+            disabled={tier.key === currentTierKey}
+            onClick={() => onSelectTier(tier.key)}
+          >
+            {tier.name}
+            {tier.key === currentTierKey ? (
+              <span className="ml-auto text-xs text-muted-foreground">current</span>
+            ) : null}
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
 
 type CategoryRowProps = Readonly<{
   category: InteractionCategoryNode
@@ -108,35 +154,35 @@ function CategoryRow({
           <Chevron className="h-4 w-4 shrink-0 text-muted-foreground" />
           <div className="min-w-0 flex-1">
             <div className="text-sm font-semibold text-foreground">{category.category}</div>
-            <code className="mt-0.5 block text-[11px] font-mono text-muted-foreground">
-              {category.category_key}
-            </code>
+            <span className="mt-0.5 block text-xs text-muted-foreground">
+              {category.interaction_count} total
+            </span>
           </div>
         </button>
         <div className="flex shrink-0 items-center gap-2">
           {showTierSwitch ? (
-            <Select
-              value={currentTierKey}
-              onValueChange={(value) => onMoveCategoryTier(category, value)}
-            >
-              <SelectTrigger
-                className="h-8 w-[9.5rem] text-xs"
-                aria-label={`Move entire ${category.category} family to another tier`}
-                title="Move entire family to another tier"
-                onClick={(e) => e.stopPropagation()}
-              >
-                <SelectValue placeholder="Tier" />
-              </SelectTrigger>
-              <SelectContent>
-                {tiers.map((tier) => (
-                  <SelectItem key={tier.key} value={tier.key}>
-                    {tier.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            <TierMoveMenu
+              tiers={tiers}
+              currentTierKey={currentTierKey}
+              onSelectTier={(value) => onMoveCategoryTier(category, value)}
+              menuLabel="Move entire family to"
+              trigger={
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="h-8 gap-1.5 border-dashed px-2.5 text-xs"
+                  aria-label={`Move entire ${category.category} family to another tier`}
+                  title="Move entire family to another tier"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <Layers className="h-3.5 w-3.5 text-muted-foreground" />
+                  <span>Move family</span>
+                  <ChevronDown className="h-3.5 w-3.5 text-muted-foreground" />
+                </Button>
+              }
+            />
           ) : null}
-          <span className="text-xs text-muted-foreground">{category.interaction_count} total</span>
           <Badge
             variant="outline"
             size="sm"
@@ -155,10 +201,7 @@ function CategoryRow({
             </p>
           ) : (
             <>
-              {pagedInteractions.map((item) => {
-                const rowTierKey =
-                  currentTierKey || item.tier_key || item.profile_key || "tier_1"
-                return (
+              {pagedInteractions.map((item) => (
                   <div
                     key={item.id}
                     className="flex flex-wrap items-center gap-3 border-b border-[#F3F4F6] px-4 py-3 pl-11 last:border-b-0"
@@ -171,25 +214,26 @@ function CategoryRow({
                     </div>
                     <div className="flex shrink-0 flex-wrap items-center gap-2">
                       {showTierSwitch ? (
-                        <Select
-                          value={rowTierKey}
-                          onValueChange={(value) => onMoveTier(item, value)}
-                        >
-                          <SelectTrigger
-                            className="h-8 w-[9.5rem] text-xs"
-                            aria-label={`Move ${item.name} to another tier`}
-                            onClick={(e) => e.stopPropagation()}
-                          >
-                            <SelectValue placeholder="Tier" />
-                          </SelectTrigger>
-                          <SelectContent>
-                            {tiers.map((tier) => (
-                              <SelectItem key={tier.key} value={tier.key}>
-                                {tier.name}
-                              </SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
+                        <TierMoveMenu
+                          tiers={tiers}
+                          currentTierKey={currentTierKey}
+                          onSelectTier={(value) => onMoveTier(item, value)}
+                          menuLabel="Move interaction to"
+                          trigger={
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              className="h-8 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground"
+                              aria-label={`Move ${item.name} to another tier`}
+                              title="Move to another tier"
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              <ArrowRightLeft className="h-3.5 w-3.5" />
+                              Move
+                            </Button>
+                          }
+                        />
                       ) : null}
                       <span
                         className={[
@@ -227,8 +271,7 @@ function CategoryRow({
                       </Button>
                     </div>
                   </div>
-                )
-              })}
+              ))}
               {interactionTotal > INTERACTION_PAGE_SIZE_OPTIONS[0] || interactionTotalPages > 1 ? (
                 <div className="border-t border-[#F3F4F6] px-4 py-3 pl-11">
                   <ProjectPagination
@@ -614,8 +657,9 @@ export function InteractionManagementPage() {
               <span className="font-medium text-foreground">
                 {tiers.find((t) => t.key === tierKey)?.name || tierKey}
               </span>
-              . Use the family Tier dropdown to move an entire category, or the per-row dropdown for
-              a single interaction. Selecting the current tier shows that it is already there.
+              . Use <span className="font-medium text-foreground">Move family</span> on a category
+              row to bulk-move interactions, or <span className="font-medium text-foreground">Move</span>{" "}
+              on an individual interaction.
             </p>
           </div>
         ) : (
