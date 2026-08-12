@@ -229,6 +229,8 @@ def build_gtm_event_definitions_from_heal_rows(heal_rows: List[Dict[str, Any]]) 
         # creation and only update the click_source inject (never fires on appear).
         if filter_key in GTM_FEEDBACK_INTERACTION_FILTER_KEYS:
             event_name = filter_key
+        if filter_key in GTM_GESTURE_INTERACTION_FILTER_KEYS:
+            event_name = filter_key
         if not event_name:
             # Legacy GTM scroll/auth blueprints left datalayer_event_name empty.
             trigger = str(contract.get("event_trigger_type") or "").strip().lower()

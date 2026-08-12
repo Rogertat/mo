@@ -20,7 +20,7 @@ from core.heal.launch.core.proof_runner_bridge import ProfileProofDriver
 
 def test_proof_driver_keys_match_profiles():
     assert PROOF_DRIVER_KEYS == frozenset(
-        {"page_load", "click", "scroll", "search", "form", "hover", "video"}
+        {"page_load", "click", "scroll", "search", "form", "hover", "video", "gesture"}
     )
     for key in PROOF_DRIVER_KEYS:
         assert get_interaction_script(key) is not None
@@ -36,6 +36,8 @@ def test_proof_driver_keys_match_profiles():
         ("hover_interaction_tracking", "hover"),
         ("video_play_pause_tracking", "video"),
         ("adobe_launch", "page_load"),
+        ("cdp_launch_swipe_1", "gesture"),
+        ("swipe_tracking", "gesture"),
     ],
 )
 def test_get_proof_driver_key_for_row(scenario_id, expected_key):
@@ -61,6 +63,97 @@ def test_auth_heal_rows_use_click_proof_driver(row):
     """Auth inject heals must click submit/toggle — Form focus proof misses the AA beacon."""
     assert get_proof_driver_key_for_row(row) == "click"
     assert resolve_proof_driver_key(row) == "click"
+
+
+def test_navigation_heal_rows_use_click_proof_driver():
+    from core.heal.launch.core.launch_rule_scope import resolve_element_selector_for_heal
+    from core.heal.launch.core.proof_drivers.registry import filter_key_from_heal_row
+
+    for key in (
+        "hamburger_menu",
+        "menu_navigation",
+        "sidebar_navigation",
+        "breadcrumb_navigation",
+        "pagination",
+        "anchor_link_navigation",
+    ):
+        row = {"interaction_filter_key": key, "scenario_id": f"cdp_launch_{key}_1"}
+        assert get_proof_driver_key_for_row(row) == "click"
+        selector = resolve_element_selector_for_heal(key, {})
+        assert str(selector or "").strip()
+
+    tag_presence_row = {
+        "category": "Tag Presence Audit",
+        "scenario_id": "cdp_launch_hamburger_menu_1",
+        "proof_driver_key": "page_load",
+        "interaction_type": "Page Load",
+    }
+    assert filter_key_from_heal_row(tag_presence_row) == "hamburger_menu"
+    assert get_proof_driver_key_for_row(tag_presence_row) == "click"
+    assert resolve_proof_driver_key(tag_presence_row) == "click"
+
+
+def test_all_registry_interactions_resolve_family_proof_driver():
+    """CDP Tag Presence rows must still drive the family action — never page_load."""
+    from core.audit.interaction_filter_defaults import default_filter_keys
+
+    expected = {
+        "hover": "hover",
+        "hover_tooltip": "hover",
+        "hover_dropdown": "hover",
+        "hover_zoom": "hover",
+        "hover_animation": "hover",
+        "scroll": "scroll",
+        "horizontal_scroll": "scroll",
+        "infinite_scroll": "scroll",
+        "sticky_scroll": "scroll",
+        "scroll_reveal_animation": "scroll",
+        "parallax_scroll": "scroll",
+        "search": "search",
+        "form": "form",
+        "text_input": "form",
+        "checkbox_selection": "form",
+        "radio_button_selection": "form",
+        "date_picker": "form",
+        "file_upload": "form",
+        "otp_input": "form",
+        "sort_selection": "form",
+        "multi_select_dropdown": "form",
+        "video_play_pause": "video",
+        "swipe": "gesture",
+        "drag_and_drop": "gesture",
+        "pinch_zoom": "gesture",
+        "pull_to_refresh": "gesture",
+        "long_press": "gesture",
+        "page_load": "page_load",
+    }
+    keys = [str(item.get("key") or "").strip().lower() for item in default_filter_keys()]
+    assert len(keys) >= 67
+    for key in keys:
+        row = {
+            "interaction_filter_key": key,
+            "scenario_id": f"cdp_launch_{key}_1",
+            "category": "Tag Presence Audit",
+            "proof_driver_key": "page_load",
+        }
+        got = get_proof_driver_key_for_row(row)
+        if key == "page_load":
+            assert got == "page_load"
+            continue
+        assert got == expected.get(key, "click"), key
+        assert got != "page_load", key
+
+
+def test_swipe_heal_rows_use_gesture_proof_driver():
+    """Gesture inject listens for real swipe — Hover/Click proof never fires the rule."""
+    rows = [
+        {"interaction_filter_key": "swipe", "proof_driver_key": "hover"},
+        {"interaction_filter_key": "swipe", "scenario_id": "cdp_launch_swipe_1"},
+        {"scenario_id": "cdp_gtm_swipe_1", "proof_driver_key": "click"},
+    ]
+    for row in rows:
+        assert get_proof_driver_key_for_row(row) == "gesture"
+        assert resolve_proof_driver_key(row) == "gesture"
 
 
 def test_beacon_carries_correlation_id_in_evar():

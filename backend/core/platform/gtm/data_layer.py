@@ -296,11 +296,18 @@ class GtmDataLayerService:
             self._log("Analytics not detected. Skipping validation (probe totals zero).")
         return total_url, total_url, final_output
 
-    async def collect_page(self, url: str) -> Dict[str, Any]:
+    async def collect_page(
+        self,
+        url: str,
+        *,
+        proof_actions: Optional[List[str]] = None,
+        gesture_selector: str = "",
+    ) -> Dict[str, Any]:
         """Collect GTM/GA4 signals for a single URL (heal-loop proof path).
 
         Uses CDP/nodriver only — same engine as audit. Playwright is never used
-        for post-heal proof.
+        for post-heal proof. ``proof_actions`` may include ``swipe`` so gesture
+        heals are exercised before the dataLayer / g/collect snapshot.
         """
         target = str(url or "").strip()
         if not target:
@@ -308,7 +315,13 @@ class GtmDataLayerService:
         self.console.clear()
         self._reset_probe_aggregates()
         self._ga4_events_for_url = defaultdict(list)
-        await self._process_single_url_via_cdp(target, 1, 1)
+        await self._process_single_url_via_cdp(
+            target,
+            1,
+            1,
+            proof_actions=proof_actions,
+            gesture_selector=gesture_selector,
+        )
         for entry in self.console:
             if str(entry.get("url") or "").strip() == target:
                 return {
@@ -332,7 +345,15 @@ class GtmDataLayerService:
             "formtype": [{"Form": "No"}],
         }
 
-    async def _process_single_url_via_cdp(self, url: str, countt: int, total_url: int) -> None:
+    async def _process_single_url_via_cdp(
+        self,
+        url: str,
+        countt: int,
+        total_url: int,
+        *,
+        proof_actions: Optional[List[str]] = None,
+        gesture_selector: str = "",
+    ) -> None:
         """Heal-proof page collect via CDP/nodriver (no Playwright)."""
         from core.browser.cdp_page_adapter import open_cdp_page
         from core.browser.nodriver_pool import nodriver_enabled
@@ -364,6 +385,34 @@ class GtmDataLayerService:
                         await asyncio.sleep(5)
                     else:
                         await asyncio.sleep(1)
+
+                    actions = [
+                        str(item).strip().lower()
+                        for item in (proof_actions or [])
+                        if str(item).strip()
+                    ]
+                    if actions:
+                        from core.heal.proof_actions import drive_heal_proof_action
+
+                        selector = str(gesture_selector or "").strip()
+                        for action in actions:
+                            try:
+                                await drive_heal_proof_action(
+                                    page,
+                                    {
+                                        "interaction_filter_key": action,
+                                        "element_selector": selector,
+                                        "scenario_id": action,
+                                    },
+                                )
+                            except Exception as action_exc:
+                                logger.warning(
+                                    "GTM heal proof drive failed for %s action=%s: %s",
+                                    url,
+                                    action,
+                                    action_exc,
+                                )
+                        await asyncio.sleep(1.5)
 
                     probe = await page.evaluate(GTM_PAGE_PROBE_JS)
                     if not isinstance(probe, dict):

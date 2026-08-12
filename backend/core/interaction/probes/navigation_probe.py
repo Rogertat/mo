@@ -33,8 +33,10 @@ _SUBTYPE_SELECTORS: Dict[str, str] = {
         "[role='navigation']:not([aria-label*='breadcrumb' i]) a[href]"
     ),
     "hamburger_menu": (
-        "[aria-label*='menu' i], .hamburger, .hamburger-menu, "
-        "button[aria-expanded][aria-controls], [class*='hamburger']"
+        "[aria-label*='menu' i], [aria-label*='toggle' i], "
+        ".hamburger, .hamburger-menu, button[class*='hamburger' i], "
+        "[class*='hamburger'], [data-menu-toggle], .navbar-toggler, "
+        "button[aria-expanded][aria-controls]"
     ),
     "breadcrumb_navigation": (
         "[aria-label='breadcrumb'] a[href], .breadcrumb a[href], "

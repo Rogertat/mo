@@ -748,26 +748,78 @@ def _gesture_match_helper_js() -> str:
     )
 
 
-def gesture_swipe_event_source(selector: str = _GESTURE_SWIPE_SELECTOR) -> str:
-    """Custom-code EVENT: horizontal swipe on carousel/swipe surfaces (gesture_probe parity)."""
+def gesture_swipe_event_source(
+    selector: str = _GESTURE_SWIPE_SELECTOR,
+    *,
+    debounce_key: str = "aep",
+) -> str:
+    """Custom-code EVENT: horizontal swipe on carousel/swipe surfaces (gesture_probe parity).
+
+    Fires on a real swipe (touch or pointer drag ≥ 40px), not on a click of the
+    carousel next/prev controls. Debounced per platform so AEP/Launch/GTM on the
+    same page do not swallow each other's beacons.
+    """
     sel = json.dumps(str(selector or _GESTURE_SWIPE_SELECTOR))
+    ns = json.dumps(str(debounce_key or "aep").strip() or "aep")
     return (
         "var SELECTOR = " + sel + ";\n"
-        "var startX = 0, startY = 0, tracking = false;\n"
+        "var DEBOUNCE_NS = " + ns + ";\n"
+        "var startX = 0, startY = 0, tracking = false, startEl = null;\n"
         + _gesture_match_helper_js()
-        + "document.addEventListener('touchstart', function (e) {\n"
-        "  if (!match(e.target)) return;\n"
+        + "function isControl(el){\n"
+        "  while (el && el.nodeType === 1) {\n"
+        "    try {\n"
+        "      if (el.matches && el.matches("
+        "'.swiper-button-next, .swiper-button-prev, .slick-arrow, "
+        "[class*=\"carousel-control\"], [class*=\"carousel-nav\"], "
+        "button[aria-label*=\"next\" i], button[aria-label*=\"prev\" i], "
+        "button[aria-label*=\"previous\" i]'"
+        ")) return true;\n"
+        "    } catch (e) {}\n"
+        "    el = el.parentElement;\n"
+        "  }\n"
+        "  return false;\n"
+        "}\n"
+        "function fire(){\n"
+        "  var now = Date.now();\n"
+        "  var store = window.__aaSwipeHealLastFireByNs = window.__aaSwipeHealLastFireByNs || {};\n"
+        "  var prev = store[DEBOUNCE_NS] || 0;\n"
+        "  if (now - prev < 400) return;\n"
+        "  store[DEBOUNCE_NS] = now;\n"
+        "  trigger();\n"
+        "}\n"
+        "function begin(x, y, el){ startX = x; startY = y; tracking = true; startEl = el || null; }\n"
+        "function finish(x, y, target){\n"
+        "  if (!tracking) return;\n"
+        "  tracking = false;\n"
+        "  var el = startEl || target;\n"
+        "  startEl = null;\n"
+        "  if (isControl(target) || isControl(el)) return;\n"
+        "  if (!match(el) && !match(target)) return;\n"
+        "  var dx = x - startX, dy = y - startY;\n"
+        "  if (Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy)) { fire(); }\n"
+        "}\n"
+        "document.addEventListener('touchstart', function (e) {\n"
+        "  var hit = match(e.target);\n"
+        "  if (!hit) return;\n"
         "  var t = e.changedTouches && e.changedTouches[0];\n"
         "  if (!t) return;\n"
-        "  startX = t.clientX; startY = t.clientY; tracking = true;\n"
+        "  begin(t.clientX, t.clientY, hit);\n"
         "}, true);\n"
         "document.addEventListener('touchend', function (e) {\n"
-        "  if (!tracking || !match(e.target)) { tracking = false; return; }\n"
-        "  tracking = false;\n"
         "  var t = e.changedTouches && e.changedTouches[0];\n"
-        "  if (!t) return;\n"
-        "  var dx = t.clientX - startX, dy = t.clientY - startY;\n"
-        "  if (Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy)) { trigger(); }\n"
+        "  if (!t) { tracking = false; startEl = null; return; }\n"
+        "  finish(t.clientX, t.clientY, e.target);\n"
+        "}, true);\n"
+        "document.addEventListener('pointerdown', function (e) {\n"
+        "  if (e.pointerType === 'touch') return;\n"
+        "  var hit = match(e.target);\n"
+        "  if (!hit) return;\n"
+        "  begin(e.clientX, e.clientY, hit);\n"
+        "}, true);\n"
+        "document.addEventListener('pointerup', function (e) {\n"
+        "  if (e.pointerType === 'touch') return;\n"
+        "  finish(e.clientX, e.clientY, e.target);\n"
         "}, true);"
     )
 
@@ -864,6 +916,15 @@ _GESTURE_TRIGGER_SOURCES = {
     "gesturelongpress": gesture_long_press_event_source,
 }
 
+# Launch / GTM heal filter keys → the same custom-code factories AEP uses.
+GESTURE_EVENT_SOURCE_BY_FILTER_KEY = {
+    "swipe": gesture_swipe_event_source,
+    "drag_and_drop": gesture_drag_event_source,
+    "pinch_zoom": gesture_pinch_event_source,
+    "pull_to_refresh": gesture_pull_event_source,
+    "long_press": gesture_long_press_event_source,
+}
+
 
 def event_delegate_for_trigger(trigger: str) -> str:
     """Map a recipe trigger to a Core event delegate id (default: click)."""
@@ -893,12 +954,23 @@ def event_settings_for(trigger: str, element_selector: str = "") -> Dict[str, An
         return {"source": horizontal_scroll_depth_event_source()}
     if t in _GESTURE_TRIGGER_SOURCES:
         factory = _GESTURE_TRIGGER_SOURCES[t]
+        if t == "gestureswipe":
+            return {
+                "source": factory(sel, debounce_key="aep") if sel else factory(debounce_key="aep")
+            }
         return {"source": factory(sel) if sel else factory()}
     if not sel:
         return default_event_settings(trigger)
     settings: Dict[str, Any] = {"elementSelector": sel}
-    if t == "formview":
-        settings["frequency"] = "firstEntry"
+    # Selector overrides must keep trigger-required settings. Dropping hover ``delay``
+    # (schema minimum 1) makes Core Hover never fire; dropping ``frequency`` on
+    # enters-viewport impressions re-fires on every scroll pass.
+    base = default_event_settings(trigger)
+    if isinstance(base, dict):
+        if "frequency" in base:
+            settings["frequency"] = base["frequency"]
+        if "delay" in base:
+            settings["delay"] = base["delay"]
     return settings
 
 
@@ -1091,9 +1163,14 @@ def default_event_settings(trigger: str) -> Dict[str, Any]:
         }
     if t == "hamburgerclick":
         return {
-            "elementSelector": 'button[class*="hamburger" i], [data-menu-toggle], '
-                               'button[class*="menu-toggle" i], '
-                               'button[aria-label*="menu" i][aria-expanded]',
+            "elementSelector": (
+                "[aria-label*='menu' i], [aria-label*='toggle' i], "
+                ".hamburger, .hamburger-menu, "
+                'button[class*="hamburger" i], [class*="hamburger" i], '
+                "[data-menu-toggle], button[class*='menu-toggle' i], "
+                ".navbar-toggler, button[aria-expanded][aria-controls], "
+                "button[aria-label*='menu' i][aria-expanded]"
+            ),
             "bubbleFireIfParent": True,
             "bubbleFireIfChildFired": True,
         }
@@ -1135,7 +1212,7 @@ def default_event_settings(trigger: str) -> Dict[str, Any]:
             "bubbleFireIfChildFired": True,
         }
     if t == "gestureswipe":
-        return {"source": gesture_swipe_event_source()}
+        return {"source": gesture_swipe_event_source(debounce_key="aep")}
     if t == "gesturedrag":
         return {"source": gesture_drag_event_source()}
     if t == "gesturepinch":

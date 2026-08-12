@@ -225,6 +225,30 @@ async def test_verify_aep_heal_passes_when_correlated_beacon_fires():
     assert out["proof"]["summary"]["PASS"] == 1
 
 
+async def test_gestureswipe_trigger_uses_pointer_swipe_not_click():
+    page = FakePage(url="https://site.com")
+    page.last_evaluate = None
+
+    async def capture_fn(_page, do, *, settle_seconds):
+        await do()
+        return {"beacons": [], "responses": []}
+
+    original_evaluate = page.evaluate
+
+    async def tracking_evaluate(*args, **kwargs):
+        page.last_evaluate = args
+        return await original_evaluate(*args, **kwargs)
+
+    page.evaluate = tracking_evaluate
+    driver = build_aep_proof_driver(page, settle_seconds=0, navigate=False, capture=capture_fn)
+    await driver(_payload(trigger="gestureswipe", element_selector=".swiper"))
+    assert page.last_click_selector is None
+    assert page.last_evaluate is not None
+    source = page.last_evaluate[0] if page.last_evaluate else ""
+    assert "pointerdown" in source
+    assert "pointerup" in source
+
+
 async def test_filterselect_trigger_uses_filter_selector_when_row_selector_missing():
     page = FakePage(url="https://site.com")
 
