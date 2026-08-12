@@ -28,19 +28,19 @@ describe("toBackendAuditType", () => {
 })
 
 describe("normalizeAuditRequestPlatforms", () => {
-  it("forces single-platform GTM payloads to audit_type=gtm", () => {
+  it("coalesces single-platform audit_type into audit_types", () => {
     expect(
       normalizeAuditRequestPlatforms({
         project_id: 1,
         audit_type: "gtm",
       } as { project_id: number; audit_type?: string })
-    ).toMatchObject({ audit_type: "gtm" })
+    ).toMatchObject({ audit_type: "gtm", audit_types: ["gtm"] })
 
     expect(
       normalizeAuditRequestPlatforms({
         audit_type: "adobe_launch",
       })
-    ).toMatchObject({ audit_type: "launch" })
+    ).toMatchObject({ audit_type: "launch", audit_types: ["launch"] })
   })
 
   it("normalizes multi-platform lists with gtm preserved", () => {

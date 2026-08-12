@@ -344,6 +344,10 @@ class MemoryPageLedger:
         with self._lock:
             self.aggregate_dispatched = True
 
+    def clear_aggregate_dispatched(self) -> None:
+        with self._lock:
+            self.aggregate_dispatched = False
+
     def is_aggregate_dispatched(self) -> bool:
         with self._lock:
             return bool(self.aggregate_dispatched)
@@ -624,6 +628,10 @@ class RedisPageLedger:
 
     def mark_aggregate_dispatched(self) -> None:
         self._client.hset(self._key("meta"), "aggregate_dispatched", "1")
+        self._touch()
+
+    def clear_aggregate_dispatched(self) -> None:
+        self._client.hdel(self._key("meta"), "aggregate_dispatched")
         self._touch()
 
     def is_aggregate_dispatched(self) -> bool:

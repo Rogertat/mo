@@ -36,6 +36,41 @@ AUDIT_SCHEDULE_USE_INPROCESS_EXECUTOR=0
 # Tag / Page / Deep (manual + scheduled) enqueue via core.jobs.enqueue_scan
 ```
 
+## Phase-aligned timeouts (operator knobs)
+
+Deep Scan discovery and stuck recovery use **different** clocks on purpose.
+Do not raise the schedule stuck timer to “cover” CDP discovery.
+
+| Knob | Default | Role |
+|------|---------|------|
+| `AUDIT_DEEP_CDP_DISCOVERY_BUDGET_S` | `900` | **Floor** for CDP BFS discovery wall time |
+| `AUDIT_DEEP_CDP_DISCOVERY_BUDGET_BASE_S` | `300` | Fixed overhead (browser + seeds) |
+| `AUDIT_DEEP_CDP_DISCOVERY_AVG_S_PER_PAGE` | `1.5` | Average seconds per page in the page-length estimate |
+| `AUDIT_DEEP_CDP_DISCOVERY_BUDGET_MAX_S` | ideal for page-cap (~30300) | Optional hard throttle; **unset = use ideal time** |
+| `AUDIT_SCHEDULE_STUCK_AUDIT_SECONDS` | `420` | Scheduled zero-scenario cancel (short). Deep discovering is **skipped** by phase-aware recovery |
+| `AUDIT_DISCOVERING_STUCK_SECONDS` | `budget + 180` (≥1080) | Redispatch / fail-loud for stuck `DISCOVERING` (uses per-run scaled budget when stamped) |
+| `AUDIT_DURABLE_STUCK_AUDIT_SECONDS` | floor `1800`, never &lt; discovering stuck | Zero-progress durable fail-loud (page hangs / no workers) |
+| `AUDIT_DEFER_MAX_ATTEMPTS` | `1` | First fail → end of queue → one retry → fail that page only |
+
+Scaled discovery budget:
+
+```text
+ideal  = base + pages × avg × url_factor
+budget = max(floor=900, ideal)          # early-exit when frontier empties
+# MAX only applied when AUDIT_DEEP_CDP_DISCOVERY_BUDGET_MAX_S is set
+```
+
+Example: 10k-page site → `300 + 10000×1.5 = 15300s` (~4.25h deadline, not a fixed 7200 cut-off).
+
+Alignment rule (enforced in code for durable stuck):
+
+```text
+durable_stuck >= discovering_stuck >= discovery_budget
+schedule_stuck may stay < discovery_budget (Deep discovering is phase-skipped)
+```
+
+Health print includes ``deep_scan_timeouts`` from ``aligned_deep_scan_timeouts()``.
+
 ## Start worker + Beat (Windows)
 
 From repo root:
@@ -132,8 +167,9 @@ comparison table: [`OPERATOR_FASTAPI_ONLY_AUDITS.md`](../../OPERATOR_FASTAPI_ONL
   Startup reaps orphaned `RUNNING` audits (`last_progress_at` / `orphaned_by_restart`).
 - Worker/beat load ``backend/.env`` automatically (``REDIS_URL``, durable flags). Confirm
   health print shows your Redis host (code default broker is ``localhost:6379/0``).
-- Durable audits with zero progress past ``AUDIT_DURABLE_STUCK_AUDIT_SECONDS`` (default 1800)
-  are failed-loud by the watchdog / schedule sweep.
+- Durable audits with zero progress past ``AUDIT_DURABLE_STUCK_AUDIT_SECONDS``
+  (default floor 1800, never below discovering stuck) are failed-loud by the
+  watchdog / schedule sweep. See **Phase-aligned timeouts** above.
 - Durable Redis failure **aborts** the run (`redis_unavailable`) — no silent memory downgrade.
 - Cancel sets Redis key `xdr:audit:cancel:{session}` so workers stop new leases.
 - Progress events publish to `xdr:audit:progress:{session}` and are bridged to WebSockets when durable mode is on.

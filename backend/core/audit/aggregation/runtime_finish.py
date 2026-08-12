@@ -1,8 +1,13 @@
-"""Deep/Page finish spine: aggregate → ExactValidation → gate → persist → WS (Phase 6)."""
+"""Deep/Page finish spine: aggregate → ExactValidation → gate → persist → WS.
+
+Phase 07: every finish path leaves a terminal Website Audit Results row and
+emits structured ``result_persisted`` / ``terminal_failure_persisted`` logs.
+"""
 
 from __future__ import annotations
 
 import logging
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Mapping, Optional, Sequence
 from urllib.parse import urlsplit, urlunsplit
 
@@ -27,6 +32,219 @@ from database import get_db_session
 from models import AnalyticsPresenceAuditDB
 
 logger = logging.getLogger(__name__)
+
+
+def _utc_now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _optional_int(value: Any) -> Optional[int]:
+    if value is None or value == "":
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _trace_from_audit(
+    audit: Any,
+    *,
+    status: Optional[str] = None,
+    error: Optional[str] = None,
+    schedule_id: Optional[int] = None,
+    scan_type: Optional[str] = None,
+    platform: Optional[str] = None,
+    trigger: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Build Phase 01 correlation context from an audit row + overrides."""
+    from core.jobs.audit_enqueue_contract import build_audit_trace_context
+
+    tech = dict(getattr(audit, "technical_details", None) or {})
+    platforms = tech.get("platforms") or []
+    resolved_platform = platform
+    if not resolved_platform and isinstance(platforms, list) and platforms:
+        resolved_platform = str(platforms[0] or "").strip() or None
+    if not resolved_platform:
+        resolved_platform = str(
+            tech.get("audit_type") or getattr(audit, "audit_type", "") or ""
+        ).strip() or None
+    return build_audit_trace_context(
+        project_id=_optional_int(getattr(audit, "project_id", None)),
+        schedule_id=_optional_int(schedule_id if schedule_id is not None else tech.get("schedule_id")),
+        audit_session_id=str(getattr(audit, "audit_session_id", "") or "") or None,
+        audit_id=_optional_int(getattr(audit, "id", None)),
+        platform=resolved_platform,
+        scan_type=scan_type or (str(tech.get("scan_type") or "").strip() or None),
+        trigger=trigger or (str(tech.get("enqueue_trigger") or "").strip() or None),
+        operation="update",
+        status=status
+        or str(getattr(audit, "overall_status", "") or "").strip()
+        or None,
+        result_id=_optional_int(getattr(audit, "id", None)),
+        error=error,
+        database_operation="UPDATE",
+        completed_at=_utc_now_iso(),
+    )
+
+
+def log_result_persisted(
+    audit: Any,
+    *,
+    status: Optional[str] = None,
+    error: Optional[str] = None,
+    extra: Optional[Dict[str, Any]] = None,
+) -> None:
+    """Emit ``result_persisted`` after a terminal Website Audit Results UPDATE."""
+    from core.jobs.audit_enqueue_contract import log_audit_trace
+
+    trace = _trace_from_audit(
+        audit,
+        status=status or str(getattr(audit, "overall_status", "") or "") or None,
+        error=error,
+    )
+    counts = {
+        "total_scenarios": int(getattr(audit, "total_scenarios", 0) or 0),
+        "passed_scenarios": int(getattr(audit, "passed_scenarios", 0) or 0),
+        "failed_scenarios": int(getattr(audit, "failed_scenarios", 0) or 0),
+        "warning_scenarios": int(getattr(audit, "warning_scenarios", 0) or 0),
+        "health_score": int(getattr(audit, "health_score", 0) or 0),
+    }
+    payload = {**trace, **counts}
+    if extra:
+        payload.update({k: v for k, v in extra.items() if v is not None})
+    log_audit_trace("result_persisted", payload)
+
+
+def log_partial_failure_summary(
+    *,
+    audit_id: int,
+    audit_session_id: str,
+    failed_page_count: int,
+    schedule_id: Optional[int] = None,
+    continued: bool = True,
+) -> None:
+    """Emit ``partial_failure_summary`` when some pages failed but scan continued."""
+    from core.jobs.audit_enqueue_contract import (
+        build_audit_trace_context,
+        log_audit_trace,
+    )
+
+    if int(failed_page_count or 0) <= 0:
+        return
+    trace = build_audit_trace_context(
+        schedule_id=schedule_id,
+        audit_session_id=audit_session_id,
+        audit_id=audit_id,
+        result_id=audit_id,
+        operation="update",
+        status="partial",
+        database_operation="UPDATE",
+        completed_at=_utc_now_iso(),
+    )
+    log_audit_trace(
+        "partial_failure_summary",
+        {
+            **trace,
+            "failed_page_count": int(failed_page_count),
+            "continued": bool(continued),
+        },
+    )
+
+
+def maybe_writeback_schedule_on_terminal(
+    *,
+    audit: Any = None,
+    audit_id: Optional[int] = None,
+    audit_session_id: str = "",
+    overall_status: str = "",
+    schedule_id: Optional[int] = None,
+) -> bool:
+    """Phase 05 hook: write schedule ``last_status`` after terminal persist.
+
+    Prefer a single helper owned by Phase 05 when present; never raise.
+    """
+    resolved_schedule_id = schedule_id
+    if resolved_schedule_id is None and audit is not None:
+        tech = dict(getattr(audit, "technical_details", None) or {})
+        resolved_schedule_id = _optional_int(tech.get("schedule_id"))
+    if resolved_schedule_id is None:
+        return False
+    status = str(
+        overall_status
+        or (getattr(audit, "overall_status", None) if audit is not None else "")
+        or ""
+    ).strip()
+    session_id = str(
+        audit_session_id
+        or (getattr(audit, "audit_session_id", None) if audit is not None else "")
+        or ""
+    )
+    result_id = _optional_int(
+        audit_id or (getattr(audit, "id", None) if audit is not None else None)
+    )
+    try:
+        from core.audit.schedule_lifecycle import writeback_schedule_on_terminal
+
+        return bool(
+            writeback_schedule_on_terminal(
+                schedule_id=int(resolved_schedule_id),
+                audit_session_id=session_id,
+                overall_status=status,
+                audit_id=result_id,
+                audit=audit,
+            )
+        )
+    except ImportError:
+        return False
+    except Exception as exc:
+        logger.debug(
+            "schedule writeback skipped schedule_id=%s session=%s: %s",
+            resolved_schedule_id,
+            session_id,
+            exc,
+        )
+        return False
+
+
+def after_terminal_persist(
+    audit: Any,
+    *,
+    event: str = "result_persisted",
+    status: Optional[str] = None,
+    error: Optional[str] = None,
+    phase: Optional[str] = None,
+    extra: Optional[Dict[str, Any]] = None,
+) -> None:
+    """Shared post-commit logging + schedule writeback for terminal writes."""
+    from core.jobs.audit_enqueue_contract import log_audit_trace
+
+    resolved_status = status or str(getattr(audit, "overall_status", "") or "") or None
+    if event == "terminal_failure_persisted":
+        # Phase 01/07 contract uses status=FAIL in logs for crash/enqueue fails.
+        trace = _trace_from_audit(
+            audit,
+            status="FAIL",
+            error=error,
+        )
+        if phase:
+            trace["phase"] = phase
+        log_audit_trace(
+            "terminal_failure_persisted",
+            trace,
+            level=logging.WARNING,
+        )
+    else:
+        log_result_persisted(
+            audit,
+            status=resolved_status,
+            error=error,
+            extra=extra,
+        )
+    maybe_writeback_schedule_on_terminal(
+        audit=audit,
+        overall_status=str(resolved_status or ""),
+    )
 
 
 def resolve_terminal_overall_status(
@@ -125,6 +343,188 @@ def apply_terminal_audit_fields(
         "total_scenarios": int(counts["total"]),
         "skipped": False,
     }
+
+
+def persist_terminal_audit_failure(
+    *,
+    audit_id: int = 0,
+    audit_session_id: str = "",
+    reason: str,
+    phase: str,
+    scan_type: Optional[str] = None,
+    audit_type: Optional[str] = None,
+    schedule_id: Optional[int] = None,
+    scheduled: Optional[bool] = None,
+    recommendations: Optional[List[str]] = None,
+    extra_technical: Optional[Dict[str, Any]] = None,
+) -> bool:
+    """Persist a terminal FAILED audit row for Website Audit Results.
+
+    Shared by enqueue failures, ScanRouter crashes, aggregate fail-closed, and
+    watchdog aborts so every scan leaves a durable, queryable result.
+    """
+    if not audit_id and not audit_session_id:
+        return False
+    try:
+        with get_db_session() as session:
+            audit = None
+            if audit_id:
+                audit = session.get(AnalyticsPresenceAuditDB, int(audit_id))
+            if audit is None and audit_session_id:
+                audit = session.exec(
+                    select(AnalyticsPresenceAuditDB).where(
+                        AnalyticsPresenceAuditDB.audit_session_id == audit_session_id
+                    )
+                ).first()
+            if audit is None:
+                return False
+
+            current = str(getattr(audit, "overall_status", "") or "").strip().upper()
+            if current in {"CANCELLED", "CANCELED", "COMPLETED", "FAILED", "FAIL", "WARN"}:
+                # Already terminal — still attempt schedule writeback once.
+                maybe_writeback_schedule_on_terminal(
+                    audit=audit,
+                    overall_status=current,
+                )
+                return True
+
+            technical = dict(audit.technical_details or {})
+            if scheduled is not None:
+                technical["scheduled"] = bool(scheduled)
+            if schedule_id is not None:
+                technical["schedule_id"] = int(schedule_id)
+            if scan_type:
+                technical["scan_type"] = str(scan_type)
+            if audit_type:
+                from core.platform.ids import normalize_platform_id
+
+                platform = normalize_platform_id(audit_type)
+                technical["audit_type"] = platform
+                technical["platforms"] = [platform]
+            technical["background_failure"] = {
+                "phase": str(phase or "unknown"),
+                "reason": str(reason or "unknown")[:1000],
+                "scan_type": scan_type,
+            }
+            if extra_technical:
+                for key, value in extra_technical.items():
+                    if value is not None:
+                        technical[key] = value
+            audit.technical_details = technical
+            flag_modified(audit, "technical_details")
+            audit.overall_status = "FAILED"
+            if recommendations:
+                audit.recommendations = list(recommendations)
+            elif not list(getattr(audit, "recommendations", None) or []):
+                audit.recommendations = [
+                    f"Audit failed: {str(reason or phase)[:500]}"
+                ]
+            session.add(audit)
+            session.commit()
+            after_terminal_persist(
+                audit,
+                event="terminal_failure_persisted",
+                status="FAILED",
+                error=str(reason or phase)[:1000],
+                phase=str(phase or "unknown"),
+            )
+            return True
+    except Exception as exc:
+        logger.warning(
+            "persist_terminal_audit_failure failed session=%s: %s",
+            audit_session_id or audit_id,
+            exc,
+        )
+        return False
+
+
+def persist_best_effort_terminal_result(
+    *,
+    audit_id: int,
+    audit_session_id: str,
+    scan_type: str = SCAN_TYPE_DEEP,
+    failure_reason: str = "",
+) -> Dict[str, Any]:
+    """Terminalize an audit from page collections / live scenarios after finish errors.
+
+    Ensures Website Audit Results always get a stored result even when ExactValidation
+    or the full verification spine fails after pages were collected.
+    """
+    with get_db_session() as session:
+        audit = None
+        if audit_id:
+            audit = session.get(AnalyticsPresenceAuditDB, int(audit_id))
+        if audit is None and audit_session_id:
+            audit = session.exec(
+                select(AnalyticsPresenceAuditDB).where(
+                    AnalyticsPresenceAuditDB.audit_session_id == audit_session_id
+                )
+            ).first()
+        if audit is None:
+            return {"ok": False, "reason": "audit_not_found"}
+
+        current = str(getattr(audit, "overall_status", "") or "").strip().upper()
+        if current in {"CANCELLED", "CANCELED"}:
+            return {"ok": True, "skipped": True, "overall_status": current}
+
+        data = build_audit_data_from_row(audit, session=session)
+        scenarios = list(data.get("scenario_results") or [])
+        completeness = "partial" if scenarios else "failed"
+        if failure_reason:
+            technical = dict(getattr(audit, "technical_details", None) or {})
+            technical["verification_spine_fallback"] = {
+                "reason": str(failure_reason)[:1000],
+                "phase": "best_effort_terminal",
+            }
+            audit.technical_details = technical
+            flag_modified(audit, "technical_details")
+
+        terminal = apply_terminal_audit_fields(
+            audit,
+            scenarios=scenarios,
+            completeness_status=completeness,
+        )
+        if not terminal.get("skipped"):
+            try:
+                persist_finish_scenario_rows(
+                    session,
+                    audit_id=int(audit.id),
+                    scenarios=scenarios,
+                )
+            except Exception as scenario_exc:
+                logger.warning(
+                    "best-effort scenario persist failed session=%s: %s",
+                    audit_session_id,
+                    scenario_exc,
+                )
+        evidence = dict(getattr(audit, "evidence_summary", None) or {})
+        evidence["scan_type"] = scan_type
+        evidence["completeness_status"] = completeness
+        evidence.pop("live_partial", None)
+        audit.evidence_summary = evidence
+        flag_modified(audit, "evidence_summary")
+        technical = dict(getattr(audit, "technical_details", None) or {})
+        technical["scan_type"] = scan_type
+        technical.pop("live_partial", None)
+        audit.technical_details = technical
+        flag_modified(audit, "technical_details")
+        session.add(audit)
+        session.commit()
+        if not terminal.get("skipped"):
+            after_terminal_persist(
+                audit,
+                status=str(terminal.get("overall_status") or ""),
+                error=str(failure_reason or "")[:500] or None,
+                extra={"fallback": True},
+            )
+        return {
+            "ok": True,
+            "overall_status": terminal.get("overall_status"),
+            "health_score": terminal.get("health_score"),
+            "total_scenarios": terminal.get("total_scenarios"),
+            "completeness_status": completeness,
+            "fallback": True,
+        }
 
 
 def _scenario_db_row(
@@ -674,6 +1074,17 @@ async def finish_runtime_verification(
         or prior_technical.get("requested_page_target")
         or prior_recon.get("requested_page_target")
     )
+    deadline_exceeded = bool(
+        prior_evidence.get("deadline_exceeded")
+        or prior_technical.get("deadline_exceeded")
+        or prior_recon.get("deadline_exceeded")
+    )
+    discovery_status = str(
+        prior_evidence.get("discovery_status")
+        or prior_technical.get("discovery_status")
+        or prior_recon.get("discovery_status")
+        or ("partial" if inventory_truncated or deadline_exceeded else "")
+    ).strip().lower()
 
     ev_mapped = {
         "validation_status": "not_run",
@@ -755,7 +1166,10 @@ async def finish_runtime_verification(
     if scan_type == SCAN_TYPE_DEEP:
         coverage["frontier_empty"] = bool(frontier_empty)
         coverage["bfs_frontier_empty"] = bool(frontier_empty)
-        coverage["inventory_truncated"] = bool(inventory_truncated)
+        coverage["inventory_truncated"] = bool(inventory_truncated or deadline_exceeded)
+        coverage["deadline_exceeded"] = bool(deadline_exceeded)
+        if discovery_status:
+            coverage["discovery_status"] = discovery_status
         if discovery_max_pages is not None:
             coverage["discovery_max_pages"] = int(discovery_max_pages)
         if requested_page_target is not None:
@@ -811,17 +1225,21 @@ async def finish_runtime_verification(
     evidence_out["exact_validation_run"] = bool(ev_mapped["exact_validation_run"])
     evidence_out["exact_validation_pass"] = ev_mapped.get("exact_validation_pass")
     if scan_type == SCAN_TYPE_DEEP:
-        evidence_out["inventory_truncated"] = bool(inventory_truncated)
+        evidence_out["inventory_truncated"] = bool(inventory_truncated or deadline_exceeded)
         evidence_out["bfs_frontier_empty"] = bool(frontier_empty)
+        evidence_out["deadline_exceeded"] = bool(deadline_exceeded)
+        if discovery_status:
+            evidence_out["discovery_status"] = discovery_status
         if discovery_max_pages is not None:
             evidence_out["discovery_max_pages"] = int(discovery_max_pages)
         if requested_page_target is not None:
             evidence_out["requested_page_target"] = int(requested_page_target)
-        if bool(inventory_truncated):
+        if bool(inventory_truncated or deadline_exceeded):
             evidence_out["deep_scan_disclaimer"] = (
                 "Inventory capped — audited declared pages only, not the whole site."
             )
             technical_out["inventory_truncated"] = True
+            technical_out["deadline_exceeded"] = bool(deadline_exceeded)
             if discovery_max_pages is not None:
                 technical_out["discovery_max_pages"] = int(discovery_max_pages)
     from core.audit.coverage.stamp import apply_classic_page_count_fields
@@ -885,6 +1303,16 @@ async def finish_runtime_verification(
 
         session.add(audit)
         session.commit()
+
+        if not terminal.get("skipped"):
+            after_terminal_persist(
+                audit,
+                status=str(terminal.get("overall_status") or ""),
+                extra={
+                    "completeness_status": completeness_status,
+                    "validation_status": ev_mapped["validation_status"],
+                },
+            )
 
         payload = {
             "ok": True,

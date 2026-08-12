@@ -6,7 +6,7 @@ from core.audit.coverage.completeness_gate import (
 )
 
 
-def test_deep_scan_gate_fails_over_five_percent_boundary():
+def test_deep_scan_gate_partial_over_five_percent_boundary():
     result = evaluate_deep_scan_gate(
         {
             "urls_checked": 94,
@@ -19,7 +19,7 @@ def test_deep_scan_gate_fails_over_five_percent_boundary():
             "frontier_empty": True,
         }
     )
-    assert result["status"] == "failed"
+    assert result["status"] == "partial"
     assert result["reason_code"] == "page_failure_threshold"
 
 
@@ -102,6 +102,27 @@ def test_deep_scan_gate_partial_when_inventory_truncated():
     assert result["status"] == "partial"
     assert result["reason_code"] == "inventory_truncated"
     assert "whole site" in result["user_message"].lower()
+
+
+def test_deep_scan_gate_partial_when_deadline_exceeded_with_page_fails():
+    """Truncated discovery + page fails must stay PARTIAL, not FAILED."""
+    result = evaluate_deep_scan_gate(
+        {
+            "urls_checked": 650,
+            "urls_failed": 56,
+            "interactions_discovered": 10,
+            "interactions_terminal": 10,
+            "validation_status": "issues_found",
+            "exact_validation_run": True,
+            "mandatory_work_non_terminal": False,
+            "frontier_empty": False,
+            "deadline_exceeded": True,
+            "inventory_truncated": True,
+            "urls_discovered": 706,
+        }
+    )
+    assert result["status"] == "partial"
+    assert result["reason_code"] == "discovery_deadline_exceeded"
 
 
 def test_page_scan_gate_fails_when_more_than_half_urls_fail():

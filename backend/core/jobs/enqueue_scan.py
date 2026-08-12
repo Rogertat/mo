@@ -359,12 +359,15 @@ def _enqueue_tag_scan(
         },
         project_id=int(getattr(request, "project_id", 0) or 0) or None,
     )
+    # Empty task id must not be treated as success (unowned RUNNING audits).
+    ok = bool(task_id_str)
     return {
-        "ok": True,
+        "ok": ok,
         "scan_type": SCAN_TYPE_TAG,
         "celery_task_id": task_id_str or None,
         "durable_orchestration": True,
         "trigger": trigger,
+        **({} if ok else {"reason": "empty_celery_task_id"}),
     }
 
 
@@ -434,13 +437,15 @@ def _enqueue_page_scan(
         len(urls),
         trigger,
     )
+    ok = bool(task_id_str)
     return {
-        "ok": True,
+        "ok": ok,
         "scan_type": SCAN_TYPE_PAGE,
         "celery_task_id": task_id_str or None,
         "durable_orchestration": True,
         "page_count": len(urls),
         "trigger": trigger,
+        **({} if ok else {"reason": "empty_celery_task_id"}),
     }
 
 
@@ -518,11 +523,13 @@ def _enqueue_deep_scan(
         urls is None,
         trigger,
     )
+    ok = bool(task_id_str)
     return {
-        "ok": True,
+        "ok": ok,
         "scan_type": SCAN_TYPE_DEEP,
         "celery_task_id": task_id_str or None,
         "durable_orchestration": True,
         "discovery_deferred_to_celery": urls is None,
         "trigger": trigger,
+        **({} if ok else {"reason": "empty_celery_task_id"}),
     }

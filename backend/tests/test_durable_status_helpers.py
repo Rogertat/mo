@@ -95,3 +95,77 @@ def test_apply_progress_event_to_evidence():
     assert evidence["completed_urls"] == 5
     assert evidence["pages_queued"] == 2
     assert "5/8" in evidence["current_activity"]
+
+
+def test_build_deep_scan_outcome_report_xerago_like_partial():
+    from core.audit.deep_scan.durable_status import (
+        apply_deep_scan_outcome_report,
+        build_deep_scan_outcome_report,
+        resolve_durable_finish_outcome,
+    )
+
+    snap = {
+        "page_count": 706,
+        "queued": 0,
+        "leased": 0,
+        "completed": 640,
+        "failed": 66,
+        "deferred": 0,
+        "pages": [
+            {"status": "failed", "reason": "page_budget_exceeded_terminal"},
+            {"status": "failed", "reason": "page_budget_exceeded_terminal"},
+            {"status": "failed", "reason": "navigation_error"},
+            {"status": "completed", "reason": ""},
+        ],
+    }
+    report = build_deep_scan_outcome_report(
+        ledger_snap=snap,
+        discovery_meta={
+            "urls_discovered": 706,
+            "deadline_exceeded": True,
+            "inventory_truncated": True,
+            "discovery_status": "partial",
+        },
+        completeness_status="partial",
+    )
+    assert report["urls_discovered"] == 706
+    assert report["deadline_exceeded"] is True
+    assert report["pages_completed"] == 640
+    assert report["pages_failed"] == 66
+    assert report["pages_timed_out"] == 2
+    assert report["completeness_status"] == "partial"
+    assert resolve_durable_finish_outcome(
+        completeness_status="partial",
+        outcome_report=report,
+    ) == "PARTIAL"
+
+    evidence, technical = apply_deep_scan_outcome_report({}, {}, report)
+    assert evidence["deep_scan_outcome"]["pages_timed_out"] == 2
+    assert technical["discovery_status"] == "partial"
+    assert "PARTIAL" in evidence["deep_scan_disclaimer"]
+
+
+def test_resolve_durable_finish_outcome_prefers_partial_over_complete_when_gaps():
+    from core.audit.deep_scan.durable_status import resolve_durable_finish_outcome
+
+    assert (
+        resolve_durable_finish_outcome(
+            completeness_status="complete",
+            outcome_report={"pages_failed": 3},
+        )
+        == "PARTIAL"
+    )
+    assert (
+        resolve_durable_finish_outcome(
+            completeness_status="failed",
+            outcome_report={"pages_failed": 3},
+        )
+        == "FAILED"
+    )
+    assert (
+        resolve_durable_finish_outcome(
+            completeness_status="complete",
+            outcome_report={},
+        )
+        == "COMPLETED"
+    )

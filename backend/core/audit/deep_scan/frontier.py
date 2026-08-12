@@ -22,6 +22,8 @@ STATE_LEASED = "leased"
 STATE_VISITED = "visited"
 STATE_FAILED = "failed"
 STATE_EXCLUDED = "excluded"
+STATE_DEFERRED = "deferred"
+DEFER_REASON_PREFIX = "deferred_retry:"
 
 
 def _env_flag(name: str) -> Optional[bool]:
@@ -63,14 +65,21 @@ class FrontierSnapshot:
     visited: List[str] = field(default_factory=list)
     failed: List[str] = field(default_factory=list)
     excluded: List[str] = field(default_factory=list)
+    deferred: List[str] = field(default_factory=list)
     cancelled: bool = False
 
     @property
     def discovered(self) -> List[str]:
-        """Stable union for inventory (visited + queued + leased + failed)."""
+        """Stable union for inventory (visited + queued + leased + failed + deferred)."""
         seen: Set[str] = set()
         out: List[str] = []
-        for group in (self.visited, self.queued, self.leased, self.failed):
+        for group in (
+            self.visited,
+            self.queued,
+            self.leased,
+            self.failed,
+            self.deferred,
+        ):
             for url in group:
                 if url in seen:
                     continue
@@ -80,7 +89,7 @@ class FrontierSnapshot:
 
     @property
     def frontier_empty(self) -> bool:
-        return not self.queued and not self.leased
+        return not self.queued and not self.leased and not self.deferred
 
     def as_dict(self) -> Dict[str, Any]:
         return {
@@ -89,6 +98,7 @@ class FrontierSnapshot:
             "visited": list(self.visited),
             "failed": list(self.failed),
             "excluded": list(self.excluded),
+            "deferred": list(self.deferred),
             "cancelled": self.cancelled,
             "frontier_empty": self.frontier_empty,
             "discovered_count": len(self.discovered),
@@ -101,9 +111,13 @@ class DiscoveryFrontier(Protocol):
     def mark_visited(self, url: str) -> None: ...
     def mark_failed(self, url: str, reason: str = "") -> None: ...
     def mark_excluded(self, url: str, reason: str = "") -> None: ...
+    def defer_to_end(self, url: str, reason: str = "") -> bool: ...
+    def promote_deferred(self) -> List[str]: ...
+    def deferred_reasons(self) -> Dict[str, str]: ...
     def cancel(self) -> None: ...
     def is_cancelled(self) -> bool: ...
     def is_empty(self) -> bool: ...
+    def primary_empty(self) -> bool: ...
     def snapshot(self) -> FrontierSnapshot: ...
 
 
@@ -121,6 +135,9 @@ class MemoryDiscoveryFrontier:
         self._visited: List[str] = []
         self._failed: Dict[str, str] = {}
         self._excluded: Dict[str, str] = {}
+        self._deferred: Dict[str, str] = {}
+        self._deferred_order: List[str] = []
+        self._retry_once: Set[str] = set()
         self._cancelled = False
 
     def enqueue(self, urls: List[str]) -> int:
@@ -143,7 +160,12 @@ class MemoryDiscoveryFrontier:
                 return None
             while self._queue:
                 url = self._queue.pop(0)
-                if url in self._visited or url in self._failed or url in self._excluded:
+                if (
+                    url in self._visited
+                    or url in self._failed
+                    or url in self._excluded
+                    or url in self._deferred
+                ):
                     continue
                 self._leased.add(url)
                 return url
@@ -152,31 +174,102 @@ class MemoryDiscoveryFrontier:
     def mark_visited(self, url: str) -> None:
         with self._lock:
             self._leased.discard(url)
+            self._deferred.pop(url, None)
+            if url in self._deferred_order:
+                self._deferred_order = [
+                    u for u in self._deferred_order if u != url
+                ]
             if url not in self._visited:
                 self._visited.append(url)
 
     def mark_failed(self, url: str, reason: str = "") -> None:
         with self._lock:
             self._leased.discard(url)
+            self._deferred.pop(url, None)
+            if url in self._deferred_order:
+                self._deferred_order = [
+                    u for u in self._deferred_order if u != url
+                ]
             self._failed[url] = reason or "failed"
 
     def mark_excluded(self, url: str, reason: str = "") -> None:
         with self._lock:
             self._leased.discard(url)
+            self._deferred.pop(url, None)
+            if url in self._deferred_order:
+                self._deferred_order = [
+                    u for u in self._deferred_order if u != url
+                ]
             self._excluded[url] = reason or "excluded"
             self._seen.add(url)
+
+    def defer_to_end(self, url: str, reason: str = "") -> bool:
+        """Park a first-pass failure until the primary queue drains (retry last)."""
+        with self._lock:
+            key = str(url or "").strip()
+            if not key:
+                return False
+            if key in self._visited or key in self._failed or key in self._excluded:
+                return False
+            if key in self._retry_once:
+                # Already used the end-of-pass retry — caller should mark_failed.
+                return False
+            self._leased.discard(key)
+            self._seen.add(key)
+            detail = str(reason or "failed").strip() or "failed"
+            self._deferred[key] = f"{DEFER_REASON_PREFIX}{detail}"
+            if key in self._deferred_order:
+                self._deferred_order = [
+                    u for u in self._deferred_order if u != key
+                ]
+            self._deferred_order.append(key)
+            return True
+
+    def promote_deferred(self) -> List[str]:
+        """Move deferred URLs to the primary queue for one end-of-pass retry."""
+        promoted: List[str] = []
+        with self._lock:
+            if self._cancelled:
+                return []
+            for url in list(self._deferred_order):
+                if url not in self._deferred:
+                    continue
+                if url in self._visited or url in self._failed or url in self._excluded:
+                    self._deferred.pop(url, None)
+                    continue
+                self._deferred.pop(url, None)
+                self._retry_once.add(url)
+                self._queue.append(url)
+                promoted.append(url)
+            self._deferred_order = []
+        return promoted
+
+    def deferred_reasons(self) -> Dict[str, str]:
+        with self._lock:
+            return dict(self._deferred)
 
     def cancel(self) -> None:
         with self._lock:
             self._cancelled = True
             self._queue.clear()
             self._leased.clear()
+            self._deferred.clear()
+            self._deferred_order.clear()
 
     def is_cancelled(self) -> bool:
         with self._lock:
             return self._cancelled
 
     def is_empty(self) -> bool:
+        with self._lock:
+            return (
+                not self._queue
+                and not self._leased
+                and not self._deferred
+            )
+
+    def primary_empty(self) -> bool:
+        """True when the primary queue is drained (deferred may still remain)."""
         with self._lock:
             return not self._queue and not self._leased
 
@@ -188,6 +281,7 @@ class MemoryDiscoveryFrontier:
                 visited=list(self._visited),
                 failed=sorted(self._failed.keys()),
                 excluded=sorted(self._excluded.keys()),
+                deferred=list(self._deferred_order),
                 cancelled=self._cancelled,
             )
 
@@ -252,6 +346,9 @@ class FakeRedisClient:
     def scard(self, key: str) -> int:
         return len(self._sets.get(key) or set())
 
+    def sismember(self, key: str, member: str) -> bool:
+        return member in (self._sets.get(key) or set())
+
     def rpush(self, key: str, *values: str) -> int:
         bucket = self._lists.setdefault(key, [])
         bucket.extend(values)
@@ -287,6 +384,25 @@ class FakeRedisClient:
 
     def hkeys(self, key: str) -> List[str]:
         return list((self._hashes.get(key) or {}).keys())
+
+    def hlen(self, key: str) -> int:
+        return len(self._hashes.get(key) or {})
+
+    def hdel(self, key: str, *fields: str) -> int:
+        bucket = self._hashes.get(key) or {}
+        removed = 0
+        for field in fields:
+            if field in bucket:
+                del bucket[field]
+                removed += 1
+        if key in self._hashes and not bucket:
+            del self._hashes[key]
+        elif key in self._hashes:
+            self._hashes[key] = bucket
+        return removed
+
+    def hgetall(self, key: str) -> Dict[str, str]:
+        return dict(self._hashes.get(key) or {})
 
     def set(self, key: str, value: str, ex: int = None) -> bool:
         self._hashes.setdefault("__strings__", {})[str(key)] = str(value)
@@ -342,7 +458,18 @@ class RedisDiscoveryFrontier:
         return f"{self._prefix}:{name}"
 
     def _touch(self) -> None:
-        for name in ("queue", "seen", "leased", "visited", "failed", "excluded", "meta"):
+        for name in (
+            "queue",
+            "seen",
+            "leased",
+            "visited",
+            "failed",
+            "excluded",
+            "deferred",
+            "deferred_order",
+            "retry_once",
+            "meta",
+        ):
             try:
                 self._client.expire(self._key(name), self.ttl_seconds)
             except Exception:
@@ -351,8 +478,14 @@ class RedisDiscoveryFrontier:
     def _terminal(self, url: str) -> bool:
         failed = set(self._client.hkeys(self._key("failed")) or [])
         excluded = set(self._client.hkeys(self._key("excluded")) or [])
+        deferred = set(self._client.hkeys(self._key("deferred")) or [])
         visited = set(self._client.lrange(self._key("visited"), 0, -1) or [])
-        return url in failed or url in excluded or url in visited
+        return (
+            url in failed
+            or url in excluded
+            or url in visited
+            or url in deferred
+        )
 
     def enqueue(self, urls: List[str]) -> int:
         if self.is_cancelled():
@@ -384,6 +517,11 @@ class RedisDiscoveryFrontier:
 
     def mark_visited(self, url: str) -> None:
         self._client.srem(self._key("leased"), url)
+        try:
+            self._client.hdel(self._key("deferred"), url)
+        except Exception:
+            pass
+        self._remove_from_deferred_order(url)
         visited = set(self._client.lrange(self._key("visited"), 0, -1) or [])
         if url not in visited:
             self._client.rpush(self._key("visited"), url)
@@ -391,25 +529,114 @@ class RedisDiscoveryFrontier:
 
     def mark_failed(self, url: str, reason: str = "") -> None:
         self._client.srem(self._key("leased"), url)
+        try:
+            self._client.hdel(self._key("deferred"), url)
+        except Exception:
+            pass
+        self._remove_from_deferred_order(url)
         self._client.hset(self._key("failed"), url, reason or "failed")
         self._touch()
 
     def mark_excluded(self, url: str, reason: str = "") -> None:
         self._client.srem(self._key("leased"), url)
+        try:
+            self._client.hdel(self._key("deferred"), url)
+        except Exception:
+            pass
+        self._remove_from_deferred_order(url)
         self._client.hset(self._key("excluded"), url, reason or "excluded")
         self._client.sadd(self._key("seen"), url)
         self._touch()
+
+    def _remove_from_deferred_order(self, url: str) -> None:
+        order = list(self._client.lrange(self._key("deferred_order"), 0, -1) or [])
+        if url not in order:
+            return
+        self._client.delete(self._key("deferred_order"))
+        for item in order:
+            if item != url:
+                self._client.rpush(self._key("deferred_order"), item)
+
+    def defer_to_end(self, url: str, reason: str = "") -> bool:
+        key = str(url or "").strip()
+        if not key or self.is_cancelled():
+            return False
+        if self._client.sismember(self._key("retry_once"), key):
+            return False
+        if key in set(self._client.lrange(self._key("visited"), 0, -1) or []):
+            return False
+        if key in set(self._client.hkeys(self._key("failed")) or []):
+            return False
+        if key in set(self._client.hkeys(self._key("excluded")) or []):
+            return False
+        self._client.srem(self._key("leased"), key)
+        self._client.sadd(self._key("seen"), key)
+        detail = str(reason or "failed").strip() or "failed"
+        self._client.hset(
+            self._key("deferred"), key, f"{DEFER_REASON_PREFIX}{detail}"
+        )
+        self._remove_from_deferred_order(key)
+        self._client.rpush(self._key("deferred_order"), key)
+        self._touch()
+        return True
+
+    def promote_deferred(self) -> List[str]:
+        if self.is_cancelled():
+            return []
+        order = list(self._client.lrange(self._key("deferred_order"), 0, -1) or [])
+        promoted: List[str] = []
+        self._client.delete(self._key("deferred_order"))
+        for url in order:
+            reason = self._client.hget(self._key("deferred"), url)
+            if reason is None:
+                continue
+            try:
+                self._client.hdel(self._key("deferred"), url)
+            except Exception:
+                pass
+            if url in set(self._client.lrange(self._key("visited"), 0, -1) or []):
+                continue
+            if url in set(self._client.hkeys(self._key("failed")) or []):
+                continue
+            self._client.sadd(self._key("retry_once"), url)
+            self._client.rpush(self._key("queue"), url)
+            promoted.append(url)
+        if promoted:
+            self._touch()
+        return promoted
+
+    def deferred_reasons(self) -> Dict[str, str]:
+        try:
+            raw = self._client.hgetall(self._key("deferred"))
+            if isinstance(raw, dict):
+                return {str(k): str(v) for k, v in raw.items()}
+        except Exception:
+            pass
+        out: Dict[str, str] = {}
+        for field in self._client.hkeys(self._key("deferred")) or []:
+            val = self._client.hget(self._key("deferred"), field)
+            out[str(field)] = str(val or "")
+        return out
 
     def cancel(self) -> None:
         self._client.hset(self._key("meta"), "cancelled", "1")
         self._client.delete(self._key("queue"))
         self._client.delete(self._key("leased"))
+        self._client.delete(self._key("deferred"))
+        self._client.delete(self._key("deferred_order"))
         self._touch()
 
     def is_cancelled(self) -> bool:
         return self._client.hget(self._key("meta"), "cancelled") == "1"
 
     def is_empty(self) -> bool:
+        return (
+            int(self._client.llen(self._key("queue")) or 0) == 0
+            and int(self._client.scard(self._key("leased")) or 0) == 0
+            and int(self._client.hlen(self._key("deferred")) or 0) == 0
+        )
+
+    def primary_empty(self) -> bool:
         return (
             int(self._client.llen(self._key("queue")) or 0) == 0
             and int(self._client.scard(self._key("leased")) or 0) == 0
@@ -422,6 +649,9 @@ class RedisDiscoveryFrontier:
             visited=list(self._client.lrange(self._key("visited"), 0, -1) or []),
             failed=sorted((self._client.hkeys(self._key("failed")) or [])),
             excluded=sorted((self._client.hkeys(self._key("excluded")) or [])),
+            deferred=list(
+                self._client.lrange(self._key("deferred_order"), 0, -1) or []
+            ),
             cancelled=self.is_cancelled(),
         )
 

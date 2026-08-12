@@ -44,6 +44,7 @@ export type DeepScanCoverageSummary = Record<string, unknown> & {
   urls_completed?: number
   urls_failed?: number
   urls_skipped?: number
+  urls_discovered?: number
   interactions_discovered?: number
   interactions_eligible?: number
   interactions_attempted?: number
@@ -58,8 +59,14 @@ export type DeepScanCoverageSummary = Record<string, unknown> & {
   exact_validation_pass?: boolean | null
   frontier_empty?: boolean
   inventory_truncated?: boolean
+  deadline_exceeded?: boolean
+  discovery_status?: string
   discovery_max_pages?: number
   requested_page_target?: number
+  pages_completed?: number
+  pages_timed_out?: number
+  pages_failed?: number
+  pages_deferred?: number
   skipped_items?: DeepScanSkippedItem[]
 }
 
@@ -318,12 +325,27 @@ export function buildDeepScanCoverageStatLines(
         (skipped != null ? ` · skipped: ${skipped}` : "")
     )
   }
-  if (coverage.inventory_truncated === true) {
+  const pagesTimedOut = readCoverageNumber(coverage, "pages_timed_out")
+  const pagesDeferred = readCoverageNumber(coverage, "pages_deferred")
+  const pagesCompleted = readCoverageNumber(coverage, "pages_completed")
+  if (pagesCompleted != null || pagesTimedOut != null || pagesDeferred != null) {
+    lines.push(
+      `Page ledger — completed: ${pagesCompleted ?? "—"}` +
+        (pagesTimedOut != null ? ` · timed out: ${pagesTimedOut}` : "") +
+        (pagesDeferred != null ? ` · deferred: ${pagesDeferred}` : "")
+    )
+  }
+  if (coverage.inventory_truncated === true || coverage.deadline_exceeded === true) {
     const cap = readCoverageNumber(coverage, "discovery_max_pages")
+    const discoveryStatus = asString(coverage.discovery_status).trim()
+    const reason =
+      coverage.deadline_exceeded === true
+        ? "Discovery budget exceeded"
+        : "Inventory truncated at discovery cap"
     lines.push(
       cap != null
-        ? `Inventory truncated at discovery cap (${cap} pages) — not whole-site.`
-        : "Inventory truncated at discovery cap — not whole-site."
+        ? `${reason} (${cap} pages)${discoveryStatus ? ` · status: ${discoveryStatus}` : ""} — not whole-site.`
+        : `${reason}${discoveryStatus ? ` · status: ${discoveryStatus}` : ""} — not whole-site.`
     )
   }
   const discovered = readCoverageNumber(coverage, "interactions_discovered")
@@ -361,10 +383,13 @@ export function readDeepScanDisclaimer(
   const truncated =
     audit?.evidence_summary?.inventory_truncated === true ||
     readDeepScanCoverageSummary(audit)?.inventory_truncated === true
-  if (truncated) {
+  const deadline =
+    audit?.evidence_summary?.deadline_exceeded === true ||
+    readDeepScanCoverageSummary(audit)?.deadline_exceeded === true
+  if (deadline || truncated) {
     return (
-      "Inventory capped — audited declared pages only, not the whole site. " +
-      "Raise AUDIT_DEEP_CDP_DISCOVERY_MAX_PAGES or depth to cover more pages."
+      "PARTIAL — discovery hit a budget or page cap; audited discovered pages only, " +
+      "not the whole site. Raise AUDIT_DEEP_CDP_DISCOVERY_BUDGET_S / max pages to cover more."
     )
   }
   return (
@@ -400,6 +425,9 @@ export function readDeepScanVerificationSummary(
   const inventoryTruncated =
     audit?.evidence_summary?.inventory_truncated === true ||
     coverage?.inventory_truncated === true
+  const deadlineExceeded =
+    audit?.evidence_summary?.deadline_exceeded === true ||
+    coverage?.deadline_exceeded === true
 
   return {
     completenessStatus,
@@ -416,7 +444,8 @@ export function readDeepScanVerificationSummary(
     isPartial:
       completenessStatus === "partial" ||
       completenessStatus === "failed" ||
-      inventoryTruncated,
+      inventoryTruncated ||
+      deadlineExceeded,
   }
 }
 
@@ -432,9 +461,13 @@ export function buildDeepScanExportSummary(
     const truncated =
       verification.coverage?.inventory_truncated === true ||
       audit?.evidence_summary?.inventory_truncated === true
-    partialWarning = truncated
-      ? "PARTIAL RESULTS — inventory was capped; this export does not claim whole-site coverage."
-      : "PARTIAL RESULTS — this export does not claim full site coverage."
+    const deadline =
+      verification.coverage?.deadline_exceeded === true ||
+      audit?.evidence_summary?.deadline_exceeded === true
+    partialWarning =
+      deadline || truncated
+        ? "PARTIAL RESULTS — discovery was capped or hit a budget; this export does not claim whole-site coverage."
+        : "PARTIAL RESULTS — this export does not claim full site coverage."
   }
   return {
     completenessStatus: verification.completenessStatus,

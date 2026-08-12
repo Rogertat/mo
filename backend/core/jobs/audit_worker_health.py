@@ -192,8 +192,18 @@ def audit_worker_health(*, inspect_workers: bool = True) -> Dict[str, Any]:
             "worker_prefetch": limits.worker_prefetch,
             "visibility_timeout": limits.visibility_timeout,
         },
+        "deep_scan_timeouts": _deep_scan_timeout_health(),
         "status": status,
     }
+
+
+def _deep_scan_timeout_health() -> Dict[str, Any]:
+    try:
+        from core.jobs.audit_task_config import aligned_deep_scan_timeouts
+
+        return aligned_deep_scan_timeouts()
+    except Exception as exc:
+        return {"aligned": False, "error": str(exc)[:200]}
 
 
 def block_foreign_workers_on_enqueue() -> bool:

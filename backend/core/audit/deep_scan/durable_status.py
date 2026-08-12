@@ -2,7 +2,14 @@
 
 from __future__ import annotations
 
-from typing import Any, Dict, Mapping, MutableMapping, Optional
+from typing import Any, Dict, List, Mapping, MutableMapping, Optional, Tuple
+
+_PAGE_TIMEOUT_REASON_TOKENS = (
+    "page_budget",
+    "timeout",
+    "timed_out",
+    "deadline_exceeded",
+)
 
 
 def format_durable_scan_activity(
@@ -130,3 +137,210 @@ def apply_progress_event_to_evidence(
     out["pages_deferred"] = counts["deferred"]
     out["max_inflight_pages"] = int(max_inflight)
     return out
+
+
+def _page_entries(snap: Any) -> List[Any]:
+    if snap is None:
+        return []
+    if isinstance(snap, Mapping):
+        return list(snap.get("pages") or [])
+    return list(getattr(snap, "pages", None) or [])
+
+
+def _page_field(page: Any, key: str) -> str:
+    if isinstance(page, Mapping):
+        return str(page.get(key) or "")
+    return str(getattr(page, key, "") or "")
+
+
+def count_pages_timed_out(snap: Any) -> int:
+    """Count failed ledger pages whose reason looks like a page/time budget hit."""
+    timed_out = 0
+    for page in _page_entries(snap):
+        status = _page_field(page, "status").lower()
+        reason = _page_field(page, "reason").lower()
+        if status != "failed":
+            continue
+        if any(token in reason for token in _PAGE_TIMEOUT_REASON_TOKENS):
+            timed_out += 1
+    return timed_out
+
+
+def build_deep_scan_outcome_report(
+    *,
+    ledger_snap: Any = None,
+    discovery_meta: Optional[Mapping[str, Any]] = None,
+    completeness_status: str = "",
+) -> Dict[str, Any]:
+    """Operator-facing PARTIAL / COMPLETE counters for durable Deep Scan finish."""
+    counts = ledger_counts_from_snapshot(ledger_snap)
+    meta = dict(discovery_meta or {})
+    deadline_exceeded = bool(meta.get("deadline_exceeded"))
+    inventory_truncated = bool(meta.get("inventory_truncated") or deadline_exceeded)
+    discovery_status = str(
+        meta.get("discovery_status")
+        or ("partial" if inventory_truncated else "complete")
+    ).strip().lower() or "complete"
+    urls_discovered = int(
+        meta.get("urls_discovered")
+        or meta.get("url_count")
+        or counts["page_count"]
+        or 0
+    )
+    pages_timed_out = count_pages_timed_out(ledger_snap)
+    status = str(completeness_status or "").strip().lower()
+    if not status:
+        if (
+            inventory_truncated
+            or pages_timed_out
+            or counts["failed"]
+            or counts["deferred"]
+            or discovery_status == "partial"
+        ):
+            status = "partial"
+        else:
+            status = "complete"
+
+    return {
+        "discovery_status": discovery_status,
+        "urls_discovered": urls_discovered,
+        "deadline_exceeded": deadline_exceeded,
+        "inventory_truncated": inventory_truncated,
+        "pages_completed": counts["completed"],
+        "pages_timed_out": pages_timed_out,
+        "pages_failed": counts["failed"],
+        "pages_deferred": counts["deferred"],
+        "completeness_status": status,
+    }
+
+
+def apply_deep_scan_outcome_report(
+    evidence: Optional[Mapping[str, Any]],
+    technical: Optional[Mapping[str, Any]],
+    report: Mapping[str, Any],
+) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    """Merge outcome counters into evidence_summary + technical_details."""
+    evidence_out = dict(evidence or {})
+    technical_out = dict(technical or {})
+    payload = dict(report or {})
+
+    evidence_out["deep_scan_outcome"] = payload
+    technical_out["deep_scan_outcome"] = payload
+
+    for key in (
+        "discovery_status",
+        "urls_discovered",
+        "deadline_exceeded",
+        "inventory_truncated",
+        "pages_completed",
+        "pages_timed_out",
+        "pages_failed",
+        "pages_deferred",
+        "completeness_status",
+    ):
+        if key in payload:
+            evidence_out[key] = payload[key]
+            technical_out[key] = payload[key]
+
+    coverage = dict(evidence_out.get("coverage_summary") or {})
+    coverage.update(
+        {
+            "discovery_status": payload.get("discovery_status"),
+            "urls_discovered": payload.get("urls_discovered"),
+            "deadline_exceeded": payload.get("deadline_exceeded"),
+            "inventory_truncated": payload.get("inventory_truncated"),
+            "pages_completed": payload.get("pages_completed"),
+            "pages_timed_out": payload.get("pages_timed_out"),
+            "pages_failed": payload.get("pages_failed"),
+            "pages_deferred": payload.get("pages_deferred"),
+            "completeness_status": payload.get("completeness_status"),
+        }
+    )
+    evidence_out["coverage_summary"] = coverage
+    tech_coverage = dict(technical_out.get("coverage_summary") or {})
+    tech_coverage.update(coverage)
+    technical_out["coverage_summary"] = tech_coverage
+
+    if payload.get("completeness_status") == "partial":
+        if payload.get("deadline_exceeded") or payload.get("inventory_truncated"):
+            evidence_out["deep_scan_disclaimer"] = (
+                "PARTIAL — discovery hit a budget/cap; audited discovered pages only, "
+                "not the whole site."
+            )
+        elif int(payload.get("pages_timed_out") or 0) > 0 or int(
+            payload.get("pages_failed") or 0
+        ) > 0:
+            evidence_out["deep_scan_disclaimer"] = (
+                "PARTIAL — some pages timed out or failed after retry; "
+                "results cover completed pages only."
+            )
+        else:
+            evidence_out.setdefault(
+                "deep_scan_disclaimer",
+                "PARTIAL — scan finished with coverage gaps.",
+            )
+
+    return evidence_out, technical_out
+
+
+def discovery_meta_from_audit_maps(
+    evidence: Optional[Mapping[str, Any]] = None,
+    technical: Optional[Mapping[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Pull discovery counters from persisted evidence / technical maps."""
+    evidence_map = dict(evidence or {})
+    technical_map = dict(technical or {})
+    recon = dict(technical_map.get("inventory_reconciliation") or {})
+    discovery_meta = dict(technical_map.get("discovery_meta") or {})
+    merged: Dict[str, Any] = {}
+    for source in (discovery_meta, recon, technical_map, evidence_map):
+        for key in (
+            "discovery_status",
+            "urls_discovered",
+            "deadline_exceeded",
+            "inventory_truncated",
+            "discovery_max_pages",
+            "discovery_deferred_count",
+            "discovery_retried_count",
+            "discovery_budget_s",
+            "estimated_pages",
+            "url_count",
+        ):
+            if key in source and source.get(key) is not None and key not in merged:
+                merged[key] = source.get(key)
+    return merged
+
+
+def resolve_durable_finish_outcome(
+    *,
+    completeness_status: str,
+    outcome_report: Optional[Mapping[str, Any]] = None,
+) -> str:
+    """Map gate + outcome report to COMPLETED | PARTIAL | FAILED."""
+    gate = str(completeness_status or "").strip().lower()
+    report = dict(outcome_report or {})
+    if gate == "failed":
+        return "FAILED"
+    if gate == "partial":
+        return "PARTIAL"
+    if gate == "complete":
+        if (
+            report.get("deadline_exceeded")
+            or report.get("inventory_truncated")
+            or int(report.get("pages_timed_out") or 0) > 0
+            or int(report.get("pages_failed") or 0) > 0
+            or str(report.get("discovery_status") or "").lower() == "partial"
+        ):
+            return "PARTIAL"
+        return "COMPLETED"
+    # Unknown / empty gate: prefer PARTIAL when gaps are visible.
+    if (
+        report.get("deadline_exceeded")
+        or report.get("inventory_truncated")
+        or int(report.get("pages_timed_out") or 0) > 0
+        or int(report.get("pages_failed") or 0) > 0
+        or str(report.get("discovery_status") or "").lower() == "partial"
+        or str(report.get("completeness_status") or "").lower() == "partial"
+    ):
+        return "PARTIAL"
+    return "COMPLETED"

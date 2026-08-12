@@ -39,7 +39,8 @@ def stamp_durable_deep_scan_request_meta(
             if audit is None:
                 audit = session.exec(
                     select(AnalyticsPresenceAuditDB).where(
-                        AnalyticsPresenceAuditDB.audit_session_id == audit_session_id
+                        AnalyticsPresenceAuditDB.audit_session_id
+                        == audit_session_id
                     )
                 ).first()
             if audit is None:
@@ -51,7 +52,9 @@ def stamp_durable_deep_scan_request_meta(
                 technical["entry_url"] = url
                 technical["initial_url"] = url
             if journeys is not None:
-                technical["journeys"] = [dict(j) for j in journeys if isinstance(j, dict)]
+                technical["journeys"] = [
+                    dict(j) for j in journeys if isinstance(j, dict)
+                ]
             if inventory_seeds is not None:
                 technical["inventory_seeds"] = [
                     str(s).strip() for s in inventory_seeds if str(s).strip()
@@ -65,6 +68,12 @@ def stamp_durable_deep_scan_request_meta(
             if requested_page_target is not None:
                 technical["requested_page_target"] = int(requested_page_target)
             technical["durable_orchestration"] = True
+            technical["scan_type"] = (
+                technical.get("scan_type") or "deep_scan"
+            )
+            technical["durable_phase"] = (
+                technical.get("durable_phase") or "DISCOVERING"
+            )
             audit.technical_details = technical
             flag_modified(audit, "technical_details")
             session.add(audit)
@@ -74,6 +83,81 @@ def stamp_durable_deep_scan_request_meta(
         logger.warning(
             "Failed to stamp durable deep scan request meta session=%s: %s",
             audit_session_id,
+            exc,
+        )
+        return False
+
+
+def stamp_durable_phase(
+    *,
+    audit_session_id: str,
+    phase: str,
+    audit_id: Optional[int] = None,
+) -> bool:
+    """Persist current Deep Scan phase for phase-aware stuck recovery."""
+    try:
+        from sqlalchemy.orm.attributes import flag_modified
+        from sqlmodel import select
+
+        from database import get_db_session
+        from models import AnalyticsPresenceAuditDB
+
+        state = str(phase or "").strip().upper()
+        if not state:
+            return False
+
+        with get_db_session() as session:
+            audit = None
+            if audit_id is not None:
+                audit = session.get(AnalyticsPresenceAuditDB, int(audit_id))
+            if audit is None:
+                audit = session.exec(
+                    select(AnalyticsPresenceAuditDB).where(
+                        AnalyticsPresenceAuditDB.audit_session_id
+                        == audit_session_id
+                    )
+                ).first()
+            if audit is None:
+                return False
+            previous = dict(audit.technical_details or {})
+            technical = dict(previous)
+            evidence = dict(audit.evidence_summary or {})
+            technical["durable_phase"] = state
+            technical["scan_type"] = (
+                technical.get("scan_type") or "deep_scan"
+            )
+            evidence["durable_phase"] = state
+            if state == "DISCOVERING":
+                technical["discovery_in_progress"] = True
+                evidence["discovery_in_progress"] = True
+            elif state in {
+                "QUEUING_PAGES",
+                "SCANNING_PAGES",
+                "AGGREGATING",
+                "VERIFYING",
+                "COMPLETED",
+                "PARTIAL",
+                "FAILED",
+                "CANCELLED",
+            }:
+                technical["discovery_in_progress"] = False
+                evidence.pop("discovery_in_progress", None)
+                technical["discovery_completed"] = True
+            from core.jobs.audit_worker_trace import preserve_correlation_keys
+
+            technical = preserve_correlation_keys(technical, previous)
+            audit.technical_details = technical
+            audit.evidence_summary = evidence
+            flag_modified(audit, "technical_details")
+            flag_modified(audit, "evidence_summary")
+            session.add(audit)
+            session.commit()
+            return True
+    except Exception as exc:
+        logger.warning(
+            "Failed to stamp durable phase session=%s phase=%s: %s",
+            audit_session_id,
+            phase,
             exc,
         )
         return False
@@ -104,14 +188,19 @@ def stamp_audit_platforms(
             if audit is None:
                 audit = session.exec(
                     select(AnalyticsPresenceAuditDB).where(
-                        AnalyticsPresenceAuditDB.audit_session_id == audit_session_id
+                        AnalyticsPresenceAuditDB.audit_session_id
+                        == audit_session_id
                     )
                 ).first()
             if audit is None:
                 return False
-            technical = dict(audit.technical_details or {})
+            previous = dict(audit.technical_details or {})
+            technical = dict(previous)
             technical["audit_type"] = canonical[0]
             technical["platforms"] = canonical
+            from core.jobs.audit_worker_trace import preserve_correlation_keys
+
+            technical = preserve_correlation_keys(technical, previous)
             audit.technical_details = technical
             flag_modified(audit, "technical_details")
             session.add(audit)
@@ -131,8 +220,9 @@ def normalize_orchestrate_seed_urls(
 ) -> Optional[List[str]]:
     """URLs to seed the ledger before page fan-out.
 
-    When ``urls`` is empty/None, return None so discovery runs in Celery without
-    pre-seeding the entry URL (avoids duplicate discovery work).
+    When ``urls`` is empty/None, return None so discovery runs in Celery
+    without pre-seeding the entry URL (avoids duplicate discovery work).
     """
+    _ = entry_url
     cleaned = [str(u).strip() for u in (urls or []) if str(u).strip()]
     return cleaned or None

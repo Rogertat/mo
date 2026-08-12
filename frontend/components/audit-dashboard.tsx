@@ -52,7 +52,13 @@ import {
 import { buildAuditResultsPageUrl } from "@/lib/audit-multi-platform"
 import type { AuditType } from "@/lib/audit-api"
 import { buildAuditDashboardRows } from "@/lib/audit-dashboard-rows"
-import { isRunningDbStatus } from "@/lib/audit-project-status"
+import { isRunningDbStatus, isTerminalDashboardStatus } from "@/lib/audit-project-status"
+import { isTerminalAuditOverallStatus } from "@/lib/audit-in-progress-polling"
+import {
+  logUiResultsError,
+  logUiResultsLoaded,
+  summarizeRowStatuses,
+} from "@/lib/ui-scan-trace"
 import {
   anySourceIndicatesAepWebSdk,
   appendAepWebSdkToLabel,
@@ -455,9 +461,16 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
         setCurrentPage(serverPages)
       }
       applyDashboardSummary((dashboard?.summary ?? {}) as Record<string, unknown>, setServerSummary)
+      logUiResultsLoaded({
+        count: rows.length,
+        status_summary: summarizeRowStatuses(rows),
+      })
     } catch (err) {
       if (token !== refreshTokenRef.current) return
       console.error("Error loading audit dashboard page:", err)
+      logUiResultsError({
+        error: err instanceof Error ? err.message : "Failed to load audit dashboard",
+      })
       setTableRows([])
       setTotalCount(0)
       setTotalPages(1)
@@ -582,7 +595,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
   const handleViewAuditWithSessionId = (project: any) => async (e: React.MouseEvent) => {
     e.stopPropagation();
     try {
-      const isCompleted = project.latest_status === 'Completed';
+      const isTerminal = isTerminalDashboardStatus(project.latest_status)
       const auditGroupId = asString(project.audit_group_id) || undefined
       const activePlatform = (project.latest_audit_type || project.latest_audit_types?.[0]) as AuditType | undefined
 
@@ -605,7 +618,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
           auditSessionId: project.latest_audit_session_id,
           auditId: auditId ?? project.audit_id,
           auditType: auditGroupId ? undefined : resolveResultAuditType(project, fetchedAudit),
-          skipLoading: isCompleted,
+          skipLoading: isTerminal,
         })
       );
     } catch (error) {
@@ -625,13 +638,13 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
     e.stopPropagation();
     try {
       if (project.audit_group_id && project.is_multi_platform) {
-        const isCompleted = project.latest_status === "Completed"
+        const isTerminal = isTerminalDashboardStatus(project.latest_status)
         navigate(
           buildAuditResultsPageUrl({
             projectId: project.id,
             auditGroupId: project.audit_group_id,
             activePlatform: (project.latest_audit_type || project.latest_audit_types?.[0]) as AuditType | undefined,
-            skipLoading: isCompleted,
+            skipLoading: isTerminal,
           })
         )
         return
@@ -643,8 +656,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
         const latestAudit = audits[0];
         const auditGroupId = firstString(latestAudit.audit_group_id, latestAudit.technical_details?.audit_group_id) || undefined
 
-        const completedStatuses = ["COMPLETED", "PASS", "WARN", "FAIL", "POOR", "EXCELLENT", "GOOD", "FAIR", "CRITICAL", "UNKNOWN"];
-        const isCompleted = latestAudit.overall_status && completedStatuses.includes(latestAudit.overall_status.toUpperCase());
+        const isTerminal = isTerminalAuditOverallStatus(latestAudit.overall_status)
 
         navigate(
           buildAuditResultsPageUrl({
@@ -656,7 +668,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
             auditSessionId: latestAudit.audit_session_id,
             auditId: latestAudit.id,
             auditType: auditGroupId ? undefined : resolveResultAuditType(project, latestAudit),
-            skipLoading: Boolean(isCompleted),
+            skipLoading: isTerminal,
           })
         );
       } else {
@@ -887,14 +899,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
   // Helper function to render audit result button
   const renderAuditResultButton = (project: any): React.ReactElement | null => {
     const status = getResolvedProjectStatus(project)
-    if (status === "Cancelled" || status === "Canceled") {
-      return (
-        <div className="flex justify-center">
-          <span className="text-sm text-muted-foreground">--</span>
-        </div>
-      )
-    }
-
+    // Failed / Cancelled / Completed rows remain viewable (historical Website Audit Results).
     const hasAudit =
       Boolean(project.latest_audit_session_id) ||
       (status !== "Yet to start" && Boolean(project.id))
