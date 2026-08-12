@@ -2,7 +2,6 @@ import asyncio
 import json
 import platform
 import sys
-from datetime import datetime
 
 import nodriver as uc
 from celery import Celery
@@ -11,6 +10,7 @@ from nodriver import cdp
 from core.tag_platforms.base import platform_slice
 from db.engine import get_db_session
 from models.analytics_presence import AnalyticsPresenceAuditDB, AnalyticsPresenceScenarioDB
+from datetime import datetime
 
 app = Celery("tasks", broker="redis://10.100.21.224:6379/7")
 
@@ -24,10 +24,12 @@ def on_request(event):
 async def pick(tab, selector):
     nodes = await tab.query_selector_all(selector)
     for el in nodes or []:
-        pos = await el.get_position()
-        if pos is None:
+        remote = await tab.send(cdp.dom.resolve_node(backend_node_id=el.backend_node_id))
+        quads = await tab.send(cdp.dom.get_content_quads(object_id=remote.object_id))
+        if not quads:
             continue
-        if (getattr(pos, "width", 0) or 0) > 0 and (getattr(pos, "height", 0) or 0) > 0:
+        left, top, right, _, _, bottom, _, _ = quads[0]
+        if (right - left) > 0 and (bottom - top) > 0:
             return el
     return None
 
