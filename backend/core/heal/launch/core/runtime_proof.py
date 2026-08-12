@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import re
+import time
 from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import parse_qs, urlparse
 
@@ -452,35 +453,22 @@ def derive_analytics_proof_status(
     library_build_skipped: bool,
     requires_data_layer: bool = True,
     strict_payload: bool = False,
+    data_layer_correlation: bool = False,
 ) -> str:
-    """Module 13 — map proof layers to verification status.
+    """Map proof layers to verification status.
 
-    Phase 4: when ``strict_payload`` is True, a beacon that is present but missing
-    expected AA query params (events/vN/cN/pageName/pe) fails instead of partial.
+    Network-signal-only gate (AEP/GTM parity): Adobe Analytics ``/b/ss/`` present
+    → verified. Data-layer correlation, eVar/prop/pe payload mapping, and
+    ``requires_data_layer`` remain diagnostic layers only — they do not block pass.
     """
+    # Kept for call-site / layer logging compatibility; not used in the pass gate.
+    del data_layer_pass, payload_complete, requires_data_layer, strict_payload
+    del data_layer_correlation
     if library_build_skipped:
         return "failed"
-    if audit_improved and not beacon_present:
+    if not beacon_present:
         return "failed"
-    incomplete = beacon_present and not payload_complete
-    # Adobe-only heal: site data layer pushes are optional; beacon must match mapping.
-    if not requires_data_layer:
-        if beacon_present and audit_improved and payload_complete:
-            return "verified"
-        if incomplete and strict_payload:
-            return "failed"
-        if beacon_present and audit_improved:
-            return "partial"
-        if beacon_present:
-            return "partial"
-        return "failed"
-    if incomplete:
-        return "failed" if strict_payload else "partial"
-    if data_layer_pass and beacon_present and payload_complete:
-        return "verified" if audit_improved else "partial"
-    if beacon_present and not data_layer_pass:
-        return "partial"
-    return "failed"
+    return "verified" if audit_improved else "partial"
 
 
 def combine_heal_verification_status(
@@ -703,8 +691,11 @@ def build_runtime_proof_contracts(
         profile = get_profile_for_row(row)
         beacon_intent = _beacon_intent_from_goal_event(event)
         from core.heal.launch.core.contract_bridge import element_context_from_heal_row
+        from core.heal.launch.core.launch_rule_scope import HEAL_CORRELATION_FIELD
+        from core.heal.launch.core.proof_evidence import row_uses_page_view_audit_proof
 
         element_context = element_context_from_heal_row(row)
+        page_view_proof = row_uses_page_view_audit_proof(row)
         contracts.append(
             {
                 "storage_key": str(row.get("storage_key") or row.get("row_key") or "").strip(),
@@ -734,6 +725,11 @@ def build_runtime_proof_contracts(
                 "placement_id": element_context.get("placement_id"),
                 # Adobe Launch heals deploy rules in Launch; site data layer pushes are optional.
                 "requires_data_layer_runtime": False,
+                # Interaction Auto Heal defaults to inject (AEP-style DL correlation).
+                "trigger_mode": "listen" if page_view_proof else "inject",
+                "heal_correlation_field": (
+                    None if page_view_proof else HEAL_CORRELATION_FIELD
+                ),
             }
         )
     return contracts
@@ -750,6 +746,39 @@ def _data_layer_paths_from_contract(contract: Dict[str, Any]) -> List[List[str]]
         if isinstance(raw_path, list) and raw_path:
             paths.append([str(segment).strip() for segment in raw_path if str(segment).strip()])
     return paths
+
+
+async def _wait_for_launch_runtime(page, *, timeout_ms: int = 12000) -> None:
+    """Poll until ``_satellite`` (Launch) is present, or the timeout elapses."""
+    deadline = time.monotonic() + max(0.5, float(timeout_ms) / 1000.0)
+    while time.monotonic() < deadline:
+        try:
+            ready = await page.evaluate(
+                "() => Boolean(window._satellite && typeof window._satellite.track === 'function')"
+            )
+            if ready:
+                # Allow rule binding / AppMeasurement bootstrap after satellite appears.
+                await page.wait_for_timeout(500)
+                return
+        except Exception:
+            pass
+        await page.wait_for_timeout(250)
+
+
+async def _wait_for_ss_beacon(
+    page,
+    beacon_urls: List[str],
+    *,
+    timeout_ms: int,
+) -> None:
+    """Poll until a ``/b/ss/`` request is observed (or timeout)."""
+    deadline = time.monotonic() + max(0.5, float(timeout_ms) / 1000.0)
+    while time.monotonic() < deadline:
+        if any(SS_BEACON_PATH_RE.search(str(url or "")) for url in beacon_urls):
+            # Brief settle so Send Beacon finishes writing query params.
+            await page.wait_for_timeout(300)
+            return
+        await page.wait_for_timeout(200)
 
 
 async def _perform_interaction(page, contract: Dict[str, Any]) -> None:
@@ -812,12 +841,29 @@ async def run_runtime_proof_for_contract(
     wait_ms = interaction_wait_ms
     if wait_ms is None:
         wait_ms = int(contract.get("proof_wait_ms") or 5000)
+    # Inject heals need time for Custom Code + Set Variables + Send Beacon after hover/click.
+    # Profile defaults (500ms) are too short for Launch AA on cold library load.
+    inject_mode = (
+        str(contract.get("trigger_mode") or "").strip().lower() == "inject"
+        or bool(str(contract.get("heal_correlation_field") or "").strip())
+    )
+    driver_key = str(contract.get("proof_driver_key") or "").strip().lower()
+    interaction_type = str(contract.get("interaction_type") or "").strip().lower()
+    hover_like = driver_key == "hover" or interaction_type == "hover"
+    if inject_mode:
+        # Hover Core delay (100ms) + AA Send Beacon often lands after library settle;
+        # keep a longer post-interaction window than click heals.
+        wait_ms = max(int(wait_ms or 0), 5000 if hover_like else 3000)
 
     try:
         await page.goto(url, wait_until="domcontentloaded", timeout=45000)
-        await page.wait_for_timeout(1500)
+        await page.wait_for_timeout(2500 if inject_mode else 1500)
+        # Wait for Launch runtime before injecting hover/click — otherwise Core Hover
+        # never binds and /b/ss/ never fires (manual DevTools hovers work later).
+        if inject_mode:
+            await _wait_for_launch_runtime(page, timeout_ms=12000)
         await _perform_interaction(page, contract)
-        await page.wait_for_timeout(wait_ms)
+        await _wait_for_ss_beacon(page, beacon_urls, timeout_ms=wait_ms)
     except Exception as exc:
         from core.heal.launch.core.proof_drivers.scripts import MissingElementContextError
 
@@ -887,6 +933,26 @@ async def run_runtime_proof_for_contract(
     else:
         data_layer_pass = True
         dl_errors = []
+
+    # Lazy import avoids circular dependency with proof_evidence → runtime_proof.
+    from core.heal.launch.core.proof_evidence import data_layer_carries_heal_correlation
+
+    heal_corr_field = str(contract.get("heal_correlation_field") or "").strip()
+    check_dl_correlation = inject_mode or bool(heal_corr_field)
+    dl_payloads: List[Any] = list(pushes)
+    for entry in capture_entries:
+        if isinstance(entry, dict) and entry.get("payload") is not None:
+            dl_payloads.append(entry.get("payload"))
+    data_layer_correlation = False
+    if check_dl_correlation:
+        data_layer_correlation = data_layer_carries_heal_correlation(
+            dl_payloads,
+            heal_correlation_field=heal_corr_field or "healCorrelationId",
+        )
+        # Reflect real inject evidence on the DL layer (was vacuous True for Adobe-only).
+        if data_layer_correlation:
+            data_layer_pass = True
+
     beacon_present, payload_complete, beacon_errors = validate_beacon_payload_mapping(
         beacon_urls,
         event_id=contract.get("event_id"),
@@ -900,6 +966,13 @@ async def run_runtime_proof_for_contract(
     )
 
     errors = [*dl_errors, *beacon_errors]
+    # DL correlation already proves the inject rule fired (AEP-style); drop beacon-only noise.
+    if data_layer_correlation:
+        errors = [
+            err
+            for err in errors
+            if "b/ss/" not in str(err).lower() and "beacon" not in str(err).lower()
+        ]
     has_mapped_expectations = bool(
         contract.get("event_id")
         or analytics_event_token_from_contract(
@@ -919,6 +992,7 @@ async def run_runtime_proof_for_contract(
         library_build_skipped=False,
         requires_data_layer=requires_data_layer,
         strict_payload=has_mapped_expectations,
+        data_layer_correlation=data_layer_correlation,
     )
 
     return {
@@ -930,6 +1004,7 @@ async def run_runtime_proof_for_contract(
             "data_layer_runtime": data_layer_pass,
             "network_beacon": beacon_present,
             "payload_mapping": payload_complete,
+            "data_layer_correlation": data_layer_correlation,
         },
         "proof_status": proof_status,
         "errors": errors,

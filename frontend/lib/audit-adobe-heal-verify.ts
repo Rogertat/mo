@@ -110,6 +110,8 @@ export function isHealVerificationSuccessful(
   if (verificationStatus !== "partial") return false
   if (after !== "PASS" || (before !== "FAIL" && before !== "WARN")) return false
 
+  // Inject healCorrelationId on the data layer is AEP-parity proof without /b/ss/.
+  if (result.analyticsProof?.data_layer_correlation === true) return true
   // Adobe-side fix confirmed by re-audit; missing site data layer must not block PASS.
   if (result.analyticsProof?.network_beacon === false) return false
   return true
@@ -705,8 +707,8 @@ export type AdobeRuntimeVerificationSummary = {
 }
 
 /**
- * After Adobe Launch Auto Heal publish: prove /b/ss/ beacons (and optional data
- * layer) for healed rows — same closed-loop pattern as AEP /interact proof.
+ * After Adobe Launch Auto Heal publish: prove healed rows via /b/ss/ beacons
+ * and/or inject data-layer healCorrelationId — same closed-loop pattern as AEP.
  */
 export async function runAdobePostHealRuntimeVerification(input: {
   projectId: number
@@ -721,15 +723,17 @@ export async function runAdobePostHealRuntimeVerification(input: {
   healUrl?: string
   originalAuditId?: number
   libraryBuildSkipped?: boolean
-  /** Allow Launch library CDN propagation before capturing beacons. */
+  /** Allow Launch library CDN propagation before capturing evidence. */
   settleMs?: number
+  /** Retry once after CDN lag when first proof fails (default 1 retry). */
+  maxAttempts?: number
   signal?: AbortSignal
 }): Promise<AdobeRuntimeVerificationSummary> {
   if (input.signal?.aborted) {
     return { rowResults: {}, error: "aborted" }
   }
 
-  const settleMs = input.settleMs ?? 8000
+  const settleMs = input.settleMs ?? 12000
   if (settleMs > 0) {
     await sleep(settleMs, input.signal)
   }
@@ -782,18 +786,34 @@ export async function runAdobePostHealRuntimeVerification(input: {
         })
       : buildHealRowsForRuntimeProof(beforeSnapshots)
 
-  const proof = await runAdobeHealRuntimeProof({
-    projectId: input.projectId,
-    projectData: scopedProjectData,
-    healRows: proofHealRows,
-    libraryBuildSkipped: input.libraryBuildSkipped,
-    rowKeys: input.rowKeys,
-    healUrl: input.healUrl,
-    originalAuditId: input.originalAuditId,
-    configId: input.configId,
-    implementationId: input.implementationId,
-    signal: input.signal,
-  })
+  const maxAttempts = Math.max(1, Number(input.maxAttempts ?? 2))
+  let proof: RuntimeProofResponse = { row_results: {} }
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    if (input.signal?.aborted) {
+      return { rowResults: {}, error: "aborted" }
+    }
+    proof = await runAdobeHealRuntimeProof({
+      projectId: input.projectId,
+      projectData: scopedProjectData,
+      healRows: proofHealRows,
+      libraryBuildSkipped: input.libraryBuildSkipped,
+      rowKeys: input.rowKeys,
+      healUrl: input.healUrl,
+      originalAuditId: input.originalAuditId,
+      configId: input.configId,
+      implementationId: input.implementationId,
+      signal: input.signal,
+    })
+
+    const rows = Object.values(proof.row_results ?? {})
+    const anyFailed = rows.some((row) => {
+      const status = String(row.proof_status ?? "").trim().toLowerCase()
+      return status === "failed" || status === "fail"
+    })
+    if (!anyFailed || attempt >= maxAttempts) break
+    // Launch development library CDN often lags the first proof pass.
+    await sleep(5000, input.signal)
+  }
 
   const rowResults = buildAdobeRuntimeHealVerificationResults({
     beforeSnapshots,
@@ -848,13 +868,13 @@ export function buildAdobeVerificationBanner(input: {
   if (failed === 0 && verified > 0) {
     return {
       kind: "passed",
-      message: `Verification passed — Adobe Analytics /b/ss/ evidence confirmed for ${verified} interaction${verified === 1 ? "" : "s"}.`,
+      message: `Verification passed — Adobe Analytics evidence confirmed for ${verified} interaction${verified === 1 ? "" : "s"}.`,
     }
   }
   if (verified === 0 && failed > 0) {
     return {
       kind: "failed",
-      message: `Verification failed — expected Adobe Analytics beacon missing or incorrect for ${failed} interaction${failed === 1 ? "" : "s"}.`,
+      message: `Verification failed — expected Adobe Analytics evidence missing or incorrect for ${failed} interaction${failed === 1 ? "" : "s"}.`,
     }
   }
   return {

@@ -190,6 +190,7 @@ import {
   recordHealRollback,
   resolveHealRecordImplementationId,
   saveHealRecordsForBatch,
+  markHealRecordsVerifying,
   updateHealRecordVerification,
   type AuditHealRecord,
   type HealVerificationResult,
@@ -4130,7 +4131,14 @@ export function AuditResults({
       // Show Rollback immediately from localStorage; do not wait on by-project merge.
       setHealRecords(readHealRecords(pid))
       getAutotagByProject(pid)
-        .then((res) => setHealRecords(mergeAdobeHealRecordsFromBackend(pid, res)))
+        .then((res) => {
+          mergeAdobeHealRecordsFromBackend(pid, res)
+          // Backend returns PUBLISHED_UNVERIFIED (proof_ran=false) which outranks
+          // optimistic verifying — re-stamp so the row stays "Verifying…" while
+          // client /b/ss/ proof runs.
+          markHealRecordsVerifying(pid, payload.batch.rowKeys)
+          setHealRecords(readHealRecords(pid))
+        })
         .catch(() => setHealRecords(readHealRecords(pid)))
       setSelectedIssuesByUrl({})
       lastHealDeployRef.current = null
@@ -4144,6 +4152,8 @@ export function AuditResults({
         const healVerifyController = new AbortController()
         healVerifyAbortRef.current = healVerifyController
         const healVerifySignal = healVerifyController.signal
+        markHealRecordsVerifying(pid, payload.batch.rowKeys)
+        setHealRecords(readHealRecords(pid))
 
         runAdobePostHealRuntimeVerification({
           projectId: pid,

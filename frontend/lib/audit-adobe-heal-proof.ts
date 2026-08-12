@@ -6,6 +6,7 @@ export type AnalyticsProofLayers = {
   data_layer_runtime?: boolean
   network_beacon?: boolean
   payload_mapping?: boolean
+  data_layer_correlation?: boolean
 }
 
 export type RuntimeProofRowResult = {

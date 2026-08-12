@@ -1014,21 +1014,70 @@ async def click_selector(
 
 
 async def hover_selector(tab: Any, selector: str) -> bool:
+    """Hover with CDP ``Input.dispatchMouseEvent`` so Launch Core Hover sees isTrusted.
+
+    Synthetic ``dispatchEvent(MouseEvent)`` sets ``isTrusted=false`` and does **not**
+    fire Adobe Launch ``core::events::hover`` (delay>=1). Real mouseMoved events plus a
+    short dwell match the Core Hover delay (heal rules use delay=100ms).
+    """
+    from nodriver import cdp
+
     script = f"""
     (() => {{
-      const el = document.querySelector({json.dumps(selector)});
-      if (!el) return false;
+      let nodes = [];
+      try {{ nodes = Array.from(document.querySelectorAll({json.dumps(selector)})); }}
+      catch (e) {{ return null; }}
+      const visible = nodes.find((el) => {{
+        const r = el.getBoundingClientRect();
+        const st = window.getComputedStyle(el);
+        return r.width > 0 && r.height > 0 && st.display !== 'none' && st.visibility !== 'hidden';
+      }});
+      const el = visible || nodes[0];
+      if (!el) return null;
       el.scrollIntoView({{block: 'center', inline: 'nearest'}});
-      const rect = el.getBoundingClientRect();
-      const x = rect.left + rect.width / 2;
-      const y = rect.top + rect.height / 2;
-      el.dispatchEvent(new MouseEvent('mouseover', {{ bubbles: true, clientX: x, clientY: y }}));
-      el.dispatchEvent(new MouseEvent('mouseenter', {{ bubbles: true, clientX: x, clientY: y }}));
-      el.dispatchEvent(new MouseEvent('mousemove', {{ bubbles: true, clientX: x, clientY: y }}));
-      return true;
+      const r = el.getBoundingClientRect();
+      return JSON.stringify({{
+        x: r.left + (r.width / 2),
+        y: r.top + (r.height / 2)
+      }});
     }})()
     """
-    return bool(await tab.evaluate(script))
+    raw = await tab.evaluate(script)
+    if isinstance(raw, str):
+        try:
+            coords = json.loads(raw)
+        except json.JSONDecodeError:
+            coords = None
+    elif isinstance(raw, dict):
+        coords = raw
+    else:
+        coords = None
+    if not isinstance(coords, dict):
+        return False
+    try:
+        x = float(coords.get("x"))
+        y = float(coords.get("y"))
+    except (TypeError, ValueError):
+        return False
+
+    async def _move(px: float, py: float) -> None:
+        await tab.send(
+            cdp.input_.dispatch_mouse_event(
+                type_="mouseMoved",
+                x=float(px),
+                y=float(py),
+            )
+        )
+
+    # Approach from outside the target so mouseenter/mouseover actually transition.
+    await _move(max(0.0, x - 48.0), max(0.0, y - 48.0))
+    await asyncio.sleep(0.05)
+    await _move(x, y)
+    # Core Hover delay is 100ms on Launch heal rules; dwell past that + small wiggle.
+    await asyncio.sleep(0.25)
+    await _move(x + 2.0, y + 1.0)
+    await asyncio.sleep(0.15)
+    return True
 
 
 async def fill_selector(tab: Any, selector: str, value: str) -> bool:

@@ -478,6 +478,16 @@ async def hover_interaction(page, context: Dict[str, Any]) -> None:
         await page.hover(selector, timeout=5000)
         return
     if _allow_generic_click():
+        # Prefer page.hover (trusted CDP mouseMoved) — synthetic MouseEvent is isTrusted=false
+        # and Launch Core Hover will not fire.
+        generic = 'a[href], button, [role="button"], [title], img'
+        hover_fn = getattr(page, "hover", None)
+        if callable(hover_fn):
+            try:
+                await hover_fn(generic, timeout=5000)
+                return
+            except Exception:
+                pass
         await page.evaluate(
             """
             () => {
