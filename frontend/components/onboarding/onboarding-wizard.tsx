@@ -18,7 +18,6 @@ import { Button } from "@/components/ui/button"
 import { getAuthToken } from "@/lib/auth"
 import type { OnboardingStepId } from "@/lib/onboarding/constants"
 import { markOnboardingComplete, parseStepFromSearch } from "@/lib/onboarding/state"
-import { cn } from "@/lib/utils"
 
 const NEXT_LABELS: Record<OnboardingStepId, string> = {
   1: "Start guided setup",
@@ -100,17 +99,17 @@ export function OnboardingWizard() {
   const hasAuth = Boolean(getAuthToken())
 
   return (
-    <div className="flex min-h-screen flex-col bg-[#f3f4f6]">
+    <div className="flex h-full min-h-0 flex-col overflow-hidden bg-[#f3f4f6]">
       {/* Stepper */}
-      <div className="bg-white border-b border-border px-6 py-3">
+      <div className="shrink-0 bg-white border-b border-border px-6 py-3">
         <div className="mx-auto max-w-2xl">
           <OnboardingStepper currentStep={currentStep} />
         </div>
       </div>
 
-      {/* Main content — scrollable */}
-      <div className="flex-1 overflow-y-auto px-6 py-8">
-        <div className="mx-auto max-w-screen-xl">
+      {/* Main content — only this region scrolls (html/body overflow is locked). */}
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-6 py-8">
+        <div className="mx-auto max-w-screen-xl pb-4">
           {currentStep === 1 ? <OnboardingIntroStep /> : null}
           {currentStep === 2 ? (
             <OnboardingAccountStep
@@ -146,8 +145,8 @@ export function OnboardingWizard() {
         </div>
       </div>
 
-      {/* Sticky bottom nav */}
-      <div className="sticky bottom-0 z-10 border-t border-border bg-white px-6 py-4">
+      {/* Fixed bottom nav (outside the scroll region) */}
+      <div className="shrink-0 z-10 border-t border-border bg-white px-6 py-4">
         <div className="mx-auto flex max-w-screen-xl items-center justify-center gap-4">
           {currentStep > 1 && (
             <Button

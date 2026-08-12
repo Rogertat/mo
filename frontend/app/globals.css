@@ -229,7 +229,8 @@
     font-size: var(--text-body-md);
     line-height: 1.6;
   }
-  #__next {
+  #__next,
+  #root {
     height: 100%;
     overflow: hidden;
   }
