@@ -3,6 +3,7 @@ from sqlmodel import Session, select, desc, text
 from typing import List, Optional, Dict, Any
 from database import get_db, engine, DatabaseSessionManager
 from models import AutotagDB, ProjectDB, AutotagConfigureDB, ProjectCompleteDetailsDB, UserDB
+from models.base import utc_now
 from middleware.jwt_auth import get_current_user
 from models.autotag_schemas import AutotagCreate, AutotagUpdate, Autotag, AutotagCompletionResponse, AutotagScriptResponse
 import httpx
@@ -1570,7 +1571,7 @@ async def create_all_extensions_comprehensive(
 async def cleanup_old_tasks():
     """Clean up old background tasks to prevent memory leaks"""
     def cleanup():
-        current_time = datetime.now()
+        current_time = utc_now()
         tasks_to_remove = []
         
         for task_id, data in background_tasks_progress.items():

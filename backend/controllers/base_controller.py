@@ -72,6 +72,7 @@ from core.jobs.audit_enqueue_contract import (
     log_audit_trace,
 )
 from core.jobs.enqueue_scan import TRIGGER_MANUAL, TRIGGER_RUN_NOW
+from core.celery_audit_consumer import handle, handle_multiple_urls
 import json
 import traceback
 import logging
@@ -3662,7 +3663,7 @@ async def save_config_file(request: Request):
         return {
             "status": "success",
             "message": "Config file updated successfully",
-            "timestamp": datetime.now().isoformat()
+            "timestamp": utc_now().isoformat()
         }
         
     except Exception as e:
@@ -3806,7 +3807,7 @@ def update_audit(
         db_audit.status = audit_update.status
     
     # Update the updated_date
-    db_audit.updated_date = datetime.now()
+    db_audit.updated_date = utc_now()
     
     db.add(db_audit)
     db.commit()
@@ -4752,7 +4753,7 @@ def update_audit_log(audit_log_id: int, audit_log_update: AuditLogUpdate, db: Se
         db_audit_log.full_analysis = audit_log_update.full_analysis
     
     # Update the updated_date
-    db_audit_log.updated_date = datetime.now()
+    db_audit_log.updated_date = utc_now()
     
     db.add(db_audit_log)
     db.commit()
@@ -5068,6 +5069,48 @@ async def run_analytics_presence_audit(
         current_user,
         trigger=TRIGGER_MANUAL,
         schedule_id=None,
+    )
+
+
+@router.post(
+    "/api/run_audit",
+    response_model=AnalyticsPresenceAuditResponse,
+    tags=["AnalyticsPresenceAudit"],
+)
+async def audit_page(
+    request: AnalyticsPresenceAuditRequest,
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(get_current_user),
+) -> AnalyticsPresenceAuditResponse:
+    audit_session_id = f"audit_{uuid.uuid4()}"
+    record = insert_running_presence_audit(
+        db,
+        request=request,
+        platform=request.audit_types[0],
+        audit_session_id=audit_session_id,
+        primary_url=request.url,
+        audit_group_id=None,
+        audit_types_requested=None,
+    )
+    audit_id = int(record.id)
+    task_payload = json.dumps(
+        {
+            "request": request.model_dump(mode="json"),
+            "audit_id": audit_id,
+            "audit_session_id": audit_session_id,
+        }
+    )
+    if request.scan_type == SCAN_TYPE_DEEP or request.urls:
+        handle_multiple_urls.delay(task_payload)
+    else:
+        handle.delay(task_payload)
+    return AnalyticsPresenceAuditResponse(
+        audit_session_id=audit_session_id,
+        status="RUNNING",
+        message="Audit started successfully",
+        audit_id=audit_id,
+        task_id=None,
+        supported_interaction_keys=None,
     )
 
 
@@ -5461,7 +5504,7 @@ def get_analytics_presence_audit_dashboard(
             )
 
     def _build_summary(rows: List[Dict[str, Any]], *, row_count: int) -> Dict[str, Any]:
-        now = datetime.utcnow()
+        now = utc_now()
         month_start = datetime(now.year, now.month, 1)
         quarter_month = ((now.month - 1) // 3) * 3 + 1
         quarter_start = datetime(now.year, quarter_month, 1)

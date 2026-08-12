@@ -21,6 +21,25 @@ logger = logging.getLogger(__name__)
 
 WORKER_EXECUTION_SOURCE = "Celery"
 
+# Durable pipeline hops — grep: ``audit_trace event=hop_``
+HOP_CLAIM = "hop_claim"
+HOP_ENQUEUE = "hop_enqueue"
+HOP_LEASE = "hop_lease"
+HOP_COMPLETE = "hop_complete"
+HOP_FAIL = "hop_fail"
+HOP_AGGREGATE_DISPATCH = "hop_aggregate_dispatch"
+HOP_AGGREGATE = "hop_aggregate"
+
+PIPELINE_HOPS = (
+    HOP_CLAIM,
+    HOP_ENQUEUE,
+    HOP_LEASE,
+    HOP_COMPLETE,
+    HOP_FAIL,
+    HOP_AGGREGATE_DISPATCH,
+    HOP_AGGREGATE,
+)
+
 # Keys that progress / phase stamps must never drop from technical_details.
 CORRELATION_TECH_KEYS = (
     "schedule_id",
@@ -216,6 +235,65 @@ def log_page_event(
         completed_at=_utc_now_iso() if page_status in {"passed", "failed", "completed"} else None,
     )
     log_audit_trace(event, trace, level=level)
+
+
+def log_pipeline_hop(
+    hop: str,
+    *,
+    audit_session_id: Optional[str] = None,
+    audit_id: Optional[int] = None,
+    task_id: Optional[str] = None,
+    platforms: Optional[Sequence[str]] = None,
+    scan_type: Optional[str] = None,
+    schedule_id: Optional[int] = None,
+    project_id: Optional[int] = None,
+    trigger: Optional[str] = None,
+    status: Optional[str] = None,
+    page_url: Optional[str] = None,
+    page_status: Optional[str] = None,
+    error: Optional[str] = None,
+    meta: Optional[Dict[str, Any]] = None,
+    execution_source: Optional[str] = None,
+    extras: Optional[Dict[str, Any]] = None,
+    level: int = logging.INFO,
+) -> None:
+    """Emit one greppable pipeline hop (``hop_claim`` … ``hop_aggregate``).
+
+    Best-effort: never raises. ``extras`` holds hop-specific scalars
+    (``page_id``, ``lease_token``, ``queue``, ``reason``, ``attempt``).
+    """
+    try:
+        loaded = meta or {}
+        hop_name = str(hop or "").strip() or "hop_unknown"
+        trace = worker_trace(
+            audit_session_id=audit_session_id,
+            audit_id=audit_id,
+            task_id=task_id,
+            platform=resolve_platform(platforms, loaded),
+            scan_type=scan_type or loaded.get("scan_type"),
+            schedule_id=schedule_id if schedule_id is not None else loaded.get("schedule_id"),
+            project_id=project_id if project_id is not None else loaded.get("project_id"),
+            trigger=trigger or loaded.get("trigger"),
+            status=status or hop_name,
+            page_url=page_url,
+            page_status=page_status,
+            error=error,
+            meta=loaded,
+        )
+        if execution_source:
+            trace["execution_source"] = execution_source
+        trace["hop"] = hop_name
+        if extras:
+            for key, value in extras.items():
+                if value is None or key in trace:
+                    continue
+                if isinstance(value, (bool, int, float)):
+                    trace[key] = value
+                elif isinstance(value, str) and len(value) <= 256:
+                    trace[key] = value
+        log_audit_trace(hop_name, trace, level=level)
+    except Exception as exc:
+        logger.debug("pipeline hop log skipped hop=%s: %s", hop, exc)
 
 
 def log_platform_scan_result(

@@ -42,6 +42,9 @@ from core.jobs.audit_task_config import (  # noqa: E402
     schedule_beat_interval_seconds,
 )
 from monitoring.logging_config import attach_celery_file_handler  # noqa: E402
+from util.utc_time import ensure_process_utc  # noqa: E402
+
+ensure_process_utc()
 
 
 TASK_AUDIT_WATCHDOG = "audit.watchdog"

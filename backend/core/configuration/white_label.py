@@ -120,7 +120,7 @@ def default_config() -> Dict[str, Any]:
         "locale": {
             "language": "English (US)",
             "supportedLanguages": ["English (US)", "English (UK)"],
-            "timezone": "UTC+05:30 Chennai",
+            "timezone": "UTC",
             "dateFormat": "DD/MM/YYYY",
             "timeFormat": "12-hour",
             "currency": "USD ($)",

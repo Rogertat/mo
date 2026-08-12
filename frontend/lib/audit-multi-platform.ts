@@ -161,12 +161,40 @@ export async function startAnalyticsPresenceAudit(input: {
     execution_source: "UI",
   })
 
-  const response = await AuditApiService.runAnalyticsPresenceAudit({
-    ...basePayload,
-    audit_types: backendTypes,
-  })
+  let start: AuditRunStartResult
+  if (backendTypes.length <= 1) {
+    const response = await AuditApiService.runAnalyticsPresenceAudit({
+      ...basePayload,
+      audit_types: backendTypes.length ? backendTypes : frontendTypesToBackend(auditTypes),
+    })
+    start = mapRunResponseToStartResult(response, auditTypes)
+  } else {
+    const sessions: AuditSessionMap = {}
+    const platforms: AuditType[] = []
+    for (let i = 0; i < auditTypes.length; i++) {
+      const platform = auditTypes[i]
+      const backendType = backendTypes[i]
+      const response = await AuditApiService.runAnalyticsPresenceAudit({
+        ...basePayload,
+        audit_types: [backendType],
+      })
+      sessions[platform] = {
+        sessionId: response.audit_session_id,
+        auditId: response.audit_id ?? null,
+      }
+      platforms.push(platform)
+    }
+    const primaryPlatform = platforms[0] ?? auditTypes[0] ?? "adobe_launch"
+    const primary = sessions[primaryPlatform]
+    start = {
+      isMultiPlatform: true,
+      sessions,
+      platforms,
+      primarySessionId: primary?.sessionId ?? "",
+      primaryAuditId: primary?.auditId ?? null,
+    }
+  }
 
-  const start = mapRunResponseToStartResult(response, auditTypes)
   logUiScanAccepted({
     project_id: input.projectId,
     platforms: backendTypes,

@@ -2,7 +2,7 @@
 
 > **Purpose:** Document test cases and the end-to-end flow so every Manual, Diagnose, and Scheduled scan (GTM, Adobe Launch, AEP) is traceable and persisted in **Website Audit Results**.  
 > **Primary result store:** `analytics_presence_audits` (+ `analytics_presence_scenarios`, `audit_page_collections`)  
-> **Related:** [`AUDIT_SCHEDULER_CELERY_REDIS.md`](./AUDIT_SCHEDULER_CELERY_REDIS.md), [`THREE_SCAN_SYSTEM_COMPREHENSIVE.md`](./THREE_SCAN_SYSTEM_COMPREHENSIVE.md), [`scan-flow-implementation/README.md`](./scan-flow-implementation/README.md) (phased sub-agent implementation)
+> **Related:** [`AUDIT_SCHEDULER_CELERY_REDIS.md`](./AUDIT_SCHEDULER_CELERY_REDIS.md), [`THREE_SCAN_SYSTEM_COMPREHENSIVE.md`](./THREE_SCAN_SYSTEM_COMPREHENSIVE.md), [`scan-flow-implementation/README.md`](./scan-flow-implementation/README.md) (phased sub-agent implementation), [`FIX-SCHEDULED-AUDIT-EMPTY-RESULTS.md`](./FIX-SCHEDULED-AUDIT-EMPTY-RESULTS.md)
 
 ### Glossary (code ↔ product)
 

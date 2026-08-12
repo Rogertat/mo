@@ -305,14 +305,8 @@ function pageLedgerStatusBadgeClass(status: string): string {
   }
 }
 
-function formatEpochSeconds(value?: number): string {
-  if (!Number.isFinite(value) || !value) return "-"
-  try {
-    return new Date(Number(value) * 1000).toLocaleTimeString()
-  } catch {
-    return "-"
-  }
-}
+import { formatRegionalDate, formatRegionalTime } from "@/lib/regional-time"
+import { useRegionalTime } from "@/context/regional-time-context"
 
 function AuditPageProgressGrid({
   totalPlannedPages,
@@ -446,6 +440,15 @@ function getTimeBasedProgressCeiling(startedAt: number, expectedMs: number): num
   return Math.min(97, Math.round(ceiling))
 }
 
+function formatEpochSeconds(value?: number, ianaTimeZone?: string): string {
+  if (!Number.isFinite(value) || !value) return "-"
+  try {
+    return formatRegionalTime(Number(value) * 1000, ianaTimeZone)
+  } catch {
+    return "-"
+  }
+}
+
 export function AuditLoading({
   depth = "10",
   auditSessionId,
@@ -456,9 +459,8 @@ export function AuditLoading({
   onBack,
 }: AuditLoadingProps) {
   const [searchParams] = useSearchParams()
-  // Format a date/time in UTC consistently across browsers
-  const fmtUtc = (d?: string | number | Date) =>
-    new Date(d ?? Date.now()).toLocaleTimeString(undefined, { hour12: true})
+  const { formatTime, ianaTimeZone } = useRegionalTime()
+  const fmtUtc = (d?: string | number | Date) => formatTime(d ?? Date.now()) || "—"
   const depthKey = depth ?? "10"
   const isSinglePageScope = depthKey === "single"
   const manualUrlCount = useMemo(() => {
@@ -770,7 +772,7 @@ export function AuditLoading({
       })
       
       const errorMessage = error instanceof Error ? error.message : 'Unknown error occurred'
-      setStatusNotes(prev => [...prev, `[${new Date().toLocaleTimeString()}] Failed to cancel audit: ${errorMessage}`])
+      setStatusNotes(prev => [...prev, `[${formatTime(new Date())}] Failed to cancel audit: ${errorMessage}`])
       setIsCancelling(false)
       
       // Show error to user
@@ -1770,7 +1772,7 @@ export function AuditLoading({
                           </div>
                         </TableCell>
                         <TableCell className="text-sm text-gray-600">
-                          {formatEpochSeconds(page.last_dispatch_at)}
+                          {formatEpochSeconds(page.last_dispatch_at, ianaTimeZone)}
                         </TableCell>
                       </TableRow>
                     ))

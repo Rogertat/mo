@@ -15,6 +15,7 @@ from db.engine import get_db, get_db_session
 from middleware.jwt_auth import get_current_user
 from core.governance.deploy_authz import assert_viewer_url_allowed, deny_viewer_write
 from models import ProjectDB, UserDB
+from models.base import utc_now
 from models.quick_scan_schemas import (
     QuickAnalyticsScanRequest,
     QuickAnalyticsScanResponse,
@@ -122,7 +123,7 @@ async def quick_analytics_scan(
 
         cached = result_cache.get(scan_url)
         if cached:
-            now = datetime.now().isoformat()
+            now = utc_now().isoformat()
             cached_results = copy.deepcopy(cached)
             cached_results.update(
                 {

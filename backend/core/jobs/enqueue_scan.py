@@ -129,7 +129,7 @@ def _preflight_or_block_enqueue(
     """Return a result dict when Celery enqueue must be skipped/blocked; else None."""
     from core.jobs.audit_worker_health import check_enqueue_preflight
 
-    preflight = check_enqueue_preflight()
+    preflight = check_enqueue_preflight(scan_type=scan_type)
     if preflight.get("ok"):
         _log_enqueue_crawl_event(
             audit_session_id=audit_session_id,
@@ -146,6 +146,8 @@ def _preflight_or_block_enqueue(
                 "broker_url": preflight.get("broker_url"),
                 "known_workers": preflight.get("known_workers") or [],
                 "foreign_workers": preflight.get("foreign_workers") or [],
+                "has_page_worker": preflight.get("has_page_worker"),
+                "page_consumers": preflight.get("page_consumers") or [],
             },
             project_id=int(getattr(request, "project_id", 0) or 0) or None,
         )
@@ -210,6 +212,8 @@ def _preflight_or_block_enqueue(
             "broker_url": preflight.get("broker_url"),
             "known_workers": preflight.get("known_workers") or [],
             "foreign_workers": preflight.get("foreign_workers") or [],
+            "has_page_worker": preflight.get("has_page_worker"),
+            "page_consumers": preflight.get("page_consumers") or [],
         },
         project_id=int(getattr(request, "project_id", 0) or 0) or None,
     )
@@ -288,6 +292,41 @@ def _stamp_enqueue_meta(
         )
 
 
+def _log_hop_enqueue(
+    *,
+    audit_session_id: str,
+    audit_id: int,
+    schedule_id: Optional[int],
+    celery_task_id: Optional[str],
+    scan_type: str,
+    platforms: list,
+    trigger: str,
+    page_count: Optional[int] = None,
+) -> None:
+    """Structured hop_enqueue after a successful Celery .delay()."""
+    try:
+        from core.jobs.audit_worker_trace import HOP_ENQUEUE, log_pipeline_hop
+
+        extras: Dict[str, Any] = {"queue": "audit-orchestrator"}
+        if page_count is not None:
+            extras["page_count"] = int(page_count)
+        log_pipeline_hop(
+            HOP_ENQUEUE,
+            audit_session_id=audit_session_id,
+            audit_id=int(audit_id),
+            task_id=celery_task_id,
+            schedule_id=schedule_id,
+            platforms=platforms,
+            scan_type=scan_type,
+            trigger=trigger,
+            status="queued",
+            execution_source="Celery",
+            extras=extras,
+        )
+    except Exception as exc:
+        logger.debug("hop_enqueue log skipped: %s", exc)
+
+
 def _enqueue_tag_scan(
     request: AnalyticsPresenceAuditRequest,
     audit_session_id: str,
@@ -341,6 +380,16 @@ def _enqueue_tag_scan(
         platforms[0],
         trigger,
     )
+    if task_id_str:
+        _log_hop_enqueue(
+            audit_session_id=audit_session_id,
+            audit_id=audit_id,
+            schedule_id=schedule_id,
+            celery_task_id=task_id_str,
+            scan_type=SCAN_TYPE_TAG,
+            platforms=platforms,
+            trigger=trigger,
+        )
     _log_enqueue_crawl_event(
         audit_session_id=audit_session_id,
         audit_id=audit_id,
@@ -437,6 +486,17 @@ def _enqueue_page_scan(
         len(urls),
         trigger,
     )
+    if task_id_str:
+        _log_hop_enqueue(
+            audit_session_id=audit_session_id,
+            audit_id=audit_id,
+            schedule_id=schedule_id,
+            celery_task_id=task_id_str,
+            scan_type=SCAN_TYPE_PAGE,
+            platforms=platforms,
+            trigger=trigger,
+            page_count=len(urls),
+        )
     ok = bool(task_id_str)
     return {
         "ok": ok,
@@ -523,6 +583,16 @@ def _enqueue_deep_scan(
         urls is None,
         trigger,
     )
+    if task_id_str:
+        _log_hop_enqueue(
+            audit_session_id=audit_session_id,
+            audit_id=audit_id,
+            schedule_id=schedule_id,
+            celery_task_id=task_id_str,
+            scan_type=SCAN_TYPE_DEEP,
+            platforms=platforms,
+            trigger=trigger,
+        )
     ok = bool(task_id_str)
     return {
         "ok": ok,

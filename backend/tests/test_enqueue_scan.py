@@ -146,6 +146,53 @@ def test_enqueue_scheduled_page_scan_bypasses_control_worker_inspect_miss(
     delay.assert_called_once()
 
 
+def test_enqueue_scheduled_page_scan_does_not_bypass_missing_page_worker(
+    durable_on, monkeypatch
+):
+    """Scheduled control-inspect bypass must not apply to missing audit-page."""
+    from core.jobs import enqueue_scan as mod
+
+    delay = MagicMock()
+    monkeypatch.setattr(
+        "core.jobs.audit_tasks.orchestrate_page_scan_task.delay",
+        delay,
+    )
+    monkeypatch.setattr(
+        "core.jobs.audit_worker_health.check_enqueue_preflight",
+        lambda **_kwargs: {
+            "ok": False,
+            "reason": (
+                "no_audit_page_worker: start run-audit-worker.bat "
+                "(audit-page-N consumes audit-page). Page/Deep scan cannot run."
+            ),
+            "broker_reachable": True,
+            "foreign_workers": [],
+            "foreign_on_orchestrator": [],
+            "known_workers": ["audit-control@HOST"],
+            "has_page_worker": False,
+            "page_consumers": [],
+            "broker_url": "redis://localhost:6379/1",
+        },
+    )
+    monkeypatch.setattr(mod, "_log_enqueue_crawl_event", lambda **_kwargs: None)
+    monkeypatch.setattr(
+        "core.audit.page_scan.service.PageScanService._stamp_page_scan_meta",
+        staticmethod(lambda **_kwargs: None),
+    )
+
+    result = mod.enqueue_scan_work(
+        _request(scan_type="page_scan", urls=["https://example.com/"]),
+        "audit_page_no_worker",
+        850,
+        trigger="scheduled",
+    )
+    assert result is not None
+    assert result["ok"] is False
+    assert result["skip_celery"] is True
+    assert "no_audit_page_worker" in result["reason"]
+    delay.assert_not_called()
+
+
 def test_enqueue_page_scan(durable_on, monkeypatch):
     from core.jobs import enqueue_scan as mod
 
