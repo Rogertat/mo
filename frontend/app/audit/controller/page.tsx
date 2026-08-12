@@ -49,50 +49,24 @@ function isNoAnalyticsTool(toolRaw: string): boolean {
   return asString(toolRaw).toLowerCase().includes("no analytics")
 }
 
-function parseBackendDateTime(value?: string | null): Date | null {
-  if (!value) return null
-  // Backend may return timezone-naive ISO strings. Treat those as UTC
-  // so dashboard-selected schedule times are displayed consistently.
-  const hasTimezone = /(?:Z|[+-]\d{2}:\d{2})$/.test(value)
-  const normalized = hasTimezone ? value : `${value}Z`
-  const date = new Date(normalized)
-  if (Number.isNaN(date.getTime())) return null
-  return date
-}
+import { useRegionalTime } from "@/context/regional-time-context"
+import {
+  dateTimeLocalToUtcIso,
+  isPastRegionalDateTimeInput,
+  parseBackendUtcDate,
+} from "@/lib/regional-time"
 
-function formatControllerDateTime(value?: string | null): string {
-  if (!value) return "--"
-  const date = parseBackendDateTime(value)
-  if (!date) return "--"
-  return date.toLocaleString(undefined, {
-    year: "numeric",
-    month: "short",
-    day: "2-digit",
-    hour: "numeric",
-    minute: "2-digit",
-    hour12: true,
-  })
-}
-
-function nowLocalDateTimeInput(): string {
-  const now = new Date()
-  const local = new Date(now.getTime() - now.getTimezoneOffset() * 60000)
-  return local.toISOString().slice(0, 16)
-}
-
-function isPastDateTimeInput(value: string): boolean {
-  if (!value) return false
-  return new Date(value).getTime() < Date.now()
-}
-
-function getScheduleTimingLabel(schedule: AuditSchedule): string {
+function getScheduleTimingLabel(
+  schedule: AuditSchedule,
+  formatDateTime: (value?: string | null) => string,
+): string {
   if (schedule.schedule_type === "interval_days") {
-    return `Next run: ${formatControllerDateTime(schedule.next_run_at ?? schedule.run_at)}`
+    return `Next run: ${formatDateTime(schedule.next_run_at ?? schedule.run_at)}`
   }
   if (schedule.last_run_at) {
-    return `Ran at: ${formatControllerDateTime(schedule.last_run_at)}`
+    return `Ran at: ${formatDateTime(schedule.last_run_at)}`
   }
-  return `Scheduled at: ${formatControllerDateTime(schedule.run_at ?? schedule.next_run_at)}`
+  return `Scheduled at: ${formatDateTime(schedule.run_at ?? schedule.next_run_at)}`
 }
 
 function resolveAllInteractionKeys(): string[] {
@@ -107,6 +81,7 @@ export default function AuditControllerPage() {
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
   const { toast } = useToast()
+  const { formatDateTime, nowDateTimeInput, ianaTimeZone } = useRegionalTime()
 
   const projectId = Number(searchParams.get("projectId") ?? "0")
   const projectName = searchParams.get("projectName") ?? "Project"
@@ -346,7 +321,7 @@ export default function AuditControllerPage() {
       toast({ title: "Date and time required", description: "Please choose date and time for a one-time schedule.", variant: "destructive" })
       return
     }
-    if (runAt && isPastDateTimeInput(runAt)) {
+    if (runAt && isPastRegionalDateTimeInput(runAt, ianaTimeZone)) {
       setRunAtError("Past time is not allowed.")
       toast({ title: "Invalid date/time", description: "Schedule time cannot be in the past.", variant: "destructive" })
       return
@@ -409,8 +384,12 @@ export default function AuditControllerPage() {
         interaction_scope: scopeToSend?.length ? scopeToSend : undefined,
         schedule_type: scheduleType,
         run_at: (() => {
-          if (scheduleType === "once") return new Date(runAt).toISOString()
-          if (runAt) return new Date(runAt).toISOString()
+          if (scheduleType === "once") {
+            return dateTimeLocalToUtcIso(runAt, ianaTimeZone) ?? undefined
+          }
+          if (runAt) {
+            return dateTimeLocalToUtcIso(runAt, ianaTimeZone) ?? undefined
+          }
           return undefined
         })(),
         interval_days: scheduleType === "interval_days" ? intervalDays : undefined,
@@ -482,7 +461,7 @@ export default function AuditControllerPage() {
     if (!schedule.is_active) return false
     const nextRun = schedule.next_run_at || schedule.run_at
     if (!nextRun) return false
-    const timestamp = parseBackendDateTime(nextRun)?.getTime() ?? Number.NaN
+    const timestamp = parseBackendUtcDate(nextRun)?.getTime() ?? Number.NaN
     return Number.isFinite(timestamp) && timestamp >= Date.now()
   }).length
   const completedScheduleCount = summarySchedules.filter((schedule) => {
@@ -609,14 +588,14 @@ export default function AuditControllerPage() {
                 value={runAt}
                 onChange={(e) => {
                   const next = e.target.value
-                  if (next && isPastDateTimeInput(next)) {
+                  if (next && isPastRegionalDateTimeInput(next, ianaTimeZone)) {
                     setRunAtError("Past time is not allowed.")
                     return
                   }
                   setRunAtError("")
                   setRunAt(next)
                 }}
-                min={nowLocalDateTimeInput()}
+                min={nowDateTimeInput()}
                 className={runAtError ? "border-red-500 focus-visible:ring-red-500" : ""}
               />
               {runAtError ? (
@@ -738,7 +717,7 @@ export default function AuditControllerPage() {
                         </div>
                       </TableCell>
                       <TableCell className="text-xs text-muted-foreground">
-                        <div>{getScheduleTimingLabel(schedule)}</div>
+                        <div>{getScheduleTimingLabel(schedule, formatDateTime)}</div>
                         {Array.isArray(schedule.target_urls) && schedule.target_urls.length > 0 && (
                           <div className="mt-1 space-y-0.5">
                             {schedule.target_urls.slice(0, 3).map((url, index) => (

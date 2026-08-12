@@ -624,21 +624,40 @@ def _try_claim_due_schedule(
     schedule.next_run_at = new_next
     schedule.updated_date = claimed_at
     session.refresh(schedule)
+    claim_platform = _normalize_schedule_audit_type(
+        getattr(schedule, "audit_type", None)
+    )
+    claim_scan_type = (
+        str(getattr(schedule, "scan_type", None) or "").strip().lower() or None
+    )
     log_audit_trace(
         "schedule_claim",
         _schedule_trace(
             schedule_id=schedule_id,
             project_id=getattr(schedule, "project_id", None),
-            platform=_normalize_schedule_audit_type(
-                getattr(schedule, "audit_type", None)
-            ),
-            scan_type=str(getattr(schedule, "scan_type", None) or "").strip().lower()
-            or None,
+            platform=claim_platform,
+            scan_type=claim_scan_type,
             operation="update",
             status="claimed",
             database_operation="UPDATE",
         ),
     )
+    try:
+        from core.jobs.audit_worker_trace import HOP_CLAIM, log_pipeline_hop
+
+        log_pipeline_hop(
+            HOP_CLAIM,
+            schedule_id=int(schedule_id) if schedule_id is not None else None,
+            project_id=int(getattr(schedule, "project_id", 0) or 0) or None,
+            platforms=[claim_platform] if claim_platform else None,
+            scan_type=claim_scan_type,
+            trigger=TRIGGER_SCHEDULED,
+            status="claimed",
+            execution_source="scheduler",
+            extras={"database_operation": "UPDATE"},
+        )
+    except Exception:
+        pass
     return True
 
 

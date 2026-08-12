@@ -10,6 +10,7 @@ import urllib.parse
 import os
 from typing import Generator
 from datetime import datetime
+from models.base import utc_now
 from dotenv import load_dotenv
 
 
@@ -649,7 +650,7 @@ def get_connection_pool_status():
             "status": status,
             "environment": os.getenv('ENVIRONMENT', 'development'),
             "database_url": SQLALCHEMY_DATABASE_URL.split('@')[-1] if '@' in SQLALCHEMY_DATABASE_URL else "sqlite",
-            "timestamp": datetime.now().isoformat()
+            "timestamp": utc_now().isoformat()
         }
     except Exception as e:
         logger.error(f"Error getting pool status: {e}")
@@ -669,7 +670,7 @@ def health_check():
             "database": "healthy",
             "connection_test": "passed",
             "pool_status": pool_status,
-            "timestamp": datetime.now().isoformat()
+            "timestamp": utc_now().isoformat()
         }
     except Exception as e:
         logger.error(f"Database health check failed: {e}")
@@ -677,7 +678,7 @@ def health_check():
             "database": "unhealthy",
             "connection_test": "failed",
             "error": str(e),
-            "timestamp": datetime.now().isoformat()
+            "timestamp": utc_now().isoformat()
         }
     
     

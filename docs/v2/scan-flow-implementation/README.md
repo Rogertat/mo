@@ -3,7 +3,7 @@
 > **Goal:** Implement end-to-end traceability and persistence so every **Manual**, **Diagnose**, and **Scheduled** scan for **GTM / Adobe Launch / AEP** is stored in **Website Audit Results**, with structured logs across:  
 > **UI → Backend API → DB → Scheduler → Celery/Redis → Scan → Result Processing → Website Audit Results → UI**
 >
-> **Related:** [`../MANUAL_DIAGNOSE_SCHEDULED_SCAN_TEST_CASES.md`](../MANUAL_DIAGNOSE_SCHEDULED_SCAN_TEST_CASES.md), [`../AUDIT_SCHEDULER_CELERY_REDIS.md`](../AUDIT_SCHEDULER_CELERY_REDIS.md)
+> **Related:** [`../MANUAL_DIAGNOSE_SCHEDULED_SCAN_TEST_CASES.md`](../MANUAL_DIAGNOSE_SCHEDULED_SCAN_TEST_CASES.md), [`../AUDIT_SCHEDULER_CELERY_REDIS.md`](../AUDIT_SCHEDULER_CELERY_REDIS.md), [`../FIX-SCHEDULED-AUDIT-EMPTY-RESULTS.md`](../FIX-SCHEDULED-AUDIT-EMPTY-RESULTS.md)
 
 ---
 
@@ -44,6 +44,7 @@
 | 08 | [`PHASE-08-failure-stuck-recovery.md`](./PHASE-08-failure-stuck-recovery.md) | Failed / partial / stuck RUNNING recovery | 05, 07 | After 05+07 |
 | 09 | [`PHASE-09-ui-results-and-traceability.md`](./PHASE-09-ui-results-and-traceability.md) | Website Audit Results → UI | 02, 07 | After 02+07 |
 | 10 | [`PHASE-10-e2e-quality-gate.md`](./PHASE-10-e2e-quality-gate.md) | Full matrix + Sonar/QG/coverage | 01–09 | Last |
+| FIX | [`PHASE-FIX-SCHEDULED-PIPELINE-EXECUTION.md`](./PHASE-FIX-SCHEDULED-PIPELINE-EXECUTION.md) | Scheduled empty Website Audit Results (ops → enqueue → orchestrate → UI) | 01, 04, 05, 08, 09 | After 10 baseline; run Phase A before code |
 
 ### Suggested execution order
 
@@ -58,6 +59,7 @@
            └── 08 Failure / stuck recovery
 02+07 → 09 UI results
 All → 10 E2E + Quality Gate
+      └── FIX Scheduled pipeline (empty results) — ops first, then scoped code
 ```
 
 ---
@@ -74,6 +76,7 @@ All → 10 E2E + Quality Gate
 - [x] Phase 08 — Failure / stuck recovery
 - [x] Phase 09 — UI results + traceability
 - [x] Phase 10 — E2E + Quality Gate
+- [ ] FIX — Scheduled pipeline execution (empty Website Audit Results)
 
 ---
 
@@ -84,3 +87,4 @@ All → 10 E2E + Quality Gate
 3. Logs allow tracing one change across the full hop chain with `audit_session_id` (+ `schedule_id` / `task_id` when present).
 4. Failed and partial-failure scans remain visible and correctly marked.
 5. Touched files introduce no new Sonar issues; QG metrics are not degraded.
+6. **FIX phase:** Scheduled page/deep runs complete the durable crawl when workers are healthy; otherwise fail loudly with queryable reasons — without regressing Manual Diagnose.

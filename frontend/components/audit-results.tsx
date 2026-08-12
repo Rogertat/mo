@@ -30,6 +30,7 @@ import {
 } from "@/lib/audit-api"
 import { auditWebSocket } from "@/services/audit-websocket"
 import { scenarioStatusDisplayLabel } from "@/lib/scenario-status-display"
+import { formatRegionalDate, regionalGeneratedLabel } from "@/lib/regional-time"
 
 // Advanced type definitions with strict typing
 export interface TagPerformance {
@@ -256,7 +257,7 @@ const transformAuditData = (
         activeTags: 0,
         failedTags: 0,
         coverageRate: 0,
-        lastAudit: new Date().toLocaleDateString(),
+        lastAudit: formatRegionalDate(new Date()),
         dataQuality: 0,
         tagLoadSpeed: 0,
         errorRate: 0,
@@ -455,7 +456,7 @@ export function AuditResults({ onBack, auditId, projectId }: AuditResultsProps) 
     activeTags: 0,
     failedTags: 0,
     coverageRate: 0,
-    lastAudit: new Date().toLocaleDateString(),
+    lastAudit: formatRegionalDate(new Date()),
     dataQuality: 0,
     tagLoadSpeed: 0,
     errorRate: 0,
@@ -625,7 +626,7 @@ export function AuditResults({ onBack, auditId, projectId }: AuditResultsProps) 
     
     // Header Section
     csvData.push("ANALYTICS AUDIT REPORT");
-    csvData.push(`Generated: ${new Date().toLocaleString()}`);
+    csvData.push(regionalGeneratedLabel());
     csvData.push(`URL: ${auditData.url || 'N/A'}`);
     csvData.push(`Health Score: ${auditData.health_score || 0}/100`);
     csvData.push(`Status: ${auditData.overall_status || 'Unknown'}`);

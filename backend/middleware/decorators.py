@@ -98,6 +98,7 @@ def log_operation(logger: logging.Logger, operation: str) -> Callable[[F], F]:
 import json
 import aiofiles
 from datetime import datetime
+from models.base import utc_now
 from pathlib import Path
 from typing import Dict, Any, List, Optional
 from fastapi import Request, Response
@@ -124,7 +125,7 @@ class ResponseLogger:
             return
         try:
             # Generate timestamp and request ID
-            timestamp = datetime.now()
+            timestamp = utc_now()
             request_id = getattr(request.state, 'request_id', str(uuid.uuid4()))
             
             # Create log entry
@@ -290,13 +291,13 @@ class ResponseMiddleware(BaseHTTPMiddleware):
             request._receive = receive
         
         # Record start time
-        start_time = datetime.now()
+        start_time = utc_now()
         
         # Process request
         response = await call_next(request)
         
         # Calculate execution time
-        execution_time = (datetime.now() - start_time).total_seconds() * 1000
+        execution_time = (utc_now() - start_time).total_seconds() * 1000
         
         # Determine endpoint type and log response
         endpoint_type = self._get_endpoint_type(request.url.path)

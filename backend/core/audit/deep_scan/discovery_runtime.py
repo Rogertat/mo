@@ -12,6 +12,68 @@ MODE_SITEMAP_FALLBACK = "sitemap_fallback"
 MODE_SITEMAP_ONLY = "sitemap_only"
 MODE_ENTRY_ONLY = "entry_only"
 
+EXTRACT_HTTP_SITEMAP = "http_sitemap_xml_loc"
+EXTRACT_CHROME_BFS = "chrome_bfs_html_links"
+EXTRACT_HOW_SITEMAP = (
+    "HTTP fetch robots.txt Sitemap: lines and sitemap.xml <urlset>/<loc> "
+    "(same-host, no Chrome)"
+)
+EXTRACT_HOW_CHROME = (
+    "Visit each page in Chrome, parse HTML <a href> + JS route hints, "
+    "enqueue new URLs"
+)
+SKIP_FORCE_SITEMAP = "force_sitemap_fallback"
+SKIP_CDP_FLAG_OFF = "AUDIT_DEEP_CDP_DISCOVERY=false"
+SKIP_NODRIVER_OFF = "nodriver_disabled"
+
+
+def describe_chrome_bfs_gate(*, force_sitemap_fallback: bool = False) -> Dict[str, Any]:
+    """Decide whether Deep Scan URL discovery may use Chrome BFS."""
+    from core.audit.deep_scan.cdp_bfs_crawler import cdp_deep_discovery_enabled
+    from core.browser.nodriver_pool import nodriver_enabled
+
+    cdp_flag = bool(cdp_deep_discovery_enabled())
+    nodriver_on = bool(nodriver_enabled())
+    chrome_bfs_on = bool((not force_sitemap_fallback) and cdp_flag and nodriver_on)
+    if force_sitemap_fallback:
+        skip_reason = SKIP_FORCE_SITEMAP
+    elif not cdp_flag:
+        skip_reason = SKIP_CDP_FLAG_OFF
+    elif not nodriver_on:
+        skip_reason = SKIP_NODRIVER_OFF
+    else:
+        skip_reason = ""
+    return {
+        "chrome_bfs_on": chrome_bfs_on,
+        "cdp_flag": cdp_flag,
+        "nodriver_on": nodriver_on,
+        "skip_reason": skip_reason,
+        "extraction_method": EXTRACT_CHROME_BFS if chrome_bfs_on else EXTRACT_HTTP_SITEMAP,
+        "extraction_how": EXTRACT_HOW_CHROME if chrome_bfs_on else EXTRACT_HOW_SITEMAP,
+    }
+
+
+def seed_only_discovery_mode(*, has_seeds: bool, force_sitemap_fallback: bool) -> str:
+    """Mode used when Chrome BFS is skipped or unavailable."""
+    if has_seeds and force_sitemap_fallback:
+        return MODE_SITEMAP_FALLBACK
+    if has_seeds:
+        return MODE_SITEMAP_ONLY
+    return MODE_ENTRY_ONLY
+
+
+def extraction_log_fields(gate: Dict[str, Any]) -> Dict[str, Any]:
+    """Stable crawl-log fields for the chosen URL extraction engine."""
+    chrome_on = bool(gate.get("chrome_bfs_on"))
+    return {
+        "chrome_bfs": "on" if chrome_on else "off",
+        "cdp_flag": bool(gate.get("cdp_flag")),
+        "nodriver_on": bool(gate.get("nodriver_on")),
+        "skip_reason": str(gate.get("skip_reason") or ""),
+        "extraction_method": str(gate.get("extraction_method") or EXTRACT_HTTP_SITEMAP),
+        "extraction_how": str(gate.get("extraction_how") or EXTRACT_HOW_SITEMAP),
+    }
+
 
 def _platform_label(platforms: Optional[Sequence[str]]) -> str:
     from core.platform.ids import PLATFORM_LAUNCH, resolve_collection_platform_id
@@ -88,13 +150,15 @@ def discover_urls_with_chrome_or_fallback(
 
     Works the same for Launch / GTM / AEP — platform is only used for logging.
     """
-    from core.audit.deep_scan.cdp_bfs_crawler import cdp_deep_discovery_enabled
     from core.audit.deep_scan.durable_crawl_log import log_durable_event
     from core.audit.page_scan.cdp_runner import format_page_collection_error
-    from core.browser.nodriver_pool import nodriver_enabled
     from env_defaults import scaled_deep_cdp_discovery_budget_s
 
     platform = _platform_label(platforms)
+    gate = describe_chrome_bfs_gate(
+        force_sitemap_fallback=bool(force_sitemap_fallback)
+    )
+    extract_fields = extraction_log_fields(gate)
     seed_sources = collect_seed_sources_sync(
         entry_url=entry_url,
         inventory_seeds=inventory_seeds,
@@ -118,9 +182,23 @@ def discover_urls_with_chrome_or_fallback(
     discovery_mode = MODE_SITEMAP_ONLY
     fallback_reason = ""
 
+    logger.info(
+        "Deep Scan discovery engine chrome_bfs=%s method=%s reason=%s "
+        "session=%s platform=%s sitemap_urls=%s how=%s",
+        extract_fields["chrome_bfs"],
+        extract_fields["extraction_method"],
+        extract_fields["skip_reason"] or "chrome_bfs_enabled",
+        audit_session_id,
+        platform,
+        sitemap_count,
+        extract_fields["extraction_how"],
+    )
     log_durable_event(
         audit_logger,
-        f"Deep Scan discovery starting platform={platform} entry={entry_url}",
+        f"Deep Scan discovery starting platform={platform} entry={entry_url} "
+        f"chrome_bfs={extract_fields['chrome_bfs']} "
+        f"method={extract_fields['extraction_method']}: "
+        f"{extract_fields['extraction_how']}",
         data={
             "phase": "discovery",
             "platform": platform,
@@ -132,51 +210,41 @@ def discover_urls_with_chrome_or_fallback(
             "force_sitemap_fallback": bool(force_sitemap_fallback),
             "discovery_budget_s": discovery_budget_s,
             "estimated_pages": estimated_pages,
+            **extract_fields,
         },
         url=entry_url,
     )
 
-    cdp_on = bool(
-        (not force_sitemap_fallback)
-        and cdp_deep_discovery_enabled()
-        and nodriver_enabled()
-    )
+    cdp_on = bool(gate["chrome_bfs_on"])
     if not cdp_on:
-        discovery_mode = (
-            MODE_SITEMAP_ONLY
-            if (sitemap_count or inventory_count)
-            else MODE_ENTRY_ONLY
+        has_seeds = bool(sitemap_count or inventory_count)
+        discovery_mode = seed_only_discovery_mode(
+            has_seeds=has_seeds,
+            force_sitemap_fallback=bool(force_sitemap_fallback),
         )
-        if force_sitemap_fallback:
-            discovery_mode = (
-                MODE_SITEMAP_FALLBACK
-                if (sitemap_count or inventory_count)
-                else MODE_ENTRY_ONLY
-            )
-            fallback_reason = "force_sitemap_fallback"
-        reason = (
-            "force_sitemap_fallback"
-            if force_sitemap_fallback
-            else "cdp_disabled_or_nodriver_off"
-        )
+        fallback_reason = str(gate.get("skip_reason") or "")
         logger.info(
             "discover_urls mode=%s status=used session=%s platform=%s "
-            "reason=%s sitemap_urls=%s inventory_seeds=%s",
+            "reason=%s method=%s sitemap_urls=%s inventory_seeds=%s",
             discovery_mode,
             audit_session_id,
             platform,
-            reason,
+            fallback_reason,
+            extract_fields["extraction_method"],
             sitemap_count,
             inventory_count,
         )
         log_durable_event(
             audit_logger,
-            f"discover_urls mode={discovery_mode} reason={reason}",
+            f"discover_urls mode={discovery_mode} reason={fallback_reason} "
+            f"method={extract_fields['extraction_method']}: "
+            f"{extract_fields['extraction_how']}",
             data={
                 "discovery_mode": discovery_mode,
                 "platform": platform,
                 "sitemap_urls": sitemap_count,
                 "inventory_seeds": inventory_count,
+                **extract_fields,
             },
             url=entry_url,
         )
@@ -233,7 +301,8 @@ def discover_urls_with_chrome_or_fallback(
             else:
                 logger.info(
                     "discover_urls mode=%s status=success session=%s platform=%s "
-                    "urls=%s sitemap_urls=%s inventory_seeds=%s deadline_exceeded=%s",
+                    "urls=%s sitemap_urls=%s inventory_seeds=%s deadline_exceeded=%s "
+                    "method=%s",
                     discovery_mode,
                     audit_session_id,
                     platform,
@@ -241,11 +310,14 @@ def discover_urls_with_chrome_or_fallback(
                     sitemap_count,
                     inventory_count,
                     bool(getattr(discovery, "deadline_exceeded", False)),
+                    extract_fields["extraction_method"],
                 )
                 log_durable_event(
                     audit_logger,
                     f"discover_urls mode={discovery_mode} urls={len(rendered_urls)} "
-                    f"deadline_exceeded={bool(getattr(discovery, 'deadline_exceeded', False))}",
+                    f"deadline_exceeded={bool(getattr(discovery, 'deadline_exceeded', False))} "
+                    f"method={extract_fields['extraction_method']}: "
+                    f"{extract_fields['extraction_how']}",
                     data={
                         "discovery_mode": discovery_mode,
                         "platform": platform,
@@ -255,6 +327,7 @@ def discover_urls_with_chrome_or_fallback(
                         "deadline_exceeded": bool(
                             getattr(discovery, "deadline_exceeded", False)
                         ),
+                        **extract_fields,
                     },
                     url=entry_url,
                 )
@@ -278,7 +351,8 @@ def discover_urls_with_chrome_or_fallback(
             )
             log_durable_event(
                 audit_logger,
-                f"discover_urls mode={discovery_mode} fallback reason={fallback_reason}",
+                f"discover_urls mode={discovery_mode} fallback reason={fallback_reason} "
+                f"method={EXTRACT_HTTP_SITEMAP}: {EXTRACT_HOW_SITEMAP}",
                 level="warning",
                 data={
                     "discovery_mode": discovery_mode,
@@ -286,6 +360,9 @@ def discover_urls_with_chrome_or_fallback(
                     "fallback_reason": fallback_reason,
                     "sitemap_urls": sitemap_count,
                     "inventory_seeds": inventory_count,
+                    "chrome_bfs": "off",
+                    "extraction_method": EXTRACT_HTTP_SITEMAP,
+                    "extraction_how": EXTRACT_HOW_SITEMAP,
                 },
                 url=entry_url,
             )
@@ -293,6 +370,11 @@ def discover_urls_with_chrome_or_fallback(
     discovery_meta = dict(discovery_meta or {})
     discovery_meta["discovery_engine"] = discovery_mode
     discovery_meta["discovery_platform"] = platform
+    discovery_meta.update(extract_fields)
+    if discovery_mode != MODE_CDP_CHROME:
+        discovery_meta["chrome_bfs"] = "off"
+        discovery_meta["extraction_method"] = EXTRACT_HTTP_SITEMAP
+        discovery_meta["extraction_how"] = EXTRACT_HOW_SITEMAP
     discovery_meta["discovery_budget_s"] = float(
         discovery_meta.get("discovery_budget_s") or discovery_budget_s
     )

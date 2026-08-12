@@ -112,14 +112,10 @@ const displayAnalyticsToolLabel = (toolRaw: unknown): string => {
 const PROJECT_STAGES: ProjectStage[] = ["Design", "Deploy", "Validate", "Complete"];
 const DEPLOY_STATUSES = ["Deployed", "In Progress"] as const;
 
-const formatDate = (dateStr: string) => {
-  const date = new Date(dateStr);
-  return date.toLocaleDateString("en-US", {
-    year: "numeric",
-    month: "long",
-    day: "2-digit",
-  });
-};
+import { formatRegionalDate } from "@/lib/regional-time"
+import { useRegionalTime } from "@/context/regional-time-context"
+
+const formatDate = (dateStr: string) => formatRegionalDate(dateStr)
 
 const createProjectDetails = (project: Project) => {
   return {
@@ -143,6 +139,7 @@ const createFullProjectDetails = (project: Project, details: any) => {
 };
 
 export default function AutoTagPage() {
+  useRegionalTime()
   const [isConfigureModalOpen, setIsConfigureModalOpen] = useState(false); // New state for configure modal
   const [selectedProjectForConfigure, setSelectedProjectForConfigure] =
     useState<Project | null>(null); // New state for selected project

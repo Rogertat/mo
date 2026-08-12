@@ -81,6 +81,11 @@ import {
   type AuditInteractionScopeMode,
 } from "@/lib/interaction-management"
 import { cn } from "@/lib/utils"
+import { useRegionalTime } from "@/context/regional-time-context"
+import {
+  dateTimeLocalToUtcIso,
+  isPastRegionalDateTimeInput,
+} from "@/lib/regional-time"
 
 type DiagnoseStatus = "idle" | "preparing" | "scanning" | "ready" | "failed" | "no_tools"
 
@@ -95,39 +100,6 @@ function withUrlScheme(value: string): string {
   return trimmed.startsWith("http://") || trimmed.startsWith("https://")
     ? trimmed
     : `https://${trimmed}`
-}
-
-function parseBackendDateTime(value?: string | null): Date | null {
-  if (!value) return null
-  const hasTimezone = /(?:Z|[+-]\d{2}:\d{2})$/.test(value)
-  const normalized = hasTimezone ? value : `${value}Z`
-  const date = new Date(normalized)
-  if (Number.isNaN(date.getTime())) return null
-  return date
-}
-
-function formatDateTime(value?: string | null): string {
-  const date = parseBackendDateTime(value)
-  if (!date) return "—"
-  return date.toLocaleString(undefined, {
-    year: "numeric",
-    month: "short",
-    day: "2-digit",
-    hour: "numeric",
-    minute: "2-digit",
-    hour12: true,
-  })
-}
-
-function nowLocalDateTimeInput(): string {
-  const now = new Date()
-  const local = new Date(now.getTime() - now.getTimezoneOffset() * 60000)
-  return local.toISOString().slice(0, 16)
-}
-
-function isPastDateTimeInput(value: string): boolean {
-  if (!value) return false
-  return new Date(value).getTime() < Date.now()
 }
 
 function resolveAllInteractionKeys(): string[] {
@@ -163,6 +135,7 @@ function getCreateWizardSteps(scanType: ScanType): CreateWizardStep[] {
 export default function SchedulePage() {
   const navigate = useNavigate()
   const { toast } = useToast()
+  const { formatDateTime, nowDateTimeInput, ianaTimeZone } = useRegionalTime()
   const isViewerUser = isViewerRole(getStoredUserRole())
 
   const [schedules, setSchedules] = useState<AuditSchedule[]>([])
@@ -566,7 +539,7 @@ export default function SchedulePage() {
       })
       return
     }
-    if (runAt && isPastDateTimeInput(runAt)) {
+    if (runAt && isPastRegionalDateTimeInput(runAt, ianaTimeZone)) {
       toast({ title: "Invalid date/time", description: "Schedule time cannot be in the past.", variant: "destructive" })
       return
     }
@@ -630,8 +603,12 @@ export default function SchedulePage() {
         interaction_scope: scopeToSend?.length ? scopeToSend : undefined,
         schedule_type: scheduleType,
           run_at: (() => {
-            if (scheduleType === "once") return new Date(runAt).toISOString()
-            if (runAt) return new Date(runAt).toISOString()
+            if (scheduleType === "once") {
+              return dateTimeLocalToUtcIso(runAt, ianaTimeZone) ?? undefined
+            }
+            if (runAt) {
+              return dateTimeLocalToUtcIso(runAt, ianaTimeZone) ?? undefined
+            }
             return undefined
           })(),
         interval_days: scheduleType === "interval_days" ? intervalDays : undefined,
@@ -1151,7 +1128,7 @@ export default function SchedulePage() {
                       <Input
                         type="datetime-local"
                         value={runAt}
-                        min={nowLocalDateTimeInput()}
+                        min={nowDateTimeInput()}
                         onChange={(e) => setRunAt(e.target.value)}
                       />
                     </div>
@@ -1266,14 +1243,14 @@ export default function SchedulePage() {
                           <div className="text-sm">
                             Every {schedule.interval_days ?? "—"} day(s)
                             <div className="text-xs text-muted-foreground">
-                              Next: {formatDateTime(schedule.next_run_at || schedule.run_at)}
+                              Next: {formatDateTime(schedule.next_run_at || schedule.run_at) || "—"}
                             </div>
                           </div>
                         ) : (
                           <div className="text-sm">
                             One-time
                             <div className="text-xs text-muted-foreground">
-                              {formatDateTime(schedule.run_at || schedule.next_run_at)}
+                              {formatDateTime(schedule.run_at || schedule.next_run_at) || "—"}
                             </div>
                           </div>
                         )}
@@ -1297,7 +1274,7 @@ export default function SchedulePage() {
                               )}
                               {schedule.last_run_at && (
                                 <div className="text-[11px] text-muted-foreground mt-1">
-                                  Last run: {formatDateTime(schedule.last_run_at)}
+                                  Last run: {formatDateTime(schedule.last_run_at) || "—"}
                                 </div>
                               )}
                             </>

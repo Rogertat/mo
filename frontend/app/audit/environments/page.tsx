@@ -39,6 +39,7 @@ import { canAuditAnySite, canDownloadAuditReport, getStoredUserRole, isViewerRol
 import { useDuplicateProjectToolDialog } from "@/hooks/use-duplicate-project-tool-dialog"
 import type { AuditType } from "@/lib/audit-api"
 import { EditProjectUrlsDialog } from "@/components/edit-project-urls-dialog"
+import { useRegionalTime } from "@/context/regional-time-context"
 import {
   transformAuditData,
   generateCSVReport,
@@ -367,6 +368,7 @@ async function cancelRunningProjectSessions(projectId: number): Promise<{
 export default function EnvironmentDetailsPage() {
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
+  const { formatDate } = useRegionalTime()
   const projectIdParam = searchParams.get('projectId')
   const { toast } = useToast()
   
@@ -797,7 +799,7 @@ export default function EnvironmentDetailsPage() {
                       <TableCell>{env.projectAnalyticsTool}</TableCell>
                       <TableCell>{env.projectPlatform}</TableCell>
                       <TableCell>
-                        {env.projectCreatedDate ? new Date(env.projectCreatedDate).toLocaleDateString() : 'N/A'}
+                        {env.projectCreatedDate ? formatDate(env.projectCreatedDate) || "N/A" : "N/A"}
                       </TableCell>
                       <TableCell>
                         {(() => {

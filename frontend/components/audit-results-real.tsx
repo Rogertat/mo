@@ -234,8 +234,10 @@ import {
   isAdminRole,
   isViewerRole,
 } from "@/lib/user-roles"
-import { listDeployRequests, type DeployRequest } from "@/lib/api/approvals-api"
+import { parseBackendUtcDate } from "@/lib/regional-time"
+import { useRegionalTime } from "@/context/regional-time-context"
 import { describeDeployRequest, isTerminalRunState } from "@/lib/approvals-status"
+import { listDeployRequests, type DeployRequest } from "@/lib/api/approvals-api"
 import { isApprovalEnabled } from "@/lib/approval-mode"
 import { useVisibleInterval } from "@/hooks/use-visible-interval"
 import {
@@ -927,6 +929,7 @@ export function AuditResults({
   onRunFinished,
 }: AuditResultsProps) {
   const { toast } = useToast()
+  const { formatDate, formatTime } = useRegionalTime()
   const runFinishedNotifiedRef = useRef(false)
   const healVerifyAbortRef = useRef<AbortController | null>(null)
   /** Stable snapshot for WebSocket callbacks — avoids reconnecting on every poll setAuditData. */
@@ -2331,23 +2334,11 @@ export function AuditResults({
 
   const diagnosisTimestamp = React.useMemo(() => {
     const raw = auditData?.created_date || new Date().toISOString()
-    const timezoneRegex = /[+-]\d{2}:\d{2}$/
-    if (raw && !raw.endsWith("Z") && !timezoneRegex.exec(raw)) {
-      return new Date(raw.endsWith("T") ? `${raw}00:00:00Z` : `${raw}Z`)
-    }
-    return new Date(raw)
+    return parseBackendUtcDate(raw) ?? new Date()
   }, [auditData?.created_date])
 
-  const diagnosisDateLabel = diagnosisTimestamp.toLocaleDateString(undefined, {
-    year: "numeric",
-    month: "short",
-    day: "numeric",
-  })
-  const diagnosisTimeLabel = diagnosisTimestamp.toLocaleTimeString(undefined, {
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: true,
-  })
+  const diagnosisDateLabel = formatDate(diagnosisTimestamp)
+  const diagnosisTimeLabel = formatTime(diagnosisTimestamp)
   const diagnosisDurationLabel = React.useMemo(() => {
     const seconds = resolveAuditElapsedSeconds(auditData)
     return seconds == null ? null : formatAuditElapsedLabel(seconds)

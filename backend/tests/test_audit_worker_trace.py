@@ -102,6 +102,94 @@ def test_log_task_started_and_page_events(monkeypatch):
     assert events[3][1]["page_url"] == "https://example.com/b"
 
 
+def test_log_pipeline_hop_emits_greppable_events(monkeypatch):
+    from core.jobs import audit_worker_trace as mod
+
+    events = []
+    monkeypatch.setattr(
+        mod,
+        "log_audit_trace",
+        lambda event, trace, level=None: events.append((event, dict(trace), level)),
+    )
+
+    mod.log_pipeline_hop(
+        mod.HOP_CLAIM,
+        schedule_id=7,
+        project_id=3,
+        platforms=["launch"],
+        scan_type="page_scan",
+        trigger="scheduled",
+        status="claimed",
+        execution_source="scheduler",
+        extras={"database_operation": "UPDATE"},
+    )
+    mod.log_pipeline_hop(
+        mod.HOP_ENQUEUE,
+        audit_session_id="sess-hop",
+        audit_id=42,
+        task_id="celery-1",
+        platforms=["launch"],
+        scan_type="page_scan",
+        trigger="scheduled",
+        status="queued",
+        extras={"queue": "audit-orchestrator", "page_count": 3},
+    )
+    mod.log_pipeline_hop(
+        mod.HOP_LEASE,
+        audit_session_id="sess-hop",
+        audit_id=42,
+        task_id="celery-2",
+        page_url="https://example.com/a",
+        status="leased",
+        extras={"page_id": "p1", "lease_token": "abc123", "attempt": 1},
+        meta={"schedule_id": 7, "platform": "launch"},
+    )
+    mod.log_pipeline_hop(
+        mod.HOP_COMPLETE,
+        audit_session_id="sess-hop",
+        audit_id=42,
+        task_id="celery-2",
+        page_url="https://example.com/a",
+        status="completed",
+        extras={"page_id": "p1", "collection_ok": True},
+        meta={"schedule_id": 7},
+    )
+    mod.log_pipeline_hop(
+        mod.HOP_AGGREGATE_DISPATCH,
+        audit_session_id="sess-hop",
+        audit_id=42,
+        status="dispatched",
+        extras={"queue": "audit-aggregate", "page_count": 3},
+    )
+    mod.log_pipeline_hop(
+        mod.HOP_AGGREGATE,
+        audit_session_id="sess-hop",
+        audit_id=42,
+        task_id="celery-agg",
+        status="aggregating",
+        extras={"queue": "audit-aggregate"},
+    )
+
+    names = [e[0] for e in events]
+    assert names == [
+        "hop_claim",
+        "hop_enqueue",
+        "hop_lease",
+        "hop_complete",
+        "hop_aggregate_dispatch",
+        "hop_aggregate",
+    ]
+    assert events[0][1]["execution_source"] == "scheduler"
+    assert events[0][1]["hop"] == "hop_claim"
+    assert events[1][1]["queue"] == "audit-orchestrator"
+    assert events[1][1]["page_count"] == 3
+    assert events[2][1]["page_id"] == "p1"
+    assert events[2][1]["lease_token"] == "abc123"
+    assert events[3][1]["collection_ok"] is True
+    assert events[4][1]["hop"] == "hop_aggregate_dispatch"
+    assert events[5][1]["task_id"] == "celery-agg"
+
+
 def test_platform_scan_result_matrix_and_handoff(monkeypatch):
     from core.jobs import audit_worker_trace as mod
 

@@ -95,18 +95,14 @@ const toolbarButtonClass =
 const rollbackToolbarButtonClass =
   "h-8 border-amber-600 text-amber-700 hover:bg-amber-50 hover:text-amber-800"
 
+import { formatRegionalDateLabel } from "@/lib/regional-time"
+import { useRegionalTime } from "@/context/regional-time-context"
+
 function formatDateLabel(
   value: string,
-  options?: { omitYear?: boolean }
+  options?: { omitYear?: boolean },
 ): string {
-  if (!value) return ""
-  const date = new Date(`${value}T00:00:00`)
-  if (Number.isNaN(date.getTime())) return value
-  return date.toLocaleDateString(undefined, {
-    month: "short",
-    day: "numeric",
-    ...(options?.omitYear ? {} : { year: "numeric" }),
-  })
+  return formatRegionalDateLabel(value, options)
 }
 
 function getDateRangeLabel(healFrom: string, healTo: string): string {
@@ -179,6 +175,7 @@ export function AuditResultsFiltersPanel({
   autoHealAllLabel = "Auto Heal All",
   rollBackAllLabel = "Roll Back All",
 }: AuditResultsFiltersPanelProps) {
+  useRegionalTime()
   const active = isRowFiltersActive(filters)
   const { healFrom, healTo } = normalizeHealDateRange(
     filters.healFrom,
