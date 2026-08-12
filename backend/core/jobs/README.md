@@ -152,6 +152,24 @@ entries = list_dead_letters(audit_session_id)
 (after retries) or returns a soft-fail collection result. Entries are
 inspectable; requeue is an operator/tooling concern (not automatic).
 
+## Pipeline hop logs
+
+Structured checkpoints for claim → enqueue → lease → complete → aggregate.
+Grep worker/API/Beat logs:
+
+```text
+audit_trace event=hop_claim
+audit_trace event=hop_enqueue
+audit_trace event=hop_lease
+audit_trace event=hop_complete
+audit_trace event=hop_fail
+audit_trace event=hop_aggregate_dispatch
+audit_trace event=hop_aggregate
+```
+
+Filter one run with ``scan_id`` / ``audit_session_id`` in the same line.
+Helper: ``core.jobs.audit_worker_trace.log_pipeline_hop``.
+
 ## After-start mode markers
 
 Durable is a Deep/Page **execution mode**, not a `scan_type`. After enqueue,

@@ -510,6 +510,30 @@ def _handle_collection_failure(
         )
     except Exception as dlq_err:
         logger.warning(MSG_FAILED_TO_RECORD_DLQ_ENTRY_S, dlq_err)
+    try:
+        from core.jobs.audit_worker_trace import HOP_FAIL, log_pipeline_hop
+
+        log_pipeline_hop(
+            HOP_FAIL,
+            audit_session_id=audit_session_id,
+            audit_id=int(audit_id),
+            task_id=task_id,
+            platforms=platforms,
+            page_url=url,
+            page_status="failed",
+            status="failed",
+            error=error_message,
+            meta=meta,
+            extras={
+                "page_id": str(page_id or ""),
+                "attempt": int(attempt or 0),
+                "reason": "collection_failed_terminal",
+                "dead_lettered": True,
+            },
+            level=logging.WARNING,
+        )
+    except Exception:
+        pass
     _dispatch_aggregate_if_drained(
         audit_session_id,
         audit_id,
@@ -663,6 +687,30 @@ def _handle_page_budget_exceeded(
         )
     except Exception as dlq_err:
         logger.warning(MSG_FAILED_TO_RECORD_DLQ_ENTRY_S, dlq_err)
+    try:
+        from core.jobs.audit_worker_trace import HOP_FAIL, log_pipeline_hop
+
+        log_pipeline_hop(
+            HOP_FAIL,
+            audit_session_id=audit_session_id,
+            audit_id=int(audit_id),
+            task_id=task_id,
+            platforms=platforms,
+            page_url=url,
+            page_status="failed",
+            status="failed",
+            error=reason,
+            meta=meta,
+            extras={
+                "page_id": str(page_id or ""),
+                "attempt": int(attempt or 0),
+                "reason": "page_budget_exceeded_terminal",
+                "dead_lettered": True,
+            },
+            level=logging.WARNING,
+        )
+    except Exception:
+        pass
     _dispatch_aggregate_if_drained(
         audit_session_id,
         audit_id,
@@ -1624,6 +1672,29 @@ def scan_page_task(
         attempt = leased.attempt
         url = leased.url
 
+    try:
+        from core.jobs.audit_worker_trace import HOP_LEASE, log_pipeline_hop
+
+        log_pipeline_hop(
+            HOP_LEASE,
+            audit_session_id=audit_session_id,
+            audit_id=int(audit_id),
+            task_id=task_id,
+            platforms=platforms,
+            page_url=str(url or ""),
+            page_status="leased",
+            status="leased",
+            meta=worker_meta,
+            extras={
+                "page_id": str(page_id or ""),
+                "lease_token": str(token or "")[:16],
+                "attempt": int(attempt or 0),
+                "queue": "audit-page",
+            },
+        )
+    except Exception:
+        pass
+
     if is_cancel_requested(audit_session_id):
         ledger.fail(page_id, lease_token=token, reason="cancelled", requeue=False)
         _dispatch_aggregate_if_drained(
@@ -1895,6 +1966,30 @@ def scan_page_task(
                 )
             except Exception as dlq_err:
                 logger.warning(MSG_FAILED_TO_RECORD_DLQ_ENTRY_S, dlq_err)
+            try:
+                from core.jobs.audit_worker_trace import HOP_FAIL, log_pipeline_hop
+
+                log_pipeline_hop(
+                    HOP_FAIL,
+                    audit_session_id=audit_session_id,
+                    audit_id=int(audit_id),
+                    task_id=task_id,
+                    platforms=platforms,
+                    page_url=url,
+                    page_status="failed",
+                    status="failed",
+                    error="lease_mismatch",
+                    meta=worker_meta,
+                    extras={
+                        "page_id": str(page_id or ""),
+                        "attempt": int(attempt or 0),
+                        "reason": "lease_mismatch",
+                        "dead_lettered": True,
+                    },
+                    level=logging.WARNING,
+                )
+            except Exception:
+                pass
             _dispatch_aggregate_if_drained(
                 audit_session_id,
                 audit_id,
@@ -1910,6 +2005,28 @@ def scan_page_task(
                 "attempt": attempt,
                 "dead_lettered": True,
             }
+
+        try:
+            from core.jobs.audit_worker_trace import HOP_COMPLETE, log_pipeline_hop
+
+            log_pipeline_hop(
+                HOP_COMPLETE,
+                audit_session_id=audit_session_id,
+                audit_id=int(audit_id),
+                task_id=task_id,
+                platforms=platforms,
+                page_url=url,
+                page_status="completed",
+                status="completed",
+                meta=worker_meta,
+                extras={
+                    "page_id": str(page_id or ""),
+                    "attempt": int(attempt or 0),
+                    "collection_ok": bool(collection_ok),
+                },
+            )
+        except Exception:
+            pass
 
         publish_progress_event(
             audit_session_id,
@@ -2025,6 +2142,20 @@ def _log_aggregate_started(
             started_at=datetime.now(timezone.utc).isoformat(),
         ),
     )
+    try:
+        from core.jobs.audit_worker_trace import HOP_AGGREGATE, log_pipeline_hop
+
+        log_pipeline_hop(
+            HOP_AGGREGATE,
+            audit_session_id=audit_session_id,
+            audit_id=int(audit_id or 0),
+            task_id=task_id or None,
+            status="aggregating",
+            meta=worker_meta,
+            extras={"queue": "audit-aggregate"},
+        )
+    except Exception:
+        pass
     return worker_meta
 
 

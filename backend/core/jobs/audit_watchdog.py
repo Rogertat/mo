@@ -390,6 +390,24 @@ def maybe_dispatch_aggregate(
     dispatch_fn()
     if hasattr(ledger, "mark_aggregate_dispatched"):
         ledger.mark_aggregate_dispatched()
+    try:
+        from core.jobs.audit_worker_trace import HOP_AGGREGATE_DISPATCH, log_pipeline_hop
+
+        log_pipeline_hop(
+            HOP_AGGREGATE_DISPATCH,
+            audit_session_id=audit_session_id,
+            audit_id=int(audit_id),
+            status="dispatched",
+            extras={
+                "queue": "audit-aggregate",
+                "forced": bool(force and already),
+                "completed_count": int(getattr(snap, "completed_count", 0) or 0),
+                "failed_count": int(getattr(snap, "failed_count", 0) or 0),
+                "page_count": int(getattr(snap, "page_count", 0) or 0),
+            },
+        )
+    except Exception:
+        pass
     return {"dispatched": True, "forced": bool(force and already)}
 
 
