@@ -72,6 +72,7 @@ from core.jobs.audit_enqueue_contract import (
     log_audit_trace,
 )
 from core.jobs.enqueue_scan import TRIGGER_MANUAL, TRIGGER_RUN_NOW
+from core.celery_audit_consumer import handle
 import json
 import traceback
 import logging
@@ -5068,6 +5069,46 @@ async def run_analytics_presence_audit(
         current_user,
         trigger=TRIGGER_MANUAL,
         schedule_id=None,
+    )
+
+
+@router.post(
+    "/api/run_audit",
+    response_model=AnalyticsPresenceAuditResponse,
+    tags=["AnalyticsPresenceAudit"],
+)
+async def audit_page(
+    request: AnalyticsPresenceAuditRequest,
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(get_current_user),
+) -> AnalyticsPresenceAuditResponse:
+    audit_session_id = f"audit_{uuid.uuid4()}"
+    record = insert_running_presence_audit(
+        db,
+        request=request,
+        platform=request.audit_types[0],
+        audit_session_id=audit_session_id,
+        primary_url=request.url,
+        audit_group_id=None,
+        audit_types_requested=None,
+    )
+    audit_id = int(record.id)
+    handle.delay(
+        json.dumps(
+            {
+                "request": request.model_dump(mode="json"),
+                "audit_id": audit_id,
+                "audit_session_id": audit_session_id,
+            }
+        )
+    )
+    return AnalyticsPresenceAuditResponse(
+        audit_session_id=audit_session_id,
+        status="RUNNING",
+        message="Audit started successfully",
+        audit_id=audit_id,
+        task_id=None,
+        supported_interaction_keys=None,
     )
 
 

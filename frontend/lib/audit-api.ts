@@ -451,10 +451,10 @@ export class AuditApiService {
     return ApiClient.post<DetectLaunchersResponse>('/audit/detect-launchers', { url })
   }
 
-  // Run analytics presence audit (platforms in audit_types)
+  // Run analytics presence audit via Celery (`/api/run_audit`).
   static async runAnalyticsPresenceAudit(
     request: AuditRequest
-  ): Promise<AuditResponse | MultiPlatformAuditResponse> {
+  ): Promise<AuditResponse> {
     // Always send canonical backend ids (gtm | launch | aep_websdk).
     let payload = normalizeAuditRequestPlatforms(request)
     const primaryType =
@@ -479,10 +479,12 @@ export class AuditApiService {
         console.warn("Could not filter interaction_scope by capabilities", error)
       }
     }
-    return ApiClient.post<AuditResponse | MultiPlatformAuditResponse>(
-      '/analytics-presence-audit/run',
-      payload
-    )
+    return ApiClient.post<AuditResponse>('/run_audit', payload)
+  }
+
+  /** Start a single-platform audit via Celery (`/api/run_audit`). */
+  static async runAuditPage(request: AuditRequest): Promise<AuditResponse> {
+    return AuditApiService.runAnalyticsPresenceAudit(request)
   }
 
   // Get audit by session ID
