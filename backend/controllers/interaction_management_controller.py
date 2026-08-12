@@ -13,7 +13,10 @@ from core.interaction_management.service import (
     bootstrap_interaction_management,
     create_domain_record,
     create_interaction,
+    list_audit_interaction_scope,
     list_profile_interactions,
+    move_category_to_tier,
+    move_interaction_to_tier,
     patch_interaction,
     remove_interaction,
     set_interaction_active,
@@ -27,6 +30,8 @@ from models.interaction_management_api_schemas import (
     InteractionDomainCreatePayload,
     InteractionEntryCreatePayload,
     InteractionEntryPatchPayload,
+    InteractionMoveCategoryTierPayload,
+    InteractionMoveTierPayload,
 )
 
 router = APIRouter(prefix="/api/interaction-management", tags=["Interaction Management"])
@@ -103,6 +108,18 @@ def read_interactions(
     )
 
 
+@router.get("/audit-scope", response_model=Dict[str, Any])
+def read_audit_scope(
+    mode: str = Query(default="default", description="default | tier"),
+    tier_key: Optional[str] = Query(default=None),
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """Active interaction keys for Default or Tier-based audits (any authenticated user)."""
+    _ = current_user
+    return list_audit_interaction_scope(db, mode=mode, tier_key=tier_key)
+
+
 @router.post("/interactions", response_model=Dict[str, Any])
 def create_interaction_entry(
     payload: InteractionEntryCreatePayload,
@@ -165,6 +182,44 @@ def disable_interaction_entry(
     if not updated:
         raise HTTPException(status_code=404, detail=f"Interaction entry '{entry_id}' not found")
     return updated
+
+
+@router.post("/interactions/{entry_id}/move-tier", response_model=Dict[str, Any])
+def move_interaction_tier(
+    entry_id: int,
+    payload: InteractionMoveTierPayload,
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """Switch a Tier-catalog interaction to another tier (Default catalog is untouched)."""
+    require_admin(current_user)
+    try:
+        return move_interaction_to_tier(db, entry_id, target_tier_key=payload.tier_key)
+    except ValueError as exc:
+        message = str(exc)
+        status = 404 if "not found" in message.lower() else 400
+        raise HTTPException(status_code=status, detail=message) from exc
+
+
+@router.post("/interactions/move-category-tier", response_model=Dict[str, Any])
+def move_category_tier(
+    payload: InteractionMoveCategoryTierPayload,
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """Move an entire category/family of Tier interactions to another tier."""
+    require_admin(current_user)
+    try:
+        return move_category_to_tier(
+            db,
+            category_key=payload.category_key,
+            from_tier_key=payload.from_tier_key,
+            target_tier_key=payload.tier_key,
+        )
+    except ValueError as exc:
+        message = str(exc)
+        status = 404 if "not found" in message.lower() else 400
+        raise HTTPException(status_code=status, detail=message) from exc
 
 
 @router.delete("/interactions/{entry_id}")
