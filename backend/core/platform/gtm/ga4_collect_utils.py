@@ -88,6 +88,17 @@ GTM_POPUP_INTERACTION_FILTER_KEYS = frozenset(
     {"tooltip", "side_drawer", "fullscreen_overlay"}
 )
 
+# Hover family: real hover/mouseover inject, not click.
+GTM_HOVER_INTERACTION_FILTER_KEYS = frozenset(
+    {
+        "hover",
+        "hover_animation",
+        "hover_tooltip",
+        "hover_dropdown",
+        "hover_zoom",
+    }
+)
+
 # Media family: click-shaped inject (carousel / video / zoom / lightbox / gallery).
 GTM_MEDIA_INTERACTION_FILTER_KEYS = frozenset(
     {
@@ -141,6 +152,7 @@ GTM_INJECT_INTERACTION_FILTER_KEYS = (
     | GTM_SELECTION_CHANGE_INTERACTION_FILTER_KEYS
     | GTM_NAVIGATION_INTERACTION_FILTER_KEYS
     | GTM_POPUP_INTERACTION_FILTER_KEYS
+    | GTM_HOVER_INTERACTION_FILTER_KEYS
     | GTM_MEDIA_INTERACTION_FILTER_KEYS
     | GTM_FEEDBACK_INTERACTION_FILTER_KEYS
     | GTM_GESTURE_INTERACTION_FILTER_KEYS

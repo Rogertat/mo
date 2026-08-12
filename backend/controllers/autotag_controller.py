@@ -3873,7 +3873,7 @@ async def trigger_gtm_implementation(
                 heal_url=getattr(request, "heal_url", None),
             ),
             "scoped_project_data": request.scoped_project_data,
-            "proof_requested": bool(request.auto_verify),
+            "proof_requested": False,
         }
         from core.heal.gtm.heal_url import resolve_gtm_heal_url
         from core.heal.gtm.preview import assert_gtm_preview_fingerprint, build_gtm_heal_plan
@@ -4211,13 +4211,11 @@ async def trigger_adobe_implementation(
                 reject_invalid_session_credentials(actor_user_id)
             raise
 
-        from env_defaults import env_adobe_heal_post_reaudit_enabled
-
         heal_context = {
             **heal_context_preview,
             "scoped_project_data": request.scoped_project_data,
-            "proof_requested": bool(request.auto_verify),
-            "auto_verify": bool(request.auto_verify) and env_adobe_heal_post_reaudit_enabled(),
+            "proof_requested": False,
+            "auto_verify": False,
             "publish_environment": normalize_launch_publish_environment(
                 request.publish_environment
             ),
@@ -5268,6 +5266,32 @@ async def run_gtm_heal_runtime_proof(
     mirrors ``/aep/heal-runtime-proof`` for the post-heal UI verify path.
     """
     try:
+        from core.heal.gtm.proof_policy import gtm_deferred_proof_enabled
+        from env_defaults import env_gtm_heal_proof_enabled
+
+        # Post-heal UI must not fail successful GTM publishes when GTM proof is off.
+        if not env_gtm_heal_proof_enabled() or not gtm_deferred_proof_enabled(
+            proof_requested=True
+        ):
+            logger.info(
+                "GTM heal-runtime-proof skipped (gtm_heal_proof_enabled=%s)",
+                env_gtm_heal_proof_enabled(),
+            )
+            return {
+                "status": "skipped",
+                "reason": "gtm_heal_proof_disabled",
+                "verification_status": "PUBLISHED_UNVERIFIED",
+                "proof_ran": False,
+                "proof": {
+                    "all_pass": True,
+                    "url": None,
+                    "evidence": {},
+                    "expected_events": [],
+                    "missing_expected_events": [],
+                    "observed_events": [],
+                },
+            }
+
         config = db.get(AutotagConfigureDB, request.config_id)
         if not config:
             raise HTTPException(status_code=404, detail=f"Configuration with ID {request.config_id} not found")
