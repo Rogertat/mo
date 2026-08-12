@@ -72,7 +72,7 @@ from core.jobs.audit_enqueue_contract import (
     log_audit_trace,
 )
 from core.jobs.enqueue_scan import TRIGGER_MANUAL, TRIGGER_RUN_NOW
-from core.celery_audit_consumer import handle
+from core.celery_audit_consumer import handle, handle_multiple_urls
 import json
 import traceback
 import logging
@@ -5093,15 +5093,17 @@ async def audit_page(
         audit_types_requested=None,
     )
     audit_id = int(record.id)
-    handle.delay(
-        json.dumps(
-            {
-                "request": request.model_dump(mode="json"),
-                "audit_id": audit_id,
-                "audit_session_id": audit_session_id,
-            }
-        )
+    task_payload = json.dumps(
+        {
+            "request": request.model_dump(mode="json"),
+            "audit_id": audit_id,
+            "audit_session_id": audit_session_id,
+        }
     )
+    if request.scan_type == SCAN_TYPE_DEEP or request.urls:
+        handle_multiple_urls.delay(task_payload)
+    else:
+        handle.delay(task_payload)
     return AnalyticsPresenceAuditResponse(
         audit_session_id=audit_session_id,
         status="RUNNING",
