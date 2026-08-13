@@ -561,6 +561,30 @@ async def _wait_for_tracking(
         await asyncio.sleep(0.05)
 
 
+_NON_MULTI_ACTIONS = (
+    "page_load",
+    "observe",
+    "scroll",
+    "scroll_h",
+    "hover",
+    "fill",
+    "fill_submit",
+    "form",
+)
+
+
+async def _is_visible(tab, el) -> bool:
+    try:
+        remote = await tab.send(cdp.dom.resolve_node(backend_node_id=el.backend_node_id))
+        quads = await tab.send(cdp.dom.get_content_quads(object_id=remote.object_id))
+    except Exception:
+        return False
+    if not quads:
+        return False
+    left, top, right, _, _, bottom, _, _ = quads[0]
+    return (right - left) > 0 and (bottom - top) > 0
+
+
 async def pick(tab, selector):
     try:
         nodes = await tab.query_selector_all(selector)
@@ -568,15 +592,7 @@ async def pick(tab, selector):
         logger.debug("query_selector_all failed selector=%s err=%s", selector[:120], exc)
         return None
     for el in nodes or []:
-        try:
-            remote = await tab.send(cdp.dom.resolve_node(backend_node_id=el.backend_node_id))
-            quads = await tab.send(cdp.dom.get_content_quads(object_id=remote.object_id))
-        except Exception:
-            continue
-        if not quads:
-            continue
-        left, top, right, _, _, bottom, _, _ = quads[0]
-        if (right - left) > 0 and (bottom - top) > 0:
+        if await _is_visible(tab, el):
             return el
     return None
 
@@ -607,6 +623,25 @@ async def act(tab, spec):
             getattr(spec, "action", None),
             exc,
         )
+
+
+async def _start_chromium(headless: bool) -> Any:
+    """Start Chromium via nodriver; retry a few times on transient CDP attach failures."""
+    browser = None
+    browser_open_attempt = 0
+    while browser is None and browser_open_attempt < 3:
+        try:
+            browser = await uc.start(headless=headless)
+        except Exception as exc:
+            browser_open_attempt += 1
+            logger.warning(
+                "chromium start attempt %s failed: %s",
+                browser_open_attempt,
+                exc,
+            )
+            if browser_open_attempt < 3:
+                await asyncio.sleep(2)
+    return browser
 
 
 async def visit_page(
@@ -662,9 +697,34 @@ async def visit_page(
         beacon_miss_s=_beacon_miss_s(),
         page_load_wait_s=_page_load_wait_s(),
     )
+    _append_move(audit_id, "chromium_launch_start", url=url, headless=headless)
+    browser = await _start_chromium(headless)
+    if browser is None:
+        _append_move(
+            audit_id,
+            "chromium_launch_failed",
+            url=url,
+            headless=headless,
+            error="chromium start failed after 3 attempts; skipping page",
+        )
+        _append_move(
+            audit_id,
+            "page_visit_skipped",
+            url=url,
+            attempted=0,
+            passed=0,
+            total_n=scenario_offset,
+            headless=headless,
+        )
+        _log_page_done(
+            audit_session_id,
+            url,
+            scenarios=page_scenarios,
+            attempted=0,
+            passed=0,
+        )
+        return 0, 0, scenario_offset
     try:
-        _append_move(audit_id, "chromium_launch_start", url=url, headless=headless)
-        browser = await uc.start(headless=headless)
         _append_move(audit_id, "chromium_launch_ok", url=url, headless=headless)
         tab = await browser.get("about:blank")
         await tab.send(cdp.network.enable())
@@ -709,7 +769,6 @@ async def visit_page(
         with get_db_session() as db:
             pending_commits = 0
             for key in ordered_keys:
-                print(f"Processing scope: {key}, time: {_utc_now_iso()}")
                 spec = specs.get(key)
                 if spec is None:
                     _append_move(
@@ -746,6 +805,7 @@ async def visit_page(
                 )
                 prefer = _prefer_kind_for_key(key, str(getattr(spec, "action", "") or ""))
                 t0 = time.monotonic()
+                hit_batches: List[Tuple[List[Dict[str, Any]], float]] = []
                 try:
                     if key == "page_load":
                         await _drain_js_beacons(tab, bucket)
@@ -758,8 +818,8 @@ async def visit_page(
                         )
                         if not hits:
                             hits = page_load_hits or []
-                        duration_s = page_load_duration_s
-                    else:
+                        hit_batches.append((hits, page_load_duration_s))
+                    elif spec.action in _NON_MULTI_ACTIONS:
                         before = len(bucket)
                         await act(tab, spec)
                         hits = await _wait_for_tracking(
@@ -770,7 +830,56 @@ async def visit_page(
                             prefer=prefer,
                             tab=tab,
                         )
-                        duration_s = time.monotonic() - t0
+                        hit_batches.append((hits, time.monotonic() - t0))
+                    else:
+                        i = 0
+                        while True:
+                            try:
+                                nodes = await tab.query_selector_all(spec.selector)
+                            except Exception:
+                                nodes = []
+                            els = []
+                            for el in nodes or []:
+                                if await _is_visible(tab, el):
+                                    els.append(el)
+                            if i >= len(els):
+                                if i == 0:
+                                    hit_batches.append(([], time.monotonic() - t0))
+                                break
+                            before = len(bucket)
+                            try:
+                                page_url = await tab.evaluate("location.href")
+                            except Exception:
+                                page_url = url
+                            try:
+                                await els[i].click()
+                            except Exception as click_exc:
+                                logger.warning(
+                                    "multi-click failed key=%s index=%s err=%s",
+                                    key,
+                                    i,
+                                    click_exc,
+                                )
+                                hit_batches.append(([], time.monotonic() - t0))
+                                i += 1
+                                continue
+                            hits = await _wait_for_tracking(
+                                platform,
+                                platform_id,
+                                bucket,
+                                before,
+                                prefer=prefer,
+                                tab=tab,
+                            )
+                            hit_batches.append((hits, time.monotonic() - t0))
+                            i += 1
+                            try:
+                                current_url = await tab.evaluate("location.href")
+                            except Exception:
+                                current_url = page_url
+                            if current_url != page_url:
+                                await tab.get(url)
+                                await asyncio.sleep(1.0)
                 except Exception as exc:
                     logger.warning(
                         "interaction loop failed key=%s url=%s err=%s",
@@ -778,8 +887,8 @@ async def visit_page(
                         url,
                         exc,
                     )
-                    hits = []
-                    duration_s = time.monotonic() - t0
+                    if not hit_batches:
+                        hit_batches.append(([], time.monotonic() - t0))
                     _append_move(
                         audit_id,
                         "interaction_error",
@@ -787,77 +896,78 @@ async def visit_page(
                         key=key,
                         error=str(exc)[:300],
                     )
-                evidence_urls = _hit_urls(hits)
-                kinds = [_classify_hit(platform_id, h) for h in hits[:5]]
-                n += 1
-                if evidence_urls:
-                    passed += 1
-                status = "PASS" if evidence_urls else "FAIL"
-                scenario_id = f"scenario_{scenario_offset + n}"
-                db.add(
-                    AnalyticsPresenceScenarioDB(
-                        audit_id=audit_id,
-                        scenario_id=scenario_id,
-                        scenario_title=spec.label,
-                        status=status,
-                        source_url=url,
-                        interaction_filter_key=key,
-                        evidence=evidence_urls[:3],
+                last_key = key == ordered_keys[-1] if ordered_keys else True
+                for batch_idx, (hits, duration_s) in enumerate(hit_batches):
+                    evidence_urls = _hit_urls(hits)
+                    kinds = [_classify_hit(platform_id, h) for h in hits[:5]]
+                    n += 1
+                    if evidence_urls:
+                        passed += 1
+                    status = "PASS" if evidence_urls else "FAIL"
+                    scenario_id = f"scenario_{scenario_offset + n}"
+                    db.add(
+                        AnalyticsPresenceScenarioDB(
+                            audit_id=audit_id,
+                            scenario_id=scenario_id,
+                            scenario_title=spec.label,
+                            status=status,
+                            source_url=url,
+                            interaction_filter_key=key,
+                            evidence=evidence_urls[:3],
+                        )
                     )
-                )
-                page_scenarios.append(
-                    {
-                        "scenario_id": scenario_id,
-                        "scenario_title": spec.label,
-                        "status": status,
-                        "interaction_filter_key": key,
-                        "source_url": url,
-                        "evidence": evidence_urls[:5],
-                        "element_metadata": {
-                            "selector": getattr(spec, "selector", None),
-                            "control_label": spec.label,
-                            "prefer_kind": prefer,
-                            "observed_kinds": kinds,
-                        },
-                    }
-                )
-                _log_interaction_result(
-                    audit_session_id,
-                    url=url,
-                    key=key,
-                    action=str(getattr(spec, "action", "") or "observe"),
-                    label=str(spec.label or key),
-                    index=n,
-                    status=status,
-                    hits=evidence_urls,
-                    selector=str(getattr(spec, "selector", "") or "") or None,
-                    duration_s=duration_s,
-                    note=f"prefer={prefer}; kinds={','.join(kinds) or 'none'}",
-                )
-                pending_commits += 1
-                if pending_commits >= commit_every or status == "PASS":
-                    db.commit()
-                    pending_commits = 0
-                # Persist progress periodically (and always on PASS) for realtime UI.
-                should_persist = (
-                    status == "PASS"
-                    or n == 1
-                    or n % progress_every == 0
-                    or n == len(ordered_keys)
-                )
-                _append_move(
-                    audit_id,
-                    "interaction_done",
-                    persist=should_persist,
-                    url=url,
-                    key=key,
-                    status=status,
-                    hit_count=len(evidence_urls),
-                    prefer_kind=prefer,
-                    observed_kinds=kinds,
-                    total_n=scenario_offset + n,
-                    passed=passed,
-                )
+                    page_scenarios.append(
+                        {
+                            "scenario_id": scenario_id,
+                            "scenario_title": spec.label,
+                            "status": status,
+                            "interaction_filter_key": key,
+                            "source_url": url,
+                            "evidence": evidence_urls[:5],
+                            "element_metadata": {
+                                "selector": getattr(spec, "selector", None),
+                                "control_label": spec.label,
+                                "prefer_kind": prefer,
+                                "observed_kinds": kinds,
+                            },
+                        }
+                    )
+                    _log_interaction_result(
+                        audit_session_id,
+                        url=url,
+                        key=key,
+                        action=str(getattr(spec, "action", "") or "observe"),
+                        label=str(spec.label or key),
+                        index=n,
+                        status=status,
+                        hits=evidence_urls,
+                        selector=str(getattr(spec, "selector", "") or "") or None,
+                        duration_s=duration_s,
+                        note=f"prefer={prefer}; kinds={','.join(kinds) or 'none'}",
+                    )
+                    pending_commits += 1
+                    if pending_commits >= commit_every or status == "PASS":
+                        db.commit()
+                        pending_commits = 0
+                    should_persist = (
+                        status == "PASS"
+                        or n == 1
+                        or n % progress_every == 0
+                        or (last_key and batch_idx == len(hit_batches) - 1)
+                    )
+                    _append_move(
+                        audit_id,
+                        "interaction_done",
+                        persist=should_persist,
+                        url=url,
+                        key=key,
+                        status=status,
+                        hit_count=len(evidence_urls),
+                        prefer_kind=prefer,
+                        observed_kinds=kinds,
+                        total_n=scenario_offset + n,
+                        passed=passed,
+                    )
             if pending_commits:
                 db.commit()
         # Alloy Page View often arrives after the initial wait (consent / Launch).

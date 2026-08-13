@@ -10,13 +10,13 @@ describe("matchScenarioUrlToRequestedBucket", () => {
     expect(bucket).toBe("https://luma.enablementadobe.com/")
   })
 
-  it("maps audit root URL to requested bucket when paths match host", () => {
+  it("does not collapse distinct paths onto a single requested URL", () => {
     const requested = ["https://luma.enablementadobe.com/"]
     const bucket = matchScenarioUrlToRequestedBucket(
       "https://luma.enablementadobe.com/en",
       requested
     )
-    expect(bucket).toBe("https://luma.enablementadobe.com/")
+    expect(bucket).toBeNull()
   })
 })
 
