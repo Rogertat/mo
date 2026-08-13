@@ -66,7 +66,9 @@ async def refresh_rule_components(
 ) -> None:
     """Replace rule components safely: create new chain, then delete old."""
     old_component_ids: List[str] = []
-    list_response = await client.get(
+    list_response = await service._reactor_request(
+        client,
+        "GET",
         f"{service.base_url}/rules/{rule_id}/rule_components",
         headers=headers,
     )
@@ -97,7 +99,9 @@ async def refresh_rule_components(
     new_component_ids: List[str] = []
     try:
         for payload in component_payloads:
-            response = await client.post(component_url, json=payload, headers=headers)
+            response = await service._reactor_request(
+                client, "POST", component_url, json=payload, headers=headers
+            )
             if response.status_code not in (200, 201):
                 component_name = (
                     (payload.get("data") or {}).get("attributes") or {}
@@ -110,13 +114,17 @@ async def refresh_rule_components(
                 new_component_ids.append(created_id)
 
         for component_id in old_component_ids:
-            await client.delete(
+            await service._reactor_request(
+                client,
+                "DELETE",
                 f"{service.base_url}/rule_components/{component_id}",
                 headers=headers,
             )
     except Exception:
         for component_id in new_component_ids:
-            await client.delete(
+            await service._reactor_request(
+                client,
+                "DELETE",
                 f"{service.base_url}/rule_components/{component_id}",
                 headers=headers,
             )
@@ -159,7 +167,9 @@ async def heal_update_existing_rule(
         global_page_beacon_exists=global_page_beacon_exists,
     )
     scenario_id = str(rule.get("scenario_id") or "").strip() or None
-    list_response = await client.get(
+    list_response = await service._reactor_request(
+        client,
+        "GET",
         f"{service.base_url}/rules/{rule_id}/rule_components",
         headers=headers,
     )
@@ -421,7 +431,9 @@ async def create_rules(
                     "type": "rules",
                 }
             }
-            rule_response = await client.post(rule_url, json=rule_payload, headers=headers)
+            rule_response = await service._reactor_request(
+                client, "POST", rule_url, json=rule_payload, headers=headers
+            )
 
             if rule_response.status_code not in (200, 201):
                 if reuse_existing:

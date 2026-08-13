@@ -1,0 +1,2987 @@
+"use client"
+
+import { useCallback, useEffect, useMemo, useState } from "react"
+import {
+  AlertCircle,
+  ArrowDown,
+  ArrowLeft,
+  ArrowUp,
+  ArrowUpDown,
+  Calendar,
+  ChevronDown,
+  ChevronRight,
+  ChevronUp,
+  FileText,
+  Filter,
+  LayoutGrid,
+  Loader2,
+  RotateCcw,
+  Search,
+  ThumbsUp,
+  AlertTriangle,
+  EyeOff,
+} from "lucide-react"
+import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
+import { Checkbox } from "@/components/ui/checkbox"
+import { Input } from "@/components/ui/input"
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from "@/components/ui/tooltip"
+import { cn } from "@/lib/utils"
+import {
+  AuditApiService,
+  type WebsiteMenuLabelNode,
+  type WebsiteMenuLabelUrls,
+  type WebsiteMenuPageResult,
+  type WebsiteMenuResults,
+  type WebsiteMenuStateDistribution,
+  type WebsiteMenuUrlScenario,
+} from "@/lib/audit-api"
+import {
+  buildHealStatusDisplayEvent,
+  healRecordStorageKey,
+  isHealRecordReadyForRollback,
+  type AuditHealRecord,
+} from "@/lib/audit-heal-records"
+import {
+  AuditHealHistoryProvider,
+  AuditHealStatusCell,
+} from "@/components/audit-heal-status-cell"
+import type { DeployProgressSnapshot } from "@/components/gtm-deploy-progress-dialog"
+import type { RollbackProgressSnapshot } from "@/components/aep-rollback-progress-dialog"
+import { useRegionalTime } from "@/context/regional-time-context"
+import {
+  enrichAuditRow,
+  getMistrackedDetailDisplay,
+  type AuditRowContext,
+} from "@/lib/audit-interaction-utils"
+
+type PagesPanelState =
+  | { status: "loading" }
+  | { status: "error"; message: string }
+  | { status: "ready"; data: WebsiteMenuLabelUrls }
+
+export type WebsiteMenuHealActions = {
+  readonly healRecords?: Record<string, AuditHealRecord>
+  readonly deployConfigured?: boolean
+  readonly isEditorUser?: boolean
+  readonly isViewerUser?: boolean
+  readonly hasProject?: boolean
+  readonly connectDisabledTitle?: string
+  readonly deployPlatform?: string
+  /** True while a heal deploy/request is starting or polling in the background. */
+  readonly healRunning?: boolean
+  readonly activeHealRowKeys?: readonly string[]
+  readonly deploySnapshot?: DeployProgressSnapshot | null
+  readonly onOpenDeployProgress?: () => void
+  readonly rollingBackRowKey?: string | null
+  readonly activeRollbackRowKeys?: readonly string[]
+  readonly rollbackSnapshot?: RollbackProgressSnapshot | null
+  readonly onOpenRollbackProgress?: () => void
+  readonly onRequestHeal?: (args: {
+    url: string
+    categories: string[]
+    rows: Array<{
+      category?: string
+      scenario_id?: string
+      scenario_title?: string
+      interaction_type?: string
+      details?: string
+      status?: string
+      evidence?: string[]
+      recommendation?: string
+      interaction_filter_key?: string | null
+      element_metadata?: Record<string, unknown> | null
+      expected_contract?: Record<string, unknown> | null
+      observed_contract?: Record<string, unknown> | null
+      gap_code?: string | null
+      source_url?: string
+    }>
+    rowKeys: string[]
+  }) => void
+  readonly onRequestRollback?: (
+    storageKey: string,
+    rowContext?: { scenario_title?: string; details?: string }
+  ) => void
+  readonly onRequestBulkRollback?: (storageKeys: string[]) => void
+}
+
+const ROLLBACK_BUTTON_CLASS =
+  "h-7 max-w-full border-amber-200 px-2 text-[11px] font-medium text-amber-800 hover:bg-amber-50 hover:text-amber-900 disabled:opacity-50"
+
+function menuRollbackProgressUi(opts: {
+  failed: boolean
+  done: boolean
+  progress: number
+}): { label: string; borderClass: string; fillClass: string } {
+  if (opts.failed) {
+    return {
+      label: "Failed",
+      borderClass: "border-red-500 text-red-700",
+      fillClass: "bg-red-100",
+    }
+  }
+  if (opts.done) {
+    return {
+      label: "Done",
+      borderClass: "border-emerald-600 text-emerald-700",
+      fillClass: "bg-emerald-100",
+    }
+  }
+  return {
+    label: `${opts.progress}%`,
+    borderClass: "border-amber-600 text-amber-800",
+    fillClass: "bg-amber-100",
+  }
+}
+
+function menuDeployProgressUi(opts: {
+  failed: boolean
+  cancelled: boolean
+  done: boolean
+  progress: number
+}): { label: string; borderClass: string; fillClass: string } {
+  if (opts.failed) {
+    return {
+      label: "Failed",
+      borderClass: "border-red-500 text-red-700",
+      fillClass: "bg-red-100",
+    }
+  }
+  if (opts.cancelled) {
+    return {
+      label: "Cancelled",
+      borderClass: "border-slate-400 text-slate-700",
+      fillClass: "bg-slate-100",
+    }
+  }
+  if (opts.done) {
+    return {
+      label: "Done",
+      borderClass: "border-emerald-600 text-emerald-700",
+      fillClass: "bg-emerald-100",
+    }
+  }
+  return {
+    label: `${opts.progress}%`,
+    borderClass: "border-green-600 text-green-700",
+    fillClass: "bg-green-100",
+  }
+}
+
+const AUTO_HEAL_BUTTON_CLASS =
+  "h-7 max-w-full border-green-600 px-2 text-[11px] font-medium text-green-600 hover:bg-green-50 hover:text-green-700 disabled:opacity-50"
+
+const BULK_HEAL_BUTTON_CLASS =
+  "h-8 border-green-600 px-3 text-xs font-semibold text-green-700 hover:bg-green-50 hover:text-green-800 disabled:opacity-50"
+
+const BULK_HEAL_ALL_BUTTON_CLASS =
+  "h-8 bg-[#198754] px-3 text-xs font-semibold text-white hover:bg-[#157347] disabled:opacity-50"
+
+const BULK_ROLLBACK_BUTTON_CLASS =
+  "h-8 border-amber-600 px-3 text-xs font-semibold text-amber-800 hover:bg-amber-50 hover:text-amber-900 disabled:opacity-50"
+
+const BULK_ROLLBACK_ALL_BUTTON_CLASS =
+  "h-8 bg-amber-600 px-3 text-xs font-semibold text-white hover:bg-amber-700 disabled:opacity-50"
+
+const MENU_TABLE_HEAD_CLASS =
+  "overflow-hidden px-2.5 py-2 text-left text-[13px] font-bold text-black text-ellipsis whitespace-nowrap"
+
+type MenuSortColumn =
+  | "menu_item"
+  | "urls"
+  | "interactions"
+  | "accurate"
+  | "mistracked"
+  | "dark_data"
+  | "unutilized"
+  | "state_distribution"
+
+type ScenarioSortColumn =
+  | "interaction_type"
+  | "issue_type"
+  | "metadata"
+  | "detail"
+  | "technical_fix"
+
+type SortDirection = "asc" | "desc"
+
+function compareText(a: string, b: string): number {
+  return a.localeCompare(b, undefined, { sensitivity: "base", numeric: true })
+}
+
+function compareSortValues(
+  av: string | number,
+  bv: string | number,
+  direction: SortDirection
+): number {
+  const cmp =
+    typeof av === "number" && typeof bv === "number"
+      ? av - bv
+      : compareText(String(av), String(bv))
+  return direction === "asc" ? cmp : -cmp
+}
+
+function menuNodeSortValue(
+  node: WebsiteMenuLabelNode,
+  column: MenuSortColumn
+): string | number {
+  if (column === "menu_item") return String(node.label ?? "")
+  if (column === "urls") return Number(node.urls) || 0
+  if (column === "interactions") return Number(node.interactions) || 0
+  if (column === "accurate") return Number(node.accurate) || 0
+  if (column === "mistracked") return Number(node.mistracked) || 0
+  if (column === "dark_data") return Number(node.dark_data) || 0
+  if (column === "unutilized") return Number(node.unutilized) || 0
+  const dist = node.state_distribution
+  const accurate = Number(dist?.accurate ?? node.accurate) || 0
+  const mistracked = Number(dist?.mistracked ?? node.mistracked) || 0
+  const darkData = Number(dist?.dark_data ?? node.dark_data) || 0
+  const unutilized = Number(dist?.unutilized ?? node.unutilized) || 0
+  const total = accurate + mistracked + darkData + unutilized
+  return total > 0 ? accurate / total : 0
+}
+
+function sortMenuNodes(
+  nodes: WebsiteMenuLabelNode[],
+  column: MenuSortColumn,
+  direction: SortDirection
+): WebsiteMenuLabelNode[] {
+  const sorted = [...nodes].sort((a, b) =>
+    compareSortValues(menuNodeSortValue(a, column), menuNodeSortValue(b, column), direction)
+  )
+  return sorted.map((node) => ({
+    ...node,
+    children: node.children?.length
+      ? sortMenuNodes(node.children, column, direction)
+      : node.children,
+  }))
+}
+
+type MenuIssueStateFilter = "accurate" | "mistracked" | "dark_data" | "unutilized"
+
+const MENU_ISSUE_STATE_FILTERS: ReadonlyArray<{
+  value: MenuIssueStateFilter
+  label: string
+}> = [
+  { value: "accurate", label: "Accurate" },
+  { value: "mistracked", label: "Mistracked" },
+  { value: "dark_data", label: "Dark Data" },
+  { value: "unutilized", label: "Unutilized" },
+]
+
+function menuNodeHasIssueState(
+  node: WebsiteMenuLabelNode,
+  state: MenuIssueStateFilter
+): boolean {
+  if (state === "accurate") return (Number(node.accurate) || 0) > 0
+  if (state === "mistracked") return (Number(node.mistracked) || 0) > 0
+  if (state === "dark_data") return (Number(node.dark_data) || 0) > 0
+  return (Number(node.unutilized) || 0) > 0
+}
+
+function menuNodeMatchesSearch(node: WebsiteMenuLabelNode, query: string): boolean {
+  if (!query) return true
+  const label = String(node.label ?? "").toLowerCase()
+  const subtitle = String(node.subtitle ?? "").toLowerCase()
+  return label.includes(query) || subtitle.includes(query)
+}
+
+function menuNodeMatchesStates(
+  node: WebsiteMenuLabelNode,
+  states: readonly MenuIssueStateFilter[]
+): boolean {
+  if (states.length === 0) return true
+  return states.some((state) => menuNodeHasIssueState(node, state))
+}
+
+function filterMenuNodesByState(
+  nodes: WebsiteMenuLabelNode[],
+  states: readonly MenuIssueStateFilter[]
+): WebsiteMenuLabelNode[] {
+  if (states.length === 0) return nodes
+  return nodes.flatMap((node) => {
+    const children = filterMenuNodesByState(node.children ?? [], states)
+    if (menuNodeMatchesStates(node, states) || children.length > 0) {
+      return [{ ...node, children }]
+    }
+    return []
+  })
+}
+
+function filterMenuNodes(
+  nodes: WebsiteMenuLabelNode[],
+  searchQuery: string,
+  states: readonly MenuIssueStateFilter[]
+): WebsiteMenuLabelNode[] {
+  const query = searchQuery.trim().toLowerCase()
+  if (!query && states.length === 0) return nodes
+
+  return nodes.flatMap((node) => {
+    const selfSearch = menuNodeMatchesSearch(node, query)
+    const selfState = menuNodeMatchesStates(node, states)
+    const filteredChildren = filterMenuNodes(node.children ?? [], searchQuery, states)
+
+    if (selfSearch && selfState) {
+      const children =
+        filteredChildren.length > 0
+          ? filteredChildren
+          : filterMenuNodesByState(node.children ?? [], states)
+      return [{ ...node, children }]
+    }
+    if (filteredChildren.length > 0) {
+      return [{ ...node, children: filteredChildren }]
+    }
+    return []
+  })
+}
+
+function collectExpandableKeys(nodes: WebsiteMenuLabelNode[]): string[] {
+  const keys: string[] = []
+  for (const node of nodes) {
+    if (node.children?.length) {
+      keys.push(node.key)
+      keys.push(...collectExpandableKeys(node.children))
+    }
+  }
+  return keys
+}
+
+function scenarioSortValue(
+  scenario: WebsiteMenuUrlScenario,
+  column: ScenarioSortColumn,
+  display?: { metadata: string; detail: string; technicalFix: string }
+): string {
+  if (column === "interaction_type") return String(scenario.interaction_type ?? "")
+  if (column === "issue_type") return String(scenario.issue_type ?? "")
+  if (column === "technical_fix") {
+    return display?.technicalFix || String(scenario.technical_fix || scenario.recommendation || "")
+  }
+  if (column === "detail") {
+    return display?.detail || String(scenario.details || scenario.detail || "")
+  }
+  return display?.metadata || String(scenario.metadata ?? "")
+}
+
+function SortableTh({
+  label,
+  column,
+  activeColumn,
+  direction,
+  onSort,
+  className,
+  align = "left",
+}: Readonly<{
+  label: string
+  column: string
+  activeColumn: string | null
+  direction: SortDirection
+  onSort: (column: string) => void
+  className?: string
+  align?: "left" | "center"
+}>) {
+  const active = activeColumn === column
+  return (
+    <th className={cn(MENU_TABLE_HEAD_CLASS, align === "center" && "text-center", className)}>
+      <button
+        type="button"
+        className={cn(
+          "inline-flex max-w-full items-center gap-1 overflow-hidden text-ellipsis text-[13px] font-bold text-black",
+          align === "center" && "justify-center"
+        )}
+        onClick={() => onSort(column)}
+        title={`Sort by ${label}`}
+      >
+        {label}
+        {!active && <ArrowUpDown className="ml-1 h-3.5 w-3.5 shrink-0 text-gray-400" />}
+        {active && direction === "asc" && (
+          <ArrowUp className="ml-1 h-3.5 w-3.5 shrink-0 text-black" />
+        )}
+        {active && direction === "desc" && (
+          <ArrowDown className="ml-1 h-3.5 w-3.5 shrink-0 text-black" />
+        )}
+      </button>
+    </th>
+  )
+}
+
+function scenarioRowKey(scenario: WebsiteMenuUrlScenario, index: number): string {
+  const scenarioId = String(scenario.scenario_id ?? "").trim() || "scenario"
+  const title = String(scenario.scenario_title ?? scenario.tracking_event ?? "").trim()
+  return `${scenarioId}::${title}::${index}`
+}
+
+function scenarioCategory(scenario: WebsiteMenuUrlScenario): string {
+  return (
+    String(scenario.interaction_filter_key ?? "").trim() ||
+    String(scenario.interaction_type ?? "").trim() ||
+    String(scenario.issue_type ?? "").trim() ||
+    "issue"
+  )
+}
+
+function scenarioInteractionLabel(scenario: WebsiteMenuUrlScenario): string {
+  return (
+    String(scenario.interaction_type ?? "").trim() ||
+    String(scenario.scenario_title ?? "").trim() ||
+    String(scenario.tracking_event ?? "").trim()
+  )
+}
+
+function healRowFromScenario(scenario: WebsiteMenuUrlScenario, pageUrl: string) {
+  const category = scenarioCategory(scenario)
+  const interactionLabel = scenarioInteractionLabel(scenario)
+  return {
+    category,
+    scenario_id: scenario.scenario_id,
+    scenario_title: interactionLabel || scenario.tracking_event,
+    interaction_type: String(scenario.interaction_type ?? "").trim() || undefined,
+    details:
+      scenario.detail ||
+      scenario.details ||
+      scenario.issue_type ||
+      undefined,
+    status: scenario.status,
+    evidence: scenario.evidence,
+    recommendation: scenario.recommendation || undefined,
+    interaction_filter_key: scenario.interaction_filter_key ?? null,
+    gap_code: scenario.gap_code ?? null,
+    expected_contract: scenario.expected_contract ?? null,
+    observed_contract: scenario.observed_contract ?? null,
+    element_metadata: scenario.element_metadata ?? null,
+    source_url: pageUrl,
+  }
+}
+
+function scoreChipClass(score: number | null, overallStatus?: string | null): {
+  label: string
+  bg: string
+  text: string
+} {
+  const status = String(overallStatus ?? "").toUpperCase()
+  if (status === "CANCELLED" || status === "CANCELED") {
+    return { label: "Cancelled", bg: "bg-[#EF6C00]", text: "text-white" }
+  }
+  if (status === "FAILED" || status === "ERROR") {
+    return { label: "Failed", bg: "bg-[#C62828]", text: "text-white" }
+  }
+  if (score == null || !Number.isFinite(score)) {
+    return { label: status || "—", bg: "bg-[#4B5563]", text: "text-white" }
+  }
+  if (score >= 90) return { label: "Excellent", bg: "bg-[#198754]", text: "text-white" }
+  if (score >= 75) return { label: "Good", bg: "bg-[#2E7D32]", text: "text-white" }
+  if (score >= 60) return { label: "Fair", bg: "bg-[#EF6C00]", text: "text-white" }
+  if (score >= 40) return { label: "Poor", bg: "bg-[#E65100]", text: "text-white" }
+  return { label: "Critical", bg: "bg-[#C62828]", text: "text-white" }
+}
+
+function getArcPath(startAngle: number, endAngle: number): string {
+  const start = ((startAngle - 180) * Math.PI) / 180
+  const end = ((endAngle - 180) * Math.PI) / 180
+  const x1 = 120 + 90 * Math.cos(start)
+  const y1 = 110 + 90 * Math.sin(start)
+  const x2 = 120 + 90 * Math.cos(end)
+  const y2 = 110 + 90 * Math.sin(end)
+  const large = endAngle - startAngle > 180 ? 1 : 0
+  return `M ${x1} ${y1} A 90 90 0 ${large} 1 ${x2} ${y2}`
+}
+
+function healthScoreStrokeColor(score: number): string {
+  if (score >= 75) return "#198754"
+  if (score >= 60) return "#EF6C00"
+  return "#C62828"
+}
+
+function formatCount(value: number | null | undefined): string {
+  const n = Number(value ?? 0)
+  if (!Number.isFinite(n)) return "0"
+  return n.toLocaleString("en-US")
+}
+
+function formatPercent(value: number): string {
+  if (!Number.isFinite(value)) return "0%"
+  const rounded = Math.round(value * 10) / 10
+  return Number.isInteger(rounded) ? `${rounded}%` : `${rounded.toFixed(1)}%`
+}
+
+function StateDistributionBar({
+  distribution,
+}: Readonly<{ distribution?: WebsiteMenuStateDistribution | null }>) {
+  const accurate = Math.max(0, Number(distribution?.accurate ?? 0))
+  const mistracked = Math.max(0, Number(distribution?.mistracked ?? 0))
+  const darkData = Math.max(0, Number(distribution?.dark_data ?? 0))
+  const unutilized = Math.max(0, Number(distribution?.unutilized ?? 0))
+  const total = accurate + mistracked + darkData + unutilized
+
+  const allSegments = [
+    { key: "accurate", value: accurate, color: "#22C55E", label: "Accurate" },
+    { key: "mistracked", value: mistracked, color: "#F97316", label: "Mistracked" },
+    { key: "dark_data", value: darkData, color: "#475569", label: "Dark Data" },
+    { key: "unutilized", value: unutilized, color: "#3B82F6", label: "Unutilized" },
+  ]
+  const activeSegments = allSegments.filter((s) => s.value > 0)
+
+  const bar = (
+    <div className="w-full min-w-[120px]">
+      {total <= 0 ? (
+        <>
+          <div className="h-2 w-full rounded-full bg-[#E8EDF2]" />
+          <div className="mt-1 text-[11px] tabular-nums text-[#94A3B8]">0%</div>
+        </>
+      ) : (
+        <>
+          <div
+            className="flex h-2 w-full overflow-hidden rounded-full bg-[#E8EDF2]"
+            role="img"
+            aria-label={`Accurate ${accurate}%, Mistracked ${mistracked}%, Dark Data ${darkData}%, Unutilized ${unutilized}%`}
+          >
+            {activeSegments.map((segment) => (
+              <div
+                key={segment.key}
+                className="h-full min-w-0"
+                style={{
+                  flexGrow: segment.value,
+                  flexShrink: 0,
+                  flexBasis: 0,
+                  backgroundColor: segment.color,
+                }}
+              />
+            ))}
+          </div>
+          <div className="mt-1 flex flex-wrap gap-x-2 gap-y-0.5 text-[11px] leading-tight tabular-nums">
+            {activeSegments.map((segment) => (
+              <span key={segment.key} className="inline-flex items-center gap-1 text-[#5F6368]">
+                <span
+                  className="inline-block h-1.5 w-1.5 shrink-0 rounded-sm"
+                  style={{ backgroundColor: segment.color }}
+                  aria-hidden
+                />
+                {formatPercent(segment.value)}
+              </span>
+            ))}
+          </div>
+        </>
+      )}
+    </div>
+  )
+
+  return (
+    <TooltipProvider delayDuration={200}>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <div
+            className="w-full cursor-help"
+            onClick={(event) => event.stopPropagation()}
+            onKeyDown={(event) => event.stopPropagation()}
+          >
+            {bar}
+          </div>
+        </TooltipTrigger>
+        <TooltipContent
+          side="top"
+          collisionPadding={16}
+          className="z-[80] w-[220px] border border-[#E5E7EB] bg-white p-3 text-[#202124] shadow-lg"
+        >
+          <p className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-[#5F6368]">
+            State distribution
+          </p>
+          {total > 0 ? (
+            <div className="mb-2.5 flex h-2.5 w-full overflow-hidden rounded-full bg-[#E8EDF2]">
+              {activeSegments.map((segment) => (
+                <div
+                  key={`tip-bar-${segment.key}`}
+                  className="h-full min-w-0"
+                  style={{
+                    flexGrow: segment.value,
+                    flexShrink: 0,
+                    flexBasis: 0,
+                    backgroundColor: segment.color,
+                  }}
+                />
+              ))}
+            </div>
+          ) : (
+            <div className="mb-2.5 h-2.5 w-full rounded-full bg-[#E8EDF2]" />
+          )}
+          <ul className="space-y-1.5">
+            {allSegments.map((segment) => (
+              <li
+                key={`tip-${segment.key}`}
+                className="flex items-center justify-between gap-3 text-[12px]"
+              >
+                <span className="inline-flex items-center gap-1.5 text-[#202124]">
+                  <span
+                    className="inline-block h-2.5 w-2.5 shrink-0 rounded-sm"
+                    style={{ backgroundColor: segment.color }}
+                    aria-hidden
+                  />
+                  {segment.label}
+                </span>
+                <span className="tabular-nums font-medium text-[#202124]">
+                  {formatPercent(segment.value)}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </TooltipContent>
+      </Tooltip>
+    </TooltipProvider>
+  )
+}
+
+const TREE_COL_PX = 20
+const TREE_LINE_COLOR = "#CBD5E1"
+
+const TREE_DOTTED_VERTICAL = `repeating-linear-gradient(
+  to bottom,
+  ${TREE_LINE_COLOR} 0,
+  ${TREE_LINE_COLOR} 2px,
+  transparent 2px,
+  transparent 5px
+)`
+const TREE_DOTTED_HORIZONTAL = `repeating-linear-gradient(
+  to right,
+  ${TREE_LINE_COLOR} 0,
+  ${TREE_LINE_COLOR} 2px,
+  transparent 2px,
+  transparent 5px
+)`
+
+/** Indent guides in one coordinate space so elbows meet the vertical cleanly. */
+function MenuTreeLines({
+  depth,
+  isLast,
+  continueFlags,
+}: Readonly<{
+  depth: number
+  isLast: boolean
+  continueFlags: boolean[]
+}>) {
+  if (depth <= 0) return null
+
+  return (
+    <div
+      className="pointer-events-none absolute inset-y-0 left-0 overflow-visible"
+      style={{ width: depth * TREE_COL_PX }}
+      aria-hidden
+    >
+      {Array.from({ length: depth }).map((_, level) => {
+        const isElbow = level === depth - 1
+        const showGuide = isElbow || Boolean(continueFlags[level])
+        if (!showGuide) return null
+
+        const x = level * TREE_COL_PX + TREE_COL_PX / 2 - 0.5
+
+        return (
+          <div key={`tree-${level}`}>
+            <div
+              className="absolute w-px"
+              style={{
+                left: x,
+                top: 0,
+                height: isElbow && isLast ? "50%" : "100%",
+                backgroundImage: TREE_DOTTED_VERTICAL,
+              }}
+            />
+            {isElbow ? (
+              <div
+                className="absolute h-px"
+                style={{
+                  left: x,
+                  top: "50%",
+                  // Reach into the chevron column so the branch meets the label area
+                  width: TREE_COL_PX / 2 + 12,
+                  backgroundImage: TREE_DOTTED_HORIZONTAL,
+                }}
+              />
+            ) : null}
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
+function pageTitleFromUrl(url: string): string {
+  try {
+    const parsed = new URL(url)
+    const parts = parsed.pathname.split("/").filter(Boolean)
+    const last = parts[parts.length - 1]
+    if (!last) return parsed.hostname || "Home"
+    return last
+      .replace(/[-_]+/g, " ")
+      .replace(/\.[a-z0-9]+$/i, "")
+      .split(" ")
+      .filter(Boolean)
+      .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+      .join(" ")
+  } catch {
+    const raw = String(url).split("/").filter(Boolean).pop() || url
+    return raw.replace(/[-_]+/g, " ")
+  }
+}
+
+function pagePathFromUrl(url: string): string {
+  try {
+    const parsed = new URL(url)
+    return parsed.pathname || "/"
+  } catch {
+    return url
+  }
+}
+
+function distributionFromPageCounts(
+  page: WebsiteMenuPageResult
+): WebsiteMenuStateDistribution {
+  const accurate = Math.max(0, Number(page.accurate ?? 0))
+  const mistracked = Math.max(0, Number(page.mistracked ?? 0))
+  const darkData = Math.max(0, Number(page.dark_data ?? 0))
+  const unutilized = Math.max(0, Number(page.unutilized ?? 0))
+  const total = accurate + mistracked + darkData + unutilized
+  if (total <= 0) {
+    return { accurate: 0, mistracked: 0, dark_data: 0, unutilized: 0 }
+  }
+  return {
+    accurate: Math.round((accurate / total) * 1000) / 10,
+    mistracked: Math.round((mistracked / total) * 1000) / 10,
+    dark_data: Math.round((darkData / total) * 1000) / 10,
+    unutilized: Math.round((unutilized / total) * 1000) / 10,
+  }
+}
+
+function issueTypeTextClass(issueType: string | null | undefined): string {
+  const t = String(issueType ?? "").toLowerCase()
+  if (t.includes("accurate")) return "text-[#198754]"
+  if (t.includes("mistrack") || t.includes("dark")) return "text-[#C62828]"
+  if (t.includes("unutil")) return "text-[#3B82F6]"
+  return "text-[#202124]"
+}
+
+function toTitleCaseStatus(status: string | null | undefined): string {
+  const raw = String(status ?? "").trim()
+  if (!raw) return "—"
+  return raw
+    .toLowerCase()
+    .split(/[\s_]+/)
+    .filter(Boolean)
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(" ")
+}
+
+function scenarioAuditRowContext(
+  scenario: WebsiteMenuUrlScenario,
+  pageUrl: string
+): AuditRowContext {
+  return {
+    scenario_id: scenario.scenario_id,
+    scenario_title: scenario.scenario_title,
+    category: scenario.category ?? undefined,
+    status: scenario.status,
+    details: scenario.details || scenario.detail || undefined,
+    ui_details: scenario.ui_details || undefined,
+    evidence: scenario.evidence,
+    recommendation: scenario.recommendation || scenario.technical_fix || undefined,
+    source_url: scenario.source_url || pageUrl,
+    interaction_filter_key: scenario.interaction_filter_key,
+    element_metadata: scenario.element_metadata,
+    expected_contract: scenario.expected_contract,
+    observed_contract: scenario.observed_contract,
+    prescriptive_mode: Boolean(scenario.prescriptive_mode),
+    gap_code: scenario.gap_code,
+    gap_details: scenario.gap_details ?? undefined,
+  }
+}
+
+function nonemptyDetailText(value: unknown): string {
+  const text = String(value ?? "").trim()
+  if (!text || text === "—" || text === "-" || /^not applicable$/i.test(text)) {
+    return ""
+  }
+  return text
+}
+
+function isRawBeaconText(text: string): boolean {
+  const lowered = text.trim().toLowerCase()
+  return lowered.startsWith("http://") || lowered.startsWith("https://")
+}
+
+function isAccurateStatus(status: unknown): boolean {
+  return ["PASS", "PASSED", "SUCCESS"].includes(String(status ?? "").trim().toUpperCase())
+}
+
+function readableDetailText(value: unknown, accurate: boolean): string {
+  const text = nonemptyDetailText(value)
+  if (!text) return ""
+  if (accurate && isRawBeaconText(text)) return ""
+  return text
+}
+
+function controlLabelFromScenario(scenario: WebsiteMenuUrlScenario): string {
+  const meta = scenario.element_metadata
+  if (meta && typeof meta === "object") {
+    for (const key of [
+      "control_label",
+      "interaction_label",
+      "display_label",
+      "cta_label",
+      "label",
+    ] as const) {
+      const value = nonemptyDetailText(meta[key])
+      if (value) return value
+    }
+  }
+  return nonemptyDetailText(scenario.interaction_type)
+}
+
+function platformBeaconLabel(
+  scenario: WebsiteMenuUrlScenario,
+  auditType: string
+): string {
+  const blob = [
+    scenario.scenario_id,
+    scenario.scenario_title,
+    scenario.category,
+    auditType,
+  ]
+    .map((part) => String(part ?? ""))
+    .join(" ")
+    .toLowerCase()
+  if (blob.includes("aep") || blob.includes("websdk")) return "AEP"
+  if (blob.includes("launch") || blob.includes("adobe")) return "Adobe Analytics"
+  return "GTM/GA4"
+}
+
+function websiteMenuDetailFallback(
+  scenario: WebsiteMenuUrlScenario,
+  auditType: string
+): string {
+  const status = String(scenario.status ?? "").trim().toUpperCase()
+  const filterKey = String(scenario.interaction_filter_key ?? "")
+    .trim()
+    .toLowerCase()
+  const scenarioId = String(scenario.scenario_id ?? "").trim().toLowerCase()
+  const blob = `${filterKey} ${scenarioId} ${scenario.interaction_type ?? ""}`.toLowerCase()
+  const isPageLoad =
+    filterKey === "page_load" ||
+    filterKey === "page_view" ||
+    blob.includes("page_load") ||
+    blob.includes("page_view")
+  const label = controlLabelFromScenario(scenario)
+  const beacon = platformBeaconLabel(scenario, auditType)
+  const usableLabel = label && label !== "—" ? label : ""
+
+  if (isPageLoad) {
+    if (status === "FAIL" || status === "FAILED") {
+      return `No ${beacon} page view beacon observed after load.`
+    }
+    if (status === "PASS" || status === "PASSED" || status === "SUCCESS") {
+      return `${beacon} page view beacon observed.`
+    }
+    if (status === "WARN") {
+      return `${beacon} page view was observed, but the payload is incomplete.`
+    }
+  }
+
+  if (status === "FAIL" || status === "FAILED") {
+    if (usableLabel) return `No ${beacon} beacon observed after '${usableLabel}'.`
+    return `No ${beacon} beacon observed after this interaction.`
+  }
+  if (status === "PASS" || status === "PASSED" || status === "SUCCESS") {
+    if (usableLabel) return `${beacon} beacon observed after '${usableLabel}'.`
+    return `${beacon} beacon observed after this interaction.`
+  }
+  if (status === "WARN" && usableLabel) {
+    return `${beacon} tracking after '${usableLabel}' does not match the expected event.`
+  }
+  return ""
+}
+
+function evidenceDetailText(evidence: unknown): string {
+  if (!Array.isArray(evidence)) return ""
+  for (const item of evidence) {
+    const text = nonemptyDetailText(item)
+    if (!text) continue
+    if (text.startsWith("__METADATA_") || text.startsWith("{") || text.startsWith("[")) {
+      continue
+    }
+    return text
+  }
+  return ""
+}
+
+function scenarioDisplayFields(
+  scenario: WebsiteMenuUrlScenario,
+  pageUrl: string,
+  auditType: string
+): { metadata: string; detail: string; technicalFix: string; technicalFixAvailable: boolean } {
+  const ctx = scenarioAuditRowContext(scenario, pageUrl)
+  const enriched = enrichAuditRow(
+    ctx,
+    pageUrl,
+    [],
+    auditType,
+    String(scenario.issue_type ?? "")
+  )
+  const accurate = isAccurateStatus(scenario.status)
+  const rawDetail = readableDetailText(
+    scenario.ui_details || scenario.details || scenario.detail,
+    accurate
+  )
+  const formattedDetail = readableDetailText(
+    getMistrackedDetailDisplay(
+      scenario.scenario_id || scenario.interaction_filter_key,
+      scenario.ui_details || undefined,
+      scenario.details || scenario.detail || undefined,
+      scenario.recommendation || undefined,
+      scenario.status,
+      scenario.gap_details ?? undefined,
+      scenario.observed_contract,
+      scenario.element_metadata,
+      scenario.scenario_title,
+      scenario.evidence,
+      auditType
+    ),
+    accurate
+  )
+  const detail =
+    formattedDetail ||
+    rawDetail ||
+    (accurate ? "" : evidenceDetailText(scenario.evidence)) ||
+    websiteMenuDetailFallback(scenario, auditType) ||
+    "—"
+  return {
+    metadata: enriched.metadata,
+    detail,
+    technicalFix: enriched.technicalFix,
+    technicalFixAvailable: enriched.technicalFixAvailable,
+  }
+}
+
+function ClampedCell({
+  value,
+  empty = "—",
+}: Readonly<{ value: string; empty?: string }>) {
+  const text = String(value ?? "").trim()
+  if (!text || text === "—" || /^not applicable$/i.test(text)) {
+    return <span className="text-[#9AA0A6]">{text || empty}</span>
+  }
+  return (
+    <TooltipProvider delayDuration={200}>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <div className="line-clamp-4 min-w-0 w-full cursor-help whitespace-pre-wrap break-words text-[#374151]">
+            {text}
+          </div>
+        </TooltipTrigger>
+        <TooltipContent
+          side="top"
+          collisionPadding={16}
+          className="z-[80] max-w-2xl p-3 text-xs bg-gray-900 text-white"
+        >
+          <p className="whitespace-pre-wrap">{text}</p>
+        </TooltipContent>
+      </Tooltip>
+    </TooltipProvider>
+  )
+}
+
+function shouldShowScenarioTechnicalFix(scenario: WebsiteMenuUrlScenario): boolean {
+  const status = String(scenario.status ?? "").toUpperCase()
+  if (status === "PASS" || status === "PASSED" || status === "SUCCESS") return false
+  const issue = String(scenario.issue_type ?? "").toLowerCase()
+  if (issue.includes("accurate")) return false
+  return true
+}
+
+function MenuPageScenarioTable({
+  page,
+  heal,
+  auditType = "",
+}: Readonly<{
+  page: WebsiteMenuPageResult
+  heal?: WebsiteMenuHealActions | null
+  auditType?: string
+}>) {
+  const [selectedKeys, setSelectedKeys] = useState<Set<string>>(() => new Set())
+  const [sortColumn, setSortColumn] = useState<ScenarioSortColumn | null>(null)
+  const [sortDirection, setSortDirection] = useState<SortDirection>("asc")
+  const [scenarioSearch, setScenarioSearch] = useState("")
+  const [scenarioFiltersOpen, setScenarioFiltersOpen] = useState(false)
+  const [issueTypeFilters, setIssueTypeFilters] = useState<string[]>([])
+  const [statusFilters, setStatusFilters] = useState<string[]>([])
+  const [interactionTypeFilters, setInteractionTypeFilters] = useState<string[]>([])
+  const healRecords = heal?.healRecords ?? {}
+  const deployConfigured = Boolean(heal?.deployConfigured)
+  const isEditorUser = Boolean(heal?.isEditorUser)
+  const isViewerUser = Boolean(heal?.isViewerUser)
+  const hasProject = Boolean(heal?.hasProject)
+  const healRunning = Boolean(heal?.healRunning)
+  const deployPlatform = heal?.deployPlatform
+  const activeHealRowKeySet = useMemo(
+    () => new Set(heal?.activeHealRowKeys ?? []),
+    [heal?.activeHealRowKeys]
+  )
+  const activeRollbackRowKeySet = useMemo(
+    () => new Set(heal?.activeRollbackRowKeys ?? []),
+    [heal?.activeRollbackRowKeys]
+  )
+  const deploySnapshot = heal?.deploySnapshot ?? null
+  const rollbackSnapshot = heal?.rollbackSnapshot ?? null
+  const rollingBackRowKey = heal?.rollingBackRowKey ?? null
+  const rollbackRunning = activeRollbackRowKeySet.size > 0 || Boolean(rollingBackRowKey)
+  const connectTitle =
+    heal?.connectDisabledTitle ||
+    "Connect your analytics platform in Configuration → App Integrations to use Auto Heal."
+
+  const filterOptions = useMemo(() => {
+    const issueTypes = new Set<string>()
+    const statuses = new Set<string>()
+    const interactionTypes = new Set<string>()
+    for (const scenario of page.scenarios ?? []) {
+      const issueType = String(scenario.issue_type ?? "").trim()
+      const status = String(scenario.status ?? "").trim()
+      const interactionType = String(scenario.interaction_type ?? "").trim()
+      if (issueType) issueTypes.add(issueType)
+      if (status) statuses.add(status)
+      if (interactionType) interactionTypes.add(interactionType)
+    }
+    return {
+      issueTypes: [...issueTypes].sort((a, b) => compareText(a, b)),
+      statuses: [...statuses].sort((a, b) => compareText(a, b)),
+      interactionTypes: [...interactionTypes].sort((a, b) => compareText(a, b)),
+    }
+  }, [page.scenarios])
+
+  const hasActiveScenarioFilters =
+    scenarioSearch.trim().length > 0 ||
+    issueTypeFilters.length > 0 ||
+    statusFilters.length > 0 ||
+    interactionTypeFilters.length > 0
+
+  const clearScenarioFilters = () => {
+    setScenarioSearch("")
+    setIssueTypeFilters([])
+    setStatusFilters([])
+    setInteractionTypeFilters([])
+  }
+
+  const toggleFilterValue = (
+    value: string,
+    selected: string[],
+    setSelected: (next: string[]) => void
+  ) => {
+    setSelected(
+      selected.includes(value)
+        ? selected.filter((item) => item !== value)
+        : [...selected, value]
+    )
+  }
+
+  const scenarioEntries = useMemo(() => {
+    const query = scenarioSearch.trim().toLowerCase()
+    const entries = (page.scenarios ?? [])
+      .map((scenario, index) => ({
+        scenario,
+        index,
+        rowKey: scenarioRowKey(scenario, index),
+      }))
+      .filter(({ scenario }) => {
+        if (issueTypeFilters.length > 0) {
+          const issueType = String(scenario.issue_type ?? "").trim()
+          if (!issueTypeFilters.includes(issueType)) return false
+        }
+        if (statusFilters.length > 0) {
+          const status = String(scenario.status ?? "").trim()
+          if (!statusFilters.includes(status)) return false
+        }
+        if (interactionTypeFilters.length > 0) {
+          const interactionType = String(scenario.interaction_type ?? "").trim()
+          if (!interactionTypeFilters.includes(interactionType)) return false
+        }
+        if (!query) return true
+        const display = scenarioDisplayFields(
+          scenario,
+          page.url,
+          auditType || heal?.deployPlatform || ""
+        )
+        const haystack = [
+          scenario.interaction_type,
+          scenario.tracking_event,
+          scenario.scenario_title,
+          scenario.issue_type,
+          scenario.status,
+          display.metadata,
+          display.detail,
+          display.technicalFix,
+          scenario.metadata,
+          scenario.details,
+          scenario.detail,
+          scenario.technical_fix,
+          scenario.recommendation,
+        ]
+          .map((value) => String(value ?? "").toLowerCase())
+          .join(" ")
+        return haystack.includes(query)
+      })
+    if (!sortColumn) return entries
+    const type = auditType || heal?.deployPlatform || ""
+    return [...entries].sort((a, b) =>
+      compareSortValues(
+        scenarioSortValue(
+          a.scenario,
+          sortColumn,
+          scenarioDisplayFields(a.scenario, page.url, type)
+        ),
+        scenarioSortValue(
+          b.scenario,
+          sortColumn,
+          scenarioDisplayFields(b.scenario, page.url, type)
+        ),
+        sortDirection
+      )
+    )
+  }, [
+    auditType,
+    heal?.deployPlatform,
+    interactionTypeFilters,
+    issueTypeFilters,
+    page.scenarios,
+    page.url,
+    scenarioSearch,
+    sortColumn,
+    sortDirection,
+    statusFilters,
+  ])
+
+  const isStorageKeyHealBusy = useCallback(
+    (storageKey: string) => {
+      if (!activeHealRowKeySet.has(storageKey)) return false
+      return !(
+        deploySnapshot?.done ||
+        deploySnapshot?.failed ||
+        deploySnapshot?.cancelled
+      )
+    },
+    [activeHealRowKeySet, deploySnapshot]
+  )
+
+  const selectableKeys = useMemo(() => {
+    return scenarioEntries
+      .filter(({ scenario, rowKey }) => {
+        const storageKey = healRecordStorageKey(page.url, rowKey)
+        if (isStorageKeyHealBusy(storageKey)) return false
+        if (
+          activeRollbackRowKeySet.has(storageKey) ||
+          rollingBackRowKey === storageKey
+        ) {
+          return false
+        }
+        if (isHealRecordReadyForRollback(healRecords[storageKey], deployPlatform)) {
+          return true
+        }
+        const status = String(scenario.status ?? "").toUpperCase()
+        return status === "FAIL" || status === "WARN" || status === "FAILED"
+      })
+      .map(({ rowKey }) => rowKey)
+  }, [
+    activeRollbackRowKeySet,
+    deployPlatform,
+    healRecords,
+    isStorageKeyHealBusy,
+    page.url,
+    rollingBackRowKey,
+    scenarioEntries,
+  ])
+
+  const allSelectableSelected =
+    selectableKeys.length > 0 && selectableKeys.every((key) => selectedKeys.has(key))
+  const someSelectableSelected =
+    selectableKeys.some((key) => selectedKeys.has(key)) && !allSelectableSelected
+
+  const healableEntries = useMemo(
+    () =>
+      scenarioEntries.filter(({ scenario, rowKey }) => {
+        const storageKey = healRecordStorageKey(page.url, rowKey)
+        if (isStorageKeyHealBusy(storageKey)) return false
+        if (isHealRecordReadyForRollback(healRecords[storageKey], deployPlatform)) {
+          return false
+        }
+        const status = String(scenario.status ?? "").toUpperCase()
+        return status === "FAIL" || status === "WARN" || status === "FAILED"
+      }),
+    [deployPlatform, healRecords, isStorageKeyHealBusy, page.url, scenarioEntries]
+  )
+
+  const rollbackReadyEntries = useMemo(
+    () =>
+      scenarioEntries.filter(({ rowKey }) => {
+        const storageKey = healRecordStorageKey(page.url, rowKey)
+        if (
+          activeRollbackRowKeySet.has(storageKey) ||
+          rollingBackRowKey === storageKey
+        ) {
+          return false
+        }
+        return isHealRecordReadyForRollback(healRecords[storageKey], deployPlatform)
+      }),
+    [
+      activeRollbackRowKeySet,
+      deployPlatform,
+      healRecords,
+      page.url,
+      rollingBackRowKey,
+      scenarioEntries,
+    ]
+  )
+
+  const selectedHealEntries = useMemo(
+    () => healableEntries.filter(({ rowKey }) => selectedKeys.has(rowKey)),
+    [healableEntries, selectedKeys]
+  )
+  const selectedRollbackEntries = useMemo(
+    () => rollbackReadyEntries.filter(({ rowKey }) => selectedKeys.has(rowKey)),
+    [rollbackReadyEntries, selectedKeys]
+  )
+
+  const canMutateTags = deployConfigured || isEditorUser
+  const healActionBlockedTitle = healRunning
+    ? "Auto Heal is already running in the background"
+    : !hasProject
+      ? "Link this audit to a project before using Auto Heal"
+      : !deployConfigured && !isEditorUser
+        ? connectTitle
+        : undefined
+  const rollbackActionBlockedTitle = rollbackRunning
+    ? "A rollback is already running in the background"
+    : !hasProject
+      ? "Link this audit to a project before using Rollback"
+      : !deployConfigured && !isEditorUser
+        ? connectTitle
+        : undefined
+
+  const requestHealForEntries = (
+    entries: Array<{
+      scenario: WebsiteMenuUrlScenario
+      index: number
+      rowKey: string
+    }>
+  ) => {
+    if (!heal?.onRequestHeal || entries.length === 0) return
+    if (healRunning || !canMutateTags) return
+    if (deployConfigured && !hasProject) return
+    heal.onRequestHeal({
+      url: page.url,
+      categories: Array.from(
+        new Set(entries.map(({ scenario }) => scenarioCategory(scenario)))
+      ),
+      rowKeys: entries.map(({ rowKey }) => healRecordStorageKey(page.url, rowKey)),
+      rows: entries.map(({ scenario }) => healRowFromScenario(scenario, page.url)),
+    })
+  }
+
+  const requestRollbackForEntries = (
+    entries: Array<{ rowKey: string; scenario: WebsiteMenuUrlScenario }>
+  ) => {
+    if (entries.length === 0 || rollbackRunning || !canMutateTags) return
+    if (deployConfigured && !hasProject) return
+    const storageKeys = entries.map(({ rowKey }) =>
+      healRecordStorageKey(page.url, rowKey)
+    )
+    if (storageKeys.length > 1 && heal?.onRequestBulkRollback) {
+      heal.onRequestBulkRollback(storageKeys)
+      return
+    }
+    const first = entries[0]
+    heal?.onRequestRollback?.(storageKeys[0], {
+      scenario_title: first.scenario.scenario_title || first.scenario.tracking_event,
+      details:
+        first.scenario.detail ||
+        first.scenario.details ||
+        first.scenario.issue_type ||
+        undefined,
+    })
+  }
+
+  const showBulkHealSelected = selectedHealEntries.length >= 1
+  const showBulkHealAll = healableEntries.length >= 1
+  const showBulkRollbackSelected = selectedRollbackEntries.length >= 1
+  const showBulkRollbackAll = rollbackReadyEntries.length >= 1
+  const showBulkActions =
+    !isViewerUser &&
+    (showBulkHealSelected ||
+      showBulkHealAll ||
+      showBulkRollbackSelected ||
+      showBulkRollbackAll)
+
+  const toggleSelectAll = () => {
+    setSelectedKeys((prev) => {
+      if (selectableKeys.length === 0) return prev
+      if (selectableKeys.every((key) => prev.has(key))) {
+        const next = new Set(prev)
+        for (const key of selectableKeys) next.delete(key)
+        return next
+      }
+      const next = new Set(prev)
+      for (const key of selectableKeys) next.add(key)
+      return next
+    })
+  }
+
+  const toggleScenarioSort = (column: string) => {
+    const next = column as ScenarioSortColumn
+    if (sortColumn === next) {
+      setSortDirection((prev) => (prev === "asc" ? "desc" : "asc"))
+      return
+    }
+    setSortColumn(next)
+    setSortDirection("asc")
+  }
+
+  const activeFilterCount =
+    issueTypeFilters.length + statusFilters.length + interactionTypeFilters.length
+
+  return (
+    <AuditHealHistoryProvider>
+      <div className="min-w-0 space-y-2">
+        <div className="relative z-20">
+          <div className="flex flex-col items-start justify-between gap-3 sm:flex-row sm:items-center">
+            <p className="text-sm text-[#5F6368]">
+              {scenarioEntries.length}
+              {(page.scenarios?.length ?? 0) !== scenarioEntries.length
+                ? ` of ${page.scenarios?.length ?? 0}`
+                : ""}{" "}
+              result{(page.scenarios?.length ?? 0) === 1 ? "" : "s"}
+            </p>
+            <div className="relative flex w-full items-center gap-2 sm:w-auto">
+              <div className="relative min-w-[200px] flex-1 sm:w-[240px] sm:flex-none">
+                <Search
+                  className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#9AA0A6]"
+                  strokeWidth={1.5}
+                />
+                <Input
+                  type="search"
+                  placeholder="Search scenarios..."
+                  className="h-10 w-full rounded-md border-[#E5E7EB] bg-white pl-9 text-[13px] shadow-none placeholder:text-[#9AA0A6] focus-visible:ring-1 focus-visible:ring-primary/20"
+                  value={scenarioSearch}
+                  onChange={(event) => setScenarioSearch(event.target.value)}
+                />
+              </div>
+
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setScenarioFiltersOpen((open) => !open)}
+                className={cn(
+                  "h-10 shrink-0 gap-2 rounded-md border-[#E5E7EB] bg-white px-3 text-sm font-medium text-[#374151] shadow-none hover:bg-[#F9FAFB]",
+                  scenarioFiltersOpen && "border-[#198754]/40 bg-[#F7FBF9] text-[#198754]"
+                )}
+              >
+                <Filter className="h-4 w-4" strokeWidth={1.5} />
+                Filter
+                {activeFilterCount > 0 ? (
+                  <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-md bg-[#198754] px-1.5 text-[10px] font-semibold text-white">
+                    {activeFilterCount}
+                  </span>
+                ) : null}
+                {scenarioFiltersOpen ? (
+                  <ChevronUp className="h-4 w-4" strokeWidth={1.75} />
+                ) : (
+                  <ChevronDown className="h-4 w-4" strokeWidth={1.75} />
+                )}
+              </Button>
+
+              {scenarioFiltersOpen ? (
+                <div className="absolute right-0 top-[calc(100%+8px)] z-30 w-[min(100vw-2rem,560px)] rounded-md border border-[#E5E7EB] bg-white p-4 shadow-lg">
+                  <div className="mb-4 flex items-center justify-between gap-3">
+                    <button
+                      type="button"
+                      onClick={clearScenarioFilters}
+                      disabled={!hasActiveScenarioFilters}
+                      className="inline-flex items-center gap-1.5 text-sm font-medium text-[#9AA0A6] transition-colors hover:text-[#5F6368] disabled:opacity-40"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.75} />
+                      Clear Filters
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setScenarioFiltersOpen(false)}
+                      className="rounded-md p-1 text-[#9AA0A6] hover:bg-[#F3F4F6] hover:text-[#5F6368]"
+                      aria-label="Collapse filters"
+                    >
+                      <ChevronUp className="h-4 w-4" strokeWidth={1.75} />
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-3 sm:gap-0">
+                    <div className="space-y-3 sm:border-r sm:border-[#E5E7EB] sm:pr-4">
+                      <p className="text-[11px] font-semibold uppercase tracking-wide text-[#6B7280]">
+                        Interaction Type
+                      </p>
+                      <div className="max-h-40 space-y-3 overflow-y-auto pr-1">
+                        {filterOptions.interactionTypes.length === 0 ? (
+                          <p className="text-xs text-[#9AA0A6]">No values</p>
+                        ) : (
+                          filterOptions.interactionTypes.map((value) => (
+                            <label
+                              key={value}
+                              className="flex cursor-pointer items-center gap-2.5 text-sm text-[#374151]"
+                            >
+                              <Checkbox
+                                checked={interactionTypeFilters.includes(value)}
+                                onCheckedChange={() =>
+                                  toggleFilterValue(
+                                    value,
+                                    interactionTypeFilters,
+                                    setInteractionTypeFilters
+                                  )
+                                }
+                                className="rounded-md"
+                              />
+                              {value}
+                            </label>
+                          ))
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="space-y-3 sm:border-r sm:border-[#E5E7EB] sm:px-4">
+                      <p className="text-[11px] font-semibold uppercase tracking-wide text-[#6B7280]">
+                        Issue Type
+                      </p>
+                      <div className="max-h-40 space-y-3 overflow-y-auto pr-1">
+                        {filterOptions.issueTypes.length === 0 ? (
+                          <p className="text-xs text-[#9AA0A6]">No values</p>
+                        ) : (
+                          filterOptions.issueTypes.map((value) => (
+                            <label
+                              key={value}
+                              className="flex cursor-pointer items-center gap-2.5 text-sm text-[#374151]"
+                            >
+                              <Checkbox
+                                checked={issueTypeFilters.includes(value)}
+                                onCheckedChange={() =>
+                                  toggleFilterValue(
+                                    value,
+                                    issueTypeFilters,
+                                    setIssueTypeFilters
+                                  )
+                                }
+                                className="rounded-md"
+                              />
+                              {value}
+                            </label>
+                          ))
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="space-y-3 sm:pl-4">
+                      <p className="text-[11px] font-semibold uppercase tracking-wide text-[#6B7280]">
+                        Status
+                      </p>
+                      <div className="max-h-40 space-y-3 overflow-y-auto pr-1">
+                        {filterOptions.statuses.length === 0 ? (
+                          <p className="text-xs text-[#9AA0A6]">No values</p>
+                        ) : (
+                          filterOptions.statuses.map((value) => (
+                            <label
+                              key={value}
+                              className="flex cursor-pointer items-center gap-2.5 text-sm text-[#374151]"
+                            >
+                              <Checkbox
+                                checked={statusFilters.includes(value)}
+                                onCheckedChange={() =>
+                                  toggleFilterValue(value, statusFilters, setStatusFilters)
+                                }
+                                className="rounded-md"
+                              />
+                              {toTitleCaseStatus(value)}
+                            </label>
+                          ))
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              ) : null}
+            </div>
+          </div>
+        </div>
+
+        {showBulkActions ? (
+          <div className="flex flex-wrap items-center gap-2">
+            {showBulkHealSelected ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className={BULK_HEAL_BUTTON_CLASS}
+                disabled={Boolean(healActionBlockedTitle)}
+                title={
+                  healActionBlockedTitle ||
+                  (isEditorUser
+                    ? `Request auto heal for ${selectedHealEntries.length} selected issue${
+                        selectedHealEntries.length === 1 ? "" : "s"
+                      }`
+                    : `Heal ${selectedHealEntries.length} selected issue${
+                        selectedHealEntries.length === 1 ? "" : "s"
+                      }`)
+                }
+                onClick={() => requestHealForEntries(selectedHealEntries)}
+              >
+                {isEditorUser ? "Request Heal Selected" : "Heal Selected"} (
+                {selectedHealEntries.length})
+              </Button>
+            ) : null}
+            {showBulkHealAll ? (
+              <Button
+                type="button"
+                size="sm"
+                className={BULK_HEAL_ALL_BUTTON_CLASS}
+                disabled={Boolean(healActionBlockedTitle)}
+                title={
+                  healActionBlockedTitle ||
+                  (isEditorUser
+                    ? "Request a heal for every healable issue on this page"
+                    : "Heal every healable issue on this page")
+                }
+                onClick={() => requestHealForEntries(healableEntries)}
+              >
+                {isEditorUser ? "Request Heal All" : "Heal All"}
+              </Button>
+            ) : null}
+            {showBulkRollbackSelected ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className={BULK_ROLLBACK_BUTTON_CLASS}
+                disabled={Boolean(rollbackActionBlockedTitle)}
+                title={
+                  rollbackActionBlockedTitle ||
+                  (isEditorUser
+                    ? `Request rollback for ${selectedRollbackEntries.length} selected issue${
+                        selectedRollbackEntries.length === 1 ? "" : "s"
+                      }`
+                    : `Roll back ${selectedRollbackEntries.length} selected issue${
+                        selectedRollbackEntries.length === 1 ? "" : "s"
+                      }`)
+                }
+                onClick={() => requestRollbackForEntries(selectedRollbackEntries)}
+              >
+                {isEditorUser ? "Request Rollback Selected" : "Roll Back Selected"} (
+                {selectedRollbackEntries.length})
+              </Button>
+            ) : null}
+            {showBulkRollbackAll ? (
+              <Button
+                type="button"
+                size="sm"
+                className={BULK_ROLLBACK_ALL_BUTTON_CLASS}
+                disabled={Boolean(rollbackActionBlockedTitle)}
+                title={
+                  rollbackActionBlockedTitle ||
+                  (isEditorUser
+                    ? "Request rollback for every auto-healed issue on this page"
+                    : "Roll back every auto-healed issue on this page")
+                }
+                onClick={() => requestRollbackForEntries(rollbackReadyEntries)}
+              >
+                {isEditorUser ? "Request Rollback All" : "Roll Back All"}
+              </Button>
+            ) : null}
+          </div>
+        ) : null}
+
+        <div className="relative z-0 min-w-0 overflow-x-auto rounded-lg border border-[#E5E7EB] bg-white">
+        <table className="w-full min-w-[1280px] table-fixed border-collapse">
+          <colgroup>
+            <col className="w-[6%]" />
+            <col className="w-[12%]" />
+            <col className="w-[13%]" />
+            <col className="w-[10%]" />
+            <col className="w-[16%]" />
+            <col className="w-[17%]" />
+            <col className="w-[12%]" />
+            <col className="w-[14%]" />
+          </colgroup>
+          <thead>
+            <tr className="border-b border-[#E5E7EB] bg-[#F9FAFB]">
+              <th className={cn(MENU_TABLE_HEAD_CLASS, "whitespace-nowrap")}>
+                <div className="inline-flex items-center gap-1.5">
+                  <span>Select</span>
+                  <input
+                    type="checkbox"
+                    className="h-4 w-4 cursor-pointer rounded border-gray-300 text-green-600 focus:ring-green-500 disabled:cursor-not-allowed disabled:opacity-40"
+                    aria-label={allSelectableSelected ? "Deselect all issues" : "Select all issues"}
+                    title={
+                      selectableKeys.length === 0
+                        ? "No healable issues to select"
+                        : allSelectableSelected
+                          ? "Deselect all"
+                          : "Select all"
+                    }
+                    disabled={selectableKeys.length === 0}
+                    checked={allSelectableSelected}
+                    ref={(el) => {
+                      if (el) el.indeterminate = someSelectableSelected
+                    }}
+                    onChange={toggleSelectAll}
+                    onClick={(event) => event.stopPropagation()}
+                  />
+                </div>
+              </th>
+              <SortableTh
+                label="Interaction Type"
+                column="interaction_type"
+                activeColumn={sortColumn}
+                direction={sortDirection}
+                onSort={toggleScenarioSort}
+              />
+              <SortableTh
+                label="Metadata"
+                column="metadata"
+                activeColumn={sortColumn}
+                direction={sortDirection}
+                onSort={toggleScenarioSort}
+              />
+              <SortableTh
+                label="Issue Type"
+                column="issue_type"
+                activeColumn={sortColumn}
+                direction={sortDirection}
+                onSort={toggleScenarioSort}
+              />
+              <SortableTh
+                label="Detail"
+                column="detail"
+                activeColumn={sortColumn}
+                direction={sortDirection}
+                onSort={toggleScenarioSort}
+              />
+              <SortableTh
+                label="Technical Fix"
+                column="technical_fix"
+                activeColumn={sortColumn}
+                direction={sortDirection}
+                onSort={toggleScenarioSort}
+              />
+              <th className={MENU_TABLE_HEAD_CLASS}>Auto Heal</th>
+              <th className={MENU_TABLE_HEAD_CLASS}>Heal Status</th>
+            </tr>
+          </thead>
+          <tbody>
+            {scenarioEntries.length === 0 ? (
+              <tr>
+                <td colSpan={8} className="px-2.5 py-6 text-center text-[13px] text-[#5F6368]">
+                  {hasActiveScenarioFilters
+                    ? "No scenarios match your filters."
+                    : "No scenario results for this page."}
+                </td>
+              </tr>
+            ) : (
+              scenarioEntries.map(({ scenario, index, rowKey }) => {
+                const status = String(scenario.status ?? "").toUpperCase()
+                const isSelected = selectedKeys.has(rowKey)
+                const storageKey = healRecordStorageKey(page.url, rowKey)
+                const healRecord = healRecords[storageKey]
+                const showRollback = isHealRecordReadyForRollback(
+                  healRecord,
+                  deployPlatform
+                )
+                const showHeal =
+                  !showRollback &&
+                  (status === "FAIL" || status === "WARN" || status === "FAILED")
+                const isRowHealInProgress = activeHealRowKeySet.has(storageKey)
+                const rowHealBusy = isStorageKeyHealBusy(storageKey)
+                const isRowRollbackInProgress =
+                  activeRollbackRowKeySet.has(storageKey) ||
+                  rollingBackRowKey === storageKey
+                const rowRollbackBusy =
+                  isRowRollbackInProgress &&
+                  !(rollbackSnapshot?.done || rollbackSnapshot?.failed)
+                const display = scenarioDisplayFields(
+                  scenario,
+                  page.url,
+                  auditType || heal?.deployPlatform || ""
+                )
+
+                return (
+                  <tr
+                    key={scenario.id ?? scenario.scenario_id ?? `${page.url}-${index}`}
+                    className="border-b border-[#E5E7EB] bg-white last:border-b-0 hover:bg-[#F9FAFB]"
+                  >
+                    <td className="min-w-0 px-2.5 py-1.5 text-left">
+                      {showHeal || showRollback ? (
+                        <input
+                          type="checkbox"
+                          className="h-4 w-4 cursor-pointer rounded border-gray-300 text-green-600 focus:ring-green-500 disabled:cursor-not-allowed disabled:opacity-40"
+                          aria-label="Select issue"
+                          checked={isSelected}
+                          disabled={rowHealBusy || rowRollbackBusy}
+                          title={
+                            rowHealBusy
+                              ? "This issue is currently being healed"
+                              : rowRollbackBusy
+                                ? "This issue is currently being rolled back"
+                                : undefined
+                          }
+                          onChange={(event) => {
+                            const checked = event.target.checked
+                            setSelectedKeys((prev) => {
+                              const next = new Set(prev)
+                              if (checked) next.add(rowKey)
+                              else next.delete(rowKey)
+                              return next
+                            })
+                          }}
+                          onClick={(event) => event.stopPropagation()}
+                        />
+                      ) : (
+                        <span className="text-[#9AA0A6]">—</span>
+                      )}
+                    </td>
+                    <td className="min-w-0 px-2.5 py-1.5 text-left text-[13px] break-words text-[#202124]">
+                      {scenario.interaction_type || "—"}
+                    </td>
+                    <td className="min-w-0 px-2.5 py-1.5 text-left text-[13px]">
+                      <ClampedCell value={display.metadata} />
+                    </td>
+                    <td
+                      className={cn(
+                        "min-w-0 px-2.5 py-1.5 text-left text-[13px] font-medium break-words",
+                        issueTypeTextClass(scenario.issue_type)
+                      )}
+                    >
+                      <div className="flex flex-col gap-0.5">
+                        <span>{scenario.issue_type || "—"}</span>
+                        {scenario.status ? (
+                          <span className="text-[11px] font-medium opacity-80">
+                            {toTitleCaseStatus(scenario.status)}
+                          </span>
+                        ) : null}
+                      </div>
+                    </td>
+                    <td className="min-w-0 px-2.5 py-1.5 text-left text-[13px]">
+                      <ClampedCell value={display.detail} />
+                    </td>
+                    <td className="min-w-0 px-2.5 py-1.5 text-left text-[13px]">
+                      {shouldShowScenarioTechnicalFix(scenario) &&
+                      display.technicalFixAvailable &&
+                      display.technicalFix ? (
+                        <ClampedCell value={display.technicalFix} />
+                      ) : (
+                        <span className="text-[#9AA0A6]">—</span>
+                      )}
+                    </td>
+                    <td className="min-w-0 px-2.5 py-1.5 text-left">
+                      {isRowRollbackInProgress && !rollbackSnapshot?.done ? (
+                        (() => {
+                          const progress = Math.round(rollbackSnapshot?.progress ?? 0)
+                          const failed = Boolean(rollbackSnapshot?.failed)
+                          const done = Boolean(rollbackSnapshot?.done)
+                          const { label, borderClass, fillClass } = menuRollbackProgressUi({
+                            failed,
+                            done,
+                            progress,
+                          })
+                          return (
+                            <button
+                              type="button"
+                              onClick={() => heal?.onOpenRollbackProgress?.()}
+                              title="Click to view rollback details"
+                              className={cn(
+                                "relative h-7 w-full max-w-[7.75rem] overflow-hidden rounded-md border text-xs font-medium tabular-nums transition-colors",
+                                borderClass
+                              )}
+                            >
+                              <span
+                                aria-hidden
+                                className={cn(
+                                  "absolute inset-y-0 left-0 transition-[width] duration-300",
+                                  fillClass
+                                )}
+                                style={{
+                                  width: `${Math.min(
+                                    100,
+                                    Math.max(progress, failed || done ? 100 : 8)
+                                  )}%`,
+                                }}
+                              />
+                              <span className="relative z-10 inline-flex items-center gap-1.5">
+                                {!failed && !done ? (
+                                  <Loader2 className="h-3 w-3 animate-spin text-amber-700" />
+                                ) : null}
+                                {label}
+                              </span>
+                            </button>
+                          )
+                        })()
+                      ) : showRollback ? (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          className={cn(
+                            ROLLBACK_BUTTON_CLASS,
+                            "whitespace-nowrap",
+                            rollbackRunning ||
+                              (!deployConfigured && !isEditorUser) ||
+                              !isSelected
+                              ? "cursor-not-allowed opacity-50"
+                              : ""
+                          )}
+                          disabled={
+                            rollbackRunning ||
+                            !isSelected ||
+                            (!deployConfigured && !isEditorUser) ||
+                            (deployConfigured && !hasProject)
+                          }
+                          title={
+                            rollbackRunning
+                              ? "A rollback is already running in the background"
+                              : !isSelected
+                                ? "Select this issue first to enable Rollback"
+                                : !hasProject
+                                  ? "Link this audit to a project before using Rollback"
+                                  : !deployConfigured
+                                    ? connectTitle
+                                    : isEditorUser
+                                      ? "Ask an admin to remove what Auto Heal created for this issue"
+                                      : "Roll back Auto Heal for this issue"
+                          }
+                          onClick={() => {
+                            if (rollbackRunning || !isSelected) return
+                            if (!deployConfigured && !isEditorUser) return
+                            heal?.onRequestRollback?.(storageKey, {
+                              scenario_title:
+                                scenario.scenario_title || scenario.tracking_event,
+                              details:
+                                scenario.detail ||
+                                scenario.details ||
+                                scenario.issue_type ||
+                                undefined,
+                            })
+                          }}
+                        >
+                          {rollingBackRowKey === storageKey
+                            ? isEditorUser
+                              ? "Requesting…"
+                              : "Rolling back…"
+                            : isEditorUser
+                              ? "Request Rollback"
+                              : "Rollback"}
+                        </Button>
+                      ) : showHeal ? (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          className={cn(
+                            AUTO_HEAL_BUTTON_CLASS,
+                            "whitespace-nowrap",
+                            healRunning ||
+                              rowHealBusy ||
+                              (!deployConfigured && !isEditorUser) ||
+                              !isSelected
+                              ? "cursor-not-allowed opacity-50"
+                              : ""
+                          )}
+                          disabled={
+                            healRunning ||
+                            rowHealBusy ||
+                            !isSelected ||
+                            (!deployConfigured && !isEditorUser) ||
+                            (deployConfigured && !hasProject)
+                          }
+                          title={
+                            healRunning || rowHealBusy
+                              ? "Auto Heal is already running in the background"
+                              : !isSelected
+                                ? "Select this issue first to enable Auto Heal"
+                                : !hasProject
+                                  ? "Link this audit to a project before using Auto Heal"
+                                  : !deployConfigured
+                                    ? connectTitle
+                                    : isEditorUser
+                                      ? "File an Auto Heal request"
+                                      : "Auto Heal this issue"
+                          }
+                          onClick={() => {
+                            if (healRunning || rowHealBusy) return
+                            if (!isSelected || !heal?.onRequestHeal) return
+                            if (!deployConfigured && !isEditorUser) return
+                            requestHealForEntries([{ scenario, index, rowKey }])
+                          }}
+                        >
+                          {isEditorUser ? "Request Heal" : "Heal Now"}
+                        </Button>
+                      ) : (
+                        <span className="text-[#9AA0A6]">—</span>
+                      )}
+                    </td>
+                    <td className="min-w-0 overflow-hidden px-2.5 py-1.5 text-left">
+                      {isRowHealInProgress ? (
+                        (() => {
+                          const progress = Math.round(deploySnapshot?.progress ?? 0)
+                          const failed = Boolean(deploySnapshot?.failed)
+                          const cancelled = Boolean(deploySnapshot?.cancelled)
+                          const done = Boolean(deploySnapshot?.done)
+                          const { label, borderClass, fillClass } = menuDeployProgressUi({
+                            failed,
+                            cancelled,
+                            done,
+                            progress,
+                          })
+                          return (
+                            <button
+                              type="button"
+                              onClick={() => heal?.onOpenDeployProgress?.()}
+                              title="Click to view deployment details"
+                              className={cn(
+                                "relative h-7 w-full max-w-[7.75rem] overflow-hidden rounded-md border text-xs font-medium tabular-nums transition-colors",
+                                borderClass
+                              )}
+                            >
+                              <span
+                                aria-hidden
+                                className={cn(
+                                  "absolute inset-y-0 left-0 transition-[width] duration-300",
+                                  fillClass
+                                )}
+                                style={{
+                                  width: `${Math.min(
+                                    100,
+                                    Math.max(
+                                      progress,
+                                      failed || cancelled || done ? 100 : 8
+                                    )
+                                  )}%`,
+                                }}
+                              />
+                              <span className="relative z-10 inline-flex items-center gap-1.5">
+                                {!failed && !cancelled && !done ? (
+                                  <Loader2 className="h-3 w-3 animate-spin text-green-600" />
+                                ) : null}
+                                {label}
+                              </span>
+                            </button>
+                          )
+                        })()
+                      ) : (
+                        <div className="min-w-0 max-w-full overflow-hidden">
+                          <AuditHealStatusCell
+                            events={healRecord?.history ?? []}
+                            displayEvent={buildHealStatusDisplayEvent(healRecord)}
+                          />
+                        </div>
+                      )}
+                    </td>
+                  </tr>
+                )
+              })
+            )}
+          </tbody>
+        </table>
+        </div>
+      </div>
+    </AuditHealHistoryProvider>
+  )
+}
+
+function MenuPageResultsPanel({
+  state,
+  onSelectPage,
+}: Readonly<{
+  state: PagesPanelState
+  onSelectPage: (page: WebsiteMenuPageResult) => void
+}>) {
+  if (state.status === "loading") {
+    return (
+      <div className="flex items-center gap-2 px-2.5 py-4 text-[13px] text-[#5F6368]">
+        <Loader2 className="h-4 w-4 animate-spin" />
+        Loading pages…
+      </div>
+    )
+  }
+
+  if (state.status === "error") {
+    return (
+      <div className="px-2.5 py-4 text-[13px] text-[#C62828]">{state.message}</div>
+    )
+  }
+
+  const pages = state.data.page_results ?? []
+  if (pages.length === 0) {
+    return (
+      <div className="px-2.5 py-4 text-[13px] text-[#5F6368]">No pages found for this menu item.</div>
+    )
+  }
+
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full min-w-[720px] border-collapse">
+        <thead>
+          <tr className="border-b border-[#E5E7EB] bg-[#F9FAFB]">
+            <th className="overflow-hidden px-2.5 py-2 text-left text-[13px] font-bold text-black text-ellipsis whitespace-nowrap">
+              Page
+            </th>
+            <th className="overflow-hidden px-2.5 py-2 text-left text-[13px] font-bold text-black text-ellipsis whitespace-nowrap">
+              Interactions
+            </th>
+            <th className="overflow-hidden px-2.5 py-2 text-left text-[13px] font-bold text-black text-ellipsis whitespace-nowrap">
+              Accurate
+            </th>
+            <th className="overflow-hidden px-2.5 py-2 text-left text-[13px] font-bold text-black text-ellipsis whitespace-nowrap">
+              Mistracked
+            </th>
+            <th className="overflow-hidden px-2.5 py-2 text-left text-[13px] font-bold text-black text-ellipsis whitespace-nowrap">
+              Dark Data
+            </th>
+            <th className="overflow-hidden px-2.5 py-2 text-left text-[13px] font-bold text-black text-ellipsis whitespace-nowrap">
+              Unutilized
+            </th>
+            <th className="overflow-hidden px-2.5 py-2 text-left text-[13px] font-bold text-black text-ellipsis whitespace-nowrap">
+              State distribution
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {pages.map((page) => {
+            const title = pageTitleFromUrl(page.url)
+            const path = pagePathFromUrl(page.url)
+            const distribution = distributionFromPageCounts(page)
+            return (
+              <tr
+                key={page.url}
+                className="cursor-pointer border-b border-[#E5E7EB] bg-white last:border-b-0 hover:bg-[#F3F4F6]"
+                onClick={() => onSelectPage(page)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" || event.key === " ") {
+                    event.preventDefault()
+                    onSelectPage(page)
+                  }
+                }}
+                tabIndex={0}
+                role="button"
+                aria-label={`View results for ${title}`}
+              >
+                <td className="px-2.5 py-1.5 text-left">
+                  <div className="min-w-0 leading-tight">
+                    <div className="truncate text-[13px] font-medium text-[#202124]">{title}</div>
+                    <div className="truncate text-[11px] text-[#198754]" title={page.url}>
+                      {path}
+                    </div>
+                  </div>
+                </td>
+                <td className="px-2.5 py-1.5 text-left text-[13px] tabular-nums text-[#202124]">
+                  {formatCount(page.interactions)}
+                </td>
+                <td className="px-2.5 py-1.5 text-left text-[13px] tabular-nums text-[#202124]">
+                  {formatCount(page.accurate)}
+                </td>
+                <td className="px-2.5 py-1.5 text-left text-[13px] tabular-nums text-[#202124]">
+                  {formatCount(page.mistracked)}
+                </td>
+                <td className="px-2.5 py-1.5 text-left text-[13px] tabular-nums text-[#202124]">
+                  {formatCount(page.dark_data)}
+                </td>
+                <td className="px-2.5 py-1.5 text-left text-[13px] tabular-nums text-[#202124]">
+                  {formatCount(page.unutilized)}
+                </td>
+                <td className="min-w-[120px] px-2.5 py-1.5">
+                  <StateDistributionBar distribution={distribution} />
+                </td>
+              </tr>
+            )
+          })}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
+function InlinePageLinksPanel({
+  state,
+  onOpenPage,
+}: Readonly<{
+  state: PagesPanelState
+  onOpenPage: (page: WebsiteMenuPageResult) => void
+}>) {
+  if (state.status === "loading") {
+    return (
+      <div className="flex items-center gap-2 py-2 text-[13px] text-[#5F6368]">
+        <Loader2 className="h-4 w-4 animate-spin" />
+        Loading pages…
+      </div>
+    )
+  }
+  if (state.status === "error") {
+    return <div className="py-2 text-[13px] text-[#C62828]">{state.message}</div>
+  }
+
+  const pages = state.data.page_results ?? []
+  if (pages.length === 0) {
+    return <div className="py-2 text-[13px] text-[#5F6368]">No pages found for this menu item.</div>
+  }
+
+  return (
+    <div className="overflow-x-auto rounded-md border border-[#E5E7EB] bg-white">
+      <table className="w-full min-w-[640px] border-collapse">
+        <thead>
+          <tr className="border-b border-[#E5E7EB] bg-[#F9FAFB]">
+            <th className="px-2.5 py-1.5 text-left text-[12px] font-bold text-black">Page</th>
+            <th className="px-2.5 py-1.5 text-left text-[12px] font-bold text-black">Interactions</th>
+            <th className="px-2.5 py-1.5 text-left text-[12px] font-bold text-black">Accurate</th>
+            <th className="px-2.5 py-1.5 text-left text-[12px] font-bold text-black">Mistracked</th>
+            <th className="px-2.5 py-1.5 text-left text-[12px] font-bold text-black">Dark Data</th>
+            <th className="px-2.5 py-1.5 text-left text-[12px] font-bold text-black">Unutilized</th>
+            <th className="px-2.5 py-1.5 text-left text-[12px] font-bold text-black">State distribution</th>
+          </tr>
+        </thead>
+        <tbody>
+          {pages.map((page) => {
+            const path = pagePathFromUrl(page.url)
+            const title = pageTitleFromUrl(page.url)
+            const distribution = distributionFromPageCounts(page)
+            return (
+              <tr
+                key={page.url}
+                className="cursor-pointer border-b border-[#E5E7EB] last:border-b-0 hover:bg-[#F3F4F6]"
+                onClick={() => onOpenPage(page)}
+              >
+                <td className="px-2.5 py-1.5 text-left">
+                  <div className="min-w-0 leading-tight">
+                    <div className="truncate text-[13px] font-medium text-[#202124]">{title}</div>
+                    <div className="truncate text-[11px] text-[#198754]">{path}</div>
+                  </div>
+                </td>
+                <td className="px-2.5 py-1.5 text-left text-[13px] tabular-nums text-[#202124]">
+                  {formatCount(page.interactions)}
+                </td>
+                <td className="px-2.5 py-1.5 text-left text-[13px] tabular-nums text-[#202124]">
+                  {formatCount(page.accurate)}
+                </td>
+                <td className="px-2.5 py-1.5 text-left text-[13px] tabular-nums text-[#202124]">
+                  {formatCount(page.mistracked)}
+                </td>
+                <td className="px-2.5 py-1.5 text-left text-[13px] tabular-nums text-[#202124]">
+                  {formatCount(page.dark_data)}
+                </td>
+                <td className="px-2.5 py-1.5 text-left text-[13px] tabular-nums text-[#202124]">
+                  {formatCount(page.unutilized)}
+                </td>
+                <td className="min-w-[100px] px-2.5 py-1.5">
+                  <StateDistributionBar distribution={distribution} />
+                </td>
+              </tr>
+            )
+          })}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
+function isAllMenuSummaryRow(row: WebsiteMenuLabelNode): boolean {
+  const key = String(row.key ?? "").trim().toLowerCase()
+  const label = String(row.label ?? "").trim().toLowerCase()
+  return key === "all" || label === "all"
+}
+
+function MenuMetricsRow({
+  row,
+  depth,
+  expandedKeys,
+  onToggle,
+  isLast = true,
+  continueFlags = [],
+  onViewPages,
+  inlinePagesPanels,
+  onOpenInlinePage,
+}: Readonly<{
+  row: WebsiteMenuLabelNode
+  depth: number
+  expandedKeys: Set<string>
+  onToggle: (key: string) => void
+  isLast?: boolean
+  continueFlags?: boolean[]
+  onViewPages: (row: WebsiteMenuLabelNode, depth: number) => void
+  inlinePagesPanels: Record<string, PagesPanelState>
+  onOpenInlinePage: (page: WebsiteMenuPageResult) => void
+}>) {
+  const isAllSummary = depth === 0 && isAllMenuSummaryRow(row)
+  // "All" is a totals summary only — never an accordion/page drill-down.
+  const hasChildren = !isAllSummary && (row.children?.length ?? 0) > 0
+  const isExpanded = expandedKeys.has(row.key)
+  const children = isAllSummary ? [] : row.children ?? []
+  const chevronCenterX = depth * TREE_COL_PX + TREE_COL_PX / 2 - 0.5
+  const inlinePanel = isAllSummary ? undefined : inlinePagesPanels[row.key]
+  const inlineOpen = inlinePanel != null
+
+  const handleRowActivate = () => {
+    if (isAllSummary) return
+    if (hasChildren) {
+      onToggle(row.key)
+      return
+    }
+    // Leaf rows: click shows page links + metrics below this row.
+    onViewPages(row, depth)
+  }
+
+  return (
+    <>
+      <tr
+        className={cn(
+          "border-b border-[#E5E7EB] bg-white last:border-b-0",
+          isAllSummary ? "bg-[#F9FAFB]" : "cursor-pointer hover:bg-[#F3F4F6]"
+        )}
+        onClick={isAllSummary ? undefined : handleRowActivate}
+        onKeyDown={
+          isAllSummary
+            ? undefined
+            : (event) => {
+                if (event.key === "Enter" || event.key === " ") {
+                  event.preventDefault()
+                  handleRowActivate()
+                }
+              }
+        }
+        tabIndex={isAllSummary ? undefined : 0}
+        role={isAllSummary ? undefined : "button"}
+        aria-expanded={isAllSummary ? undefined : hasChildren ? isExpanded : inlineOpen}
+        aria-label={
+          isAllSummary
+            ? undefined
+            : hasChildren
+              ? `${isExpanded ? "Collapse" : "Expand"} ${row.label}`
+              : `${inlineOpen ? "Hide" : "Show"} pages for ${row.label}`
+        }
+      >
+        <td className="px-2.5 py-0 align-middle">
+          <div
+            className="relative flex min-h-[40px] min-w-0 items-center"
+            style={{ paddingLeft: depth * TREE_COL_PX }}
+          >
+            {!isAllSummary ? (
+              <MenuTreeLines depth={depth} isLast={isLast} continueFlags={continueFlags} />
+            ) : null}
+
+            {hasChildren && isExpanded ? (
+              <div
+                className="pointer-events-none absolute w-px"
+                style={{
+                  left: chevronCenterX,
+                  top: "50%",
+                  bottom: 0,
+                  backgroundImage: TREE_DOTTED_VERTICAL,
+                }}
+                aria-hidden
+              />
+            ) : null}
+
+            <div className="relative z-[1] flex min-w-0 flex-1 items-center gap-1 py-1.5">
+              {!isAllSummary ? (
+                <div className="flex h-5 w-5 shrink-0 items-center justify-center">
+                  <span className="inline-flex h-5 w-5 items-center justify-center text-[#94A3B8]" aria-hidden>
+                    {(hasChildren ? isExpanded : inlineOpen) ? (
+                      <ChevronDown className="h-3.5 w-3.5" />
+                    ) : (
+                      <ChevronRight className="h-3.5 w-3.5" />
+                    )}
+                  </span>
+                </div>
+              ) : (
+                <div className="h-5 w-5 shrink-0" aria-hidden />
+              )}
+              <div className="min-w-0 leading-tight">
+                <div className="truncate text-[13px] font-medium text-[#202124]">{row.label}</div>
+                {row.subtitle ? (
+                  <div className="truncate text-[11px] text-[#5F6368]">{row.subtitle}</div>
+                ) : null}
+              </div>
+            </div>
+          </div>
+        </td>
+        <td className="px-2.5 py-1.5 text-left text-[13px] tabular-nums text-[#202124]">
+          {formatCount(row.urls)}
+        </td>
+        <td className="px-2.5 py-1.5 text-left text-[13px] tabular-nums text-[#202124]">
+          {formatCount(row.interactions)}
+        </td>
+        <td className="px-2.5 py-1.5 text-left text-[13px] tabular-nums text-[#202124]">
+          {formatCount(row.accurate)}
+        </td>
+        <td className="px-2.5 py-1.5 text-left text-[13px] tabular-nums text-[#202124]">
+          {formatCount(row.mistracked)}
+        </td>
+        <td className="px-2.5 py-1.5 text-left text-[13px] tabular-nums text-[#202124]">
+          {formatCount(row.dark_data)}
+        </td>
+        <td className="px-2.5 py-1.5 text-left text-[13px] tabular-nums text-[#202124]">
+          {formatCount(row.unutilized)}
+        </td>
+        <td className="min-w-[140px] px-2.5 py-1.5">
+          <StateDistributionBar distribution={row.state_distribution} />
+        </td>
+      </tr>
+      {inlinePanel ? (
+        <tr className="border-b border-[#E5E7EB] bg-[#FAFBFC]">
+          <td colSpan={8} className="px-2.5 py-2">
+            <div style={{ paddingLeft: Math.max(depth, 0) * TREE_COL_PX + (depth > 0 ? 20 : 0) }}>
+              <InlinePageLinksPanel
+                state={inlinePanel}
+                onOpenPage={onOpenInlinePage}
+              />
+            </div>
+          </td>
+        </tr>
+      ) : null}
+      {hasChildren && isExpanded
+        ? children.map((child, index) => (
+            <MenuMetricsRow
+              key={child.key}
+              row={child}
+              depth={depth + 1}
+              expandedKeys={expandedKeys}
+              onToggle={onToggle}
+              isLast={index === children.length - 1}
+              continueFlags={depth === 0 ? [] : [...continueFlags, !isLast]}
+              onViewPages={onViewPages}
+              inlinePagesPanels={inlinePagesPanels}
+              onOpenInlinePage={onOpenInlinePage}
+            />
+          ))
+        : null}
+    </>
+  )
+}
+
+type AuditWebsiteMenuFirstProps = {
+  readonly results: WebsiteMenuResults
+  readonly onBack: () => void
+  readonly heal?: WebsiteMenuHealActions | null
+  readonly auditType?: string
+}
+
+export function AuditWebsiteMenuFirst({
+  results,
+  onBack,
+  heal = null,
+  auditType = "",
+}: AuditWebsiteMenuFirstProps) {
+  const { formatDate, formatTime } = useRegionalTime()
+  const boxes = results.boxes
+  const score = boxes.diagnostic_score
+  const chip = scoreChipClass(score, boxes.overall_status)
+  const scoreAngle =
+    score != null && Number.isFinite(score)
+      ? Math.max(0, Math.min(180, (Number(score) / 100) * 180))
+      : 0
+
+  const diagnosisRaw = boxes.diagnosis_on
+  let diagnosisDateLabel = "—"
+  let diagnosisTimeLabel = ""
+  if (diagnosisRaw) {
+    try {
+      diagnosisDateLabel = formatDate(diagnosisRaw)
+      diagnosisTimeLabel = formatTime(diagnosisRaw)
+    } catch {
+      diagnosisDateLabel = String(diagnosisRaw)
+    }
+  }
+
+  const tableRows = useMemo(() => {
+    const rows: WebsiteMenuLabelNode[] = []
+    // "All" is a flat summary row (no accordion children). Menu sections follow below.
+    if (results.totals) {
+      rows.push({ ...results.totals, children: [] })
+    }
+    for (const label of results.labels ?? []) {
+      rows.push(label)
+    }
+    return rows
+  }, [results.labels, results.totals])
+
+  const [menuSortColumn, setMenuSortColumn] = useState<MenuSortColumn | null>(null)
+  const [menuSortDirection, setMenuSortDirection] = useState<SortDirection>("asc")
+  const [menuSearch, setMenuSearch] = useState("")
+  const [menuFiltersOpen, setMenuFiltersOpen] = useState(false)
+  const [menuIssueStates, setMenuIssueStates] = useState<MenuIssueStateFilter[]>([])
+
+  const hasActiveMenuFilters =
+    menuSearch.trim().length > 0 || menuIssueStates.length > 0
+
+  const clearMenuFilters = () => {
+    setMenuSearch("")
+    setMenuIssueStates([])
+  }
+
+  const toggleMenuIssueState = (state: MenuIssueStateFilter) => {
+    setMenuIssueStates((prev) =>
+      prev.includes(state) ? prev.filter((item) => item !== state) : [...prev, state]
+    )
+  }
+
+  const filteredTableRows = useMemo(() => {
+    const totalsKey = results.totals?.key
+    const totalsRow = totalsKey
+      ? tableRows.find((row) => row.key === totalsKey) ?? null
+      : null
+    const rest = totalsKey
+      ? tableRows.filter((row) => row.key !== totalsKey)
+      : tableRows
+    const filteredRest = filterMenuNodes(rest, menuSearch, menuIssueStates)
+    // Keep "All" as a pinned summary row; menu sections always render below it.
+    return totalsRow ? [{ ...totalsRow, children: [] }, ...filteredRest] : filteredRest
+  }, [menuIssueStates, menuSearch, results.totals?.key, tableRows])
+
+  const sortedTableRows = useMemo(() => {
+    if (!menuSortColumn) return filteredTableRows
+    const totalsKey = results.totals?.key
+    const totalsRow = totalsKey
+      ? filteredTableRows.find((row) => row.key === totalsKey) ?? null
+      : null
+    const rest = totalsKey
+      ? filteredTableRows.filter((row) => row.key !== totalsKey)
+      : filteredTableRows
+    const sortedRest = sortMenuNodes(rest, menuSortColumn, menuSortDirection)
+    return totalsRow ? [{ ...totalsRow, children: [] }, ...sortedRest] : sortedRest
+  }, [filteredTableRows, menuSortColumn, menuSortDirection, results.totals?.key])
+
+  const toggleMenuSort = (column: string) => {
+    const next = column as MenuSortColumn
+    if (menuSortColumn === next) {
+      setMenuSortDirection((prev) => (prev === "asc" ? "desc" : "asc"))
+      return
+    }
+    setMenuSortColumn(next)
+    setMenuSortDirection(next === "menu_item" ? "asc" : "desc")
+  }
+
+  const [expandedKeys, setExpandedKeys] = useState<Set<string>>(() => new Set())
+
+  // Expand matching branches while search/issue filters are active.
+  useEffect(() => {
+    if (!hasActiveMenuFilters) return
+    const keys = collectExpandableKeys(sortedTableRows)
+    if (keys.length === 0) return
+    setExpandedKeys((prev) => {
+      const next = new Set(prev)
+      for (const key of keys) next.add(key)
+      return next
+    })
+  }, [hasActiveMenuFilters, sortedTableRows])
+  const [pagesView, setPagesView] = useState<{
+    label: string
+    menuLabel: string
+    panel: PagesPanelState
+  } | null>(null)
+  const [selectedPage, setSelectedPage] = useState<WebsiteMenuPageResult | null>(null)
+  const [inlinePagesPanels, setInlinePagesPanels] = useState<
+    Record<string, PagesPanelState>
+  >({})
+
+  const toggleExpanded = (key: string) => {
+    setExpandedKeys((prev) => {
+      const next = new Set(prev)
+      if (next.has(key)) next.delete(key)
+      else next.add(key)
+      return next
+    })
+  }
+
+  const handleViewPages = useCallback(
+    (row: WebsiteMenuLabelNode, _depth: number) => {
+      const key = row.key
+      const label = String(row.label || row.key || "").trim()
+      if (!key || !label) return
+      const auditId = results.audit_id
+
+      // Toggle page links + metrics inline under this row.
+      setInlinePagesPanels((prev) => {
+        if (prev[key]) {
+          const { [key]: _removed, ...rest } = prev
+          return rest
+        }
+        void AuditApiService.getResultsByWebsiteMenuUrls(auditId, label)
+          .then((data) => {
+            setInlinePagesPanels((current) => {
+              if (current[key]?.status !== "loading") return current
+              return { ...current, [key]: { status: "ready", data } }
+            })
+          })
+          .catch((error: unknown) => {
+            const message =
+              error instanceof Error
+                ? error.message
+                : "Failed to load pages for this menu item."
+            setInlinePagesPanels((current) => {
+              if (current[key]?.status !== "loading") return current
+              return { ...current, [key]: { status: "error", message } }
+            })
+          })
+        return { ...prev, [key]: { status: "loading" } }
+      })
+    },
+    [results.audit_id]
+  )
+
+  const handleBackFromPages = useCallback(() => {
+    setSelectedPage(null)
+    setPagesView(null)
+  }, [])
+
+  const handleBackFromPageDetail = useCallback(() => {
+    setSelectedPage(null)
+  }, [])
+
+  const handleOpenInlinePage = useCallback((page: WebsiteMenuPageResult) => {
+    setSelectedPage(page)
+  }, [])
+
+  const johariCards = [
+    {
+      title: "Overview",
+      count: boxes.overview,
+      icon: LayoutGrid,
+      iconBorder: "border-purple-400",
+      iconColor: "text-purple-600",
+      lines: ["All results in one view—see what's working and what needs fixing."],
+    },
+    {
+      title: "Accurate",
+      count: boxes.accurate,
+      icon: ThumbsUp,
+      iconBorder: "border-green-500",
+      iconColor: "text-green-600",
+      lines: ["Tagged accurate? → yes", "In digital analytics? → yes"],
+    },
+    {
+      title: "Mistracked",
+      count: boxes.mistracked,
+      icon: AlertTriangle,
+      iconBorder: "border-amber-400",
+      iconColor: "text-amber-600",
+      lines: ["Tagged accurate? → no", "In digital analytics? → yes"],
+    },
+    {
+      title: "Dark Data",
+      count: boxes.dark_data,
+      icon: EyeOff,
+      iconBorder: "border-slate-400",
+      iconColor: "text-slate-600",
+      lines: ["Tagged accurate? → no", "In digital analytics? → no"],
+    },
+    {
+      title: "Unutilized",
+      count: boxes.unutilized,
+      icon: AlertCircle,
+      iconBorder: "border-violet-400",
+      iconColor: "text-violet-600",
+      lines: ["Tagged accurate? → yes", "In digital analytics? → no"],
+    },
+  ] as const
+
+  if (selectedPage) {
+    const title = pageTitleFromUrl(selectedPage.url)
+    const path = pagePathFromUrl(selectedPage.url)
+    return (
+      <div className="min-h-full max-w-full flex-1 space-y-4 overflow-x-hidden bg-white p-4 pt-6 md:p-8">
+        <Button
+          variant="ghost"
+          onClick={handleBackFromPageDetail}
+          className="mb-0 h-auto px-0 text-[#5F6368] hover:bg-transparent hover:text-[#202124]"
+        >
+          <ArrowLeft className="mr-2 h-4 w-4" />
+          {pagesView ? "Back to pages" : "Back to website menu"}
+        </Button>
+
+        <div className="space-y-1">
+          <h2 className="text-xl font-bold tracking-tight text-[#202124] md:text-2xl">
+            {title}
+          </h2>
+          <a
+            href={selectedPage.url}
+            target="_blank"
+            rel="noreferrer"
+            className="text-sm text-[#198754] hover:underline"
+          >
+            {path}
+          </a>
+          <p className="text-sm text-[#5F6368]">
+            {formatCount(selectedPage.interactions)} interactions ·{" "}
+            {formatCount(selectedPage.accurate)} accurate ·{" "}
+            {formatCount(selectedPage.dark_data)} dark data
+          </p>
+        </div>
+
+        <MenuPageScenarioTable page={selectedPage} heal={heal} auditType={auditType} />
+      </div>
+    )
+  }
+
+  if (pagesView) {
+    const readyData =
+      pagesView.panel.status === "ready" ? pagesView.panel.data : null
+    return (
+      <div className="min-h-full max-w-full flex-1 space-y-4 overflow-x-hidden bg-white p-4 pt-6 md:p-8">
+        <Button
+          variant="ghost"
+          onClick={handleBackFromPages}
+          className="mb-0 h-auto px-0 text-[#5F6368] hover:bg-transparent hover:text-[#202124]"
+        >
+          <ArrowLeft className="mr-2 h-4 w-4" />
+          Back to website menu
+        </Button>
+
+        <div className="space-y-1">
+          <h2 className="text-xl font-bold tracking-tight text-[#202124] md:text-2xl">
+            Pages — {pagesView.menuLabel}
+          </h2>
+          <p className="text-sm text-[#5F6368]">
+            {readyData
+              ? `${formatCount(readyData.urls)} URL${Number(readyData.urls) === 1 ? "" : "s"} · ${formatCount(readyData.interactions)} interactions`
+              : results.home_host || results.audit_url}
+          </p>
+        </div>
+
+        <div className="rounded-lg border border-[#E5E7EB] bg-white">
+          <MenuPageResultsPanel
+            state={pagesView.panel}
+            onSelectPage={setSelectedPage}
+          />
+        </div>
+      </div>
+    )
+  }
+
+  return (
+    <div className="min-h-full max-w-full flex-1 space-y-6 overflow-x-hidden bg-white p-4 pt-6 md:p-8">
+      <div className="space-y-4">
+        <div className="flex flex-wrap items-center gap-3">
+          <Button
+            variant="ghost"
+            onClick={onBack}
+            aria-label="Back to Dashboard"
+            className="mb-0 h-auto shrink-0 px-0 text-[#5F6368] hover:bg-transparent hover:text-[#202124]"
+          >
+            <ArrowLeft className="h-4 w-4" />
+          </Button>
+          <div className="min-w-0">
+            <h2 className="text-xl font-bold tracking-tight text-[#202124] md:text-2xl">
+              Diagnostic
+            </h2>
+            <p className="text-sm text-[#5F6368]">
+              {results.home_host || results.audit_url}
+            </p>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          <div className="flex min-h-[130px] min-w-0 flex-col rounded-lg border border-[#E5E7EB] bg-white p-5">
+            <div className="mb-3 flex items-start justify-between gap-2">
+              <p className="text-sm font-bold leading-5 text-[#202124]">Diagnostic Score</p>
+              <Badge
+                className={cn(
+                  "shrink-0 rounded-full border-0 px-2.5 py-0.5 text-xs font-medium hover:!bg-inherit",
+                  chip.bg,
+                  chip.text
+                )}
+              >
+                {chip.label}
+              </Badge>
+            </div>
+            <div className="flex flex-1 items-center justify-center pt-1">
+              <svg width="160" height="80" viewBox="0 0 240 120" className="overflow-visible">
+                <path
+                  d={getArcPath(0, 180)}
+                  fill="none"
+                  stroke="#E5E7EB"
+                  strokeWidth="20"
+                  strokeLinecap="round"
+                />
+                {score != null && Number.isFinite(score) ? (
+                  <path
+                    d={getArcPath(0, scoreAngle)}
+                    fill="none"
+                    stroke={healthScoreStrokeColor(Number(score))}
+                    strokeWidth="20"
+                    strokeLinecap="round"
+                  />
+                ) : null}
+                <text x="120" y="82" textAnchor="middle" className="text-5xl font-bold" fill="#202124">
+                  {score != null && Number.isFinite(score) ? score : "--"}
+                </text>
+                <text x="120" y="102" textAnchor="middle" className="text-base" fill="#5F6368">
+                  {score != null && Number.isFinite(score) ? "out of 100" : ""}
+                </text>
+              </svg>
+            </div>
+          </div>
+
+          <div className="flex min-h-[130px] min-w-0 flex-col rounded-lg border border-[#E5E7EB] bg-white p-5">
+            <div className="flex items-center justify-between">
+              <span className="text-sm font-bold leading-5 text-[#202124]">Total Pages Scanned</span>
+              <FileText className="h-6 w-6 text-[#198754]" strokeWidth={1.5} aria-hidden />
+            </div>
+            <p className="mt-3 text-3xl font-extrabold leading-tight text-[#202124]">
+              {boxes.total_pages_scanned}
+            </p>
+            <p className="mt-1 text-xs font-medium text-[#5F6368]">pages included</p>
+          </div>
+
+          <div className="flex min-h-[130px] min-w-0 flex-col rounded-lg border border-[#E5E7EB] bg-white p-5">
+            <div className="flex items-center justify-between">
+              <span className="text-sm font-bold leading-5 text-[#202124]">Total Issues Found</span>
+              <AlertCircle className="h-6 w-6 text-[#C62828]" strokeWidth={1.5} aria-hidden />
+            </div>
+            <p className="mt-3 text-3xl font-extrabold leading-tight text-[#C62828]">
+              {boxes.total_issues_found}
+            </p>
+            <p className="mt-1 text-xs font-medium text-[#5F6368]">across scanned pages</p>
+          </div>
+
+          <div className="flex min-h-[130px] min-w-0 flex-col rounded-lg border border-[#E5E7EB] bg-white p-5">
+            <div className="flex items-center justify-between">
+              <span className="text-sm font-bold leading-5 text-[#202124]">Diagnosis On</span>
+              <Calendar className="h-6 w-6 text-[#198754]" strokeWidth={1.5} aria-hidden />
+            </div>
+            <div className="mt-3 min-w-0 space-y-0.5">
+              <p className="text-xl font-extrabold leading-tight text-[#202124]">{diagnosisDateLabel}</p>
+              {diagnosisTimeLabel ? (
+                <p className="text-base font-semibold leading-tight text-[#202124]">
+                  {diagnosisTimeLabel}
+                </p>
+              ) : null}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div className="space-y-4">
+        <div>
+          <h2 className="text-xl font-bold tracking-tight text-[#202124] md:text-2xl">
+            Issue Summary
+          </h2>
+          <p className="mt-1 text-sm text-[#5F6368]">
+            Overview of Issues by accuracy and impact.
+          </p>
+        </div>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
+          {johariCards.map((card) => {
+            const Icon = card.icon
+            return (
+              <div
+                key={card.title}
+                className="rounded-lg border border-[#E5E7EB] bg-white p-4 text-left"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div
+                    className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full border-2 bg-white ${card.iconBorder}`}
+                    aria-hidden
+                  >
+                    <Icon className={`h-4 w-4 ${card.iconColor}`} strokeWidth={2.25} />
+                  </div>
+                  <div className="text-2xl font-extrabold tabular-nums text-[#202124]">
+                    {card.count}
+                  </div>
+                </div>
+                <div className="mt-3 text-sm font-bold text-[#202124]">{card.title}</div>
+                <div className="mt-1.5 space-y-0.5 text-xs leading-snug text-[#5F6368]">
+                  {card.lines.map((line) => (
+                    <div key={line}>{line}</div>
+                  ))}
+                </div>
+              </div>
+            )
+          })}
+        </div>
+      </div>
+
+      <div className="space-y-2">
+        <div className="relative z-20">
+          <div className="flex flex-col items-start justify-between gap-3 sm:flex-row sm:items-center">
+            <h2 className="text-base font-semibold text-[#202124]">Results by website menu</h2>
+            <div className="relative flex w-full items-center gap-2 sm:w-auto">
+              <div className="relative min-w-[200px] flex-1 sm:w-[240px] sm:flex-none">
+                <Search
+                  className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#9AA0A6]"
+                  strokeWidth={1.5}
+                />
+                <Input
+                  type="search"
+                  placeholder="Search menu items..."
+                  className="h-10 w-full rounded-md border-[#E5E7EB] bg-white pl-9 text-[13px] shadow-none placeholder:text-[#9AA0A6] focus-visible:ring-1 focus-visible:ring-primary/20"
+                  value={menuSearch}
+                  onChange={(event) => setMenuSearch(event.target.value)}
+                />
+              </div>
+
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setMenuFiltersOpen((open) => !open)}
+                className={cn(
+                  "h-10 shrink-0 gap-2 rounded-md border-[#E5E7EB] bg-white px-3 text-sm font-medium text-[#374151] shadow-none hover:bg-[#F9FAFB]",
+                  menuFiltersOpen && "border-[#198754]/40 bg-[#F7FBF9] text-[#198754]"
+                )}
+              >
+                <Filter className="h-4 w-4" strokeWidth={1.5} />
+                Filter
+                {menuIssueStates.length > 0 ? (
+                  <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-md bg-[#198754] px-1.5 text-[10px] font-semibold text-white">
+                    {menuIssueStates.length}
+                  </span>
+                ) : null}
+                {menuFiltersOpen ? (
+                  <ChevronUp className="h-4 w-4" strokeWidth={1.75} />
+                ) : (
+                  <ChevronDown className="h-4 w-4" strokeWidth={1.75} />
+                )}
+              </Button>
+
+              {menuFiltersOpen ? (
+                <div className="absolute right-0 top-[calc(100%+8px)] z-30 w-[min(100vw-2rem,280px)] rounded-md border border-[#E5E7EB] bg-white p-4 shadow-lg">
+                  <div className="mb-4 flex items-center justify-between gap-3">
+                    <button
+                      type="button"
+                      onClick={clearMenuFilters}
+                      disabled={!hasActiveMenuFilters}
+                      className="inline-flex items-center gap-1.5 text-sm font-medium text-[#9AA0A6] transition-colors hover:text-[#5F6368] disabled:opacity-40"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.75} />
+                      Clear Filters
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setMenuFiltersOpen(false)}
+                      className="rounded-md p-1 text-[#9AA0A6] hover:bg-[#F3F4F6] hover:text-[#5F6368]"
+                      aria-label="Collapse filters"
+                    >
+                      <ChevronUp className="h-4 w-4" strokeWidth={1.75} />
+                    </button>
+                  </div>
+
+                  <div className="space-y-3">
+                    <p className="text-[11px] font-semibold uppercase tracking-wide text-[#6B7280]">
+                      Issue state
+                    </p>
+                    {MENU_ISSUE_STATE_FILTERS.map((option) => (
+                      <label
+                        key={option.value}
+                        className="flex cursor-pointer items-center gap-2.5 text-sm text-[#374151]"
+                      >
+                        <Checkbox
+                          checked={menuIssueStates.includes(option.value)}
+                          onCheckedChange={() => toggleMenuIssueState(option.value)}
+                          className="rounded-md"
+                        />
+                        {option.label}
+                      </label>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
+            </div>
+          </div>
+        </div>
+
+        <div className="relative z-0 overflow-x-auto rounded-lg border border-[#E5E7EB] bg-white">
+          <table className="w-full min-w-[780px] border-collapse">
+            <thead>
+              <tr className="border-b border-[#E5E7EB] bg-[#F9FAFB]">
+                <SortableTh
+                  label="Menu item"
+                  column="menu_item"
+                  activeColumn={menuSortColumn}
+                  direction={menuSortDirection}
+                  onSort={toggleMenuSort}
+                />
+                <SortableTh
+                  label="URLs"
+                  column="urls"
+                  activeColumn={menuSortColumn}
+                  direction={menuSortDirection}
+                  onSort={toggleMenuSort}
+                />
+                <SortableTh
+                  label="Interactions"
+                  column="interactions"
+                  activeColumn={menuSortColumn}
+                  direction={menuSortDirection}
+                  onSort={toggleMenuSort}
+                />
+                <SortableTh
+                  label="Accurate"
+                  column="accurate"
+                  activeColumn={menuSortColumn}
+                  direction={menuSortDirection}
+                  onSort={toggleMenuSort}
+                />
+                <SortableTh
+                  label="Mistracked"
+                  column="mistracked"
+                  activeColumn={menuSortColumn}
+                  direction={menuSortDirection}
+                  onSort={toggleMenuSort}
+                />
+                <SortableTh
+                  label="Dark Data"
+                  column="dark_data"
+                  activeColumn={menuSortColumn}
+                  direction={menuSortDirection}
+                  onSort={toggleMenuSort}
+                />
+                <SortableTh
+                  label="Unutilized"
+                  column="unutilized"
+                  activeColumn={menuSortColumn}
+                  direction={menuSortDirection}
+                  onSort={toggleMenuSort}
+                />
+                <SortableTh
+                  label="State distribution"
+                  column="state_distribution"
+                  activeColumn={menuSortColumn}
+                  direction={menuSortDirection}
+                  onSort={toggleMenuSort}
+                />
+              </tr>
+            </thead>
+            <tbody>
+              {sortedTableRows.length === 0 ? (
+                <tr>
+                  <td colSpan={8} className="px-2.5 py-6 text-center text-[13px] text-[#5F6368]">
+                    {hasActiveMenuFilters
+                      ? "No menu items match your filters."
+                      : "No website menu sections available."}
+                  </td>
+                </tr>
+              ) : (
+                sortedTableRows.map((row, index) => (
+                  <MenuMetricsRow
+                    key={row.key}
+                    row={row}
+                    depth={0}
+                    expandedKeys={expandedKeys}
+                    onToggle={toggleExpanded}
+                    isLast={index === sortedTableRows.length - 1}
+                    continueFlags={[]}
+                    onViewPages={handleViewPages}
+                    inlinePagesPanels={inlinePagesPanels}
+                    onOpenInlinePage={handleOpenInlinePage}
+                  />
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  )
+}

@@ -313,17 +313,33 @@ def build_website_menu_tree(
     }
 
 
-def _label_only_node(node: Dict[str, Any]) -> Dict[str, Any]:
-    """Keep key/label (+ nested children labels); drop scores and pages."""
+def _label_metrics_node(node: Dict[str, Any]) -> Dict[str, Any]:
+    """Label + menu-table counts (no page URL lists)."""
     children_raw = node.get("children") if isinstance(node.get("children"), list) else []
     children = [
-        _label_only_node(child)
+        _label_metrics_node(child)
         for child in children_raw
         if isinstance(child, dict)
     ]
     return {
         "key": node.get("key"),
         "label": node.get("label"),
+        "subtitle": node.get("subtitle") or "",
+        "urls": node.get("urls") or 0,
+        "interactions": node.get("interactions") or 0,
+        "accurate": node.get("accurate") or 0,
+        "mistracked": node.get("mistracked") or 0,
+        "dark_data": node.get("dark_data") or 0,
+        "unutilized": node.get("unutilized") or 0,
+        "not_present": node.get("not_present") or 0,
+        "unknown": node.get("unknown") or 0,
+        "state_distribution": node.get("state_distribution")
+        or {
+            "accurate": 0.0,
+            "mistracked": 0.0,
+            "dark_data": 0.0,
+            "unutilized": 0.0,
+        },
         "children": children,
     }
 
@@ -424,7 +440,7 @@ def build_website_menu_labels(
     scenarios: Iterable[Any],
     audit: Any = None,
 ) -> Dict[str, Any]:
-    """Labels + Diagnostic 9-box summary (scores/URLs stay on the /urls endpoint)."""
+    """Labels + menu counts + Diagnostic boxes (page URLs stay on /urls)."""
     scenario_list = list(scenarios or [])
     tree = build_website_menu_tree(
         audit_id=audit_id,
@@ -448,12 +464,35 @@ def build_website_menu_labels(
             },
         )()
 
+    totals = tree.get("totals") if isinstance(tree.get("totals"), dict) else {}
+    all_row = {
+        "key": "all",
+        "label": "All",
+        "subtitle": "Every menu section in this audit",
+        "urls": totals.get("urls") or 0,
+        "interactions": totals.get("interactions") or 0,
+        "accurate": totals.get("accurate") or 0,
+        "mistracked": totals.get("mistracked") or 0,
+        "dark_data": totals.get("dark_data") or 0,
+        "unutilized": totals.get("unutilized") or 0,
+        "not_present": totals.get("not_present") or 0,
+        "unknown": totals.get("unknown") or 0,
+        "state_distribution": totals.get("state_distribution")
+        or {
+            "accurate": 0.0,
+            "mistracked": 0.0,
+            "dark_data": 0.0,
+            "unutilized": 0.0,
+        },
+    }
+
     return {
         "audit_id": tree["audit_id"],
         "audit_url": tree["audit_url"],
         "home_host": tree["home_host"],
         "boxes": build_diagnostic_boxes(audit=audit_obj, scenarios=scenario_list),
-        "labels": [_label_only_node(node) for node in tree["menu"]],
+        "totals": all_row,
+        "labels": [_label_metrics_node(node) for node in tree["menu"]],
     }
 
 
@@ -490,40 +529,152 @@ _ISSUE_TYPE_BY_STATUS = {
 
 def _scenario_as_dict(scenario: Any) -> Dict[str, Any]:
     if isinstance(scenario, dict):
-        return dict(scenario)
-    if hasattr(scenario, "model_dump"):
-        try:
-            return dict(scenario.model_dump())
-        except Exception:
-            pass
-    out: Dict[str, Any] = {}
-    for key in (
-        "id",
-        "audit_id",
-        "scenario_id",
-        "scenario_title",
-        "status",
-        "evidence",
-        "details",
-        "recommendation",
-        "source_url",
-        "interaction_filter_key",
-        "category",
-        "ui_details",
-        "element_metadata",
-        "created_date",
-        "gap_code",
-        "expected_contract",
-        "observed_contract",
-        "prescriptive_mode",
-        "gap_details",
-        "detected_interaction_filter_key",
-        "runtime_interaction_filter_key",
-        "final_interaction_filter_key",
-    ):
-        if hasattr(scenario, key):
-            out[key] = getattr(scenario, key)
+        out = dict(scenario)
+    else:
+        out = {}
+        if hasattr(scenario, "model_dump"):
+            try:
+                dumped = scenario.model_dump()
+                if isinstance(dumped, dict):
+                    out.update(dumped)
+            except Exception:
+                pass
+        for key in (
+            "id",
+            "audit_id",
+            "scenario_id",
+            "scenario_title",
+            "status",
+            "evidence",
+            "details",
+            "recommendation",
+            "source_url",
+            "interaction_filter_key",
+            "category",
+            "ui_details",
+            "element_metadata",
+            "created_date",
+            "gap_code",
+            "expected_contract",
+            "observed_contract",
+            "prescriptive_mode",
+            "gap_details",
+            "detected_interaction_filter_key",
+            "runtime_interaction_filter_key",
+            "final_interaction_filter_key",
+        ):
+            if not hasattr(scenario, key):
+                continue
+            value = getattr(scenario, key)
+            if key not in out or out.get(key) in (None, ""):
+                if value is not None:
+                    out[key] = value
     return out
+
+
+def _nonempty_text(value: Any) -> str:
+    text = str(value or "").strip()
+    if not text or text in ("—", "-", "Not Applicable", "None"):
+        return ""
+    return text
+
+
+def _is_raw_beacon_text(text: str) -> bool:
+    lowered = str(text or "").strip().lower()
+    return lowered.startswith("http://") or lowered.startswith("https://")
+
+
+def _is_accurate_status(status: Any) -> bool:
+    return str(status or "").strip().upper() in ("PASS", "PASSED", "SUCCESS")
+
+
+def _control_label(row: Dict[str, Any]) -> str:
+    meta = row.get("element_metadata") if isinstance(row.get("element_metadata"), dict) else {}
+    for key in (
+        "control_label",
+        "interaction_label",
+        "display_label",
+        "cta_label",
+        "label",
+    ):
+        text = _nonempty_text(meta.get(key))
+        if text:
+            return text
+    return _nonempty_text(row.get("interaction_type"))
+
+
+def _platform_beacon_label(row: Dict[str, Any]) -> str:
+    blob = " ".join(
+        str(row.get(key) or "")
+        for key in ("scenario_id", "scenario_title", "category", "interaction_type")
+    ).lower()
+    if "aep" in blob or "websdk" in blob:
+        return "AEP"
+    if "launch" in blob or "adobe" in blob:
+        return "Adobe Analytics"
+    return "GTM/GA4"
+
+
+def _detail_fallback(row: Dict[str, Any]) -> str:
+    status = str(row.get("status") or "").strip().upper()
+    filter_key = str(row.get("interaction_filter_key") or "").strip().lower()
+    scenario_id = str(row.get("scenario_id") or "").strip().lower()
+    blob = f"{filter_key} {scenario_id} {row.get('interaction_type') or ''}".lower()
+    is_page_load = filter_key in ("page_load", "page_view") or "page_load" in blob or "page_view" in blob
+    label = _control_label(row)
+    beacon = _platform_beacon_label(row)
+
+    if is_page_load:
+        if status in ("FAIL", "FAILED"):
+            return f"No {beacon} page view beacon observed after load."
+        if status in ("PASS", "PASSED", "SUCCESS"):
+            return f"{beacon} page view beacon observed."
+        if status == "WARN":
+            return f"{beacon} page view was observed, but the payload is incomplete."
+
+    if status in ("FAIL", "FAILED"):
+        if label:
+            return f"No {beacon} beacon observed after '{label}'."
+        return f"No {beacon} beacon observed after this interaction."
+    if status in ("PASS", "PASSED", "SUCCESS"):
+        if label:
+            return f"{beacon} beacon observed after '{label}'."
+        return f"{beacon} beacon observed after this interaction."
+    if status == "WARN" and label:
+        return f"{beacon} tracking after '{label}' does not match the expected event."
+    return ""
+
+
+def _usable_detail_text(text: str, *, accurate: bool) -> str:
+    if not text:
+        return ""
+    if accurate and _is_raw_beacon_text(text):
+        return ""
+    return text
+
+
+def _detail_display(row: Dict[str, Any]) -> Optional[str]:
+    accurate = _is_accurate_status(row.get("status"))
+    for key in ("ui_details", "details", "detail"):
+        text = _usable_detail_text(_nonempty_text(row.get(key)), accurate=accurate)
+        if text:
+            return text
+    meta = row.get("element_metadata") if isinstance(row.get("element_metadata"), dict) else {}
+    for key in ("ui_details", "details", "detail_summary"):
+        text = _usable_detail_text(_nonempty_text(meta.get(key)), accurate=accurate)
+        if text:
+            return text
+    if not accurate:
+        evidence = row.get("evidence") or []
+        if isinstance(evidence, list):
+            for item in evidence:
+                text = _nonempty_text(item)
+                if text.startswith("__METADATA_") or text.startswith("{") or text.startswith("["):
+                    continue
+                if text and not _is_raw_beacon_text(text):
+                    return text
+    fallback = _detail_fallback(row)
+    return fallback or None
 
 
 def _interaction_type_label(row: Dict[str, Any]) -> str:
@@ -571,7 +722,7 @@ def serialize_scenario_result(scenario: Any) -> Dict[str, Any]:
     enriched = enrich_scenario_api_dict(_scenario_as_dict(scenario))
     status = str(enriched.get("status") or "").strip().upper()
     title = str(enriched.get("scenario_title") or "").strip()
-    details = enriched.get("details") or enriched.get("ui_details") or None
+    details = _detail_display(enriched)
     recommendation = enriched.get("recommendation") or ""
     created = enriched.get("created_date")
     if created is not None and hasattr(created, "isoformat"):

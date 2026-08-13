@@ -5,7 +5,6 @@ import { ArrowRightLeft, ChevronDown, ChevronRight, Layers, Loader2, Search } fr
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Input } from "@/components/ui/input"
-import { Label } from "@/components/ui/label"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import {
   DropdownMenu,
@@ -15,16 +14,10 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select"
 import { Switch } from "@/components/ui/switch"
 import { toast } from "@/components/ui/use-toast"
 import { ProjectPagination } from "@/components/project-pagination"
+import { cn } from "@/lib/utils"
 import {
   disableInteractionEntry,
   enableInteractionEntry,
@@ -39,6 +32,51 @@ import {
 
 const FAMILY_PAGE_SIZE_OPTIONS = [5, 10, 20, 50] as const
 const INTERACTION_PAGE_SIZE_OPTIONS = [5, 10, 20, 50] as const
+
+function CatalogTierRadios({
+  name,
+  tiers,
+  value,
+  onChange,
+}: {
+  name: string
+  tiers: { key: string; name: string }[]
+  value: string
+  onChange: (tierKey: string) => void
+}) {
+  return (
+    <div className="space-y-1.5">
+      <p className="text-xs font-medium text-[#374151]">Select tier</p>
+      <div
+        className="flex flex-wrap gap-x-4 gap-y-1.5"
+        role="radiogroup"
+        aria-label="Select tier"
+      >
+        {tiers.map((tier) => {
+          const id = `${name}-${tier.key}`
+          return (
+            <label
+              key={tier.key}
+              htmlFor={id}
+              className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-medium text-[#374151]"
+            >
+              <input
+                type="radio"
+                id={id}
+                name={name}
+                value={tier.key}
+                checked={value === tier.key}
+                onChange={() => onChange(tier.key)}
+                className="h-3.5 w-3.5 border-gray-300 text-[#198754] accent-[#198754]"
+              />
+              {tier.name}
+            </label>
+          )
+        })}
+      </div>
+    </div>
+  )
+}
 
 function TierMoveMenu({
   tiers,
@@ -186,9 +224,6 @@ function CategoryRow({
                   >
                     <div className="min-w-0 flex-1 basis-[12rem]">
                       <div className="text-sm font-medium text-foreground">{item.name}</div>
-                      <code className="mt-0.5 block text-[11px] font-mono text-muted-foreground">
-                        {item.interaction_key}
-                      </code>
                     </div>
                     <div className="flex shrink-0 flex-wrap items-center gap-2">
                       {showTierSwitch ? (
@@ -257,7 +292,12 @@ function CategoryRow({
 export function InteractionManagementPage() {
   const [profileType, setProfileType] = useState<InteractionProfileType>("default")
   const [tierKey, setTierKey] = useState("tier_1")
-  const [tiers, setTiers] = useState<{ key: string; name: string }[]>([])
+  const [tiers, setTiers] = useState<{ key: string; name: string }[]>([
+    { key: "tier_1", name: "Tier 1" },
+    { key: "tier_2", name: "Tier 2" },
+    { key: "tier_3", name: "Tier 3" },
+    { key: "not_applicable", name: "Non Relevant" },
+  ])
   const [profileLabel, setProfileLabel] = useState("Default")
   const [interactions, setInteractions] = useState<InteractionManagementEntry[]>([])
   const [catalogCategories, setCatalogCategories] = useState<InteractionCategoryNode[]>([])
@@ -274,7 +314,7 @@ export function InteractionManagementPage() {
         profileType,
         tierKey: profileType === "domain" ? tierKey : undefined,
       })
-      setTiers(catalog.tiers || [])
+      if (catalog.tiers?.length) setTiers(catalog.tiers)
       setProfileLabel(catalog.selected?.profile_label || "Default")
       const rows = catalog.interactions || []
       setInteractions(rows)
@@ -478,80 +518,116 @@ export function InteractionManagementPage() {
 
   return (
     <div className="space-y-6">
-      <div className="rounded-lg border bg-card p-4 space-y-4">
-        <div>
-          <Label className="text-sm font-semibold">Profile Type</Label>
-          <RadioGroup
-            value={profileType}
-            onValueChange={(value) => setProfileType(value as InteractionProfileType)}
-            className="mt-3 grid gap-3 sm:grid-cols-2"
-          >
-            <label className="flex items-start gap-3 rounded-md border px-3 py-3 cursor-pointer hover:bg-muted/40">
-              <RadioGroupItem value="default" id="profile-default" className="mt-0.5" />
-              <div>
-                <div className="text-sm font-medium">Default</div>
-                <p className="text-xs text-muted-foreground">
-                  Shared baseline for Default audits. Enable/disable here never changes Tier
-                  catalogs.
-                </p>
-              </div>
-            </label>
-            <label className="flex items-start gap-3 rounded-md border px-3 py-3 cursor-pointer hover:bg-muted/40">
-              <RadioGroupItem value="domain" id="profile-tier" className="mt-0.5" />
-              <div>
-                <div className="text-sm font-medium">Tier</div>
-                <p className="text-xs text-muted-foreground">
-                  Split interactions across Tier 1 / 2 / 3 / Non Relevant. Enable/disable and
-                  tier switches here never change the Default catalog.
-                </p>
-              </div>
-            </label>
-          </RadioGroup>
-        </div>
-
-        {profileType === "domain" ? (
-          <div className="space-y-3 max-w-md">
-            <div className="space-y-2">
-              <Label>Tier Classification</Label>
-              <Select value={tierKey} onValueChange={setTierKey}>
-                <SelectTrigger>
-                  <SelectValue placeholder="Select tier" />
-                </SelectTrigger>
-                <SelectContent>
-                  {tiers.map((tier) => (
-                    <SelectItem key={tier.key} value={tier.key}>
-                      {tier.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <p className="text-xs text-muted-foreground">
-              Viewing{" "}
-              <span className="font-medium text-foreground">
-                {tiers.find((t) => t.key === tierKey)?.name || tierKey}
-              </span>
-              . Use <span className="font-medium text-foreground">Move family</span> on a category
-              row to bulk-move interactions, or <span className="font-medium text-foreground">Move</span>{" "}
-              on an individual interaction.
+      <div className="space-y-4">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+          <div className="min-w-0">
+            <p className="text-base font-semibold text-[#202124]">Interaction catalog</p>
+            <p className="mt-0.5 text-sm text-[#6B7280]">
+              Choose which catalog to manage.
             </p>
           </div>
+          <div className="relative w-full sm:max-w-xs sm:shrink-0">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#9CA3AF]" />
+            <Input
+              className="h-10 rounded-md border-[#E5E7EB] pl-9 text-sm"
+              placeholder="Search categories or interactions..."
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
+          </div>
+        </div>
+        <RadioGroup
+          value={profileType}
+          onValueChange={(value) => setProfileType(value as InteractionProfileType)}
+          className="grid grid-cols-1 gap-3 sm:grid-cols-2"
+        >
+          <label
+            htmlFor="profile-default"
+            className={cn(
+              "flex cursor-pointer items-start gap-3 rounded-md border bg-white px-3.5 py-3 transition-all",
+              profileType === "default"
+                ? "border-[#198754] bg-[#F7FBF9] shadow-sm"
+                : "border-[#E5E7EB] hover:border-[#198754]/40"
+            )}
+          >
+            <RadioGroupItem
+              value="default"
+              id="profile-default"
+              className="mt-0.5 h-4 w-4 border-gray-300 text-[#198754]"
+            />
+            <div className="min-w-0 text-left">
+              <div className="text-sm font-semibold text-[#202124]">Default</div>
+              <p className="mt-0.5 text-xs leading-relaxed text-[#6B7280]">
+                Shared baseline for Default audits. Enable/disable here never changes Tier
+                catalogs.
+              </p>
+            </div>
+          </label>
+          <div
+            role="button"
+            tabIndex={0}
+            onClick={() => {
+              if (profileType !== "domain") setProfileType("domain")
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault()
+                if (profileType !== "domain") setProfileType("domain")
+              }
+            }}
+            className={cn(
+              "flex cursor-pointer items-start gap-3 rounded-md border bg-white px-3.5 py-3 text-left transition-all",
+              profileType === "domain"
+                ? "border-[#198754] bg-[#F7FBF9] shadow-sm"
+                : "border-[#E5E7EB] hover:border-[#198754]/40"
+            )}
+          >
+            <RadioGroupItem
+              value="domain"
+              id="profile-tier"
+              className="mt-0.5 h-4 w-4 border-gray-300 text-[#198754]"
+              onClick={(e) => e.stopPropagation()}
+            />
+            <div className="min-w-0 flex-1 space-y-3">
+              <div>
+                <div className="text-sm font-semibold text-[#202124]">Tier-based</div>
+                <p className="mt-0.5 text-xs leading-relaxed text-[#6B7280]">
+                  Split interactions across tiers. Enable/disable and tier switches here never
+                  change the Default catalog.
+                </p>
+              </div>
+              {profileType === "domain" ? (
+                <div
+                  onClick={(e) => e.stopPropagation()}
+                  onKeyDown={(e) => e.stopPropagation()}
+                >
+                  <CatalogTierRadios
+                    name="settings-catalog-tier"
+                    tiers={tiers}
+                    value={tierKey}
+                    onChange={setTierKey}
+                  />
+                </div>
+              ) : null}
+            </div>
+          </div>
+        </RadioGroup>
+        {profileType === "domain" ? (
+          <p className="text-xs text-[#6B7280]">
+            Viewing{" "}
+            <span className="font-medium text-[#202124]">
+              {tiers.find((t) => t.key === tierKey)?.name || tierKey}
+            </span>
+            . Use <span className="font-medium text-[#202124]">Move family</span> on a category
+            row to bulk-move interactions, or <span className="font-medium text-[#202124]">Move</span>{" "}
+            on an individual interaction.
+          </p>
         ) : (
-          <p className="text-xs text-muted-foreground max-w-2xl">
+          <p className="text-xs text-[#6B7280]">
             Enable/disable on Default only affects Default audits. Tier-based audits use their own
             catalogs.
           </p>
         )}
-      </div>
-
-      <div className="relative w-full max-w-xl">
-        <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-        <Input
-          className="pl-9"
-          placeholder="Search categories or interactions..."
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-        />
       </div>
 
       {isLoading ? (

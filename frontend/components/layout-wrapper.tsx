@@ -67,9 +67,9 @@ export function LayoutWrapper({ children }: LayoutWrapperProps) {
   // Other pages: Full layout with sidebar and all features
   return (
     <TipsProvider>
-      <SidebarProvider defaultOpen={false}>
+      <SidebarProvider defaultOpen={true}>
         <AppSidebar />
-        <main className="relative flex-1 overflow-x-hidden max-w-full h-screen overflow-y-auto">
+        <main className="relative flex h-screen max-w-full flex-1 flex-col overflow-x-hidden overflow-y-auto">
           {children}
         </main>
 

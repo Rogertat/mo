@@ -1,6 +1,6 @@
 "use client"
 
-import { Checkbox } from "@/components/ui/checkbox"
+import { Check } from "lucide-react"
 import { cn } from "@/lib/utils"
 import {
   AUDITABLE_WIZARD_TOOLS,
@@ -31,6 +31,8 @@ export function AuditWizardToolPicker({
   const selectionLimit = Math.min(maxSelections, Math.max(visibleTools.length, 1))
 
   const normalizedSelectedToolIds = normalizeWizardToolIds(selectedToolIds)
+  const selectedCount = normalizedSelectedToolIds.length
+  const allSelected = selectedCount > 0 && selectedCount >= selectionLimit
 
   const toggleTool = (toolId: AuditWizardToolId) => {
     const tool = visibleTools.find((t) => t.id === toolId)
@@ -45,25 +47,39 @@ export function AuditWizardToolPicker({
   }
 
   return (
-    <div className="space-y-3">
+    <div className="space-y-5">
       <div className="flex items-start justify-between gap-3">
-        <div>
-          <h3 className="text-sm font-semibold text-gray-900">Choose what to audit</h3>
-          <p className="mt-0.5 text-xs text-gray-500">
+        <div className="min-w-0 text-left">
+          <h3 className="text-lg font-bold tracking-tight text-[#202124] sm:text-xl">
+            Choose what to audit
+          </h3>
+          <p className="mt-1 text-sm text-[#6B7280]">
             Select the analytics platforms you want to audit.
           </p>
         </div>
-        <span className="flex-shrink-0 rounded-full bg-[#F5E6D8] px-2 py-0.5 text-[11px] font-semibold text-[#9A6B3A]">
-          {normalizedSelectedToolIds.length}/{selectionLimit} selected
+        <span
+          className={cn(
+            "inline-flex shrink-0 items-center gap-1.5 rounded-md px-3 py-1 text-xs font-semibold",
+            allSelected
+              ? "bg-[#E9F8EF] text-[#198754]"
+              : "bg-[#F3F4F6] text-[#6B7280]"
+          )}
+        >
+          {selectedCount}/{selectionLimit} selected
+          {allSelected ? (
+            <span className="inline-flex h-4 w-4 items-center justify-center rounded-md bg-[#198754] text-white">
+              <Check className="h-2.5 w-2.5" strokeWidth={3} />
+            </span>
+          ) : null}
         </span>
       </div>
 
       {visibleTools.length === 0 ? (
-        <p className="rounded-lg border border-dashed border-gray-200 bg-gray-50 px-3 py-4 text-center text-xs text-gray-500">
+        <p className="rounded-md border border-dashed border-gray-200 bg-gray-50 px-4 py-6 text-center text-sm text-gray-500">
           No auditable tools were detected for this site.
         </p>
       ) : (
-        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {visibleTools.map((tool) => {
             const isSelected = normalizedSelectedToolIds.includes(tool.id)
             const atMax =
@@ -75,49 +91,63 @@ export function AuditWizardToolPicker({
                 type="button"
                 disabled={atMax}
                 onClick={() => toggleTool(tool.id)}
+                aria-pressed={isSelected}
                 className={cn(
-                  "relative flex w-full items-center gap-2.5 rounded-lg border px-2.5 py-2 text-left transition-all",
-                  !atMax && "cursor-pointer hover:border-[#249E5E]/40 hover:shadow-sm",
-                  isSelected && "border-[#249E5E] bg-[#F7FBF9] ring-1 ring-[#249E5E]/20",
-                  !isSelected && "border-gray-200 bg-white",
+                  "flex w-full flex-col overflow-hidden rounded-md border bg-white text-left transition-all",
+                  !atMax && "cursor-pointer hover:border-[#198754]/50 hover:shadow-sm",
+                  isSelected && "border-[#198754]/45 shadow-sm",
+                  !isSelected && "border-[#E5E7EB]",
                   atMax && "cursor-not-allowed opacity-60"
                 )}
               >
-                {tool.id === GTM_GA4_WIZARD_TOOL_ID ? (
-                  <div className="flex h-7 flex-shrink-0 items-center gap-0.5">
-                    <div className="flex h-7 w-7 items-center justify-center rounded-md bg-[#4285F4] text-[10px] font-bold text-white">
-                      GTM
+                <div className="flex flex-1 flex-col gap-3 px-4 pb-4 pt-4">
+                  {tool.id === GTM_GA4_WIZARD_TOOL_ID ? (
+                    <div className="flex items-center gap-1.5">
+                      <div className="flex h-8 w-8 items-center justify-center rounded-md bg-[#4285F4] text-[10px] font-bold text-white">
+                        GTM
+                      </div>
+                      <div className="flex h-8 w-8 items-center justify-center rounded-md bg-[#E37400] text-[10px] font-bold text-white">
+                        GA4
+                      </div>
                     </div>
-                    <div className="flex h-7 w-7 items-center justify-center rounded-md bg-[#E37400] text-[10px] font-bold text-white">
-                      GA4
+                  ) : (
+                    <div
+                      className={cn(
+                        "flex h-8 w-8 items-center justify-center rounded-md text-[10px] font-bold",
+                        tool.iconClassName
+                      )}
+                    >
+                      {tool.iconLabel}
                     </div>
-                  </div>
-                ) : (
-                  <div
-                    className={cn(
-                      "flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-md text-[10px] font-bold",
-                      tool.iconClassName
-                    )}
-                  >
-                    {tool.iconLabel}
-                  </div>
-                )}
+                  )}
 
-                <div className="min-w-0 flex-1 pr-5">
-                  <p className="truncate text-xs font-semibold text-gray-900">{tool.name}</p>
-                  <p className="truncate text-[11px] text-gray-500">{tool.description}</p>
+                  <div className="min-w-0 space-y-1">
+                    <p className="text-sm font-semibold text-[#202124]">{tool.name}</p>
+                    <p className="text-xs leading-relaxed text-[#6B7280]">
+                      {tool.description}
+                    </p>
+                  </div>
                 </div>
 
-                <Checkbox
-                  checked={isSelected}
-                  disabled={atMax && !isSelected}
+                <div
                   className={cn(
-                    "absolute right-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 rounded border-gray-300",
-                    isSelected && "border-[#249E5E] bg-[#249E5E] text-white"
+                    "flex items-center justify-end border-t px-3 py-2.5",
+                    isSelected
+                      ? "border-[#D1F0DF] bg-[#E9F8EF]"
+                      : "border-[#F3F4F6] bg-[#FAFAFA]"
                   )}
-                  onCheckedChange={() => toggleTool(tool.id)}
-                  onClick={(e) => e.stopPropagation()}
-                />
+                >
+                  <span
+                    className={cn(
+                      "inline-flex h-5 w-5 items-center justify-center rounded-md border transition-colors",
+                      isSelected
+                        ? "border-[#198754] bg-[#198754] text-white"
+                        : "border-[#D1D5DB] bg-white text-transparent"
+                    )}
+                  >
+                    <Check className="h-3 w-3" strokeWidth={3} />
+                  </span>
+                </div>
               </button>
             )
           })}

@@ -10,6 +10,7 @@ from core.audit.website_menu_results import (
     build_website_menu_tree,
     classify_url_menu_path,
     humanize_menu_label,
+    serialize_scenario_result,
 )
 
 
@@ -194,26 +195,46 @@ def test_labels_endpoint_returns_names_and_diagnostic_boxes():
         "audit_url",
         "home_host",
         "boxes",
+        "totals",
         "labels",
     }
-    assert "totals" not in result
+    assert result["totals"]["key"] == "all"
+    assert result["totals"]["label"] == "All"
+    assert result["totals"]["urls"] == 5
+    assert result["totals"]["interactions"] == 6
+    assert result["totals"]["accurate"] == 2
+    assert result["totals"]["mistracked"] == 1
+    assert result["totals"]["dark_data"] == 2
+    assert result["totals"]["unutilized"] == 1
+    assert "pages" not in result["totals"]
     assert [n["key"] for n in result["labels"]] == ["loans", "credit-cards", "home"]
     loans = result["labels"][0]
-    assert loans == {
-        "key": "loans",
-        "label": "Loans",
-        "children": [
-            {"key": "loans/personal-loan", "label": "Personal Loan", "children": []},
-            {"key": "loans/car-loan", "label": "Car Loan", "children": []},
-        ],
-    }
+    assert loans["key"] == "loans"
+    assert loans["label"] == "Loans"
+    assert loans["urls"] == 3
+    assert loans["interactions"] == 3
+    assert loans["accurate"] == 1
+    assert loans["mistracked"] == 1
+    assert loans["unutilized"] == 1
+    assert "state_distribution" in loans
+    assert "pages" not in loans
+    assert [c["key"] for c in loans["children"]] == [
+        "loans/personal-loan",
+        "loans/car-loan",
+    ]
+    assert loans["children"][0]["urls"] == 2
+    assert loans["children"][0]["label"] == "Personal Loan"
+    assert "pages" not in loans["children"][0]
     home = result["labels"][2]
-    assert home == {"key": "home", "label": "Home", "children": []}
+    assert home["key"] == "home"
+    assert home["label"] == "Home"
+    assert home["urls"] == 1
+    assert home["accurate"] == 1
+    assert home["dark_data"] == 1
+    assert home["children"] == []
     for node in result["labels"]:
-        assert "urls" not in node
-        assert "accurate" not in node
-        assert "state_distribution" not in node
         assert "pages" not in node
+        assert "page_results" not in node
 
     boxes = result["boxes"]
     assert boxes["diagnostic_score"] == 7
@@ -300,3 +321,85 @@ def test_label_urls_for_section_and_child():
         label="does-not-exist",
     )
     assert missing is None
+
+
+def test_serialize_preserves_and_falls_back_details():
+    stored = serialize_scenario_result(
+        SimpleNamespace(
+            id=1,
+            scenario_id="cdp_gtm_page_load",
+            scenario_title="GTM Page Load",
+            status="FAIL",
+            details="No GTM/GA4 page view beacon observed after load.",
+            ui_details=None,
+            recommendation="",
+            evidence=[],
+            source_url="https://example.com/",
+            interaction_filter_key="page_load",
+            category=None,
+            element_metadata=None,
+        )
+    )
+    assert stored["details"] == "No GTM/GA4 page view beacon observed after load."
+    assert stored["detail"] == stored["details"]
+
+    fallback = serialize_scenario_result(
+        SimpleNamespace(
+            id=2,
+            scenario_id="cdp_gtm_button_click_1",
+            scenario_title="GTM Button Click",
+            status="FAIL",
+            details=None,
+            ui_details=None,
+            recommendation="",
+            evidence=[],
+            source_url="https://example.com/",
+            interaction_filter_key="button_click",
+            category=None,
+            element_metadata={"control_label": "Customize"},
+        )
+    )
+    assert fallback["details"] == "No GTM/GA4 beacon observed after 'Customize'."
+    assert fallback["detail"] == fallback["details"]
+
+    page_load = serialize_scenario_result(
+        SimpleNamespace(
+            id=3,
+            scenario_id="cdp_adobe_page_load",
+            scenario_title="Adobe Analytics Page Load",
+            status="FAIL",
+            details=None,
+            ui_details=None,
+            recommendation="",
+            evidence=[],
+            source_url="https://example.com/",
+            interaction_filter_key="page_load",
+            category=None,
+            element_metadata=None,
+        )
+    )
+    assert page_load["details"] == "No Adobe Analytics page view beacon observed after load."
+
+    accurate = serialize_scenario_result(
+        SimpleNamespace(
+            id=4,
+            scenario_id="cdp_adobe_click_phone",
+            scenario_title="Adobe Analytics Click Phone",
+            status="PASS",
+            details=(
+                "https://123.112.2o7.net/b/ss/123/1/JS-2.27.0-LGU4/"
+                "s81287772045182?AQB=1&ndh=1&pf=1"
+            ),
+            ui_details=None,
+            recommendation="",
+            evidence=[
+                "https://123.112.2o7.net/b/ss/123/1/JS-2.27.0-LGU4/s81287772045182?AQB=1"
+            ],
+            source_url="https://example.com/",
+            interaction_filter_key="click_phone",
+            category=None,
+            element_metadata={"control_label": "Click Phone"},
+        )
+    )
+    assert not str(accurate["details"]).startswith("http")
+    assert accurate["details"] == "Adobe Analytics beacon observed after 'Click Phone'."

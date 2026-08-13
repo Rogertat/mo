@@ -274,7 +274,6 @@ export function UrlListAuditDialog({
               onUrlsChange={setUrls}
               errorMessage={errorMessage}
               onErrorMessageChange={setErrorMessage}
-              uploadInputId="url-list-file-upload"
             />
           ) : (
             <div>
