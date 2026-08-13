@@ -2602,41 +2602,23 @@ export function AuditResults({
     const normalizedRequestedUrls = urlsToSeed
       .map((rawUrl: string) => normalizeUrl(rawUrl))
       .filter(Boolean);
-    const requestedUrlSet = new Set(normalizedRequestedUrls);
-    const hasRequestedUrlScope = requestedUrlSet.size > 0;
+    const hasRequestedUrlScope = normalizedRequestedUrls.length > 0
+    const requestedUrlSet = new Set(normalizedRequestedUrls)
 
-    // Seed all requested/discovered URLs so UI shows all attempted pages,
-    // including URLs that failed and produced no scenario rows.
     urlsToSeed.forEach((rawUrl: string) => {
       const normalized = normalizeUrl(rawUrl);
       if (!byUrl[normalized]) {
         byUrl[normalized] = [];
       }
     });
-    
+
     (scenariosForDisplay ?? []).forEach((s, index) => {
       const rawUrl = getSourceUrlForScenario(s, index)
-      let url = normalizeUrl(rawUrl)
-      if (hasRequestedUrlScope) {
-        const bucket = matchScenarioUrlToRequestedBucket(rawUrl, normalizedRequestedUrls)
-        if (bucket) {
-          url = bucket
-        } else if (!requestedUrlSet.has(url)) {
-          return
-        }
-      }
+      const bucket = matchScenarioUrlToRequestedBucket(rawUrl, normalizedRequestedUrls)
+      const url = bucket || normalizeUrl(rawUrl)
       if (!byUrl[url]) byUrl[url] = []
       byUrl[url].push(s)
     })
-
-    // Last resort: scenarios loaded but none matched requested URL buckets (normalization drift).
-    if (hasRequestedUrlScope && (scenariosForDisplay?.length ?? 0) > 0) {
-      const totalAssigned = Object.values(byUrl).reduce((n, list) => n + list.length, 0)
-      if (totalAssigned === 0 && normalizedRequestedUrls.length > 0) {
-        const fallback = normalizedRequestedUrls[0]
-        byUrl[fallback] = [...(scenariosForDisplay ?? [])]
-      }
-    }
 
     const statusPriority: Record<string, number> = { ORPHAN: 4, FAIL: 3, WARN: 2, PASS: 1 };
 
@@ -4926,14 +4908,13 @@ export function AuditResults({
       return total + issuesInGroup
     }, 0);
 
-    // Page count = URLs scanned — never fall back to total_scenarios (diagnostic checks).
-    const totalPagesScanned =
+    const evidencePages =
       Number(evidenceSummary.requested_pages) ||
       Number(evidenceSummary.total_pages_scanned) ||
       Number(coverageSummary.urls_declared) ||
       requestedUrls.length ||
-      urlGroups.length ||
       0;
+    const totalPagesScanned = Math.max(evidencePages, urlGroups.length);
 
     return {
       totalPagesScanned,

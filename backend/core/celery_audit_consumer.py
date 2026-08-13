@@ -176,52 +176,51 @@ async def _wait_for_tracking(
         await asyncio.sleep(0.05)
 
 
+_NON_MULTI_ACTIONS = (
+    "page_load",
+    "observe",
+    "scroll",
+    "scroll_h",
+    "hover",
+    "fill",
+    "fill_submit",
+    "form",
+)
+
+
+async def _is_visible(tab, el):
+    remote = await tab.send(cdp.dom.resolve_node(backend_node_id=el.backend_node_id))
+    quads = await tab.send(cdp.dom.get_content_quads(object_id=remote.object_id))
+    if not quads:
+        return False
+    left, top, right, _, _, bottom, _, _ = quads[0]
+    return (right - left) > 0 and (bottom - top) > 0
+
+
 async def pick(tab, selector):
-    try:
-        nodes = await tab.query_selector_all(selector)
-    except Exception as exc:
-        logger.debug("query_selector_all failed selector=%s err=%s", selector[:120], exc)
-        return None
+    nodes = await tab.query_selector_all(selector)
     for el in nodes or []:
-        try:
-            remote = await tab.send(cdp.dom.resolve_node(backend_node_id=el.backend_node_id))
-            quads = await tab.send(cdp.dom.get_content_quads(object_id=remote.object_id))
-        except Exception:
-            continue
-        if not quads:
-            continue
-        left, top, right, _, _, bottom, _, _ = quads[0]
-        if (right - left) > 0 and (bottom - top) > 0:
+        if await _is_visible(tab, el):
             return el
     return None
 
 
 async def act(tab, spec):
-    try:
-        if spec.action in ("page_load", "observe"):
-            return
-        if spec.action in ("scroll", "scroll_h"):
-            await tab.scroll_down()
-            return
-        el = await pick(tab, spec.selector)
-        if el is None:
-            return
-        if spec.action == "hover":
-            await el.mouse_move()
-            return
-        if spec.action in ("fill", "fill_submit", "form"):
-            await el.send_keys("test")
-            return
-        # click_to_top and other click-like actions
-        await el.click()
-    except Exception as exc:
-        # Keep the page scan moving when a single selector/action fails.
-        logger.warning(
-            "interaction act failed key=%s action=%s err=%s",
-            getattr(spec, "key", None),
-            getattr(spec, "action", None),
-            exc,
-        )
+    if spec.action in ("page_load", "observe"):
+        return
+    if spec.action in ("scroll", "scroll_h"):
+        await tab.scroll_down()
+        return
+    el = await pick(tab, spec.selector)
+    if el is None:
+        return
+    if spec.action == "hover":
+        await el.mouse_move()
+        return
+    if spec.action in ("fill", "fill_submit", "form"):
+        await el.send_keys("test")
+        return
+    await el.click()
 
 
 async def _start_chromium(headless: bool) -> Any:
@@ -295,7 +294,6 @@ async def visit_page(url, audit_id, scope, audit_type, scenario_offset):
         with get_db_session() as db:
             pending_commits = 0
             for key in scope:
-                print(f"Processing scope: {key}, time: {_utc_now_iso()}")
                 spec = specs.get(key)
                 if spec is None:
                     _append_move(
@@ -319,64 +317,77 @@ async def visit_page(url, audit_id, scope, audit_type, scenario_offset):
                     total_n=n + scenario_offset,
                     passed=passed,
                 )
-                before = len(bucket)
-                try:
+                hit_batches = []
+                if spec.action in _NON_MULTI_ACTIONS:
+                    before = len(bucket)
                     await act(tab, spec)
-                    hits = await _wait_for_tracking(
-                        platform, bucket, before, action=spec.action
+                    hit_batches.append(
+                        await _wait_for_tracking(
+                            platform, bucket, before, action=spec.action
+                        )
                     )
-                except Exception as exc:
-                    logger.warning(
-                        "interaction loop failed key=%s url=%s err=%s",
-                        key,
-                        url,
-                        exc,
+                else:
+                    i = 0
+                    while True:
+                        nodes = await tab.query_selector_all(spec.selector)
+                        els = []
+                        for el in nodes or []:
+                            if await _is_visible(tab, el):
+                                els.append(el)
+                        if i >= len(els):
+                            if i == 0:
+                                hit_batches.append([])
+                            break
+                        before = len(bucket)
+                        page_url = await tab.evaluate("location.href")
+                        await els[i].click()
+                        hit_batches.append(
+                            await _wait_for_tracking(
+                                platform, bucket, before, action=spec.action
+                            )
+                        )
+                        i += 1
+                        current_url = await tab.evaluate("location.href")
+                        if current_url != page_url:
+                            await tab.get(url)
+                            await asyncio.sleep(1.0)
+                for hits in hit_batches:
+                    n += 1
+                    if hits:
+                        passed += 1
+                    status = "PASS" if hits else "FAIL"
+                    db.add(
+                        AnalyticsPresenceScenarioDB(
+                            audit_id=audit_id,
+                            scenario_id=f"scenario_{scenario_offset + n}",
+                            scenario_title=spec.label,
+                            status=status,
+                            source_url=url,
+                            interaction_filter_key=key,
+                            evidence=hits[:3],
+                        )
                     )
-                    hits = []
+                    pending_commits += 1
+                    if pending_commits >= commit_every or status == "PASS":
+                        db.commit()
+                        pending_commits = 0
+                    should_persist = (
+                        status == "PASS"
+                        or n == 1
+                        or n % progress_every == 0
+                        or n == len(scope)
+                    )
                     _append_move(
                         audit_id,
-                        "interaction_error",
+                        "interaction_done",
+                        persist=should_persist,
                         url=url,
                         key=key,
-                        error=str(exc)[:300],
-                    )
-                n += 1
-                if hits:
-                    passed += 1
-                status = "PASS" if hits else "FAIL"
-                db.add(
-                    AnalyticsPresenceScenarioDB(
-                        audit_id=audit_id,
-                        scenario_id=f"scenario_{scenario_offset + n}",
-                        scenario_title=spec.label,
                         status=status,
-                        source_url=url,
-                        interaction_filter_key=key,
-                        evidence=hits[:3],
+                        hit_count=len(hits),
+                        total_n=scenario_offset + n,
+                        passed=passed,
                     )
-                )
-                pending_commits += 1
-                if pending_commits >= commit_every or status == "PASS":
-                    db.commit()
-                    pending_commits = 0
-                # Persist progress periodically (and always on PASS) for realtime UI.
-                should_persist = (
-                    status == "PASS"
-                    or n == 1
-                    or n % progress_every == 0
-                    or n == len(scope)
-                )
-                _append_move(
-                    audit_id,
-                    "interaction_done",
-                    persist=should_persist,
-                    url=url,
-                    key=key,
-                    status=status,
-                    hit_count=len(hits),
-                    total_n=scenario_offset + n,
-                    passed=passed,
-                )
             if pending_commits:
                 db.commit()
     finally:
