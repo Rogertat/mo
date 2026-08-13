@@ -273,7 +273,9 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
     setShowAuditDepthDialog(true)
   }
 
-  const handleAuditDepthConfirm = async (payload: AuditDepthConfirmPayload) => {
+  const handleAuditDepthConfirm = async (
+    payload: AuditDepthConfirmPayload
+  ): Promise<boolean> => {
     markDiagnoseFlowCommitted()
     // Validate inputs
     if (!createdProject) {
@@ -282,7 +284,7 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
         description: "Project information is missing. Please try again.",
         variant: "destructive",
       })
-      return
+      return false
     }
 
     // Validate depth
@@ -294,12 +296,12 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
         description: "Please select a scan type.",
         variant: "destructive",
       })
-      return
+      return false
     }
 
     // Prevent multiple submissions
     if (isLoading) {
-      return
+      return false
     }
 
     setIsLoading(true)
@@ -316,7 +318,7 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
         } catch (toolError) {
           if (handleDiagnoseConflict(toolError)) {
             setIsLoading(false)
-            return
+            return false
           }
           console.warn("Failed to persist selected analytics tool:", toolError)
         }
@@ -377,6 +379,7 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
         const auditPageUrl = `/audit?fromNewTab=true&projectId=${createdProject.id}&auditId=${primary.audit_id ?? ''}&auditSessionId=${primary.audit_session_id ?? ''}&auditDepth=${encodeURIComponent(cleanDepth)}&auditType=${encodeURIComponent(cleanAuditType)}`
         navigate(auditPageUrl)
       }, 500)
+      return true
     } catch (error: any) {
       console.error("Failed to start audit:", error)
       const errorMessage = error?.message ?? error?.response?.data?.detail ?? "Unknown error occurred"
@@ -386,6 +389,7 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
         variant: "destructive",
       })
       setIsLoading(false)
+      return false
     }
   }
 

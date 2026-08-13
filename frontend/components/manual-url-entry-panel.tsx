@@ -1,31 +1,17 @@
 "use client"
 
-import { useEffect, useMemo, useRef, useState } from "react"
+import { useEffect, useMemo, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-import { Upload, X, Plus, FileText } from "lucide-react"
-import * as XLSX from "xlsx"
-import { asString } from "@/lib/as-string"
-
-function extractUrlsFromSpreadsheet(buffer: ArrayBuffer): string[] {
-  const workbook = XLSX.read(buffer, { type: "array" })
-  const sheetName = workbook.SheetNames[0]
-  if (!sheetName) return []
-  const rows = XLSX.utils.sheet_to_json<(string | number | null)[]>(workbook.Sheets[sheetName], {
-    header: 1,
-    defval: "",
-  })
-  const urls: string[] = []
-  for (const row of rows) {
-    if (!Array.isArray(row)) continue
-    for (const cell of row) {
-      const val = asString(cell)
-      if (val.length > 0) urls.push(val)
-    }
-  }
-  return urls
-}
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog"
+import { Eye, Plus, Trash2 } from "lucide-react"
+import { cn } from "@/lib/utils"
 
 export function normalizeManualUrlList(
   inputUrls: string[],
@@ -58,7 +44,7 @@ export function normalizeManualUrlList(
   }
 
   if (deduped.length > options.maxUrls) {
-    return { error: `You can upload up to ${options.maxUrls} URLs only.` }
+    return { error: `You can add up to ${options.maxUrls} URLs only.` }
   }
 
   for (const url of deduped) {
@@ -83,7 +69,11 @@ interface ManualUrlEntryPanelProps {
   readonly onUrlsChange: (urls: string[]) => void
   readonly errorMessage?: string
   readonly onErrorMessageChange?: (message: string) => void
+  /** Optional ref for scroll-into-view when the panel opens. */
+  readonly panelRef?: React.Ref<HTMLDivElement>
+  /** @deprecated Upload removed — kept so older call sites compile. */
   readonly uploadInputId?: string
+  /** @deprecated Upload removed — use panelRef. */
   readonly uploadSectionRef?: React.Ref<HTMLDivElement>
 }
 
@@ -95,13 +85,12 @@ export function ManualUrlEntryPanel({
   onUrlsChange,
   errorMessage = "",
   onErrorMessageChange,
-  uploadInputId = "manual-url-file-upload",
+  panelRef,
   uploadSectionRef,
 }: ManualUrlEntryPanelProps) {
-  const [bulkMode, setBulkMode] = useState(false)
-  const [uploadedFile, setUploadedFile] = useState<File | null>(null)
-  const [currentPage, setCurrentPage] = useState(1)
-  const urlsPerPage = 8
+  const [draftUrl, setDraftUrl] = useState("")
+  const [previewOpen, setPreviewOpen] = useState(false)
+  const resolvedRef = panelRef ?? uploadSectionRef
 
   const normalizedBaseHost = useMemo(() => {
     const withScheme =
@@ -113,235 +102,219 @@ export function ManualUrlEntryPanel({
     }
   }, [baseUrl])
 
-  const totalPages = Math.max(1, Math.ceil(urls.length / urlsPerPage))
-  const startIndex = (currentPage - 1) * urlsPerPage
-  const paginatedUrls = urls.slice(startIndex, startIndex + urlsPerPage)
+  const filledUrls = useMemo(
+    () => urls.map((url) => url.trim()).filter((url) => url.length > 0),
+    [urls]
+  )
+  const filledCount = filledUrls.length
 
   useEffect(() => {
-    setCurrentPage((prev) => Math.min(prev, totalPages))
-  }, [totalPages])
+    // Keep a single blank draft when parent still seeds `[""]`.
+    if (urls.length === 1 && urls[0] === "") {
+      setDraftUrl("")
+    }
+  }, [urls])
 
   const setError = (message: string) => {
     onErrorMessageChange?.(message)
   }
 
+  const commitUrls = (next: string[]) => {
+    const cleaned = next.map((url) => url.trim()).filter((url) => url.length > 0)
+    onUrlsChange(cleaned.length > 0 ? cleaned : [""])
+  }
+
   const handleAddUrl = () => {
-    if (urls.length >= maxUrls) {
-      setError(`You can upload up to ${maxUrls} URLs only.`)
+    const trimmed = draftUrl.trim()
+    if (!trimmed) {
+      setError("Enter a URL before adding.")
       return
     }
-    const nextUrls = [...urls, ""]
-    onUrlsChange(nextUrls)
-    setCurrentPage(Math.max(1, Math.ceil(nextUrls.length / urlsPerPage)))
+    if (filledCount >= maxUrls) {
+      setError(`You can add up to ${maxUrls} URLs only.`)
+      return
+    }
+
+    const withScheme =
+      trimmed.startsWith("http://") || trimmed.startsWith("https://")
+        ? trimmed
+        : `https://${trimmed}`
+
+    if (!allowAnyDomain && normalizedBaseHost) {
+      try {
+        const host = new URL(withScheme).hostname.replace(/^www\./i, "").toLowerCase()
+        if (host !== normalizedBaseHost) {
+          setError(`All URLs must belong to ${normalizedBaseHost}. Found: ${host}`)
+          return
+        }
+      } catch {
+        setError(`Invalid URL: ${trimmed}`)
+        return
+      }
+    }
+
+    const next = [...filledUrls, withScheme]
+    const deduped = Array.from(new Set(next))
+    if (deduped.length > maxUrls) {
+      setError(`You can add up to ${maxUrls} URLs only.`)
+      return
+    }
+    commitUrls(deduped)
+    setDraftUrl("")
+    setError("")
   }
 
   const handleRemoveUrl = (index: number) => {
-    const nextUrls = urls.filter((_, i) => i !== index)
-    onUrlsChange(nextUrls.length > 0 ? nextUrls : [""])
-    const nextTotalPages = Math.max(1, Math.ceil(Math.max(1, nextUrls.length) / urlsPerPage))
-    setCurrentPage((prev) => Math.min(prev, nextTotalPages))
+    const next = filledUrls.filter((_, i) => i !== index)
+    commitUrls(next)
   }
 
-  const handleUrlChange = (index: number, value: string) => {
-    const newUrls = [...urls]
-    newUrls[index] = value
-    onUrlsChange(newUrls)
+  const handleClearAll = () => {
+    commitUrls([])
+    setDraftUrl("")
     setError("")
-
-    const trimmed = value.trim()
-    if (!trimmed || !normalizedBaseHost || allowAnyDomain) return
-    try {
-      const withScheme =
-        trimmed.startsWith("http://") || trimmed.startsWith("https://")
-          ? trimmed
-          : `https://${trimmed}`
-      const host = new URL(withScheme).hostname.replace(/^www\./i, "").toLowerCase()
-      if (host !== normalizedBaseHost) {
-        setError(`All URLs must belong to ${normalizedBaseHost}. Found: ${host}`)
-      }
-    } catch {
-      // Ignore transient typing states; final validation still runs on confirm.
-    }
-  }
-
-  const applyParsedUrls = (parsed: string[]) => {
-    if (parsed.length === 0) {
-      setError("No URLs found in the uploaded file.")
-      return
-    }
-    if (parsed.length > maxUrls) {
-      setError(`You can upload up to ${maxUrls} URLs only.`)
-      onUrlsChange(parsed.slice(0, maxUrls))
-      setCurrentPage(1)
-      return
-    }
-    onUrlsChange(parsed)
-    setCurrentPage(1)
-    setError("")
-  }
-
-  const parseUploadedUrls = (content: string) => {
-    const parsed = content
-      .split(/[,\n]/)
-      .map((url) => url.trim())
-      .filter((url) => url.length > 0)
-    applyParsedUrls(parsed)
-  }
-
-  const handleFileUpload = (event: React.ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0]
-    if (!file) return
-    setUploadedFile(file)
-    setError("")
-
-    const lowerName = file.name.toLowerCase()
-    if (lowerName.endsWith(".xlsx") || lowerName.endsWith(".xls")) {
-      const reader = new FileReader()
-      reader.onload = (e) => {
-        const buffer = e.target?.result
-        if (!(buffer instanceof ArrayBuffer)) return
-        applyParsedUrls(extractUrlsFromSpreadsheet(buffer))
-      }
-      reader.readAsArrayBuffer(file)
-      return
-    }
-
-    const reader = new FileReader()
-    reader.onload = (e) => {
-      const content = asString(e.target?.result)
-      parseUploadedUrls(content)
-    }
-    reader.readAsText(file)
   }
 
   return (
-    <div className="space-y-4">
-      <p className="text-xs text-muted-foreground">
-        Add URLs manually or upload an Excel, CSV, or TXT file
-        {normalizedBaseHost && !allowAnyDomain ? ` for ${normalizedBaseHost}` : ""} (max {maxUrls}).
-      </p>
-
-      {!bulkMode ? (
-        <>
-          <div>
-            <Label className="text-sm font-medium mb-2 block">Manual URL list</Label>
-            <div className="space-y-2">
-              {paginatedUrls.map((url, pageIndex) => {
-                const index = startIndex + pageIndex
-                return (
-                  <div key={`manual-url-${index}`} className="flex gap-2">
-                    <Input
-                      type="url"
-                      placeholder="https://example.com/page"
-                      value={url}
-                      onChange={(e) => handleUrlChange(index, e.target.value)}
-                      className="flex-1"
-                    />
-                    {urls.length > 1 && (
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon"
-                        onClick={() => handleRemoveUrl(index)}
-                        className="flex-shrink-0"
-                      >
-                        <X className="h-4 w-4" />
-                      </Button>
-                    )}
-                  </div>
-                )
-              })}
-            </div>
-            <div className="mt-2 flex items-center justify-between text-xs text-muted-foreground">
-              <span>
-                Page {currentPage} of {totalPages}
-              </span>
-              <div className="flex gap-1">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-                  disabled={currentPage <= 1}
-                >
-                  Previous
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
-                  disabled={currentPage >= totalPages}
-                >
-                  Next
-                </Button>
-              </div>
-            </div>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={handleAddUrl}
-              className="mt-2 w-full"
-            >
-              <Plus className="h-4 w-4 mr-2" />
-              Add another URL
-            </Button>
-          </div>
-
-          <div ref={uploadSectionRef}>
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => setBulkMode(true)}
-              className="w-full"
-            >
-              <Upload className="h-4 w-4 mr-2" />
-              Upload from Excel / CSV
-            </Button>
-          </div>
-        </>
-      ) : (
-        <>
-          <div ref={uploadSectionRef}>
-            <Label className="text-sm font-medium mb-2 block">Upload file with URLs</Label>
-            <div className="border-2 border-dashed border-gray-300 rounded-lg p-6 text-center hover:border-gray-400 transition-colors">
-              <input
-                type="file"
-                id={uploadInputId}
-                accept=".txt,.csv,.xlsx,.xls"
-                onChange={handleFileUpload}
-                className="hidden"
-              />
-              <label
-                htmlFor={uploadInputId}
-                className="cursor-pointer flex flex-col items-center gap-2"
-              >
-                <Upload className="h-8 w-8 text-gray-400" />
-                <span className="text-sm font-medium text-gray-700">Click to upload</span>
-                <span className="text-xs text-gray-500">
-                  Excel, CSV, or TXT with one URL per row (max {maxUrls})
-                </span>
-              </label>
-              {uploadedFile && (
-                <div className="mt-4 flex items-center justify-center gap-2 text-sm text-gray-600">
-                  <FileText className="h-4 w-4" />
-                  <span>{uploadedFile.name}</span>
-                  <span className="text-gray-400">
-                    ({urls.length} URL{urls.length !== 1 ? "s" : ""} found)
-                  </span>
-                </div>
-              )}
-            </div>
-          </div>
-
-          <Button type="button" variant="outline" onClick={() => setBulkMode(false)} className="w-full">
-            Back to manual entry
+    <div ref={resolvedRef} className="space-y-4">
+      <div className="space-y-2">
+        <Label className="text-sm font-semibold text-[#202124]">Manual URL(s)</Label>
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+          <Input
+            type="url"
+            placeholder="https://example.com/page"
+            value={draftUrl}
+            onChange={(e) => {
+              setDraftUrl(e.target.value)
+              setError("")
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault()
+                handleAddUrl()
+              }
+            }}
+            className="h-10 flex-1 rounded-md border-[#E5E7EB]"
+          />
+          <Button
+            type="button"
+            variant="outline"
+            onClick={handleAddUrl}
+            disabled={filledCount >= maxUrls}
+            className="h-10 shrink-0 rounded-md border-[#198754] bg-white px-3 text-sm font-medium text-[#198754] hover:bg-[#E9F8EF] hover:text-[#16784A]"
+          >
+            <Plus className="mr-1.5 h-4 w-4" />
+            Add another URL
           </Button>
-        </>
-      )}
+        </div>
+        <p className="text-xs text-[#6B7280]">
+          Add up to {maxUrls} pages you want to audit. ({filledCount} / {maxUrls} pages added)
+        </p>
+      </div>
+
+      <div className="space-y-2">
+        <p className="text-sm font-semibold text-[#202124]">
+          Pages list ({filledCount}/{maxUrls})
+        </p>
+        <div className="overflow-hidden rounded-md border border-[#E5E7EB] bg-white">
+          <table className="w-full border-collapse text-left">
+            <thead>
+              <tr className="border-b border-[#E5E7EB] bg-[#F9FAFB]">
+                <th className="w-12 px-3 py-2.5 text-xs font-semibold text-[#6B7280]">#</th>
+                <th className="px-3 py-2.5 text-xs font-semibold text-[#6B7280]">Page URL</th>
+                <th className="w-20 px-3 py-2.5 text-right text-xs font-semibold text-[#6B7280]">
+                  Actions
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {filledCount === 0 ? (
+                <tr>
+                  <td colSpan={3} className="px-3 py-8 text-center text-sm text-[#9CA3AF]">
+                    No URLs added yet
+                  </td>
+                </tr>
+              ) : (
+                filledUrls.map((url, index) => (
+                  <tr
+                    key={`${url}-${index}`}
+                    className={cn(
+                      "border-b border-[#F3F4F6] last:border-b-0",
+                      index % 2 === 1 ? "bg-[#F9FAFB]" : "bg-white"
+                    )}
+                  >
+                    <td className="px-3 py-2.5 text-sm text-[#6B7280]">{index + 1}</td>
+                    <td className="max-w-0 truncate px-3 py-2.5 text-sm text-[#374151]" title={url}>
+                      {url}
+                    </td>
+                    <td className="px-3 py-2.5 text-right">
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveUrl(index)}
+                        className="inline-flex h-8 w-8 items-center justify-center rounded-md text-[#9CA3AF] transition-colors hover:bg-[#FFEBEE] hover:text-[#C62828]"
+                        aria-label={`Remove ${url}`}
+                        title="Remove URL"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+
+        <div className="flex items-center justify-end gap-2">
+          {/* <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={filledCount === 0}
+            onClick={() => setPreviewOpen(true)}
+            className="h-8 rounded-md border-[#198754] px-3 text-xs font-medium text-[#198754] hover:bg-[#E9F8EF]"
+          >
+            <Eye className="mr-1.5 h-3.5 w-3.5" />
+            Preview all
+          </Button> */}
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={filledCount === 0}
+            onClick={handleClearAll}
+            className="h-8 rounded-md border-[#198754] px-3 text-xs font-medium text-[#198754] hover:bg-[#E9F8EF]"
+          >
+            <Trash2 className="mr-1.5 h-3.5 w-3.5" />
+            Clear all
+          </Button>
+        </div>
+      </div>
 
       {errorMessage ? <p className="text-sm text-red-600">{errorMessage}</p> : null}
+
+      <Dialog open={previewOpen} onOpenChange={setPreviewOpen}>
+        <DialogContent className="max-h-[80vh] max-w-lg overflow-hidden rounded-md p-0">
+          <DialogHeader className="border-b border-[#E5E7EB] px-5 py-4">
+            <DialogTitle className="text-base font-semibold text-[#202124]">
+              Pages list ({filledCount})
+            </DialogTitle>
+          </DialogHeader>
+          <div className="max-h-[60vh] overflow-y-auto px-5 py-3">
+            {filledUrls.length === 0 ? (
+              <p className="py-6 text-center text-sm text-[#9CA3AF]">No URLs added yet</p>
+            ) : (
+              <ol className="list-decimal space-y-2 pl-5 text-sm text-[#374151]">
+                {filledUrls.map((url, index) => (
+                  <li key={`${url}-preview-${index}`} className="break-all">
+                    {url}
+                  </li>
+                ))}
+              </ol>
+            )}
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }

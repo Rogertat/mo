@@ -104,8 +104,8 @@ export function MultiPlatformAuditResults({
   })
 
   return (
-    <div className="flex min-h-full flex-col">
-      <div className="sticky top-0 z-20 border-b border-gray-200 bg-white px-4 py-3">
+    <div className="flex min-h-full flex-col bg-white">
+      <div className="sticky top-0 z-20 border-b border-[#E5E7EB] bg-white px-4 py-3 md:px-8">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <Tabs
             value={activePlatform}
@@ -120,10 +120,10 @@ export function MultiPlatformAuditResults({
                   <TabsTrigger key={platform} value={platform} className="gap-1.5">
                     {AUDIT_PLATFORM_LABELS[platform]}
                     {isRunning ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin text-[#249E5E]" />
+                      <Loader2 className="h-3.5 w-3.5 animate-spin text-[#198754]" />
                     ) : null}
                     {isDone && status !== "CANCELLED" && status !== "FAILED" ? (
-                      <CheckCircle2 className="h-3.5 w-3.5 text-[#249E5E]" />
+                      <CheckCircle2 className="h-3.5 w-3.5 text-[#198754]" />
                     ) : null}
                   </TabsTrigger>
                 )
@@ -137,7 +137,7 @@ export function MultiPlatformAuditResults({
               size="sm"
               disabled={isCancellingGroup}
               onClick={() => handleCancelGroup().catch(() => {})}
-              className="text-red-600 hover:text-red-700"
+              className="rounded-md border-[#E5E7EB] text-[#C62828] shadow-none hover:bg-[#FFEBEE] hover:text-[#C62828]"
             >
               {isCancellingGroup ? "Cancelling…" : "Cancel all"}
             </Button>

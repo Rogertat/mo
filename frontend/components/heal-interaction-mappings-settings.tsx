@@ -652,7 +652,7 @@ export function HealInteractionMappingsSettings() {
           </Button>
           <Button
             type="button"
-            className="bg-green-600 hover:bg-green-700"
+            className="bg-[#198754] text-white hover:bg-[#16784A]"
             disabled={isLoading || isSaving}
             onClick={() => void handleSave()}
           >
@@ -675,8 +675,8 @@ export function HealInteractionMappingsSettings() {
             className={[
               "rounded-md border px-3 py-1.5 text-sm transition-colors",
               activeSection === section
-                ? "border-green-600 bg-green-600 text-white"
-                : "bg-background text-muted-foreground hover:text-foreground",
+                ? "border-[#198754] bg-[#198754] text-white"
+                : "border-[#E5E7EB] bg-white text-[#5F6368] hover:text-[#202124]",
             ].join(" ")}
           >
             {SECTION_LABELS[section]}

@@ -326,50 +326,50 @@ function AuditPageProgressGrid({
   return (
     <div
       className={cn(
-        "mt-6 grid grid-cols-1 gap-3 rounded-xl border border-gray-200/80 bg-gradient-to-b from-slate-50/90 to-white p-4 text-left shadow-sm sm:grid-cols-3",
+        "mt-3 grid grid-cols-3 gap-2 rounded-md border border-gray-200/80 bg-gradient-to-b from-slate-50/90 to-white p-2 text-left sm:gap-2.5 sm:p-2.5",
         isCancelled && "opacity-60"
       )}
       aria-label="Audit page progress"
     >
-      <div className="rounded-lg border border-gray-100 bg-white/90 px-3 py-4 text-center">
-        <p className="text-xs font-medium uppercase tracking-wide text-gray-400">
+      <div className="rounded-md border border-gray-100 bg-white/90 px-2 py-2 text-center sm:px-3 sm:py-2.5">
+        <p className="text-[10px] font-medium uppercase tracking-wide text-gray-400">
           Pages crawled
         </p>
         {plannedTotalResolved ? (
           <>
-            <p className="mt-1 text-2xl font-semibold tabular-nums text-gray-900">
+            <p className="mt-0.5 text-xl font-semibold tabular-nums leading-none text-gray-900">
               {Math.max(1, totalPlannedPages)}
             </p>
-            <p className="mt-1 text-xs text-gray-500">Unique pages found</p>
+            <p className="mt-0.5 text-[11px] text-gray-500">Unique pages found</p>
           </>
         ) : null}
         {isCancelled && !plannedTotalResolved ? (
-          <p className="mt-1 text-xs text-gray-500">Total pages not resolved</p>
+          <p className="mt-0.5 text-[11px] text-gray-500">Total pages not resolved</p>
         ) : null}
         {!isCancelled && !plannedTotalResolved ? (
-          <p className="mt-1 flex items-center justify-center gap-1.5 text-xs text-gray-500">
-            <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-gray-400" aria-hidden />
-            <span>Resolving unique page count</span>
+          <p className="mt-0.5 flex items-center justify-center gap-1 text-[11px] text-gray-500">
+            <Loader2 className="h-3 w-3 shrink-0 animate-spin text-gray-400" aria-hidden />
+            <span>Resolving…</span>
           </p>
         ) : null}
       </div>
-      <div className="rounded-lg border border-gray-100 bg-white/90 px-3 py-4 text-center">
-        <p className="text-xs font-medium uppercase tracking-wide text-gray-400">
+      <div className="rounded-md border border-gray-100 bg-white/90 px-2 py-2 text-center sm:px-3 sm:py-2.5">
+        <p className="text-[10px] font-medium uppercase tracking-wide text-gray-400">
           In progress
         </p>
-        <p className="mt-1 text-2xl font-semibold tabular-nums text-blue-600">
+        <p className="mt-0.5 text-xl font-semibold tabular-nums leading-none text-blue-600">
           {inProgressPages}
         </p>
-        <p className="mt-1 text-xs text-gray-500">Active page jobs</p>
+        <p className="mt-0.5 text-[11px] text-gray-500">Active page jobs</p>
       </div>
-      <div className="rounded-lg border border-gray-100 bg-white/90 px-3 py-4 text-center">
-        <p className="text-xs font-medium uppercase tracking-wide text-gray-400">
+      <div className="rounded-md border border-gray-100 bg-white/90 px-2 py-2 text-center sm:px-3 sm:py-2.5">
+        <p className="text-[10px] font-medium uppercase tracking-wide text-gray-400">
           Completed
         </p>
-        <p className="mt-1 text-2xl font-semibold tabular-nums text-emerald-600">
+        <p className="mt-0.5 text-xl font-semibold tabular-nums leading-none text-emerald-600">
           {completedPages}
         </p>
-        <p className="mt-1 text-xs text-gray-500">Finished pages</p>
+        <p className="mt-0.5 text-[11px] text-gray-500">Finished pages</p>
       </div>
     </div>
   )
@@ -1610,17 +1610,19 @@ export function AuditLoading({
   )
 
   return (
-    <div className="flex min-h-screen items-center justify-center p-8">
-      <Card className="w-full max-w-3xl p-8">
+    <div className="min-h-full w-full max-w-full bg-white p-3 md:p-4">
+      <Card className="w-full max-w-none rounded-md border border-[#E5E7EB] p-3 shadow-none md:p-4">
         {onBack ? (
-          <Button variant="ghost" onClick={onBack} className="mb-3 -ml-2">
-            <ArrowLeft className="mr-2 h-4 w-4" />
+          <Button variant="ghost" onClick={onBack} className="mb-1 h-8 -ml-2 px-2">
+            <ArrowLeft className="mr-1.5 h-4 w-4" />
             Back
           </Button>
         ) : null}
-        <div className="mb-8 text-center">
-          <TrueMeasureBrandLockup variant="hero" className="mb-5" />
-          <h1 className="mb-6 text-3xl font-bold text-gray-900">Diagnosis in Progress</h1>
+        <div className="mb-3 text-center">
+          <TrueMeasureBrandLockup variant="hero" className="mb-2 scale-90" />
+          <h1 className="mb-2 text-xl font-bold tracking-tight text-gray-900 md:text-2xl">
+            Diagnosis in Progress
+          </h1>
 
           <AuditPageProgressGrid
             totalPlannedPages={Math.max(1, totalUrls)}
@@ -1632,27 +1634,32 @@ export function AuditLoading({
           />
         </div>
 
-        <div className="space-y-2 mb-6">
+        <div className="mb-3 space-y-1.5">
           <div className="flex items-center gap-2 text-sm text-gray-600">
             <Loader2 className="h-4 w-4 animate-spin text-blue-600" />
             <span>{activity}</span>
           </div>
-          <div className="w-full h-3 bg-gray-100 rounded">
-              <div className="h-3 rounded bg-blue-500 transition-all duration-500" style={{ width: `${Math.min(100, Math.max(0, progress))}%` }} />
+          <div className="h-2 w-full rounded bg-gray-100">
+            <div
+              className="h-2 rounded bg-blue-500 transition-all duration-500"
+              style={{ width: `${Math.min(100, Math.max(0, progress))}%` }}
+            />
           </div>
-            <div className="text-right text-xs text-gray-500 font-medium">{Math.round(progress)}%</div>
+          <div className="text-right text-xs font-medium text-gray-500">
+            {Math.round(progress)}%
+          </div>
           
           {/* Stop Audit + Live Result actions */}
           {!isCancelled && auditSessionId && (
-            <div className="mt-4 flex flex-wrap items-center justify-center gap-3">
+            <div className="mt-2 flex flex-wrap items-center justify-center gap-2">
               <Button
                 onClick={handleCancelClick}
                 disabled={isCancelling || isRetryingPages}
                 variant="destructive"
                 size="sm"
-                className="flex items-center gap-2"
+                className="flex h-8 items-center gap-1.5"
               >
-                <Square className="h-4 w-4" />
+                <Square className="h-3.5 w-3.5" />
                 {isCancelling ? "Cancelling..." : "Stop Audit"}
               </Button>
               {pagesNeedingRetry > 0 && !pageLedgerUnavailable ? (
@@ -1661,7 +1668,7 @@ export function AuditLoading({
                   disabled={isRetryingPages || isCancelling}
                   variant="outline"
                   size="sm"
-                  className="flex items-center gap-2 border-amber-300 text-amber-900 hover:bg-amber-50"
+                  className="flex h-8 items-center gap-1.5 border-amber-300 text-amber-900 hover:bg-amber-50"
                 >
                   {isRetryingPages ? "Retrying..." : `Retry failed pages (${pagesNeedingRetry})`}
                 </Button>
@@ -1671,9 +1678,9 @@ export function AuditLoading({
                   onClick={onViewLiveResults}
                   variant="outline"
                   size="sm"
-                  className="flex items-center gap-2 border-blue-200 text-blue-700 hover:bg-blue-50 hover:text-blue-800"
+                  className="flex h-8 items-center gap-1.5 border-blue-200 text-blue-700 hover:bg-blue-50 hover:text-blue-800"
                 >
-                  <Gauge className="h-4 w-4" />
+                  <Gauge className="h-3.5 w-3.5" />
                   Live Result
                 </Button>
               )}
@@ -1682,8 +1689,8 @@ export function AuditLoading({
         </div>
 
         {pageLedger && pageLedger.page_count > 0 ? (
-          <div className="mt-6 border-t pt-6">
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="mt-3 border-t border-[#E5E7EB] pt-3">
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
               <div>
                 <h3 className="text-sm font-semibold text-gray-700">
                   Page Queue Details
@@ -1711,7 +1718,7 @@ export function AuditLoading({
               </div>
             </div>
 
-            <div className="mt-4 flex flex-wrap gap-2">
+            <div className="mt-2.5 flex flex-wrap gap-1.5">
               {(["all", "queued", "leased", "completed", "failed"] as PageLedgerFilter[]).map(
                 (filterKey) => (
                   <Button
@@ -1720,10 +1727,10 @@ export function AuditLoading({
                     size="sm"
                     variant={pageLedgerFilter === filterKey ? "default" : "outline"}
                     onClick={() => setPageLedgerFilter(filterKey)}
-                    className="capitalize"
+                    className="h-7 capitalize"
                   >
                     {filterKey === "all" ? "All" : pageLedgerStatusLabel(filterKey)}
-                    <span className="ml-2 text-xs opacity-80">
+                    <span className="ml-1.5 text-xs opacity-80">
                       {pageLedgerCounts[filterKey]}
                     </span>
                   </Button>
@@ -1731,33 +1738,33 @@ export function AuditLoading({
               )}
             </div>
 
-            <div className="mt-4 rounded-lg border">
+            <div className="mt-2.5 overflow-x-auto rounded-md border">
               <Table>
                 <TableHeader>
                   <TableRow>
-                    <TableHead>URL</TableHead>
-                    <TableHead>Status</TableHead>
-                    <TableHead className="w-[84px]">Attempt</TableHead>
-                    <TableHead>Reason</TableHead>
-                    <TableHead className="w-[110px]">Last Dispatch</TableHead>
+                    <TableHead className="h-9 py-2">URL</TableHead>
+                    <TableHead className="h-9 py-2">Status</TableHead>
+                    <TableHead className="h-9 w-[84px] py-2">Attempt</TableHead>
+                    <TableHead className="h-9 py-2">Reason</TableHead>
+                    <TableHead className="h-9 w-[110px] py-2">Last Dispatch</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
                   {pagedLedgerRows.length === 0 ? (
                     <TableRow>
-                      <TableCell colSpan={5} className="h-20 text-center text-sm text-gray-500">
+                      <TableCell colSpan={5} className="h-14 text-center text-sm text-gray-500">
                         No pages in this state yet.
                       </TableCell>
                     </TableRow>
                   ) : (
                     pagedLedgerRows.map((page: AuditPageLedgerEntry) => (
                       <TableRow key={page.page_id}>
-                        <TableCell className="max-w-[420px]">
-                          <div className="truncate font-medium text-gray-900" title={page.url}>
+                        <TableCell className="max-w-[420px] py-1.5">
+                          <div className="truncate text-sm font-medium text-gray-900" title={page.url}>
                             {page.url}
                           </div>
                         </TableCell>
-                        <TableCell>
+                        <TableCell className="py-1.5">
                           <Badge
                             variant="outline"
                             className={pageLedgerStatusBadgeClass(page.status)}
@@ -1765,13 +1772,13 @@ export function AuditLoading({
                             {pageLedgerStatusLabel(page.status)}
                           </Badge>
                         </TableCell>
-                        <TableCell>{page.attempt ?? 0}</TableCell>
-                        <TableCell className="max-w-[280px]">
+                        <TableCell className="py-1.5">{page.attempt ?? 0}</TableCell>
+                        <TableCell className="max-w-[280px] py-1.5">
                           <div className="truncate text-sm text-gray-600" title={page.reason ?? ""}>
                             {page.reason ?? "-"}
                           </div>
                         </TableCell>
-                        <TableCell className="text-sm text-gray-600">
+                        <TableCell className="py-1.5 text-sm text-gray-600">
                           {formatEpochSeconds(page.last_dispatch_at, ianaTimeZone)}
                         </TableCell>
                       </TableRow>
@@ -1782,7 +1789,7 @@ export function AuditLoading({
             </div>
 
             {totalLedgerPages > PAGE_LEDGER_PAGE_SIZE ? (
-              <div className="mt-3 flex items-center justify-between text-xs text-gray-500">
+              <div className="mt-2 flex items-center justify-between text-xs text-gray-500">
                 <span>
                   Showing {(clampedLedgerPage - 1) * PAGE_LEDGER_PAGE_SIZE + 1}-
                   {Math.min(clampedLedgerPage * PAGE_LEDGER_PAGE_SIZE, totalLedgerPages)} of{" "}
@@ -1793,6 +1800,7 @@ export function AuditLoading({
                     type="button"
                     size="sm"
                     variant="outline"
+                    className="h-7"
                     disabled={clampedLedgerPage <= 1}
                     onClick={() => setPageLedgerPage((prev) => Math.max(1, prev - 1))}
                   >
@@ -1805,6 +1813,7 @@ export function AuditLoading({
                     type="button"
                     size="sm"
                     variant="outline"
+                    className="h-7"
                     disabled={clampedLedgerPage >= ledgerTotalPages}
                     onClick={() =>
                       setPageLedgerPage((prev) =>
@@ -1820,10 +1829,10 @@ export function AuditLoading({
           </div>
         ) : null}
 
-        <div className="mt-6 border-t pt-6">
-          <h3 className="text-sm font-semibold text-gray-700 mb-3">Audit Log</h3>
-          <ScrollArea ref={scrollAreaRef} className="h-64 rounded-lg border bg-gray-50 p-4">
-            <div className="space-y-1 font-mono text-xs">
+        <div className="mt-3 border-t border-[#E5E7EB] pt-3">
+          <h3 className="mb-2 text-sm font-semibold text-gray-700">Audit Log</h3>
+          <ScrollArea ref={scrollAreaRef} className="h-48 rounded-md border bg-gray-50 p-2.5 md:h-56">
+            <div className="space-y-0.5 font-mono text-xs">
               {displayLogs.length === 0 ? (
                 <div className="text-gray-500">Preparing diagnosis log...</div>
               ) : (
@@ -1839,8 +1848,8 @@ export function AuditLoading({
 
             {/* Completion chip shown when audit is actually completed or cancelled */}
             {activity === "Completed" && (
-          <div className="mt-8 text-center">
-            <div className="inline-flex items-center gap-2 rounded-full bg-green-100 px-4 py-2 text-sm font-medium text-green-700">
+          <div className="mt-3 text-center">
+            <div className="inline-flex items-center gap-2 rounded-full bg-green-100 px-3 py-1.5 text-sm font-medium text-green-700">
               <CheckCircle className="h-4 w-4" />
               Audit Complete
             </div>
@@ -1849,8 +1858,8 @@ export function AuditLoading({
         
         {/* Cancelled chip shown when audit is cancelled */}
         {isCancelled && (
-          <div className="mt-8 text-center">
-            <div className="inline-flex items-center gap-2 rounded-full bg-red-100 px-4 py-2 text-sm font-medium text-red-700">
+          <div className="mt-3 text-center">
+            <div className="inline-flex items-center gap-2 rounded-full bg-red-100 px-3 py-1.5 text-sm font-medium text-red-700">
               <Square className="h-4 w-4" />
               Audit Cancelled
             </div>

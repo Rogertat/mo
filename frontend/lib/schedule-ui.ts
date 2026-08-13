@@ -30,20 +30,54 @@ export function scheduleStatusLabel(schedule: AuditSchedule): string {
 }
 
 export function scheduleStatusBadgeClass(schedule: AuditSchedule): string {
-  const normalized = String(schedule.last_status ?? "scheduled").trim().toLowerCase()
-  if (RUNNING_STATUSES.has(normalized)) {
-    return "bg-sky-100 text-sky-800 border-sky-200"
+  const label = scheduleStatusLabel(schedule)
+  // Match Audit dashboard status chips (solid fill, white text).
+  if (label === "Running") {
+    return "rounded-full border-0 bg-[#1565C0] text-white hover:!bg-[#1565C0]"
   }
-  if (normalized === "completed" || normalized === "issues_found") {
-    return "bg-emerald-100 text-emerald-800 border-emerald-200"
+  if (label === "Completed") {
+    return "rounded-full border-0 bg-[#198754] text-white hover:!bg-[#198754]"
   }
-  if (normalized === "error" || normalized === "failed") {
-    return "bg-red-100 text-red-800 border-red-200"
+  if (label === "Failed") {
+    return "rounded-full border-0 bg-[#C62828] text-white hover:!bg-[#C62828]"
   }
-  if (normalized === "cancelled" || normalized === "canceled") {
-    return "bg-slate-100 text-slate-700 border-slate-200"
+  if (label === "Cancelled") {
+    return "rounded-full border-0 bg-[#EF6C00] text-white hover:!bg-[#EF6C00]"
   }
-  return ""
+  // Scheduled / other
+  return "rounded-full border-0 bg-[#4B5563] text-white hover:!bg-[#4B5563]"
+}
+
+/** Soft chip styles for Scan-column platform labels (GTM / AEP / Launch). */
+export function schedulePlatformBadgeClass(auditType: string | null | undefined): string {
+  const normalized = String(auditType ?? "")
+    .trim()
+    .toLowerCase()
+  if (
+    normalized === "gtm" ||
+    normalized === "ga4" ||
+    normalized === "google_tag_manager" ||
+    normalized === "googletagmanager"
+  ) {
+    return "rounded-full border-0 bg-[#E3F2FD] text-[#1565C0] hover:!bg-[#E3F2FD]"
+  }
+  if (
+    normalized === "aep_websdk" ||
+    normalized === "aep" ||
+    normalized.includes("websdk") ||
+    normalized.includes("web_sdk")
+  ) {
+    return "rounded-full border-0 bg-[#E0F2F1] text-[#00695C] hover:!bg-[#E0F2F1]"
+  }
+  if (
+    normalized === "adobe_launch" ||
+    normalized === "launch" ||
+    normalized === "adobe" ||
+    normalized.includes("launch")
+  ) {
+    return "rounded-full border-0 bg-[#FFEBEE] text-[#C62828] hover:!bg-[#FFEBEE]"
+  }
+  return "rounded-full border-0 bg-[#F3F4F6] text-[#4B5563] hover:!bg-[#F3F4F6]"
 }
 
 export function scheduleStatusDetailText(schedule: AuditSchedule): string | null {
