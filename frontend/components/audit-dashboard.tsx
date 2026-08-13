@@ -608,11 +608,11 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
       <th className={cn(auditTableHeadClass, className)}>
         <button
           type="button"
-          className="inline-flex max-w-full items-center gap-1 overflow-hidden text-ellipsis text-[14px] font-bold text-black"
+          className="inline-flex items-center gap-1 whitespace-nowrap text-left text-[14px] font-bold text-black"
           onClick={() => toggleColumnSort(column)}
           title={`Sort by ${label}`}
         >
-          {label}
+          <span>{label}</span>
           {!active && <ArrowUpDown className="ml-1 h-3.5 w-3.5 shrink-0 text-gray-400" />}
           {active && sortDirection === "asc" && (
             <ArrowUp className="ml-1 h-3.5 w-3.5 shrink-0 text-black" />
@@ -649,12 +649,11 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
 
   const tableLoading = isLoading || isTableLoading
 
-  /** Shared cell chrome for the audit projects table (fits container, no horizontal scroll). */
+  /** Shared cell chrome for the audit projects table. Long values wrap; headers stay on one line. */
   const auditTableHeadClass =
-    "overflow-hidden text-ellipsis whitespace-nowrap border-b border-[#E5E7EB] px-4 py-3.5 text-left align-middle text-[14px] font-bold text-black"
+    "whitespace-nowrap border-b border-[#E5E7EB] px-3 py-3.5 text-left align-middle text-[14px] font-bold leading-snug text-black"
   const auditTableCellClass =
-    "overflow-hidden border-b border-[#E5E7EB] px-4 py-3.5 align-middle text-[14px]"
-  const auditTableEllipsisClass = "overflow-hidden text-ellipsis whitespace-nowrap"
+    "break-words border-b border-[#E5E7EB] px-3 py-3.5 align-middle text-[14px] leading-snug"
 
   // Helper: check if a given project is currently in progress
   const isProjectInProgress = (project: any): boolean =>
@@ -1148,29 +1147,29 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
     return (
       <tr
         key={`${project.id}-${urlType}`}
-        className={cn(`group h-12 border-b border-[#E5E7EB] ${bgColor}`)}
+        className={cn(`group border-b border-[#E5E7EB] ${bgColor}`)}
       >
         <td className={cn(auditTableCellClass, "pl-8 font-medium text-[#202124]")}>
-          <div className="flex min-w-0 items-center gap-1.5">
+          <div className="flex min-w-0 items-start gap-1.5">
             <span className={`shrink-0 text-xs font-semibold ${labelColor}`}>{label}</span>
-            <span className={cn("min-w-0 text-sm", auditTableEllipsisClass)} title={url}>
+            <span className="min-w-0 break-all text-sm" title={url}>
               {url}
             </span>
           </div>
         </td>
-        <td className={cn(auditTableCellClass, auditTableEllipsisClass)} title={detectedTools}>
+        <td className={auditTableCellClass} title={detectedTools}>
           {detectedTools}
         </td>
-        <td className={cn(auditTableCellClass, auditTableEllipsisClass)} title={selectedTool}>
+        <td className={auditTableCellClass} title={selectedTool}>
           {selectedTool}
         </td>
         {/* Temporarily hidden: Platform column
-        <td className={cn(auditTableCellClass, auditTableEllipsisClass)}>{project.project_platform ?? 'Web'}</td>
+        <td className={auditTableCellClass}>{project.project_platform ?? 'Web'}</td>
         */}
-        <td className={cn(auditTableCellClass, auditTableEllipsisClass)}>—</td>
-        <td className={cn(auditTableCellClass, auditTableEllipsisClass)}>—</td>
-        <td className={cn(auditTableCellClass, auditTableEllipsisClass)}>—</td>
-        <td className={cn(auditTableCellClass, auditTableEllipsisClass)}>
+        <td className={auditTableCellClass}>—</td>
+        <td className={auditTableCellClass}>—</td>
+        <td className={auditTableCellClass}>—</td>
+        <td className={auditTableCellClass}>
           <Badge className={cn("px-2.5 py-0.5 text-xs font-medium", getStatusColor("Yet to start"))} variant="secondary">
             Yet to start
           </Badge>
@@ -1337,38 +1336,27 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
     return (
       <tr
         key={project.audit_row_id ?? `${project.id ?? "project"}-${project.latest_audit_session_id || project.created_date || project.title}`}
-        className={cn("group h-12 transition-colors hover:bg-[#F3F4F6]", zebraBg)}
+        className={cn("group transition-colors hover:bg-[#F3F4F6]", zebraBg)}
       >
-        <td className={cn(auditTableCellClass, "font-medium text-[#202124]", auditTableEllipsisClass)}
-          title={websiteName}
-        >
+        <td className={cn(auditTableCellClass, "font-medium text-[#202124]")} title={websiteName}>
           {websiteName}
         </td>
-        <td
-          className={cn(auditTableCellClass, "text-[#5F6368]", auditTableEllipsisClass)}
-          title={detectedTools}
-        >
+        <td className={cn(auditTableCellClass, "text-[#5F6368]")} title={detectedTools}>
           {detectedTools}
         </td>
-        <td
-          className={cn(auditTableCellClass, "text-[#5F6368]", auditTableEllipsisClass)}
-          title={selectedTool}
-        >
+        <td className={cn(auditTableCellClass, "text-[#5F6368]")} title={selectedTool}>
           {selectedTool}
         </td>
-        <td
-          className={cn(auditTableCellClass, "text-[#5F6368]", auditTableEllipsisClass)}
-          title={scanTypeLabel}
-        >
+        <td className={cn(auditTableCellClass, "whitespace-nowrap text-[#5F6368]")} title={scanTypeLabel}>
           {scanTypeLabel}
         </td>
-        <td className={cn(auditTableCellClass, "text-[#5F6368]", auditTableEllipsisClass)}>
+        <td className={cn(auditTableCellClass, "whitespace-nowrap text-[#5F6368]")}>
           {project.created_date ? formatDate(project.created_date) || "N/A" : "N/A"}
         </td>
-        <td className={cn(auditTableCellClass, auditTableEllipsisClass)}>
+        <td className={cn(auditTableCellClass, "whitespace-nowrap")}>
           {renderHealthScoreCell(project)}
         </td>
-        <td className={cn(auditTableCellClass, auditTableEllipsisClass)}>
+        <td className={cn(auditTableCellClass, "whitespace-nowrap")}>
           <Badge className={cn("px-2.5 py-0.5 text-xs font-medium", getStatusColor(projectStatus))} variant="secondary">
             {projectStatus}
           </Badge>
@@ -1760,18 +1748,18 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
             </div>
           </div>
         </div>
-        <div className="relative z-0 w-full overflow-hidden rounded-lg border border-[#E5E7EB] bg-white">
-          <table className="w-full table-fixed border-collapse">
+        <div className="relative z-0 w-full overflow-x-auto rounded-lg border border-[#E5E7EB] bg-white">
+          <table className="w-full min-w-[1280px] table-fixed border-collapse">
             <colgroup>
+              <col className="w-[15%]" />
+              <col className="w-[16%]" />
               <col className="w-[13%]" />
-              <col className="w-[22%]" />
-              <col className="w-[11%]" />
-              <col className="w-[9%]" />
-              <col className="w-[8%]" />
               <col className="w-[9%]" />
               <col className="w-[10%]" />
+              <col className="w-[11%]" />
+              <col className="w-[11%]" />
               <col className="w-[6%]" />
-              <col className="w-[12%]" />
+              <col className="w-[9%]" />
             </colgroup>
             <thead>
               <tr className="bg-[#F3F4F6]">
