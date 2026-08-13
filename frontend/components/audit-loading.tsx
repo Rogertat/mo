@@ -3,7 +3,6 @@
 import { useState, useEffect, useMemo, useRef } from "react"
 import { useSearchParams } from "react-router-dom"
 import { Badge } from "@/components/ui/badge"
-import { Card } from "@/components/ui/card"
 import { ArrowLeft, CheckCircle, Loader2, Square, Gauge } from "lucide-react"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Button } from "@/components/ui/button"
@@ -32,7 +31,6 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
 import { cn } from "@/lib/utils"
-import { TrueMeasureBrandLockup } from "@/components/true-measure-brand-lockup"
 import {
   buildCustomerFacingAuditLogs,
   resolveAuditLogPlatformLabel,
@@ -326,50 +324,44 @@ function AuditPageProgressGrid({
   return (
     <div
       className={cn(
-        "mt-3 grid grid-cols-3 gap-2 rounded-md border border-gray-200/80 bg-gradient-to-b from-slate-50/90 to-white p-2 text-left sm:gap-2.5 sm:p-2.5",
+        "grid grid-cols-3 gap-4 text-left sm:gap-6",
         isCancelled && "opacity-60"
       )}
       aria-label="Audit page progress"
     >
-      <div className="rounded-md border border-gray-100 bg-white/90 px-2 py-2 text-center sm:px-3 sm:py-2.5">
-        <p className="text-[10px] font-medium uppercase tracking-wide text-gray-400">
-          Pages crawled
-        </p>
+      <div>
+        <p className="text-xs font-medium text-[#5F6368]">Pages crawled</p>
         {plannedTotalResolved ? (
           <>
-            <p className="mt-0.5 text-xl font-semibold tabular-nums leading-none text-gray-900">
+            <p className="mt-1 text-xl font-semibold tabular-nums leading-none text-[#202124]">
               {Math.max(1, totalPlannedPages)}
             </p>
-            <p className="mt-0.5 text-[11px] text-gray-500">Unique pages found</p>
+            <p className="mt-1 text-xs text-[#5F6368]">Unique pages found</p>
           </>
         ) : null}
         {isCancelled && !plannedTotalResolved ? (
-          <p className="mt-0.5 text-[11px] text-gray-500">Total pages not resolved</p>
+          <p className="mt-1 text-xs text-[#5F6368]">Total pages not resolved</p>
         ) : null}
         {!isCancelled && !plannedTotalResolved ? (
-          <p className="mt-0.5 flex items-center justify-center gap-1 text-[11px] text-gray-500">
+          <p className="mt-1 flex items-center gap-1 text-xs text-[#5F6368]">
             <Loader2 className="h-3 w-3 shrink-0 animate-spin text-gray-400" aria-hidden />
             <span>Resolving…</span>
           </p>
         ) : null}
       </div>
-      <div className="rounded-md border border-gray-100 bg-white/90 px-2 py-2 text-center sm:px-3 sm:py-2.5">
-        <p className="text-[10px] font-medium uppercase tracking-wide text-gray-400">
-          In progress
-        </p>
-        <p className="mt-0.5 text-xl font-semibold tabular-nums leading-none text-blue-600">
+      <div>
+        <p className="text-xs font-medium text-[#5F6368]">In progress</p>
+        <p className="mt-1 text-xl font-semibold tabular-nums leading-none text-blue-600">
           {inProgressPages}
         </p>
-        <p className="mt-0.5 text-[11px] text-gray-500">Active page jobs</p>
+        <p className="mt-1 text-xs text-[#5F6368]">Active page jobs</p>
       </div>
-      <div className="rounded-md border border-gray-100 bg-white/90 px-2 py-2 text-center sm:px-3 sm:py-2.5">
-        <p className="text-[10px] font-medium uppercase tracking-wide text-gray-400">
-          Completed
-        </p>
-        <p className="mt-0.5 text-xl font-semibold tabular-nums leading-none text-emerald-600">
+      <div>
+        <p className="text-xs font-medium text-[#5F6368]">Completed</p>
+        <p className="mt-1 text-xl font-semibold tabular-nums leading-none text-emerald-600">
           {completedPages}
         </p>
-        <p className="mt-0.5 text-[11px] text-gray-500">Finished pages</p>
+        <p className="mt-1 text-xs text-[#5F6368]">Finished pages</p>
       </div>
     </div>
   )
@@ -1610,32 +1602,37 @@ export function AuditLoading({
   )
 
   return (
-    <div className="min-h-full w-full max-w-full bg-white p-3 md:p-4">
-      <Card className="w-full max-w-none rounded-md border border-[#E5E7EB] p-3 shadow-none md:p-4">
-        {onBack ? (
-          <Button variant="ghost" onClick={onBack} className="mb-1 h-8 -ml-2 px-2">
-            <ArrowLeft className="mr-1.5 h-4 w-4" />
-            Back
-          </Button>
-        ) : null}
-        <div className="mb-3 text-center">
-          <TrueMeasureBrandLockup variant="hero" className="mb-2 scale-90" />
-          <h1 className="mb-2 text-xl font-bold tracking-tight text-gray-900 md:text-2xl">
-            Diagnosis in Progress
-          </h1>
-
-          <AuditPageProgressGrid
-            totalPlannedPages={Math.max(1, totalUrls)}
-            plannedTotalResolved={plannedTotalResolved}
-            completedPages={completedSafe}
-            inProgressPages={inProgressSafe}
-            pagesCrawled={pagesCrawled}
-            isCancelled={isCancelled}
-          />
+    <div className="min-h-full w-full max-w-full space-y-3 overflow-x-hidden bg-white p-4 pt-6 md:p-8">
+      <div className="space-y-3">
+        <div className="flex flex-wrap items-center gap-2">
+          {onBack ? (
+            <Button
+              variant="ghost"
+              onClick={onBack}
+              aria-label="Back to Dashboard"
+              className="mb-0 h-auto shrink-0 px-0 text-[#5F6368] hover:bg-transparent hover:text-[#202124]"
+            >
+              <ArrowLeft className="h-4 w-4" />
+            </Button>
+          ) : null}
+          <div className="min-w-0">
+            <h1 className="text-xl font-bold tracking-tight text-[#202124] md:text-2xl">
+              Diagnosis in Progress
+            </h1>
+          </div>
         </div>
 
-        <div className="mb-3 space-y-1.5">
-          <div className="flex items-center gap-2 text-sm text-gray-600">
+        <AuditPageProgressGrid
+          totalPlannedPages={Math.max(1, totalUrls)}
+          plannedTotalResolved={plannedTotalResolved}
+          completedPages={completedSafe}
+          inProgressPages={inProgressSafe}
+          pagesCrawled={pagesCrawled}
+          isCancelled={isCancelled}
+        />
+
+        <div className="space-y-1.5">
+          <div className="flex items-center gap-2 text-sm text-[#5F6368]">
             <Loader2 className="h-4 w-4 animate-spin text-blue-600" />
             <span>{activity}</span>
           </div>
@@ -1645,13 +1642,13 @@ export function AuditLoading({
               style={{ width: `${Math.min(100, Math.max(0, progress))}%` }}
             />
           </div>
-          <div className="text-right text-xs font-medium text-gray-500">
+          <div className="text-right text-xs font-medium text-[#5F6368]">
             {Math.round(progress)}%
           </div>
           
           {/* Stop Audit + Live Result actions */}
           {!isCancelled && auditSessionId && (
-            <div className="mt-2 flex flex-wrap items-center justify-center gap-2">
+            <div className="mt-1 flex flex-wrap items-center gap-2">
               <Button
                 onClick={handleCancelClick}
                 disabled={isCancelling || isRetryingPages}
@@ -1846,26 +1843,26 @@ export function AuditLoading({
           </ScrollArea>
         </div>
 
-            {/* Completion chip shown when audit is actually completed or cancelled */}
-            {activity === "Completed" && (
-          <div className="mt-3 text-center">
+        {/* Completion chip shown when audit is actually completed or cancelled */}
+        {activity === "Completed" && (
+          <div className="pt-1">
             <div className="inline-flex items-center gap-2 rounded-full bg-green-100 px-3 py-1.5 text-sm font-medium text-green-700">
               <CheckCircle className="h-4 w-4" />
               Audit Complete
             </div>
           </div>
         )}
-        
+
         {/* Cancelled chip shown when audit is cancelled */}
         {isCancelled && (
-          <div className="mt-3 text-center">
+          <div className="pt-1">
             <div className="inline-flex items-center gap-2 rounded-full bg-red-100 px-3 py-1.5 text-sm font-medium text-red-700">
               <Square className="h-4 w-4" />
               Audit Cancelled
             </div>
           </div>
         )}
-      </Card>
+      </div>
 
       {/* Cancel Confirmation Dialog */}
       <AlertDialog open={showCancelDialog} onOpenChange={setShowCancelDialog}>

@@ -93,33 +93,46 @@ export function AuditWizardToolPicker({
                 onClick={() => toggleTool(tool.id)}
                 aria-pressed={isSelected}
                 className={cn(
-                  "flex w-full flex-col overflow-hidden rounded-md border bg-white text-left transition-all",
+                  "flex w-full flex-col overflow-hidden rounded-md border bg-white p-4 text-left transition-all",
                   !atMax && "cursor-pointer hover:border-[#198754]/50 hover:shadow-sm",
                   isSelected && "border-[#198754]/45 shadow-sm",
                   !isSelected && "border-[#E5E7EB]",
                   atMax && "cursor-not-allowed opacity-60"
                 )}
               >
-                <div className="flex flex-1 flex-col gap-3 px-4 pb-4 pt-4">
-                  {tool.id === GTM_GA4_WIZARD_TOOL_ID ? (
-                    <div className="flex items-center gap-1.5">
-                      <div className="flex h-8 w-8 items-center justify-center rounded-md bg-[#4285F4] text-[10px] font-bold text-white">
-                        GTM
+                <div className="flex flex-1 flex-col gap-3">
+                  <div className="flex items-start justify-between gap-3">
+                    {tool.id === GTM_GA4_WIZARD_TOOL_ID ? (
+                      <div className="flex items-center gap-1.5">
+                        <div className="flex h-8 w-8 items-center justify-center rounded-md bg-[#4285F4] text-[10px] font-bold text-white">
+                          GTM
+                        </div>
+                        <div className="flex h-8 w-8 items-center justify-center rounded-md bg-[#E37400] text-[10px] font-bold text-white">
+                          GA4
+                        </div>
                       </div>
-                      <div className="flex h-8 w-8 items-center justify-center rounded-md bg-[#E37400] text-[10px] font-bold text-white">
-                        GA4
+                    ) : (
+                      <div
+                        className={cn(
+                          "flex h-8 w-8 items-center justify-center rounded-md text-[10px] font-bold",
+                          tool.iconClassName
+                        )}
+                      >
+                        {tool.iconLabel}
                       </div>
-                    </div>
-                  ) : (
-                    <div
+                    )}
+
+                    <span
                       className={cn(
-                        "flex h-8 w-8 items-center justify-center rounded-md text-[10px] font-bold",
-                        tool.iconClassName
+                        "inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md border transition-colors",
+                        isSelected
+                          ? "border-[#198754] bg-[#198754] text-white"
+                          : "border-[#D1D5DB] bg-white text-transparent"
                       )}
                     >
-                      {tool.iconLabel}
-                    </div>
-                  )}
+                      <Check className="h-3 w-3" strokeWidth={3} />
+                    </span>
+                  </div>
 
                   <div className="min-w-0 space-y-1">
                     <p className="text-sm font-semibold text-[#202124]">{tool.name}</p>
@@ -127,26 +140,6 @@ export function AuditWizardToolPicker({
                       {tool.description}
                     </p>
                   </div>
-                </div>
-
-                <div
-                  className={cn(
-                    "flex items-center justify-end border-t px-3 py-2.5",
-                    isSelected
-                      ? "border-[#D1F0DF] bg-[#E9F8EF]"
-                      : "border-[#F3F4F6] bg-[#FAFAFA]"
-                  )}
-                >
-                  <span
-                    className={cn(
-                      "inline-flex h-5 w-5 items-center justify-center rounded-md border transition-colors",
-                      isSelected
-                        ? "border-[#198754] bg-[#198754] text-white"
-                        : "border-[#D1D5DB] bg-white text-transparent"
-                    )}
-                  >
-                    <Check className="h-3 w-3" strokeWidth={3} />
-                  </span>
                 </div>
               </button>
             )
