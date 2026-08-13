@@ -1,6 +1,7 @@
 """Tests for contract-driven Adobe Launch Auto Heal."""
 
 from core.heal.launch.core.contract_bridge import (
+    ensure_expected_contract_on_heal_row,
     ensure_heal_row_inject_prerequisites,
     enrich_scoped_project_data_with_contracts,
     extract_contracts_from_heal_rows,
@@ -796,3 +797,103 @@ def test_build_adobe_deploy_plan_from_site_aligned_contracts():
         for item in data_element_action.get("payload", {}).get("data_elements") or []
     ]
     assert paths == ["clickInteraction.label", "clickInteraction.category"]
+
+
+def test_ensure_expected_contract_invents_blueprint_when_missing():
+    """Heal rows without Define Goals / observed pushes still get a blueprint contract."""
+    row = ensure_expected_contract_on_heal_row(
+        {
+            "scenario_id": "cdp_launch_hover_dropdown_1",
+            "interaction_filter_key": "hover_dropdown",
+            "category": "Hover",
+        },
+        platform="adobe_launch",
+    )
+    contract = row.get("expected_contract")
+    assert isinstance(contract, dict)
+    assert str(contract.get("datalayer_event_name") or "").strip()
+    assert str(contract.get("interaction_filter_key") or "") == "hover_dropdown"
+    assert str(contract.get("platform") or "") == "adobe_launch"
+    provenance = contract.get("provenance") or {}
+    assert provenance.get("contract_source") == "blueprint_structural"
+
+
+def test_ensure_expected_contract_resolves_opaque_scenario_from_title():
+    """scenario_23-style ids still invent via scenario_title (breadcrumb)."""
+    row = ensure_expected_contract_on_heal_row(
+        {
+            "scenario_id": "scenario_23",
+            "scenario_title": "Adobe Analytics Breadcrumb Navigation",
+            "category": "Navigation",
+            "gap_code": GAP_MISSING_TRACKING,
+        },
+        platform="adobe_launch",
+    )
+    contract = row.get("expected_contract")
+    assert isinstance(contract, dict), "title should resolve breadcrumb_navigation"
+    assert str(row.get("interaction_filter_key") or "") == "breadcrumb_navigation"
+    assert str(contract.get("datalayer_event_name") or "").strip()
+    assert (contract.get("provenance") or {}).get("contract_source") == "blueprint_structural"
+
+
+def test_build_adobe_deploy_plan_authorizes_blueprint_invent_without_saved_goals():
+    """Regression: contract_provenance_not_authorized / expected_contract_missing."""
+    from core.heal.launch.core.deploy_plan import build_adobe_deploy_plan
+
+    plan = build_adobe_deploy_plan(
+        {"goals": []},
+        {
+            "platform": "adobe_launch",
+            "scenario_ids": ["scenario_23"],
+            "heal_rows": [
+                {
+                    "scenario_id": "scenario_23",
+                    "scenario_title": "Adobe Analytics Breadcrumb Navigation",
+                    "category": "Navigation",
+                    "gap_code": GAP_MISSING_TRACKING,
+                    "element_metadata": {
+                        "tag": "a",
+                        "selector": "nav[aria-label='breadcrumb'] a",
+                        "selector_source": "css",
+                        "selector_unique": True,
+                    },
+                }
+            ],
+            "define_goals_contract_confirmed": True,
+            "original_audit_id": 1700,
+            "audit_session_id": "audit_session_breadcrumb",
+        },
+    )
+    provenance = plan.get("provenance_validation") or {}
+    assert provenance.get("publish_authorized") is True, provenance.get("blockers")
+    assert not provenance.get("blockers")
+    decisions = provenance.get("decisions") or []
+    assert decisions
+    assert decisions[0].get("contract_source") == "blueprint_structural"
+
+
+def test_scope_project_data_invents_metrics_without_saved_goals():
+    """Empty project goals + heal rows → blueprint metrics → deploy validation passes."""
+    heal_rows = [
+        {
+            "scenario_id": "cdp_launch_button_click_1",
+            "interaction_filter_key": "button_click",
+            "category": "Button / CTA",
+            "gap_code": GAP_MISSING_TRACKING,
+        },
+        {
+            "scenario_id": "cdp_launch_hover_dropdown_1",
+            "interaction_filter_key": "hover_dropdown",
+            "category": "Hover",
+            "gap_code": GAP_MISSING_TRACKING,
+        },
+    ]
+    heal_context = {
+        "platform": "adobe_launch",
+        "scenario_ids": [row["scenario_id"] for row in heal_rows],
+        "heal_rows": heal_rows,
+    }
+    scoped = scope_project_data_for_heal({"goals": []}, heal_context)
+    assert scoped.get("goals"), "blueprint metrics should be merged into empty goals"
+    error = validate_heal_deploy_project_data(scoped, heal_context)
+    assert error is None, error

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import re
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 from core.platform.launch.trigger_types import canonicalize_trigger_type
@@ -176,6 +177,63 @@ def element_context_from_heal_row(row: Dict[str, Any]) -> Dict[str, Any]:
     return context
 
 
+def _filter_key_from_scenario_title(row: Dict[str, Any]) -> str:
+    """Map opaque scenario ids (e.g. scenario_23) via title/category to a blueprint key."""
+    title = str(row.get("scenario_title") or row.get("title") or "").strip().lower()
+    category = str(row.get("category") or "").strip().lower()
+    haystack = f"{title} {category}".strip()
+    if not haystack:
+        return ""
+
+    # Strip common platform prefixes so "Adobe Analytics Breadcrumb Navigation"
+    # slugifies to breadcrumb_navigation.
+    stripped = title
+    for prefix in (
+        "adobe analytics ",
+        "adobe launch ",
+        "aep web sdk ",
+        "aep ",
+        "gtm / ga4 ",
+        "gtm ",
+        "ga4 ",
+    ):
+        if stripped.startswith(prefix):
+            stripped = stripped[len(prefix) :]
+            break
+    slug = re.sub(r"[^a-z0-9]+", "_", stripped).strip("_")
+    known = _CLICK_LIKE_FILTER_KEYS | _SCROLL_LIKE_FILTER_KEYS | {
+        "page_load",
+        "hover_dropdown",
+        "hover",
+        "dropdown",
+        "search",
+        "form_start",
+        "form_submit",
+        "video_play_pause",
+    }
+    if slug in known:
+        return slug
+
+    # Phrase hints when slug is not an exact registry key.
+    for needle, filter_key in (
+        ("breadcrumb", "breadcrumb_navigation"),
+        ("hamburger", "hamburger_menu"),
+        ("pagination", "pagination"),
+        ("sidebar", "sidebar_navigation"),
+        ("anchor", "anchor_link_navigation"),
+        ("menu navigation", "menu_navigation"),
+        ("hover dropdown", "hover_dropdown"),
+        ("dropdown", "dropdown"),
+        ("button click", "button_click"),
+        ("scroll depth", "scroll_depth"),
+        ("page load", "page_load"),
+        ("page view", "page_load"),
+    ):
+        if needle in haystack:
+            return filter_key
+    return ""
+
+
 def _resolve_interaction_filter_key_for_row(row: Dict[str, Any]) -> str:
     """Resolve filter key for contract stamping (incl. CDP page_load suffixes)."""
     from core.heal.launch.core.scenario_registry import (
@@ -190,13 +248,38 @@ def _resolve_interaction_filter_key_for_row(row: Dict[str, Any]) -> str:
     key = interaction_filter_key_for_scenario(scenario_id)
     if key:
         return key
+
+    meta = row.get("element_metadata")
+    if not isinstance(meta, dict):
+        meta = row.get("element_context") if isinstance(row.get("element_context"), dict) else {}
+    if scenario_id or meta:
+        try:
+            from core.audit.interaction_filter_service import get_audit_interaction_filters
+
+            resolved = get_audit_interaction_filters().resolve_filter_key(
+                scenario_id,
+                meta if isinstance(meta, dict) else {},
+            )
+            key = str(resolved or "").strip()
+            if key:
+                return key
+        except Exception:
+            pass
+
     sid = scenario_id.lower()
     for prefix in ("cdp_launch_", "cdp_aep_websdk_", "cdp_gtm_"):
         if sid.startswith(prefix):
             suffix = sid[len(prefix) :]
-            if suffix in {"page_load", "page_view", "pageload", "pageview"}:
+            # cdp_launch_breadcrumb_navigation_1 → breadcrumb_navigation
+            stripped = re.sub(r"_\d+$", "", suffix)
+            if stripped in {"page_load", "page_view", "pageload", "pageview"}:
                 return "page_load"
+            if stripped:
+                return stripped
             break
+    title_key = _filter_key_from_scenario_title(row)
+    if title_key:
+        return title_key
     if derive_interaction_type(row) == LABEL_PAGE_LOAD:
         return "page_load"
     return ""
@@ -548,14 +631,24 @@ def ensure_heal_row_inject_prerequisites(row: Dict[str, Any]) -> Dict[str, Any]:
     return enriched
 
 
-def ensure_expected_contract_on_heal_row(row: Dict[str, Any]) -> Dict[str, Any]:
-    """Attach expected_contract from observed site pushes only (no blueprint fallback)."""
+def ensure_expected_contract_on_heal_row(
+    row: Dict[str, Any],
+    *,
+    platform: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Attach ``expected_contract`` for heal deploy.
+
+    Prefer site-observed pushes when present. Otherwise keep an existing contract.
+    When neither exists, invent from the tracking blueprint so Auto Heal can still
+    create Launch/GTM/AEP rules without saved Define Goals metrics.
+    """
     if not isinstance(row, dict):
         return row
 
     from core.contract.goal_generator_from_observed import (
         apply_site_observed_to_heal_row,
         _read_observed_pushes,
+        _resolve_row_platform,
     )
 
     # Site evidence wins when the click already pushed a data-layer event.
@@ -565,9 +658,50 @@ def ensure_expected_contract_on_heal_row(row: Dict[str, Any]) -> Dict[str, Any]:
     if read_expected_contract(row) is not None:
         return row
 
-    # Blueprint invent path remains disabled. Define Goals stamping happens in
-    # validate_heal_rows_for_publish when metric specs are available.
-    return row
+    filter_key = _resolve_interaction_filter_key_for_row(row)
+    if not filter_key:
+        return row
+
+    from core.contract.blueprint.defaults import PLATFORM_ADOBE_LAUNCH
+    from core.contract.generator import generate_contract
+
+    plat = (
+        str(platform or "").strip()
+        or _resolve_row_platform(row)
+        or PLATFORM_ADOBE_LAUNCH
+    )
+    element = element_context_from_heal_row(row)
+    discovery_id = str(row.get("discovery_id") or "").strip() or None
+    contract = generate_contract(
+        filter_key,
+        plat,
+        element,
+        discovery_id=discovery_id,
+    )
+    if contract is None:
+        return row
+
+    scenario_id = str(row.get("scenario_id") or "").strip()
+    if scenario_id and not str(contract.scenario_id or "").strip():
+        contract.scenario_id = scenario_id
+
+    from core.contract.provenance import build_blueprint_structural_provenance
+
+    provenance = build_blueprint_structural_provenance(
+        audit_id=row.get("audit_id"),
+        audit_session_id=str(row.get("audit_session_id") or ""),
+        scenario_id=scenario_id,
+        row_key=str(row.get("row_key") or row.get("storage_key") or ""),
+        source_url=str(row.get("source_url") or row.get("url") or ""),
+        interaction_filter_key=filter_key,
+    )
+    contract.provenance = provenance
+
+    enriched = dict(row)
+    enriched["expected_contract"] = contract.to_api_dict()
+    enriched["contract_provenance"] = dict(provenance)
+    enriched["interaction_filter_key"] = filter_key
+    return enriched
 
 
 def resolve_launch_beacon_intent(
@@ -1066,13 +1200,28 @@ def enrich_scoped_project_data_with_contracts(
     heal_rows = heal_rows_from_context(heal_context)
     if not isinstance(heal_rows, list) or not heal_rows:
         return scoped_data
+
+    platform = str(
+        heal_context.get("platform")
+        or heal_context.get("heal_platform")
+        or heal_context.get("deploy_platform")
+        or ""
+    ).strip()
+
     normalized_rows = [
-        ensure_expected_contract_on_heal_row(normalized)
+        ensure_expected_contract_on_heal_row(
+            normalized,
+            platform=platform or None,
+        )
         for item in heal_rows
         if isinstance(item, dict) and (normalized := normalize_heal_row(item))
     ]
     if not normalized_rows:
         return scoped_data
+
+    # Persist stamped contracts back onto heal_context so GTM/AEP fallbacks that
+    # read heal_rows.expected_contract also see blueprint-generated metrics.
+    heal_context["heal_rows"] = normalized_rows
 
     result = scoped_data
     if extract_contracts_from_heal_rows(normalized_rows):
