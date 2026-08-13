@@ -224,6 +224,20 @@ async def act(tab, spec):
         )
 
 
+async def _start_chromium(headless: bool) -> Any:
+    """Start Chromium via nodriver; retry a few times on transient CDP attach failures."""
+    browser = None
+    browser_open_attempt = 0
+    while browser is None and browser_open_attempt < 3:
+        try:
+            browser = await uc.start(headless=headless)
+        except Exception as exc:
+            browser_open_attempt += 1
+            if browser_open_attempt < 3:
+                await asyncio.sleep(2)
+    return browser
+
+
 async def visit_page(url, audit_id, scope, audit_type, scenario_offset):
     bucket: List[str] = []
 
@@ -250,9 +264,27 @@ async def visit_page(url, audit_id, scope, audit_type, scenario_offset):
         beacon_wait_s=_beacon_wait_s(),
         beacon_miss_s=_beacon_miss_s(),
     )
+    _append_move(audit_id, "chromium_launch_start", url=url, headless=headless)
+    browser = await _start_chromium(headless)
+    if browser is None:
+        _append_move(
+            audit_id,
+            "chromium_launch_failed",
+            url=url,
+            headless=headless,
+            error="chromium start failed after 3 attempts; skipping page",
+        )
+        _append_move(
+            audit_id,
+            "page_visit_skipped",
+            url=url,
+            attempted=0,
+            passed=0,
+            total_n=scenario_offset,
+            headless=headless,
+        )
+        return 0, 0, scenario_offset
     try:
-        _append_move(audit_id, "chromium_launch_start", url=url, headless=headless)
-        browser = await uc.start(headless=headless)
         _append_move(audit_id, "chromium_launch_ok", url=url, headless=headless)
         tab = await browser.get("about:blank")
         await tab.send(cdp.network.enable())
