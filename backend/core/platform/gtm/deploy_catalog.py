@@ -6,6 +6,7 @@ from typing import Any, Dict, List, Optional
 from core.platform.gtm.ga4_collect_utils import (
     GTM_AUTH_INTERACTION_FILTER_KEYS,
     GTM_FEEDBACK_INTERACTION_FILTER_KEYS,
+    GTM_FORM_START_INTERACTION_FILTER_KEYS,
     GTM_GESTURE_INTERACTION_FILTER_KEYS,
     GTM_HOVER_INTERACTION_FILTER_KEYS,
     GTM_INPUT_INTERACTION_FILTER_KEYS,
@@ -237,6 +238,13 @@ def build_gtm_event_definitions_from_heal_rows(heal_rows: List[Dict[str, Any]]) 
             event_name = filter_key
         if filter_key in GTM_HOVER_INTERACTION_FILTER_KEYS:
             event_name = filter_key
+        if filter_key in GTM_FORM_START_INTERACTION_FILTER_KEYS:
+            # Audit + DevTools expect camelCase formStart (not form_start).
+            if (
+                not event_name
+                or event_name.lower().replace("_", "").replace(" ", "") == "formstart"
+            ):
+                event_name = "formStart"
         if not event_name:
             # Legacy GTM scroll/auth blueprints left datalayer_event_name empty.
             trigger = str(contract.get("event_trigger_type") or "").strip().lower()
@@ -244,6 +252,8 @@ def build_gtm_event_definitions_from_heal_rows(heal_rows: List[Dict[str, Any]]) 
                 event_name = "scroll"
             elif filter_key in GTM_AUTH_INTERACTION_FILTER_KEYS:
                 event_name = filter_key
+            elif filter_key in GTM_FORM_START_INTERACTION_FILTER_KEYS:
+                event_name = "formStart"
             elif filter_key in GTM_SEARCH_INTERACTION_FILTER_KEYS:
                 event_name = "search"
             elif filter_key in GTM_INPUT_INTERACTION_FILTER_KEYS:
@@ -268,6 +278,12 @@ def build_gtm_event_definitions_from_heal_rows(heal_rows: List[Dict[str, Any]]) 
         if filter_key in GTM_SEARCH_INTERACTION_FILTER_KEYS:
             # Ensure GA4 recommended search_term is always present for search heals.
             cell.setdefault("search_term", "search_term")
+        if (
+            filter_key in GTM_FORM_START_INTERACTION_FILTER_KEYS
+            or str(event_name).lower().replace("_", "") == "formstart"
+        ):
+            cell.setdefault("form_id", "form_id")
+            cell.setdefault("form_name", "form_name")
 
         for mapping in contract.get("dimension_mappings") or []:
             if not isinstance(mapping, dict):

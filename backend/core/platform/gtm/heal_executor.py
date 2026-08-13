@@ -39,6 +39,7 @@ from core.platform.gtm.ga4_collect_utils import (
     GTM_FEEDBACK_CLICK_FILTER_KEYS,
     GTM_FEEDBACK_IMPRESSION_FILTER_KEYS,
     GTM_FEEDBACK_INTERACTION_FILTER_KEYS,
+    GTM_FORM_START_INTERACTION_FILTER_KEYS,
     GTM_GESTURE_INTERACTION_FILTER_KEYS,
     GTM_HOVER_INTERACTION_FILTER_KEYS,
     GTM_INPUT_INTERACTION_FILTER_KEYS,
@@ -93,6 +94,7 @@ _GTM_NON_CLICK_FILTER_KEYS = frozenset(
         "pageview",
         "page_load",
         "pageload",
+        "form",
         "form_submit",
         "form_start",
         "form_complete",
@@ -113,6 +115,13 @@ _GTM_DEFAULT_SEARCH_SELECTORS = (
     'input[placeholder*="search" i]',
     'input[aria-label*="search" i]',
     '[role="search"] input',
+)
+
+_GTM_DEFAULT_FORM_SELECTORS = (
+    "form",
+    "form[action]",
+    "form[id]",
+    "form[name]",
 )
 
 
@@ -365,8 +374,11 @@ def _gtm_trigger_event_name(value: str) -> str:
     # Canonical mappings used by our dataLayer/event documents.
     mapping = {
         "formload": "formLoad",
+        "form_load": "formLoad",
         "formstart": "formStart",
+        "form_start": "formStart",
         "formcomplete": "formComplete",
+        "form_complete": "formComplete",
         "formstepscomplete": "formStepsComplete",
         "formcompletiontime": "formCompletionTime",
         "validationerrors": "validationErrors",
@@ -377,7 +389,8 @@ def _gtm_trigger_event_name(value: str) -> str:
         "searchresultclick": "searchResultClick",
         # "abandonment" is already canonical in lower-case.
     }
-    return mapping.get(lower, raw)
+    compact = lower.replace("_", "").replace(" ", "")
+    return mapping.get(lower) or mapping.get(compact) or raw
 
 
 def _is_gtm_scroll_event_definition(event_def: Dict[str, Any]) -> bool:
@@ -534,6 +547,8 @@ def _gtm_event_name_from_heal_row(row: Dict[str, Any]) -> str:
         return direct_name
     if filter_key in GTM_AUTH_INTERACTION_FILTER_KEYS:
         return filter_key
+    if filter_key in GTM_FORM_START_INTERACTION_FILTER_KEYS:
+        return "formStart"
     if filter_key in GTM_SEARCH_INTERACTION_FILTER_KEYS:
         return "search"
     if filter_key in GTM_INPUT_INTERACTION_FILTER_KEYS:
@@ -678,6 +693,26 @@ def _ensure_gtm_click_link_parameters(
         is_search = str(ed.get("event_name") or "").strip().lower() in GTM_SEARCH_INTERACTION_FILTER_KEYS | {
             "view_search_results"
         }
+        is_form_start = (
+            str(ed.get("event_name") or "").strip().lower().replace("_", "") == "formstart"
+        )
+        if is_form_start:
+            # Prefer flat form_id / form_name (not formID / formName).
+            remapped: Dict[str, str] = {}
+            for k, v in params.items():
+                kl = str(k or "").strip().lower()
+                vl = str(v or "").strip().lower()
+                if kl in {"formid", "form_id"} or vl in {"form_id", "formid"}:
+                    remapped["form_id"] = "form_id"
+                elif kl in {"formname", "form_name"} or vl in {"form_name", "formname"}:
+                    remapped["form_name"] = "form_name"
+                else:
+                    remapped[str(k)] = str(v)
+            remapped.setdefault("form_id", "form_id")
+            remapped.setdefault("form_name", "form_name")
+            ed["parameters"] = remapped
+            out.append(ed)
+            continue
         if is_search:
             # Remap camelCase mistakes; keep GA4 recommended search_term.
             if "searchTerm" in params and "search_term" not in params:
@@ -994,6 +1029,69 @@ def _collect_gtm_search_inject_specs(
     return specs
 
 
+def _collect_gtm_form_start_inject_specs(
+    heal_rows: List[Dict[str, Any]],
+    event_definitions: List[Dict[str, Any]],
+) -> List[Dict[str, Any]]:
+    """Group CSS selectors by dataLayer event for GTM formStart (first focus) inject."""
+    from core.heal.launch.core.launch_rule_scope import resolve_element_selector_for_heal
+
+    event_defs_by_name = {
+        str(ed.get("event_name") or "").strip(): ed
+        for ed in (event_definitions or [])
+        if isinstance(ed, dict) and str(ed.get("event_name") or "").strip()
+    }
+    selectors_by_event: Dict[str, List[str]] = {}
+
+    for row in heal_rows or []:
+        if not isinstance(row, dict):
+            continue
+        filter_key = _gtm_click_filter_key_from_row(row)
+        if filter_key not in GTM_FORM_START_INTERACTION_FILTER_KEYS:
+            continue
+        event_name = _gtm_event_name_from_heal_row(row) or "formStart"
+        event_name = _gtm_trigger_event_name(event_name)
+        if not event_name:
+            continue
+        element = _gtm_element_metadata_from_row(row)
+        selector = resolve_element_selector_for_heal(filter_key, element)
+        parts = [p.strip() for p in str(selector or "").split(",") if p.strip()]
+        if not parts:
+            # Prefer an explicit form selector from metadata when present.
+            for key in ("form_selector", "formSelector", "closest_form_selector"):
+                cand = str(element.get(key) or "").strip()
+                if cand:
+                    parts = [cand]
+                    break
+        if not parts:
+            parts = list(_GTM_DEFAULT_FORM_SELECTORS)
+        bucket = selectors_by_event.setdefault(event_name, [])
+        for part in parts:
+            if part not in bucket:
+                bucket.append(part)
+
+    specs: List[Dict[str, Any]] = []
+    for event_name, selectors in selectors_by_event.items():
+        if not selectors:
+            continue
+        event_def = event_defs_by_name.get(event_name) or event_defs_by_name.get(
+            "form_start"
+        ) or {
+            "event_name": event_name,
+            "parameters": {"form_id": "form_id", "form_name": "form_name"},
+        }
+        fields = _gtm_click_push_field_keys(event_def)
+        specs.append(
+            {
+                "event_name": event_name,
+                "selectors": selectors,
+                "form_id_key": fields.get("form_id") or "form_id",
+                "form_name_key": fields.get("form_name") or "form_name",
+            }
+        )
+    return specs
+
+
 def _collect_gtm_hover_inject_specs(
     heal_rows: List[Dict[str, Any]],
     event_definitions: List[Dict[str, Any]],
@@ -1171,6 +1269,82 @@ def _gtm_search_source_html(
         "      }\n"
         "    }\n"
         "  }, true);\n"
+        "})();\n"
+        "</script>"
+    )
+
+
+def _gtm_form_start_source_html(
+    event_name: str,
+    selectors: List[str],
+    *,
+    form_id_key: str = "form_id",
+    form_name_key: str = "form_name",
+) -> str:
+    """Custom HTML: first focus/input inside a form → dataLayer formStart (once per form)."""
+    event_json = json.dumps(str(event_name or "formStart").strip() or "formStart")
+    selectors_json = json.dumps([str(s).strip() for s in selectors if str(s).strip()])
+    form_id_key_json = json.dumps(str(form_id_key or "form_id").strip() or "form_id")
+    form_name_key_json = json.dumps(
+        str(form_name_key or "form_name").strip() or "form_name"
+    )
+    guard = re.sub(r"[^a-zA-Z0-9_]", "_", str(event_name or "formStart"))
+    return (
+        "<script>\n"
+        "(function(){\n"
+        f"  if (window.__aaFormStartHealInstalled_{guard}) return;\n"
+        f"  window.__aaFormStartHealInstalled_{guard} = true;\n"
+        "  window.dataLayer = window.dataLayer || [];\n"
+        f"  var selectors = {selectors_json};\n"
+        f"  var eventName = {event_json};\n"
+        f"  var formIdKey = {form_id_key_json};\n"
+        f"  var formNameKey = {form_name_key_json};\n"
+        "  var started = {};\n"
+        "  function matchHit(target){\n"
+        "    if (!target || !target.closest) return null;\n"
+        "    for (var i = 0; i < selectors.length; i++) {\n"
+        "      try {\n"
+        "        var hit = target.closest(selectors[i]);\n"
+        "        if (hit) return hit;\n"
+        "      } catch (e) {}\n"
+        "    }\n"
+        "    return null;\n"
+        "  }\n"
+        "  function resolveForm(target){\n"
+        "    var hit = matchHit(target);\n"
+        "    if (!hit) return null;\n"
+        "    if (hit.tagName && String(hit.tagName).toLowerCase() === 'form') return hit;\n"
+        "    if (hit.closest) {\n"
+        "      var form = hit.closest('form');\n"
+        "      if (form) return form;\n"
+        "    }\n"
+        "    return hit;\n"
+        "  }\n"
+        "  function formIdentity(form){\n"
+        "    if (!form) return 'form';\n"
+        "    return String(\n"
+        "      form.getAttribute('id') || form.getAttribute('name') ||\n"
+        "      form.getAttribute('aria-label') || form.getAttribute('action') || 'form'\n"
+        "    ).trim() || 'form';\n"
+        "  }\n"
+        "  function pushStart(form){\n"
+        "    if (!form) return;\n"
+        "    var id = formIdentity(form);\n"
+        "    if (started[id]) return;\n"
+        "    started[id] = true;\n"
+        "    var payload = { event: eventName };\n"
+        "    payload[formIdKey] = id;\n"
+        "    payload[formNameKey] = id;\n"
+        "    window.dataLayer.push(payload);\n"
+        "  }\n"
+        "  function onFirstInteract(ev){\n"
+        "    var form = resolveForm(ev && ev.target);\n"
+        "    if (!form) return;\n"
+        "    pushStart(form);\n"
+        "  }\n"
+        "  document.addEventListener('focusin', onFirstInteract, true);\n"
+        "  document.addEventListener('input', onFirstInteract, true);\n"
+        "  document.addEventListener('change', onFirstInteract, true);\n"
         "})();\n"
         "</script>"
     )
@@ -3616,6 +3790,136 @@ def _execute_gtm_implementation_with_db_update(
                             _gtm_log(
                                 "INFO",
                                 f"Search source tag created for event '{event_name}' "
+                                f"({len(selectors)} selector(s))",
+                            )
+                        )
+
+                # Form start inject: Custom HTML on All Pages → focusin/input/change
+                # → dataLayer.push({ event: formStart, form_id, form_name }) once per form.
+                form_start_specs = _collect_gtm_form_start_inject_specs(
+                    click_heal_rows, event_definitions
+                )
+                for spec in form_start_specs:
+                    event_name = str(spec.get("event_name") or "").strip()
+                    selectors = list(spec.get("selectors") or [])
+                    if not event_name or not selectors:
+                        continue
+                    source_tag_name = (
+                        f"AA|TAG|{project_key}|{_sanitize_key(event_name)}|form_start_source"
+                    )
+                    existing_source = existing_tags_by_name.get(source_tag_name)
+                    prior_html = _html_parameter_from_gtm_tag(existing_source)
+                    if (
+                        existing_source
+                        and existing_source.get("tagId")
+                        and not prior_html
+                    ):
+                        source_tag_id = str(existing_source.get("tagId"))
+                        fetch_resp = _gtm_request_with_retry(
+                            client,
+                            "GET",
+                            f"{base}/tags/{source_tag_id}",
+                            headers=headers,
+                        )
+                        if fetch_resp.status_code in [200, 201]:
+                            fetched = fetch_resp.json()
+                            if isinstance(fetched, dict):
+                                existing_tags_by_name[source_tag_name] = fetched
+                                existing_source = fetched
+                                prior_html = _html_parameter_from_gtm_tag(fetched)
+                    prior_selectors = _extract_selectors_from_click_source_html(prior_html)
+                    selectors = _merge_gtm_click_selectors(prior_selectors, selectors)
+                    source_tag_payload = {
+                        "name": source_tag_name,
+                        "type": "html",
+                        "parameter": [
+                            {
+                                "type": "template",
+                                "key": "html",
+                                "value": _gtm_form_start_source_html(
+                                    event_name,
+                                    selectors,
+                                    form_id_key=str(spec.get("form_id_key") or "form_id"),
+                                    form_name_key=str(
+                                        spec.get("form_name_key") or "form_name"
+                                    ),
+                                ),
+                            },
+                            {
+                                "type": "boolean",
+                                "key": "supportDocumentWrite",
+                                "value": "false",
+                            },
+                        ],
+                        "firingTriggerId": [pageview_trigger_id] if pageview_trigger_id else [],
+                        "tagFiringOption": "oncePerLoad",
+                    }
+                    if existing_source and existing_source.get("tagId"):
+                        source_tag_id = str(existing_source.get("tagId"))
+                        source_resp = _gtm_request_with_retry(
+                            client,
+                            "PUT",
+                            f"{base}/tags/{source_tag_id}",
+                            headers=headers,
+                            json_body=source_tag_payload,
+                        )
+                        if source_resp.status_code not in [200, 201]:
+                            raise RuntimeError(
+                                f"Form start source tag update failed for {event_name}: "
+                                f"{source_resp.status_code} {source_resp.text}"
+                            )
+                        updated_tags += 1
+                        existing_tags_by_name[source_tag_name] = {
+                            **dict(existing_source),
+                            "name": source_tag_name,
+                            "tagId": source_tag_id,
+                            "parameter": source_tag_payload["parameter"],
+                        }
+                        record_updated(
+                            deploy_manifest,
+                            "tags",
+                            source_tag_id,
+                            source_tag_name,
+                            event_name=event_name,
+                        )
+                        logs.append(
+                            _gtm_log(
+                                "INFO",
+                                f"Form start source tag updated for event '{event_name}' "
+                                f"({len(selectors)} selector(s))",
+                            )
+                        )
+                    else:
+                        source_resp = _gtm_request_with_retry(
+                            client,
+                            "POST",
+                            f"{base}/tags",
+                            headers=headers,
+                            json_body=source_tag_payload,
+                        )
+                        if source_resp.status_code not in [200, 201]:
+                            raise RuntimeError(
+                                f"Form start source tag creation failed for {event_name}: "
+                                f"{source_resp.status_code} {source_resp.text}"
+                            )
+                        source_tag_id = str(source_resp.json().get("tagId", "")).strip()
+                        record_created(
+                            deploy_manifest,
+                            "tags",
+                            source_tag_id,
+                            source_tag_name,
+                            event_name=event_name,
+                        )
+                        created_tags += 1
+                        existing_tags_by_name[source_tag_name] = {
+                            "name": source_tag_name,
+                            "tagId": source_tag_id,
+                            "parameter": source_tag_payload["parameter"],
+                        }
+                        logs.append(
+                            _gtm_log(
+                                "INFO",
+                                f"Form start source tag created for event '{event_name}' "
                                 f"({len(selectors)} selector(s))",
                             )
                         )

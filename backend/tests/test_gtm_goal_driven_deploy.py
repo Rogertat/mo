@@ -1088,6 +1088,85 @@ def test_gtm_search_submit_inject_on_enter_not_click():
     assert "payload[termKey] = term" in html
 
 
+def test_gtm_form_start_inject_on_focus_not_click():
+    from core.heal.launch.core.contract_bridge import stamp_heal_rows_for_platform
+    from core.platform.gtm.deploy_catalog import build_gtm_event_definitions_from_heal_rows
+    from core.platform.gtm.heal_executor import (
+        _collect_gtm_change_inject_specs,
+        _collect_gtm_click_inject_specs,
+        _collect_gtm_form_start_inject_specs,
+        _ensure_gtm_click_link_parameters,
+        _gtm_form_start_source_html,
+        _gtm_trigger_event_name,
+    )
+
+    assert _gtm_trigger_event_name("form_start") == "formStart"
+
+    row = {
+        "scenario_id": "gtm_form_start",
+        "scenario_title": "Form Start",
+        "interaction_filter_key": "form",
+        "category": "Form",
+        "element_metadata": {
+            "tag": "form",
+            "selector": "form.contact-form",
+            "selector_unique": True,
+        },
+    }
+    rows = stamp_heal_rows_for_platform([row], platform="gtm")
+    defs = _ensure_gtm_click_link_parameters(
+        build_gtm_event_definitions_from_heal_rows(rows)
+    )
+    assert defs
+    assert defs[0]["event_name"] == "formStart"
+    assert defs[0]["parameters"].get("form_id") == "form_id"
+    assert defs[0]["parameters"].get("form_name") == "form_name"
+
+    assert _collect_gtm_click_inject_specs(rows, defs) == []
+    assert _collect_gtm_change_inject_specs(rows, defs) == []
+    specs = _collect_gtm_form_start_inject_specs(rows, defs)
+    assert len(specs) == 1
+    assert specs[0]["event_name"] == "formStart"
+    assert any("form" in s.lower() for s in specs[0]["selectors"])
+
+    html = _gtm_form_start_source_html(
+        "formStart",
+        specs[0]["selectors"],
+        form_id_key="form_id",
+        form_name_key="form_name",
+    )
+    assert 'var eventName = "formStart"' in html
+    assert "document.addEventListener('focusin'" in html
+    assert "document.addEventListener('input'" in html
+    assert "document.addEventListener('click'" not in html
+    assert "window.dataLayer.push(payload)" in html
+    assert "started[id]" in html
+
+
+def test_gtm_form_start_event_def_invents_when_datalayer_event_empty():
+    from core.platform.gtm.deploy_catalog import build_gtm_event_definitions_from_heal_rows
+
+    defs = build_gtm_event_definitions_from_heal_rows(
+        [
+            {
+                "expected_contract": {
+                    "platform": "gtm",
+                    "interaction_filter_key": "form",
+                    "datalayer_event_name": "",
+                    "event_trigger_type": "focus",
+                    "dimension_mappings": [
+                        {"name": "Form ID", "data_layer_path": "form_id"},
+                        {"name": "Form Name", "data_layer_path": "form_name"},
+                    ],
+                }
+            }
+        ]
+    )
+    assert defs[0]["event_name"] == "formStart"
+    assert defs[0]["parameters"]["form_id"] == "form_id"
+    assert defs[0]["parameters"]["form_name"] == "form_name"
+
+
 def test_gtm_search_event_def_invents_when_datalayer_event_empty():
     from core.platform.gtm.deploy_catalog import build_gtm_event_definitions_from_heal_rows
 
