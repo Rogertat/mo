@@ -311,3 +311,170 @@ def build_website_menu_tree(
         "totals": _metrics_dict(all_bucket, include_pages=False),
         "menu": menu,
     }
+
+
+def _label_only_node(node: Dict[str, Any]) -> Dict[str, Any]:
+    """Keep key/label (+ nested children labels); drop scores and pages."""
+    children_raw = node.get("children") if isinstance(node.get("children"), list) else []
+    children = [
+        _label_only_node(child)
+        for child in children_raw
+        if isinstance(child, dict)
+    ]
+    return {
+        "key": node.get("key"),
+        "label": node.get("label"),
+        "children": children,
+    }
+
+
+def build_website_menu_labels(
+    *,
+    audit_id: int,
+    audit_url: str,
+    scenarios: Iterable[Any],
+) -> Dict[str, Any]:
+    """Labels-only view: section/child names under the domain (no scores/URLs)."""
+    tree = build_website_menu_tree(
+        audit_id=audit_id,
+        audit_url=audit_url,
+        scenarios=scenarios,
+        include_pages=False,
+    )
+    return {
+        "audit_id": tree["audit_id"],
+        "audit_url": tree["audit_url"],
+        "home_host": tree["home_host"],
+        "labels": [_label_only_node(node) for node in tree["menu"]],
+    }
+
+
+def _normalize_label_query(raw: str) -> str:
+    text = unquote(str(raw or "").strip())
+    text = text.replace("\\", "/").strip("/")
+    return text
+
+
+def _label_matches(node: Dict[str, Any], query: str) -> bool:
+    """Match by menu key, display label, or trailing child segment (case-insensitive)."""
+    q = _normalize_label_query(query).lower().replace("_", "-").replace(" ", "-")
+    if not q:
+        return False
+    key = str(node.get("key") or "").strip().lower()
+    label = str(node.get("label") or "").strip().lower().replace("_", "-").replace(" ", "-")
+    if q == key or q == label:
+        return True
+    # Allow "personal-loan" to match "loans/personal-loan"
+    if "/" not in q and "/" in key and key.endswith(f"/{q}"):
+        return True
+    # Allow humanized "Personal Loan" already normalized above
+    return False
+
+
+def build_website_menu_label_urls(
+    *,
+    audit_id: int,
+    audit_url: str,
+    scenarios: Iterable[Any],
+    label: str,
+    max_pages: Optional[int] = None,
+) -> Optional[Dict[str, Any]]:
+    """URL list for one menu label (section or child).
+
+    ``label`` may be a key (``loans``, ``loans/personal-loan``) or display name
+    (``Loans``, ``Personal Loan``). Returns ``None`` when no matching label exists.
+    """
+    tree = build_website_menu_tree(
+        audit_id=audit_id,
+        audit_url=audit_url,
+        scenarios=scenarios,
+        include_pages=True,
+        max_pages_per_node=None,
+    )
+
+    matched: Optional[Dict[str, Any]] = None
+    parent_key: Optional[str] = None
+    for section in tree["menu"]:
+        if _label_matches(section, label):
+            matched = section
+            break
+        for child in section.get("children") or []:
+            if isinstance(child, dict) and _label_matches(child, label):
+                matched = child
+                parent_key = str(section.get("key") or "")
+                break
+        if matched is not None:
+            break
+
+    if matched is None:
+        return None
+
+    # Collect pages: leaf pages, or union of child pages for a parent section.
+    pages: List[str] = []
+    raw_pages = matched.get("pages")
+    if isinstance(raw_pages, list) and raw_pages:
+        pages = [str(p) for p in raw_pages]
+    else:
+        seen = set()
+        for child in matched.get("children") or []:
+            if not isinstance(child, dict):
+                continue
+            for page in child.get("pages") or []:
+                text = str(page)
+                if text not in seen:
+                    seen.add(text)
+                    pages.append(text)
+        pages.sort()
+
+    truncated = 0
+    if max_pages is not None and max_pages >= 0 and len(pages) > max_pages:
+        truncated = len(pages) - max_pages
+        pages = pages[:max_pages]
+
+    children_out: List[Dict[str, Any]] = []
+    for child in matched.get("children") or []:
+        if not isinstance(child, dict):
+            continue
+        child_pages = [str(p) for p in (child.get("pages") or [])]
+        child_truncated = 0
+        if max_pages is not None and max_pages >= 0 and len(child_pages) > max_pages:
+            child_truncated = len(child_pages) - max_pages
+            child_pages = child_pages[:max_pages]
+        children_out.append(
+            {
+                "key": child.get("key"),
+                "label": child.get("label"),
+                "urls": child.get("urls"),
+                "interactions": child.get("interactions"),
+                "accurate": child.get("accurate"),
+                "mistracked": child.get("mistracked"),
+                "dark_data": child.get("dark_data"),
+                "unutilized": child.get("unutilized"),
+                "not_present": child.get("not_present"),
+                "state_distribution": child.get("state_distribution"),
+                "pages": child_pages,
+                "pages_truncated": child_truncated,
+            }
+        )
+
+    return {
+        "audit_id": audit_id,
+        "audit_url": tree["audit_url"],
+        "home_host": tree["home_host"],
+        "key": matched.get("key"),
+        "label": matched.get("label"),
+        "parent_key": parent_key,
+        "subtitle": matched.get("subtitle") or "",
+        "urls": matched.get("urls"),
+        "interactions": matched.get("interactions"),
+        "accurate": matched.get("accurate"),
+        "mistracked": matched.get("mistracked"),
+        "dark_data": matched.get("dark_data"),
+        "unutilized": matched.get("unutilized"),
+        "not_present": matched.get("not_present"),
+        "unknown": matched.get("unknown"),
+        "state_distribution": matched.get("state_distribution"),
+        "pages": pages,
+        "pages_truncated": truncated,
+        "children": children_out,
+    }

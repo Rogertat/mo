@@ -5924,31 +5924,17 @@ def get_analytics_presence_audit_scenarios(audit_id: int, db: Session = Depends(
 @router.get(
     "/api/analytics-presence-audit/{audit_id}/results-by-website-menu",
     tags=["AnalyticsPresenceAudit"],
-    summary="Results by website menu (URL hierarchy)",
+    summary="Website menu labels for an audit (no URL lists)",
 )
 def get_analytics_presence_results_by_website_menu(
     audit_id: int,
-    include_pages: bool = Query(
-        True,
-        description="Include page URL lists under each menu leaf (Home / Personal Loan / …).",
-    ),
-    max_pages_per_node: Optional[int] = Query(
-        None,
-        ge=1,
-        le=5000,
-        description="Optional cap on pages returned per menu node (full url count still reported).",
-    ),
     db: Session = Depends(get_db_readonly),
 ):
-    """Segregate existing audit ``source_url`` rows into a website-menu tree.
+    """Return website-menu **labels only** for an audit (sorted by URL count desc).
 
-    Example for ``https://xerago.ai/`` + loan product URLs:
-
-    - **Home** → only the site root (``xerago.ai``)
-    - **Loans → Personal Loan / Car Loan / …** → URLs under ``/loans/...``
-
-    Metrics match Johari labels: Accurate (PASS), Mistracked (WARN),
-    Dark Data (FAIL), Unutilized (ORPHAN).
+    Response is label names/keys only (e.g. Home, Loans → Personal Loan).
+    Scores, state distribution, and page URLs come from
+    ``GET .../results-by-website-menu/urls?label=...``.
     """
     audit = db.get(AnalyticsPresenceAuditDB, audit_id)
     if audit is None:
@@ -5961,15 +5947,70 @@ def get_analytics_presence_results_by_website_menu(
     )
     scenarios = db.exec(statement).all()
 
-    from core.audit.website_menu_results import build_website_menu_tree
+    from core.audit.website_menu_results import build_website_menu_labels
 
-    return build_website_menu_tree(
+    return build_website_menu_labels(
         audit_id=int(audit.id),
         audit_url=str(audit.url or ""),
         scenarios=scenarios,
-        include_pages=include_pages,
-        max_pages_per_node=max_pages_per_node,
     )
+
+
+@router.get(
+    "/api/analytics-presence-audit/{audit_id}/results-by-website-menu/urls",
+    tags=["AnalyticsPresenceAudit"],
+    summary="URL list for one website-menu label",
+)
+def get_analytics_presence_website_menu_label_urls(
+    audit_id: int,
+    label: str = Query(
+        ...,
+        min_length=1,
+        description=(
+            "Menu label key or display name, e.g. ``loans``, ``Loans``, "
+            "``loans/personal-loan``, or ``Personal Loan``."
+        ),
+    ),
+    max_pages: Optional[int] = Query(
+        None,
+        ge=1,
+        le=10000,
+        description="Optional cap on returned page URLs (full url count still reported).",
+    ),
+    db: Session = Depends(get_db_readonly),
+):
+    """Return the sub-URL list for one website-menu label under an audit.
+
+    Pass the ``key`` or ``label`` from the labels endpoint. Parent labels return
+    all pages under that section (and child breakdown); child labels return that
+    leaf's pages only.
+    """
+    audit = db.get(AnalyticsPresenceAuditDB, audit_id)
+    if audit is None:
+        raise HTTPException(status_code=404, detail=MSG_AUDIT_NOT_FOUND)
+
+    statement = (
+        select(AnalyticsPresenceScenarioDB)
+        .where(AnalyticsPresenceScenarioDB.audit_id == audit_id)
+        .order_by(AnalyticsPresenceScenarioDB.id)
+    )
+    scenarios = db.exec(statement).all()
+
+    from core.audit.website_menu_results import build_website_menu_label_urls
+
+    result = build_website_menu_label_urls(
+        audit_id=int(audit.id),
+        audit_url=str(audit.url or ""),
+        scenarios=scenarios,
+        label=label,
+        max_pages=max_pages,
+    )
+    if result is None:
+        raise HTTPException(
+            status_code=404,
+            detail=f"No website-menu label matched '{label}' for audit {audit_id}.",
+        )
+    return result
 
 
 @router.get(
