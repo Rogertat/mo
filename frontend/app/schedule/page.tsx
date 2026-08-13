@@ -32,13 +32,6 @@ import { ScanTypePicker } from "@/components/ui/scan-type-picker"
 import { AuditWizardInteractionPicker } from "@/components/ui/audit-wizard-interaction-picker"
 import { ManualUrlEntryPanel, normalizeManualUrlList } from "@/components/manual-url-entry-panel"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select"
 import { SmartScanStep } from "@/components/smart-scan-step"
 import { AuditApiService, type AuditSchedule, type QuickScanResponse } from "@/lib/audit-api"
 import { ProjectsApi, type Project } from "@/lib/api/projects-api"
@@ -78,6 +71,7 @@ import {
   scheduleStatusLabel,
 } from "@/lib/schedule-ui"
 import { getStoredUserRole, isViewerRole } from "@/lib/user-roles"
+import { parseBackendUtcDate } from "@/lib/regional-time"
 import { scheduleAuditTypeSelectOptions } from "@/lib/audit-reaudit-dialog-types"
 import {
   fetchAuditInteractionScope,
@@ -162,7 +156,7 @@ function scheduleSortValue(schedule: AuditSchedule, column: ScheduleSortColumn):
   }
   if (column === "timing") {
     const when = schedule.next_run_at || schedule.run_at || ""
-    const date = parseBackendDateTime(when)
+    const date = parseBackendUtcDate(when)
     return date ? date.getTime() : 0
   }
   return scheduleStatusLabel(schedule).toLowerCase()
@@ -1141,24 +1135,38 @@ export default function SchedulePage() {
                                   onKeyDown={(e) => e.stopPropagation()}
                                 >
                                   <p className="text-xs font-medium text-[#374151]">Select tier</p>
-                                  <Select
-                                    value={tierKey}
-                                    onValueChange={(value) => {
-                                      setTierKey(value)
-                                      void refreshCatalogScope("tier", value, { autoSelect: true })
-                                    }}
+                                  <div
+                                    className="flex flex-wrap gap-x-4 gap-y-1.5"
+                                    role="radiogroup"
+                                    aria-label="Select tier"
                                   >
-                                    <SelectTrigger className="h-9 w-full rounded-md border-[#E5E7EB] bg-white text-sm">
-                                      <SelectValue placeholder="Select tier" />
-                                    </SelectTrigger>
-                                    <SelectContent>
-                                      {tierOptions.map((tier) => (
-                                        <SelectItem key={tier.key} value={tier.key}>
+                                    {tierOptions.map((tier) => {
+                                      const id = `schedule-deep-tier-${tier.key}`
+                                      return (
+                                        <label
+                                          key={tier.key}
+                                          htmlFor={id}
+                                          className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-medium text-[#374151]"
+                                        >
+                                          <input
+                                            type="radio"
+                                            id={id}
+                                            name="schedule-deep-tier"
+                                            value={tier.key}
+                                            checked={tierKey === tier.key}
+                                            onChange={() => {
+                                              setTierKey(tier.key)
+                                              void refreshCatalogScope("tier", tier.key, {
+                                                autoSelect: true,
+                                              })
+                                            }}
+                                            className="h-3.5 w-3.5 border-gray-300 text-[#198754] accent-[#198754]"
+                                          />
                                           {tier.name}
-                                        </SelectItem>
-                                      ))}
-                                    </SelectContent>
-                                  </Select>
+                                        </label>
+                                      )
+                                    })}
+                                  </div>
                                 </div>
                               ) : null}
                             </div>
@@ -1263,24 +1271,38 @@ export default function SchedulePage() {
                                 onKeyDown={(e) => e.stopPropagation()}
                               >
                                 <p className="text-xs font-medium text-[#374151]">Select tier</p>
-                                <Select
-                                  value={tierKey}
-                                  onValueChange={(value) => {
-                                    setTierKey(value)
-                                    void refreshCatalogScope("tier", value, { autoSelect: false })
-                                  }}
+                                <div
+                                  className="flex flex-wrap gap-x-4 gap-y-1.5"
+                                  role="radiogroup"
+                                  aria-label="Select tier"
                                 >
-                                  <SelectTrigger className="h-9 w-full rounded-md border-[#E5E7EB] bg-white text-sm">
-                                    <SelectValue placeholder="Select tier" />
-                                  </SelectTrigger>
-                                  <SelectContent>
-                                    {tierOptions.map((tier) => (
-                                      <SelectItem key={tier.key} value={tier.key}>
+                                  {tierOptions.map((tier) => {
+                                    const id = `schedule-page-tier-${tier.key}`
+                                    return (
+                                      <label
+                                        key={tier.key}
+                                        htmlFor={id}
+                                        className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-medium text-[#374151]"
+                                      >
+                                        <input
+                                          type="radio"
+                                          id={id}
+                                          name="schedule-page-tier"
+                                          value={tier.key}
+                                          checked={tierKey === tier.key}
+                                          onChange={() => {
+                                            setTierKey(tier.key)
+                                            void refreshCatalogScope("tier", tier.key, {
+                                              autoSelect: false,
+                                            })
+                                          }}
+                                          className="h-3.5 w-3.5 border-gray-300 text-[#198754] accent-[#198754]"
+                                        />
                                         {tier.name}
-                                      </SelectItem>
-                                    ))}
-                                  </SelectContent>
-                                </Select>
+                                      </label>
+                                    )
+                                  })}
+                                </div>
                               </div>
                             ) : null}
                           </div>

@@ -35,6 +35,7 @@ import {
   Calendar,
   FileText,
   FileDown,
+  Loader2,
 } from "lucide-react"
 import {
   Tooltip,
@@ -1290,15 +1291,15 @@ export function AuditResults({
     }
   }, [])
 
-  // Single fetch for deploy-config + heal records. Wait until auditData is loaded so
-  // deployPlatform comes from the real audit_type (not the empty→adobe_launch default).
+  // Single fetch for deploy-config + heal records.
+  // Menu-first may not load auditData; websiteMenu.audit_id is enough to proceed.
   useEffect(() => {
     if (!effectiveProjectId) {
       setDeployConfigured(false)
       setHealRecords({})
       return
     }
-    if (!auditData?.id) {
+    if (!auditData?.id && !websiteMenu?.audit_id) {
       return
     }
 
@@ -1350,7 +1351,7 @@ export function AuditResults({
     return () => {
       cancelled = true
     }
-  }, [effectiveProjectId, deployPlatform, auditData?.id])
+  }, [effectiveProjectId, deployPlatform, auditData?.id, websiteMenu?.audit_id])
 
   // Restore in-progress Auto Heal onto this page only (no global floating tracker).
   useEffect(() => {
@@ -3961,9 +3962,10 @@ export function AuditResults({
       setPendingHeal(null)
       setHealTechnicalFixSnippets([])
       setShowHealTechnicalFix(false)
-      setDeployDialogOpen(false)
       setActiveHealRowKeys(healSnapshot.rowKeys ?? [])
       setActiveImplementationId(result.implementationId)
+      // Keep the progress dialog open so background deploy status is visible.
+      setDeployDialogOpen(true)
       trackActiveDeployment({
         implementationId: result.implementationId,
         platformLabel: deployPlatformLabel(deployPlatform),
@@ -5394,8 +5396,310 @@ export function AuditResults({
   }
 
   // First paint: website-menu boxes + labels only (no page URL / scenario APIs).
+  // Mount heal confirm/deploy dialogs here so Auto Heal from page results still works.
   if (websiteMenu) {
-    return <AuditWebsiteMenuFirst results={websiteMenu} onBack={onBack} />
+    return (
+      <AuditHealHistoryProvider>
+        <AuditWebsiteMenuFirst
+          results={websiteMenu}
+          onBack={onBack}
+          heal={{
+            healRecords,
+            deployConfigured,
+            isEditorUser,
+            hasProject: Boolean(effectiveProjectId),
+            connectDisabledTitle: healConnectDisabledTitle,
+            deployPlatform,
+            healRunning:
+              healDeploying ||
+              healFlowPreparing ||
+              (Boolean(activeImplementationId) &&
+                !(
+                  deploySnapshot?.done ||
+                  deploySnapshot?.failed ||
+                  deploySnapshot?.cancelled
+                )),
+            activeHealRowKeys,
+            deploySnapshot,
+            onOpenDeployProgress: () => setDeployDialogOpen(true),
+            rollingBackRowKey,
+            activeRollbackRowKeys,
+            rollbackSnapshot,
+            onOpenRollbackProgress: () => {
+              if (deployPlatform === "aep_websdk") {
+                setAepRollbackDialogOpen(true)
+              } else {
+                setRollbackDialogOpen(true)
+              }
+            },
+            onRequestHeal: ({ url, categories, rows, rowKeys }) => {
+              void openHealConfirm(url, categories, rows, { rowKeys })
+            },
+            onRequestRollback: (storageKey, rowContext) => {
+              openRollbackConfirm(storageKey, rowContext)
+            },
+          }}
+        />
+
+        <AlertDialog open={healFlowPreparing} onOpenChange={() => undefined}>
+          <AlertDialogContent className="max-w-md">
+            <AlertDialogHeader>
+              <AlertDialogTitle>Preparing Auto Heal</AlertDialogTitle>
+              <AlertDialogDescription asChild>
+                <div className="flex items-center gap-3 text-sm text-muted-foreground">
+                  <Loader2 className="h-4 w-4 shrink-0 animate-spin text-indigo-700" />
+                  <span>Checking prerequisites and goal mappings…</span>
+                </div>
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+          </AlertDialogContent>
+        </AlertDialog>
+
+        <AlertDialog
+          open={healConfirmOpen}
+          onOpenChange={(open) => {
+            if (healDeploying) return
+            setHealConfirmOpen(open)
+            if (!open) {
+              setPendingHeal(null)
+              setHealTechnicalFixSnippets([])
+              setShowHealTechnicalFix(false)
+              setHealDeployError(null)
+              setAdobeHealValidation(null)
+              setHealGoalsSource(null)
+            }
+          }}
+        >
+          <AlertDialogContent className="w-[92vw] max-w-[900px] max-h-[85vh] overflow-hidden">
+            <AlertDialogHeader>
+              <AlertDialogTitle>
+                {isEditorUser ? "Request Auto Heal" : "Auto Heal selected issues"}
+              </AlertDialogTitle>
+              <AlertDialogDescription asChild>
+                <div className="text-sm text-muted-foreground">
+                  {isEditorUser ? (
+                    <div className="mb-2 rounded-md border border-indigo-200 bg-indigo-50 px-3 py-2 text-indigo-900">
+                      This files an Auto Heal request — an admin reviews, approves and runs the
+                      deploy. Nothing changes on the site until then.
+                    </div>
+                  ) : null}
+                  <div className="mb-2">
+                    {pendingHeal?.issueTypes?.length ? (
+                      <>
+                        You selected:{" "}
+                        <span className="font-medium text-foreground">
+                          {pendingHeal.issueTypes.join(", ")}
+                        </span>
+                        .
+                      </>
+                    ) : (
+                      <>You selected issues to auto heal.</>
+                    )}
+                  </div>
+                  {healDeploying ? (
+                    <div className="mt-3 flex items-center gap-3 rounded-md border border-indigo-200 bg-indigo-50 px-3 py-3 text-indigo-900">
+                      <Loader2 className="h-4 w-4 shrink-0 animate-spin" />
+                      <span>
+                        {isEditorUser
+                          ? "Sending Auto Heal request…"
+                          : "Starting Auto Heal deploy… This may take a moment."}
+                      </span>
+                    </div>
+                  ) : null}
+                  {healDeployError ? (
+                    <div className="mt-2 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-red-800">
+                      {healDeployError}
+                    </div>
+                  ) : null}
+                  {healFlowError ? (
+                    <div className="mt-2 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-red-800">
+                      {healFlowError}
+                    </div>
+                  ) : null}
+                </div>
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel disabled={healDeploying || healFlowPreparing}>
+                Cancel
+              </AlertDialogCancel>
+              <AlertDialogAction
+                disabled={healDeploying || healFlowPreparing}
+                onClick={(e) => {
+                  e.preventDefault()
+                  handleAutoHealProceed().catch(() => {})
+                }}
+              >
+                <span className="inline-flex items-center gap-2">
+                  {healDeploying || healFlowPreparing ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : null}
+                  {(() => {
+                    if (healFlowPreparing) return "Preparing…"
+                    if (healDeploying) {
+                      return isEditorUser ? "Sending…" : "Starting deploy…"
+                    }
+                    if (isEditorUser) return "Send request"
+                    if (deployPlatform === "aep_websdk") return "Confirm & Apply"
+                    return "Proceed"
+                  })()}
+                </span>
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
+
+        <GtmDeployProgressDialog
+          key={activeImplementationId ?? "gtm-deploy-idle-menu"}
+          open={deployDialogOpen}
+          implementationId={activeImplementationId}
+          onOpenChange={(open) => {
+            setDeployDialogOpen(open)
+            if (
+              !open &&
+              deploySnapshot &&
+              (deploySnapshot.done || deploySnapshot.failed || deploySnapshot.cancelled)
+            ) {
+              clearHealDeployUi(activeImplementationId)
+            }
+          }}
+          platformLabel={deployPlatformLabel(deployPlatform)}
+          playSound={false}
+          onSnapshotChange={setDeploySnapshot}
+          onComplete={() => {
+            const implId =
+              lastHealDeployRef.current?.result.implementationId ||
+              activeImplementationId
+            handleDeployComplete()
+            window.setTimeout(() => {
+              clearHealDeployUi(implId)
+            }, 1200)
+          }}
+          onDeployFailed={(message) => {
+            setDeployFailureMessage(message)
+          }}
+        />
+
+        <AlertDialog
+          open={rollbackConfirmOpen}
+          onOpenChange={(open) => {
+            if (!open && rollingBackRowKey) return
+            setRollbackConfirmOpen(open)
+            if (!open) {
+              setPendingRollbackKey(null)
+              setPendingBulkRollbackKeys(null)
+              setPendingRollback(null)
+              setRollbackError(null)
+            }
+          }}
+        >
+          <AlertDialogContent className="w-[92vw] max-w-[900px] max-h-[85vh] overflow-hidden">
+            <AlertDialogHeader>
+              <AlertDialogTitle>
+                {isEditorUser ? "Request Rollback" : "Roll back Auto Heal"}
+              </AlertDialogTitle>
+              <AlertDialogDescription asChild>
+                <div className="text-sm text-muted-foreground">
+                  {isEditorUser ? (
+                    <div className="mb-2 rounded-md border border-indigo-200 bg-indigo-50 px-3 py-2 text-indigo-900">
+                      This files a rollback request — an admin reviews, approves and runs it.
+                      Nothing is removed until then.
+                    </div>
+                  ) : null}
+                  <div className="mb-2">
+                    {pendingRollback?.issueTypes?.length ||
+                    pendingRollback?.categories?.length ? (
+                      <>
+                        You selected:{" "}
+                        <span className="font-medium text-foreground">
+                          {(pendingRollback.issueTypes?.length
+                            ? pendingRollback.issueTypes
+                            : pendingRollback.categories ?? []
+                          ).join(", ")}
+                        </span>
+                        .
+                      </>
+                    ) : (
+                      <>You selected an issue to roll back.</>
+                    )}
+                  </div>
+                  {pendingRollback?.scenarioTitle ? (
+                    <div className="mt-2 text-foreground">
+                      <span className="font-medium">Issue:</span> “{pendingRollback.scenarioTitle}”
+                    </div>
+                  ) : null}
+                  {rollbackError ? (
+                    <div className="mt-3 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+                      {rollbackError}
+                    </div>
+                  ) : null}
+                  {rollingBackRowKey ? (
+                    <div className="mt-3 flex items-center gap-3 rounded-md border border-amber-200 bg-amber-50 px-3 py-3 text-amber-900">
+                      <Loader2 className="h-4 w-4 shrink-0 animate-spin" />
+                      <span>
+                        {isEditorUser
+                          ? "Sending rollback request…"
+                          : "Starting rollback… This may take a moment."}
+                      </span>
+                    </div>
+                  ) : null}
+                </div>
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel disabled={Boolean(rollingBackRowKey)}>Cancel</AlertDialogCancel>
+              <AlertDialogAction
+                className={isEditorUser ? undefined : "bg-red-600 hover:bg-red-700"}
+                disabled={Boolean(rollingBackRowKey)}
+                onClick={(e) => {
+                  e.preventDefault()
+                  handleRollbackProceed().catch(() => {})
+                }}
+              >
+                <span className="inline-flex items-center gap-2">
+                  {rollingBackRowKey ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+                  {busyIdleEditorLabel(Boolean(rollingBackRowKey), isEditorUser, {
+                    busyEditor: "Sending…",
+                    busyOther: "Rolling back…",
+                    idleEditor: "Send request",
+                    idleOther: "Rollback",
+                  })}
+                </span>
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
+
+        <GtmRollbackProgressDialog
+          open={rollbackDialogOpen}
+          phase={rollbackPhase}
+          error={rollbackProgressError}
+          warning={rollbackProgressWarning}
+          onOpenChange={(open) => {
+            setRollbackDialogOpen(open)
+            if (!open && rollbackPhase !== "running") {
+              clearRollbackProgressUi()
+            }
+          }}
+          platformLabel={deployPlatformLabel(deployPlatform)}
+          onSnapshotChange={setRollbackSnapshot}
+        />
+
+        <AepRollbackProgressDialog
+          open={aepRollbackDialogOpen}
+          phase={aepRollbackPhase}
+          error={rollbackProgressError}
+          warning={rollbackProgressWarning}
+          onOpenChange={(open) => {
+            setAepRollbackDialogOpen(open)
+            if (!open && aepRollbackPhase !== "running") {
+              clearRollbackProgressUi()
+            }
+          }}
+          onSnapshotChange={setRollbackSnapshot}
+        />
+      </AuditHealHistoryProvider>
+    )
   }
 
   if (!auditData) {
@@ -5699,6 +6003,7 @@ export function AuditResults({
       <AlertDialog
         open={healConfirmOpen}
         onOpenChange={(open) => {
+          if (healDeploying) return
           setHealConfirmOpen(open)
           if (!open) {
             setPendingHeal(null)
@@ -5737,6 +6042,16 @@ export function AuditResults({
                       <>You selected issues to auto heal.</>
                     )}
                   </div>
+                  {healDeploying ? (
+                    <div className="mb-3 flex items-center gap-3 rounded-md border border-indigo-200 bg-indigo-50 px-3 py-3 text-indigo-900">
+                      <Loader2 className="h-4 w-4 shrink-0 animate-spin" />
+                      <span>
+                        {isEditorUser
+                          ? "Sending Auto Heal request…"
+                          : "Starting Auto Heal deploy… This may take a moment."}
+                      </span>
+                    </div>
+                  ) : null}
                   <div>
                     {(() => {
                       const lead = isEditorUser
@@ -5927,7 +6242,9 @@ export function AuditResults({
               {showHealTechnicalFix ? "Hide technical fix" : "Show technical fix"}
             </Button>
             <div className="flex w-full flex-row flex-wrap justify-end gap-2 sm:mt-0 sm:w-auto">
-              <AlertDialogCancel className="mt-0">Cancel</AlertDialogCancel>
+              <AlertDialogCancel className="mt-0" disabled={healDeploying}>
+                Cancel
+              </AlertDialogCancel>
               <AlertDialogAction
                 disabled={healDeploying}
                 onClick={(e) => {
@@ -5935,14 +6252,17 @@ export function AuditResults({
                   handleAutoHealProceed().catch(() => {})
                 }}
               >
-                {(() => {
-                  if (healDeploying) {
-                    return isEditorUser ? "Sending…" : "Starting deploy…"
-                  }
-                  if (isEditorUser) return "Send request"
-                  if (deployPlatform === "aep_websdk") return "Confirm & Apply"
-                  return "Proceed"
-                })()}
+                <span className="inline-flex items-center gap-2">
+                  {healDeploying ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+                  {(() => {
+                    if (healDeploying) {
+                      return isEditorUser ? "Sending…" : "Starting deploy…"
+                    }
+                    if (isEditorUser) return "Send request"
+                    if (deployPlatform === "aep_websdk") return "Confirm & Apply"
+                    return "Proceed"
+                  })()}
+                </span>
               </AlertDialogAction>
             </div>
           </AlertDialogFooter>

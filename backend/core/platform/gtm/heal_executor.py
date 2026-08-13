@@ -1835,21 +1835,12 @@ def _execute_gtm_implementation_with_db_update(
                 raw_heal_rows = list((heal_context or {}).get("heal_rows") or [])
                 # Stamp GTM blueprint contracts onto rows that lack expected_contract
                 # so heal works without saved Define Goals (same as Launch enrich path).
-                from core.heal.launch.core.contract_bridge import (
-                    ensure_expected_contract_on_heal_row,
-                    normalize_heal_row,
-                )
+                from core.heal.launch.core.contract_bridge import stamp_heal_rows_for_platform
 
-                stamped_heal_rows: List[Dict[str, Any]] = []
-                for item in raw_heal_rows:
-                    if not isinstance(item, dict):
-                        continue
-                    normalized = normalize_heal_row(item)
-                    if not normalized:
-                        continue
-                    stamped_heal_rows.append(
-                        ensure_expected_contract_on_heal_row(normalized, platform="gtm")
-                    )
+                stamped_heal_rows = stamp_heal_rows_for_platform(
+                    raw_heal_rows,
+                    platform="gtm",
+                )
                 if isinstance(heal_context, dict) and stamped_heal_rows:
                     heal_context["heal_rows"] = stamped_heal_rows
                 heal_row_defs = build_gtm_event_definitions_from_heal_rows(stamped_heal_rows)

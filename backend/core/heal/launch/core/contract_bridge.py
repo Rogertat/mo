@@ -220,6 +220,10 @@ def _filter_key_from_scenario_title(row: Dict[str, Any]) -> str:
         ("password toggle", "password_toggle"),
         ("social login", "social_login"),
         ("otp verification", "otp_verification"),
+        ("sign up", "signup"),
+        ("signup", "signup"),
+        ("log in", "login"),
+        ("login", "login"),
         ("breadcrumb", "breadcrumb_navigation"),
         ("hamburger", "hamburger_menu"),
         ("pagination", "pagination"),
@@ -636,14 +640,112 @@ def ensure_heal_row_inject_prerequisites(row: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def _contract_ready_for_inject(contract: Optional[TrackingContract]) -> bool:
-    """Inject needs event name + root + at least one required field path."""
+    """Inject needs event name + root + at least one nested required field path."""
     if contract is None:
         return False
-    return bool(
-        str(contract.datalayer_event_name or "").strip()
-        and str(contract.datalayer_root or "").strip()
-        and list(contract.required_field_paths or [])
+    root = str(contract.datalayer_root or "").strip()
+    event = str(contract.datalayer_event_name or "").strip()
+    paths = [
+        str(path).strip()
+        for path in (contract.required_field_paths or [])
+        if str(path).strip()
+    ]
+    if not event or not root:
+        return False
+    # Root-only paths like ["clickInteraction"] are not enough for Launch mapping.
+    return any("." in path for path in paths)
+
+
+def _raw_contract_ready_for_inject(raw: Any) -> bool:
+    """Same inject-completeness check against a raw expected_contract dict."""
+    if not isinstance(raw, dict):
+        return False
+    root = str(raw.get("datalayer_root") or "").strip()
+    event = str(raw.get("datalayer_event_name") or "").strip()
+    paths = [
+        str(path).strip()
+        for path in (raw.get("required_field_paths") or [])
+        if str(path).strip()
+    ]
+    if not event or not root:
+        return False
+    return any("." in path for path in paths)
+
+
+def _repair_incomplete_expected_contract(
+    raw: Dict[str, Any],
+    *,
+    filter_key: str = "",
+    row: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Fill datalayer_root + leaf required paths from the prescription push.
+
+    Audit rows often ship ``clickInteraction`` nested pushes without
+    ``datalayer_root`` / dotted ``required_field_paths``, which blocks inject as
+    ``payload_contract_incomplete``. This repair does not need the blueprint DB.
+    """
+    from core.contract.payload_path_resolver import (
+        extract_leaf_paths,
+        infer_datalayer_root,
     )
+    from core.contract.provenance import build_blueprint_structural_provenance
+
+    repaired = dict(raw)
+    push = repaired.get("expected_datalayer_push")
+    push = dict(push) if isinstance(push, dict) else {}
+    event = str(repaired.get("datalayer_event_name") or push.get("event") or "").strip()
+    if event and not str(repaired.get("datalayer_event_name") or "").strip():
+        repaired["datalayer_event_name"] = event
+
+    paths = extract_leaf_paths(push)
+    root = str(repaired.get("datalayer_root") or "").strip()
+    if not root:
+        root = infer_datalayer_root(paths, push)
+    if not root and event and isinstance(push.get(event), dict):
+        root = event
+    if root:
+        repaired["datalayer_root"] = root
+
+    leaf_paths = [path for path in paths if "." in path]
+    if root:
+        under_root = [
+            path
+            for path in leaf_paths
+            if path == root or path.startswith(f"{root}.")
+        ]
+        if under_root:
+            leaf_paths = under_root
+    if leaf_paths:
+        repaired["required_field_paths"] = leaf_paths
+    elif root and event:
+        # Minimal usable shape when the push only nested empty objects.
+        repaired["required_field_paths"] = [f"{root}.label", f"{root}.category"]
+
+    if filter_key and not str(repaired.get("interaction_filter_key") or "").strip():
+        repaired["interaction_filter_key"] = filter_key
+
+    if not str(repaired.get("platform") or "").strip():
+        repaired["platform"] = "adobe_launch"
+
+    provenance = repaired.get("provenance")
+    source = (
+        str((provenance or {}).get("contract_source") or "").strip()
+        if isinstance(provenance, dict)
+        else ""
+    )
+    if source in {"", "legacy_unverified"}:
+        row = row if isinstance(row, dict) else {}
+        repaired["provenance"] = build_blueprint_structural_provenance(
+            audit_id=row.get("audit_id"),
+            audit_session_id=str(row.get("audit_session_id") or ""),
+            scenario_id=str(row.get("scenario_id") or "").strip(),
+            row_key=str(row.get("row_key") or row.get("storage_key") or ""),
+            source_url=str(row.get("source_url") or row.get("url") or ""),
+            interaction_filter_key=str(
+                repaired.get("interaction_filter_key") or filter_key or ""
+            ),
+        )
+    return repaired
 
 
 def _seed_element_from_incomplete_contract(
@@ -654,7 +756,11 @@ def _seed_element_from_incomplete_contract(
     seeded = dict(element or {})
     push = contract.expected_datalayer_push
     push = push if isinstance(push, dict) else {}
-    nested = push.get(str(contract.datalayer_root or "").strip())
+    root = str(contract.datalayer_root or "").strip()
+    event = str(contract.datalayer_event_name or push.get("event") or "").strip()
+    nested = push.get(root) if root else None
+    if not isinstance(nested, dict):
+        nested = push.get(event) if event else None
     nested = nested if isinstance(nested, dict) else {}
     label = str(
         push.get("label")
@@ -682,10 +788,10 @@ def ensure_expected_contract_on_heal_row(
     """Attach ``expected_contract`` for heal deploy.
 
     Prefer site-observed pushes when present. Keep an existing contract only when
-    it is inject-complete (event + root + required paths). Incomplete legacy
-    prescription contracts (flat clickInteraction pushes without
-    ``datalayer_root`` / ``required_field_paths``) are replaced from the tracking
-    blueprint so Auto Heal is not blocked as ``payload_contract_incomplete``.
+    it is inject-complete (event + root + nested required paths). Incomplete
+    legacy prescriptions are repaired from the push shape and/or replaced from
+    the tracking blueprint so Auto Heal is not blocked as
+    ``payload_contract_incomplete``.
     """
     if not isinstance(row, dict):
         return row
@@ -698,17 +804,22 @@ def ensure_expected_contract_on_heal_row(
 
     # Site evidence wins when the click already pushed a data-layer event.
     if _read_observed_pushes(row):
-        return apply_site_observed_to_heal_row(row)
+        observed = apply_site_observed_to_heal_row(row)
+        if _raw_contract_ready_for_inject(observed.get("expected_contract")):
+            return observed
+        # Observed path did not yield an inject-complete contract — continue.
+        row = observed
 
+    raw_contract = row.get("expected_contract")
     existing = read_expected_contract(row)
-    if _contract_ready_for_inject(existing):
+    if _contract_ready_for_inject(existing) or _raw_contract_ready_for_inject(raw_contract):
         return row
 
     filter_key = _resolve_interaction_filter_key_for_row(row)
     if not filter_key and existing is not None:
         filter_key = str(existing.interaction_filter_key or "").strip()
-    if not filter_key:
-        return row
+    if not filter_key and isinstance(raw_contract, dict):
+        filter_key = str(raw_contract.get("interaction_filter_key") or "").strip()
 
     from core.contract.blueprint.defaults import PLATFORM_ADOBE_LAUNCH
     from core.contract.generator import generate_contract
@@ -721,39 +832,131 @@ def ensure_expected_contract_on_heal_row(
     element = element_context_from_heal_row(row)
     if existing is not None:
         element = _seed_element_from_incomplete_contract(element, existing)
+    elif isinstance(raw_contract, dict):
+        push = raw_contract.get("expected_datalayer_push")
+        if isinstance(push, dict):
+            nested = push.get(str(raw_contract.get("datalayer_event_name") or "").strip())
+            nested = nested if isinstance(nested, dict) else {}
+            label = str(push.get("label") or nested.get("label") or "").strip()
+            if label:
+                element.setdefault("text", label)
+                element.setdefault("control_label", label)
+
     discovery_id = str(row.get("discovery_id") or "").strip() or None
     if not discovery_id and existing is not None:
         discovery_id = str(existing.discovery_id or "").strip() or None
-    contract = generate_contract(
-        filter_key,
-        plat,
-        element,
-        discovery_id=discovery_id,
-    )
-    if contract is None:
-        return row
 
-    scenario_id = str(row.get("scenario_id") or "").strip()
-    if scenario_id and not str(contract.scenario_id or "").strip():
-        contract.scenario_id = scenario_id
+    contract = None
+    if filter_key:
+        contract = generate_contract(
+            filter_key,
+            plat,
+            element,
+            discovery_id=discovery_id,
+        )
 
-    from core.contract.provenance import build_blueprint_structural_provenance
+    if contract is not None:
+        scenario_id = str(row.get("scenario_id") or "").strip()
+        if scenario_id and not str(contract.scenario_id or "").strip():
+            contract.scenario_id = scenario_id
 
-    provenance = build_blueprint_structural_provenance(
-        audit_id=row.get("audit_id"),
-        audit_session_id=str(row.get("audit_session_id") or ""),
-        scenario_id=scenario_id,
-        row_key=str(row.get("row_key") or row.get("storage_key") or ""),
-        source_url=str(row.get("source_url") or row.get("url") or ""),
-        interaction_filter_key=filter_key,
-    )
-    contract.provenance = provenance
+        from core.contract.provenance import build_blueprint_structural_provenance
 
-    enriched = dict(row)
-    enriched["expected_contract"] = contract.to_api_dict()
-    enriched["contract_provenance"] = dict(provenance)
-    enriched["interaction_filter_key"] = filter_key
-    return enriched
+        provenance = build_blueprint_structural_provenance(
+            audit_id=row.get("audit_id"),
+            audit_session_id=str(row.get("audit_session_id") or ""),
+            scenario_id=scenario_id,
+            row_key=str(row.get("row_key") or row.get("storage_key") or ""),
+            source_url=str(row.get("source_url") or row.get("url") or ""),
+            interaction_filter_key=filter_key,
+        )
+        contract.provenance = provenance
+        enriched = dict(row)
+        enriched["expected_contract"] = contract.to_api_dict()
+        enriched["contract_provenance"] = dict(provenance)
+        enriched["interaction_filter_key"] = filter_key
+        return enriched
+
+    # Blueprint invent unavailable — repair the prescription push in place.
+    if isinstance(raw_contract, dict):
+        repaired = _repair_incomplete_expected_contract(
+            raw_contract,
+            filter_key=filter_key,
+            row=row,
+        )
+        if _raw_contract_ready_for_inject(repaired):
+            enriched = dict(row)
+            enriched["expected_contract"] = repaired
+            enriched["contract_provenance"] = dict(repaired.get("provenance") or {})
+            if filter_key:
+                enriched["interaction_filter_key"] = filter_key
+            return enriched
+
+    return row
+
+
+def stamp_heal_rows_for_platform(
+    rows: Any,
+    *,
+    platform: str,
+) -> List[Dict[str, Any]]:
+    """Normalize + invent/repair expected contracts for Launch / GTM / AEP heal rows.
+
+    Shared entry point so Auto Heal does not hit incomplete-contract or missing
+    filter-key failures differently per platform.
+    """
+    plat = str(platform or "").strip() or "adobe_launch"
+    stamped: List[Dict[str, Any]] = []
+    for item in rows or []:
+        if not isinstance(item, dict):
+            continue
+        normalized = normalize_heal_row(item)
+        if not normalized:
+            scenario_id = str(item.get("scenario_id") or "").strip()
+            if not scenario_id:
+                continue
+            normalized = {
+                "scenario_id": scenario_id,
+                "category": str(item.get("category") or "").strip(),
+                "scenario_title": str(item.get("scenario_title") or "").strip(),
+                "row_key": str(item.get("row_key") or "").strip(),
+                "storage_key": str(item.get("storage_key") or "").strip(),
+                "interaction_filter_key": str(
+                    item.get("interaction_filter_key") or ""
+                ).strip(),
+                "expected_contract": item.get("expected_contract"),
+                "element_metadata": item.get("element_metadata"),
+                "element_context": item.get("element_context"),
+                "gap_code": item.get("gap_code"),
+                "source_url": item.get("source_url") or item.get("url"),
+                "audit_id": item.get("audit_id"),
+                "audit_session_id": item.get("audit_session_id"),
+                "event_name_approved": item.get("event_name_approved"),
+                "data_layer_namespace": item.get("data_layer_namespace"),
+            }
+        # Preserve selection fields normalize may drop.
+        for key in (
+            "row_key",
+            "storage_key",
+            "interaction_filter_key",
+            "category",
+            "scenario_title",
+            "expected_contract",
+            "element_metadata",
+            "element_context",
+            "gap_code",
+            "event_name_approved",
+            "data_layer_namespace",
+            "source_url",
+        ):
+            if key in item and normalized.get(key) in (None, "") and item.get(key) not in (None, ""):
+                normalized[key] = item.get(key)
+        stamped.append(
+            ensure_heal_row_inject_prerequisites(
+                ensure_expected_contract_on_heal_row(normalized, platform=plat)
+            )
+        )
+    return stamped
 
 
 def resolve_launch_beacon_intent(
@@ -1444,4 +1647,5 @@ __all__ = [
     "resolve_contract_heal_actions",
     "resolve_launch_beacon_intent",
     "stamp_define_goals_contract_on_heal_row",
+    "stamp_heal_rows_for_platform",
 ]

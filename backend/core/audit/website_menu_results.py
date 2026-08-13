@@ -313,17 +313,33 @@ def build_website_menu_tree(
     }
 
 
-def _label_only_node(node: Dict[str, Any]) -> Dict[str, Any]:
-    """Keep key/label (+ nested children labels); drop scores and pages."""
+def _label_metrics_node(node: Dict[str, Any]) -> Dict[str, Any]:
+    """Label + menu-table counts (no page URL lists)."""
     children_raw = node.get("children") if isinstance(node.get("children"), list) else []
     children = [
-        _label_only_node(child)
+        _label_metrics_node(child)
         for child in children_raw
         if isinstance(child, dict)
     ]
     return {
         "key": node.get("key"),
         "label": node.get("label"),
+        "subtitle": node.get("subtitle") or "",
+        "urls": node.get("urls") or 0,
+        "interactions": node.get("interactions") or 0,
+        "accurate": node.get("accurate") or 0,
+        "mistracked": node.get("mistracked") or 0,
+        "dark_data": node.get("dark_data") or 0,
+        "unutilized": node.get("unutilized") or 0,
+        "not_present": node.get("not_present") or 0,
+        "unknown": node.get("unknown") or 0,
+        "state_distribution": node.get("state_distribution")
+        or {
+            "accurate": 0.0,
+            "mistracked": 0.0,
+            "dark_data": 0.0,
+            "unutilized": 0.0,
+        },
         "children": children,
     }
 
@@ -424,7 +440,7 @@ def build_website_menu_labels(
     scenarios: Iterable[Any],
     audit: Any = None,
 ) -> Dict[str, Any]:
-    """Labels + Diagnostic 9-box summary (scores/URLs stay on the /urls endpoint)."""
+    """Labels + menu counts + Diagnostic boxes (page URLs stay on /urls)."""
     scenario_list = list(scenarios or [])
     tree = build_website_menu_tree(
         audit_id=audit_id,
@@ -448,12 +464,35 @@ def build_website_menu_labels(
             },
         )()
 
+    totals = tree.get("totals") if isinstance(tree.get("totals"), dict) else {}
+    all_row = {
+        "key": "all",
+        "label": "All",
+        "subtitle": "Every menu section in this audit",
+        "urls": totals.get("urls") or 0,
+        "interactions": totals.get("interactions") or 0,
+        "accurate": totals.get("accurate") or 0,
+        "mistracked": totals.get("mistracked") or 0,
+        "dark_data": totals.get("dark_data") or 0,
+        "unutilized": totals.get("unutilized") or 0,
+        "not_present": totals.get("not_present") or 0,
+        "unknown": totals.get("unknown") or 0,
+        "state_distribution": totals.get("state_distribution")
+        or {
+            "accurate": 0.0,
+            "mistracked": 0.0,
+            "dark_data": 0.0,
+            "unutilized": 0.0,
+        },
+    }
+
     return {
         "audit_id": tree["audit_id"],
         "audit_url": tree["audit_url"],
         "home_host": tree["home_host"],
         "boxes": build_diagnostic_boxes(audit=audit_obj, scenarios=scenario_list),
-        "labels": [_label_only_node(node) for node in tree["menu"]],
+        "totals": all_row,
+        "labels": [_label_metrics_node(node) for node in tree["menu"]],
     }
 
 

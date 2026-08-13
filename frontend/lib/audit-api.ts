@@ -260,11 +260,28 @@ export interface WebsiteMenuBoxes {
   unutilized: number
 }
 
-/** Website-menu label node (labels only — no page URL lists). */
+export interface WebsiteMenuStateDistribution {
+  accurate: number
+  mistracked: number
+  dark_data: number
+  unutilized: number
+}
+
+/** Website-menu row metrics (table) — no page URL lists. */
 export interface WebsiteMenuLabelNode {
   key: string
   label: string
-  children: WebsiteMenuLabelNode[]
+  subtitle?: string
+  urls: number
+  interactions: number
+  accurate: number
+  mistracked: number
+  dark_data: number
+  unutilized: number
+  not_present?: number
+  unknown?: number
+  state_distribution?: WebsiteMenuStateDistribution
+  children?: WebsiteMenuLabelNode[]
 }
 
 /** GET /analytics-presence-audit/{id}/results-by-website-menu */
@@ -273,7 +290,69 @@ export interface WebsiteMenuResults {
   audit_url: string
   home_host: string
   boxes: WebsiteMenuBoxes
+  totals?: WebsiteMenuLabelNode
   labels: WebsiteMenuLabelNode[]
+}
+
+/** Scenario row nested under a page in results-by-website-menu/urls */
+export interface WebsiteMenuUrlScenario {
+  id?: number
+  scenario_id?: string
+  scenario_title?: string
+  tracking_event?: string
+  status?: string
+  issue_type?: string
+  interaction_type?: string
+  interaction_filter_key?: string
+  metadata?: string | null
+  detail?: string | null
+  details?: string | null
+  technical_fix?: string | null
+  recommendation?: string | null
+  evidence?: string[]
+  source_url?: string | null
+  created_date?: string | null
+  gap_code?: string | null
+  expected_contract?: Record<string, unknown> | null
+  observed_contract?: Record<string, unknown> | null
+  element_metadata?: Record<string, unknown> | null
+}
+
+export interface WebsiteMenuPageResult {
+  url: string
+  scenario_count?: number
+  interactions?: number
+  accurate?: number
+  mistracked?: number
+  dark_data?: number
+  unutilized?: number
+  not_present?: number
+  unknown?: number
+  scenarios?: WebsiteMenuUrlScenario[]
+}
+
+/** GET /analytics-presence-audit/{id}/results-by-website-menu/urls?label=... */
+export interface WebsiteMenuLabelUrls {
+  audit_id: number
+  audit_url: string
+  home_host: string
+  key: string
+  label: string
+  parent_key?: string | null
+  subtitle?: string
+  urls: number
+  interactions: number
+  accurate: number
+  mistracked: number
+  dark_data: number
+  unutilized: number
+  not_present?: number
+  unknown?: number
+  state_distribution?: WebsiteMenuStateDistribution
+  pages: string[]
+  pages_truncated?: number
+  page_results: WebsiteMenuPageResult[]
+  children?: WebsiteMenuLabelUrls[]
 }
 
 export interface AuditPageLedgerEntry {
@@ -586,6 +665,22 @@ export class AuditApiService {
   static async getResultsByWebsiteMenu(auditId: number): Promise<WebsiteMenuResults> {
     return ApiClient.get<WebsiteMenuResults>(
       `/analytics-presence-audit/${auditId}/results-by-website-menu`,
+      undefined,
+      { timeoutMs: AUDIT_READ_TIMEOUT_MS }
+    )
+  }
+
+  /**
+   * Page URLs + per-URL scenario rows for one website-menu label.
+   * GET .../results-by-website-menu/urls?label=...
+   */
+  static async getResultsByWebsiteMenuUrls(
+    auditId: number,
+    label: string
+  ): Promise<WebsiteMenuLabelUrls> {
+    const params = new URLSearchParams({ label })
+    return ApiClient.get<WebsiteMenuLabelUrls>(
+      `/analytics-presence-audit/${auditId}/results-by-website-menu/urls?${params.toString()}`,
       undefined,
       { timeoutMs: AUDIT_READ_TIMEOUT_MS }
     )

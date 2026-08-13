@@ -52,16 +52,54 @@ import {
 } from "@/lib/scan-types"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select"
-import {
   fetchAuditInteractionScope,
   type AuditInteractionScopeMode,
 } from "@/lib/interaction-management"
+
+function TierRadioOptions({
+  name,
+  tiers,
+  value,
+  onChange,
+}: Readonly<{
+  name: string
+  tiers: { key: string; name: string }[]
+  value: string
+  onChange: (tierKey: string) => void
+}>) {
+  return (
+    <div className="space-y-1.5">
+      <p className="text-xs font-medium text-[#374151]">Select tier</p>
+      <div
+        className="flex flex-wrap gap-x-4 gap-y-1.5"
+        role="radiogroup"
+        aria-label="Select tier"
+      >
+        {tiers.map((tier) => {
+          const id = `${name}-${tier.key}`
+          return (
+            <label
+              key={tier.key}
+              htmlFor={id}
+              className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-medium text-[#374151]"
+            >
+              <input
+                type="radio"
+                id={id}
+                name={name}
+                value={tier.key}
+                checked={value === tier.key}
+                onChange={() => onChange(tier.key)}
+                className="h-3.5 w-3.5 border-gray-300 text-[#198754] accent-[#198754]"
+              />
+              {tier.name}
+            </label>
+          )
+        })}
+      </div>
+    </div>
+  )
+}
 
 export type { DiscoveryMode }
 
@@ -80,7 +118,9 @@ export type AuditDepthConfirmPayload = {
 interface AuditDepthDialogProps {
   readonly open: boolean
   readonly onClose: () => void
-  readonly onConfirm: (payload: AuditDepthConfirmPayload) => void
+  readonly onConfirm: (
+    payload: AuditDepthConfirmPayload
+  ) => void | boolean | Promise<void | boolean>
   readonly projectName?: string
   readonly projectId?: number
   readonly defaultAuditType?: AuditType
@@ -201,6 +241,7 @@ export function AuditDepthDialog({
   ])
   const [catalogKeys, setCatalogKeys] = useState<string[] | null>(null)
   const [scopeLoading, setScopeLoading] = useState(false)
+  const [isSubmitting, setIsSubmitting] = useState(false)
   const [manualUrls, setManualUrls] = useState<string[]>([""])
   const [manualUrlError, setManualUrlError] = useState("")
   const manualEntryUploadRef = useRef<HTMLDivElement>(null)
@@ -449,6 +490,7 @@ export function AuditDepthDialog({
   }
 
   const handleNext = async () => {
+    if (isSubmitting) return
     if (step === 2 && isPageManualEntry) {
       const result = normalizeManualUrlList(manualUrls, {
         maxUrls: pageUrlLimit,
@@ -462,15 +504,20 @@ export function AuditDepthDialog({
       setManualUrlError("")
       setManualUrls(result.urls)
     }
-    if (step === 1) {
-      const saved = await persistWizardToolSelection()
-      if (!saved) return
+    setIsSubmitting(true)
+    try {
+      if (step === 1) {
+        const saved = await persistWizardToolSelection()
+        if (!saved) return
+      }
+      // Ensure Deep Scan has catalog interactions before leaving scan step
+      if (step === 2 && scanTypeAutoSelectsInteractions(selectedScanType)) {
+        await refreshCatalogScope(scopeMode, tierKey, { autoSelect: true })
+      }
+      setStep((s) => Math.min(s + 1, totalSteps) as AuditWizardStep)
+    } finally {
+      setIsSubmitting(false)
     }
-    // Ensure Deep Scan has catalog interactions before leaving scan step
-    if (step === 2 && scanTypeAutoSelectsInteractions(selectedScanType)) {
-      await refreshCatalogScope(scopeMode, tierKey, { autoSelect: true })
-    }
-    setStep((s) => Math.min(s + 1, totalSteps) as AuditWizardStep)
   }
 
   const resolveConfirmInteractionScope = async (): Promise<string[]> => {
@@ -489,6 +536,7 @@ export function AuditDepthDialog({
   }
 
   const handleConfirm = async () => {
+    if (isSubmitting) return
     let urls: string[] | undefined
     if (isPageManualEntry) {
       const result = normalizeManualUrlList(manualUrls, {
@@ -504,31 +552,41 @@ export function AuditDepthDialog({
       urls = result.urls
     }
 
-    const saved = await persistWizardToolSelection()
-    if (!saved) return
+    setIsSubmitting(true)
+    try {
+      const saved = await persistWizardToolSelection()
+      if (!saved) return
 
-    const resolvedScope = await resolveConfirmInteractionScope()
-    const depth = auditDepthForScanType(
-      selectedScanType,
-      selectedScanType === SCAN_TYPE_PAGE ? pageScanMode : "single"
-    )
+      const resolvedScope = await resolveConfirmInteractionScope()
+      const depth = auditDepthForScanType(
+        selectedScanType,
+        selectedScanType === SCAN_TYPE_PAGE ? pageScanMode : "single"
+      )
 
-    onConfirm({
-      depth,
-      scanType: selectedScanType,
-      auditType,
-      auditTypes,
-      interactionScope: resolvedScope,
-      showInfrastructureIssues: resolveShowInfrastructureIssues(
-        resolvedScope,
-        false,
-        getActiveFilterKeysSync()
-      ),
-      discoveryMode: DEFAULT_DISCOVERY_MODE,
-      urls,
-      selectedToolIds,
-    })
-    onClose()
+      const result = await Promise.resolve(
+        onConfirm({
+          depth,
+          scanType: selectedScanType,
+          auditType,
+          auditTypes,
+          interactionScope: resolvedScope,
+          showInfrastructureIssues: resolveShowInfrastructureIssues(
+            resolvedScope,
+            false,
+            getActiveFilterKeysSync()
+          ),
+          discoveryMode: DEFAULT_DISCOVERY_MODE,
+          urls,
+          selectedToolIds,
+        })
+      )
+      if (result === false) return
+      onClose()
+    } catch {
+      // Keep wizard open so the user can retry after a failed start.
+    } finally {
+      setIsSubmitting(false)
+    }
   }
 
   const estimateDepth = selectedScanType === SCAN_TYPE_DEEP ? "all" : "single"
@@ -810,29 +868,18 @@ export function AuditDepthDialog({
                       </div>
                       {scopeMode === "tier" ? (
                         <div
-                          className="space-y-1.5"
                           onClick={(e) => e.stopPropagation()}
                           onKeyDown={(e) => e.stopPropagation()}
                         >
-                          <p className="text-xs font-medium text-[#374151]">Select tier</p>
-                          <Select
+                          <TierRadioOptions
+                            name={`${variant}-deep-tier`}
+                            tiers={tierOptions}
                             value={tierKey}
-                            onValueChange={(value) => {
+                            onChange={(value) => {
                               setTierKey(value)
                               void refreshCatalogScope("tier", value, { autoSelect: true })
                             }}
-                          >
-                            <SelectTrigger className="h-9 w-full rounded-md border-[#E5E7EB] bg-white text-sm">
-                              <SelectValue placeholder="Select tier" />
-                            </SelectTrigger>
-                            <SelectContent>
-                              {tierOptions.map((tier) => (
-                                <SelectItem key={tier.key} value={tier.key}>
-                                  {tier.name}
-                                </SelectItem>
-                              ))}
-                            </SelectContent>
-                          </Select>
+                          />
                         </div>
                       ) : null}
                     </div>
@@ -930,29 +977,18 @@ export function AuditDepthDialog({
                     </div>
                     {scopeMode === "tier" ? (
                       <div
-                        className="space-y-1.5"
                         onClick={(e) => e.stopPropagation()}
                         onKeyDown={(e) => e.stopPropagation()}
                       >
-                        <p className="text-xs font-medium text-[#374151]">Select tier</p>
-                        <Select
+                        <TierRadioOptions
+                          name={`${variant}-page-tier`}
+                          tiers={tierOptions}
                           value={tierKey}
-                          onValueChange={(value) => {
+                          onChange={(value) => {
                             setTierKey(value)
                             void refreshCatalogScope("tier", value, { autoSelect: false })
                           }}
-                        >
-                          <SelectTrigger className="h-9 w-full rounded-md border-[#E5E7EB] bg-white text-sm">
-                            <SelectValue placeholder="Select tier" />
-                          </SelectTrigger>
-                          <SelectContent>
-                            {tierOptions.map((tier) => (
-                              <SelectItem key={tier.key} value={tier.key}>
-                                {tier.name}
-                              </SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
+                        />
                       </div>
                     ) : null}
                   </div>
@@ -1086,11 +1122,19 @@ export function AuditDepthDialog({
         showBack={step > 1 && !isInteractionLastStep}
         isLastStep={step >= totalSteps && !isInteractionLastStep}
         continueDisabled={!canAdvanceFromStep(step)}
-        confirmDisabled={confirmDisabled}
+        confirmDisabled={confirmDisabled || !canAdvanceFromStep(step)}
+        isLoading={isSubmitting}
+        loadingLabel={
+          isInteractionStep || isInteractionLastStep ? "Starting…" : "Working…"
+        }
         onSkip={onClose}
         onBack={() => setStep((s) => (s - 1) as AuditWizardStep)}
-        onContinue={handleNext}
-        onConfirm={handleConfirm}
+        onContinue={() => {
+          void handleNext()
+        }}
+        onConfirm={() => {
+          void handleConfirm()
+        }}
       />
     </div>
   )

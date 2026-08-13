@@ -164,17 +164,17 @@ export function AppSidebar() {
                   <SidebarMenuButton
                     asChild
                     isActive={isMenuItemActive(item)}
-                    className="data-[active=true]:text-primary hover:bg-transparent transition-colors duration-200 rounded-lg h-11 px-3"
+                    className="hover:bg-transparent transition-colors duration-200 rounded-sm h-11 px-3 data-[active=true]:bg-primary data-[active=true]:text-white data-[active=true]:hover:bg-primary data-[active=true]:hover:text-white"
                   >
                     <Link to={item.url}>
                       <span className="inline-flex size-4 shrink-0 items-center justify-center">
                         <item.icon
-                          className={`size-4 ${isMenuItemActive(item) ? "text-primary" : ""}`}
+                          className={`size-4 ${isMenuItemActive(item) ? "text-white" : ""}`}
                         />
                       </span>
                       <span
                         className={`text-sm font-medium ${
-                          isMenuItemActive(item) ? "text-primary" : ""
+                          isMenuItemActive(item) ? "text-white" : ""
                         }`}
                       >
                         {item.title}

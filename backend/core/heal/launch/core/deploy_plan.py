@@ -698,22 +698,22 @@ def build_adobe_deploy_plan(
 
     raw_heal_rows = heal_rows_from_context(heal_context)
     if raw_heal_rows:
+        # Invent blueprint contracts before provenance so Auto Heal without saved
+        # Define Goals is not blocked on expected_contract_missing / legacy rows.
         from core.contract.provenance import validate_heal_rows_for_publish
-        from core.heal.launch.core.contract_bridge import ensure_expected_contract_on_heal_row
+        from core.heal.launch.core.contract_bridge import stamp_heal_rows_for_platform
         from env_defaults import env_adobe_heal_legacy_contract_publish_enabled
 
         platform = str(
             heal_context.get("platform")
             or heal_context.get("heal_platform")
             or heal_context.get("deploy_platform")
-            or ""
+            or "adobe_launch"
         ).strip()
-        # Invent blueprint contracts before provenance so Auto Heal without saved
-        # Define Goals is not blocked on expected_contract_missing / legacy rows.
-        raw_heal_rows = [
-            ensure_expected_contract_on_heal_row(row, platform=platform or None)
-            for row in raw_heal_rows
-        ]
+        raw_heal_rows = stamp_heal_rows_for_platform(
+            raw_heal_rows,
+            platform=platform or "adobe_launch",
+        )
 
         define_goal_specs = _resolve_define_goal_specs_for_publish(
             project_data if isinstance(project_data, dict) else {},
@@ -909,6 +909,8 @@ def build_adobe_deploy_plan(
         "actions": actions,
         "contract_actions": contract_actions,
         "scoped_project_data": scoped_data,
+        "heal_rows": heal_rows,
+        "heal_context": heal_context,
         "deployable_rule_count": count_deployable_rules(scoped_data.get("goals") or []),
         "heal_ready_rule_count": count_heal_ready_rules(scoped_data.get("goals") or []),
         "warnings": selector_warnings,

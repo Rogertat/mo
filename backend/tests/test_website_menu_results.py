@@ -194,26 +194,46 @@ def test_labels_endpoint_returns_names_and_diagnostic_boxes():
         "audit_url",
         "home_host",
         "boxes",
+        "totals",
         "labels",
     }
-    assert "totals" not in result
+    assert result["totals"]["key"] == "all"
+    assert result["totals"]["label"] == "All"
+    assert result["totals"]["urls"] == 5
+    assert result["totals"]["interactions"] == 6
+    assert result["totals"]["accurate"] == 2
+    assert result["totals"]["mistracked"] == 1
+    assert result["totals"]["dark_data"] == 2
+    assert result["totals"]["unutilized"] == 1
+    assert "pages" not in result["totals"]
     assert [n["key"] for n in result["labels"]] == ["loans", "credit-cards", "home"]
     loans = result["labels"][0]
-    assert loans == {
-        "key": "loans",
-        "label": "Loans",
-        "children": [
-            {"key": "loans/personal-loan", "label": "Personal Loan", "children": []},
-            {"key": "loans/car-loan", "label": "Car Loan", "children": []},
-        ],
-    }
+    assert loans["key"] == "loans"
+    assert loans["label"] == "Loans"
+    assert loans["urls"] == 3
+    assert loans["interactions"] == 3
+    assert loans["accurate"] == 1
+    assert loans["mistracked"] == 1
+    assert loans["unutilized"] == 1
+    assert "state_distribution" in loans
+    assert "pages" not in loans
+    assert [c["key"] for c in loans["children"]] == [
+        "loans/personal-loan",
+        "loans/car-loan",
+    ]
+    assert loans["children"][0]["urls"] == 2
+    assert loans["children"][0]["label"] == "Personal Loan"
+    assert "pages" not in loans["children"][0]
     home = result["labels"][2]
-    assert home == {"key": "home", "label": "Home", "children": []}
+    assert home["key"] == "home"
+    assert home["label"] == "Home"
+    assert home["urls"] == 1
+    assert home["accurate"] == 1
+    assert home["dark_data"] == 1
+    assert home["children"] == []
     for node in result["labels"]:
-        assert "urls" not in node
-        assert "accurate" not in node
-        assert "state_distribution" not in node
         assert "pages" not in node
+        assert "page_results" not in node
 
     boxes = result["boxes"]
     assert boxes["diagnostic_score"] == 7

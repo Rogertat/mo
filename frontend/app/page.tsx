@@ -1304,7 +1304,9 @@ export default function Dashboard() {
   };
 
   // Handle Audit Depth Confirm (Dialog -> Redirect)
-  const handleAuditDepthConfirm = async (payload: AuditDepthConfirmPayload) => {
+  const handleAuditDepthConfirm = async (
+    payload: AuditDepthConfirmPayload
+  ): Promise<boolean> => {
     markDiagnoseFlowCommitted();
     if (createdProject) {
       const analyticsTool = resolveProjectAnalyticsToolFromSelection({
@@ -1315,7 +1317,7 @@ export default function Dashboard() {
         try {
           await applySelectedAnalyticsTool(createdProject.id, analyticsTool);
         } catch {
-          return;
+          return false;
         }
       }
     }
@@ -1337,6 +1339,7 @@ export default function Dashboard() {
     if (ok) {
       setShowAuditDepthDialog(false);
     }
+    return ok;
   };
 
   const CircularProgress = ({ progress, size = 40 }: { progress: number; size?: number }) => {

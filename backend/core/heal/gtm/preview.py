@@ -35,6 +35,14 @@ def build_gtm_heal_plan(
     """Pure GTM heal plan summary used for preview + drift checks."""
     ctx = heal_context if isinstance(heal_context, dict) else {}
     heal_rows = [r for r in (ctx.get("heal_rows") or []) if isinstance(r, dict)]
+    try:
+        from core.heal.launch.core.contract_bridge import stamp_heal_rows_for_platform
+
+        heal_rows = stamp_heal_rows_for_platform(heal_rows, platform="gtm")
+        if isinstance(heal_context, dict) and heal_rows:
+            heal_context["heal_rows"] = heal_rows
+    except Exception:  # noqa: BLE001 — preview must still fingerprint selection
+        pass
     event_definitions: List[Dict[str, Any]] = []
     try:
         from core.platform.gtm.deploy_catalog import (
