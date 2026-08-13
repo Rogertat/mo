@@ -275,10 +275,10 @@ export async function loadAuditInteractionCatalog(
             const one = await fetchAuditInteractionScope({ mode: "tier", tierKey })
             return [
               tierKey,
-              Array.isArray(one.interaction_keys) ? one.interaction_keys : [],
+              Array.isArray(one.interaction_keys) ? one.interaction_keys : ([] as string[]),
             ] as const
           } catch {
-            return [tierKey, []] as const
+            return [tierKey, [] as string[]] as const
           }
         })
       )
