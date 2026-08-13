@@ -330,10 +330,10 @@ export async function runAdobePostHealVerification(input: {
     scenarios: verificationScenarios,
   })
 
-  const healContextRows =
+  const healContextRows: HealScenarioRow[] =
     input.healRows && input.healRows.length > 0
       ? input.healRows
-      : Object.values(input.beforeSnapshots).map((snapshot) => ({
+      : Object.values(input.beforeSnapshots).map((snapshot): HealScenarioRow => ({
           scenario_id: snapshot.scenarioId,
           category: snapshot.category,
         }))
@@ -763,10 +763,10 @@ export async function runAdobePostHealRuntimeVerification(input: {
     }
   }
 
-  const healContextRows =
+  const healContextRows: HealScenarioRow[] =
     input.healRows && input.healRows.length > 0
       ? input.healRows
-      : Object.values(beforeSnapshots).map((snapshot) => ({
+      : Object.values(beforeSnapshots).map((snapshot): HealScenarioRow => ({
           scenario_id: snapshot.scenarioId,
           category: snapshot.category,
           source_url: snapshot.url,
