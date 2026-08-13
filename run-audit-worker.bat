@@ -51,6 +51,6 @@ echo Linux prod example:
 echo   celery -A core.jobs.audit_celery_app.audit_celery_app worker -Q audit-discovery -l info --pool=solo -c 1 -n audit-discovery@%%%%h
 echo   celery -A core.jobs.audit_celery_app.audit_celery_app worker -Q audit-page -l info --pool=prefork -c %%AUDIT_PAGE_WORKERS%%
 
-echo Starting analytics presence consumer (core.celery_audit_consumer)...
-start "audit-consumer" "%PY_EXE%" -m celery -A core.celery_audit_consumer.app worker -l info --pool=solo -n audit-consumer@%%h
+echo Starting analytics presence consumer (core.celery_audit_consumer) on queue run-audit...
+start "audit-consumer" "%PY_EXE%" -m celery -A core.celery_audit_consumer.app worker -l info --pool=solo -Q run-audit -n audit-consumer@%%h
 pause
