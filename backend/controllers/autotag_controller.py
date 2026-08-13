@@ -3831,6 +3831,94 @@ async def trigger_gtm_implementation(
         if config.project_id != request.project_id:
             raise HTTPException(status_code=400, detail=MSG_CONFIG_ID_AND_PROJECT_ID_MISMATCH)
 
+        heal_context = {
+            "platform": "gtm",
+            "issue_types": list(request.issue_types or []),
+            "categories": list(request.categories or []),
+            "scenario_ids": list(request.scenario_ids or []),
+            "deploy_all_goals": bool(request.deploy_all_goals),
+            "row_keys": list(request.row_keys or []),
+            "heal_rows": enrich_heal_rows_source_urls(
+                list(request.heal_rows or []),
+                row_keys=list(request.row_keys or []),
+                heal_url=getattr(request, "heal_url", None),
+            ),
+            "scoped_project_data": request.scoped_project_data,
+            "proof_requested": False,
+            "define_goals_contract_confirmed": bool(
+                getattr(request, "define_goals_contract_confirmed", False)
+            ),
+        }
+        from core.heal.launch.core.contract_bridge import stamp_heal_rows_for_platform
+        from core.heal.gtm.heal_url import resolve_gtm_heal_url
+        from core.heal.gtm.preview import assert_gtm_preview_fingerprint, build_gtm_heal_plan
+
+        if heal_context["heal_rows"]:
+            heal_context["heal_rows"] = stamp_heal_rows_for_platform(
+                heal_context["heal_rows"],
+                platform="gtm",
+            )
+
+        heal_url = str(getattr(request, "heal_url", "") or "").strip()
+        if not heal_url:
+            heal_url = resolve_gtm_heal_url(
+                heal_context,
+                request.scoped_project_data if isinstance(request.scoped_project_data, dict) else {},
+            )
+        if heal_url:
+            heal_context["heal_url"] = heal_url
+            heal_context["url"] = heal_url
+
+        project_data_for_plan = (
+            request.scoped_project_data
+            if isinstance(request.scoped_project_data, dict)
+            else {}
+        )
+        fingerprint = str(getattr(request, "preview_fingerprint", None) or "").strip()
+        if fingerprint:
+            try:
+                previewed_plan = assert_gtm_preview_fingerprint(
+                    heal_context,
+                    fingerprint,
+                    project_data=project_data_for_plan,
+                )
+            except ValueError:
+                raise HTTPException(
+                    status_code=409,
+                    detail=(
+                        "The GTM heal plan changed since it was previewed. "
+                        "Close the dialog and open Preview again to review the current plan."
+                    ),
+                )
+            heal_context["preview_plan"] = previewed_plan
+        elif request.deploy_request_id:
+            previewed_plan = build_gtm_heal_plan(
+                heal_context, project_data=project_data_for_plan
+            )
+            heal_context["preview_plan"] = previewed_plan
+        else:
+            previewed_plan = build_gtm_heal_plan(
+                heal_context, project_data=project_data_for_plan
+            )
+
+        # Fail closed before creating an implementation id so the UI does not
+        # poll a run that cannot deploy (orphan 404 / empty event catalog).
+        events_planned = int((previewed_plan or {}).get("events_planned") or 0)
+        if events_planned <= 0 and (
+            heal_context.get("heal_rows") or heal_context.get("scenario_ids")
+        ):
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "code": "gtm_heal_no_deployable_events",
+                    "message": (
+                        "No deployable GTM events found for the selected rows. "
+                        "Contracts are incomplete or missing datalayer_event_name. "
+                        "Retry after contracts are repaired, or complete Define Goals."
+                    ),
+                },
+            )
+
         implementation_id = f"gtm_impl_{request.config_id}_{int(datetime.now(timezone.utc).timestamp())}"
         if request.deploy_request_id:
             # Consume-once AFTER validation so a rejected/duplicate approval never
@@ -3861,62 +3949,6 @@ async def trigger_gtm_implementation(
         )
         db.add(config)
         db.commit()
-
-        heal_context = {
-            "platform": "gtm",
-            "issue_types": list(request.issue_types or []),
-            "categories": list(request.categories or []),
-            "scenario_ids": list(request.scenario_ids or []),
-            "deploy_all_goals": bool(request.deploy_all_goals),
-            "row_keys": list(request.row_keys or []),
-            "heal_rows": enrich_heal_rows_source_urls(
-                list(request.heal_rows or []),
-                row_keys=list(request.row_keys or []),
-                heal_url=getattr(request, "heal_url", None),
-            ),
-            "scoped_project_data": request.scoped_project_data,
-            "proof_requested": False,
-        }
-        from core.heal.gtm.heal_url import resolve_gtm_heal_url
-        from core.heal.gtm.preview import assert_gtm_preview_fingerprint, build_gtm_heal_plan
-
-        heal_url = str(getattr(request, "heal_url", "") or "").strip()
-        if not heal_url:
-            heal_url = resolve_gtm_heal_url(
-                heal_context,
-                request.scoped_project_data if isinstance(request.scoped_project_data, dict) else {},
-            )
-        if heal_url:
-            heal_context["heal_url"] = heal_url
-            heal_context["url"] = heal_url
-
-        fingerprint = str(getattr(request, "preview_fingerprint", None) or "").strip()
-        project_data_for_plan = (
-            request.scoped_project_data
-            if isinstance(request.scoped_project_data, dict)
-            else {}
-        )
-        if fingerprint:
-            try:
-                previewed_plan = assert_gtm_preview_fingerprint(
-                    heal_context,
-                    fingerprint,
-                    project_data=project_data_for_plan,
-                )
-            except ValueError:
-                raise HTTPException(
-                    status_code=409,
-                    detail=(
-                        "The GTM heal plan changed since it was previewed. "
-                        "Close the dialog and open Preview again to review the current plan."
-                    ),
-                )
-            heal_context["preview_plan"] = previewed_plan
-        elif request.deploy_request_id:
-            previewed_plan = build_gtm_heal_plan(
-                heal_context, project_data=project_data_for_plan
-            )
-            heal_context["preview_plan"] = previewed_plan
 
         if request.original_audit_id:
             heal_context["original_audit_id"] = request.original_audit_id
@@ -4228,6 +4260,87 @@ async def trigger_adobe_implementation(
         if request.audit_session_id:
             heal_context["audit_session_id"] = request.audit_session_id
         heal_plan = build_adobe_deploy_plan(project_data, heal_context)
+        # Persist repaired/invented contracts onto the request heal_context so the
+        # background deploy uses the same inject-ready rows as the plan gate.
+        if isinstance(heal_plan.get("heal_context"), dict):
+            heal_context = dict(heal_plan["heal_context"])
+        elif isinstance(heal_plan.get("heal_rows"), list):
+            heal_context = dict(heal_context)
+            heal_context["heal_rows"] = heal_plan["heal_rows"]
+
+        provenance_validation = heal_plan.get("provenance_validation") or {}
+        if not provenance_validation.get("publish_authorized", False):
+            blockers = provenance_validation.get("blockers") or []
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "code": "contract_provenance_not_authorized",
+                    "message": (
+                        "Auto Heal cannot mutate or publish Launch resources because "
+                        "one or more selected contracts lack fresh, verifiable provenance."
+                    ),
+                    "blockers": blockers,
+                },
+            )
+
+        trigger_mode_validation = heal_plan.get("trigger_mode_validation") or {}
+        from core.heal.launch.core.scenario_registry import heal_rows_from_context
+        from core.heal.launch.core.duplicate_preflight import trigger_mode_blocker_message
+
+        heal_rows_for_gate = heal_rows_from_context(heal_context)
+        if heal_rows_for_gate:
+            if "publish_authorized" not in trigger_mode_validation:
+                trigger_publish_ok = False
+            else:
+                trigger_publish_ok = trigger_mode_validation.get("publish_authorized") is True
+        else:
+            trigger_publish_ok = bool(
+                trigger_mode_validation.get("not_applicable")
+                or trigger_mode_validation.get("publish_authorized", True)
+            )
+        if not trigger_publish_ok:
+            blockers = list(trigger_mode_validation.get("blockers") or [])
+            if not blockers and heal_rows_for_gate:
+                blockers = [
+                    {
+                        "trigger_mode": "blocked",
+                        "trigger_mode_reason": "trigger_mode_decision_missing",
+                        "message": trigger_mode_blocker_message(
+                            "trigger_mode_decision_missing"
+                        ),
+                    }
+                ]
+            duplicate_blockers = [
+                blocker
+                for blocker in blockers
+                if str(blocker.get("trigger_mode_reason") or "")
+                == "duplicate_risk_preflight_required"
+            ]
+            code = (
+                "duplicate_risk_blocked"
+                if duplicate_blockers and len(duplicate_blockers) == len(blockers)
+                else "trigger_mode_blocked"
+            )
+            primary_reason = str(
+                (blockers[0] or {}).get("trigger_mode_reason") or ""
+            ).strip() if blockers else ""
+            primary_message = str((blockers[0] or {}).get("message") or "").strip() if blockers else ""
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "code": code,
+                    "message": primary_message
+                    or trigger_mode_blocker_message(primary_reason)
+                    or (
+                        "Auto Heal blocked one or more interactions: trigger mode "
+                        "requirements are not met (duplicate risk, missing approval, "
+                        "or contradictory evidence)."
+                    ),
+                    "blockers": blockers,
+                    "duplicate_risk_preflight": heal_plan.get("duplicate_risk_preflight"),
+                },
+            )
+
         scoped_project_data = heal_plan.get("scoped_project_data") or resolve_scoped_project_data_for_heal(
             project_data, heal_context
         )
@@ -4740,6 +4853,18 @@ def _build_aep_heal_context(request: Any, schema_details: Dict[str, Any], comple
             schema_details.get("x_sandbox_name") or schema_details.get("sandbox_name") or ""
         ).strip(),
     }
+    # Stamp filter keys / repaired contracts so opaque scenario_N rows (Signup,
+    # Forgot password, …) resolve to AEP recipes the same way Launch invents.
+    try:
+        from core.heal.launch.core.contract_bridge import stamp_heal_rows_for_platform
+
+        if heal_context["heal_rows"]:
+            heal_context["heal_rows"] = stamp_heal_rows_for_platform(
+                heal_context["heal_rows"],
+                platform="aep_websdk",
+            )
+    except Exception as exc:  # noqa: BLE001 — never block AEP heal on stamp errors
+        logger.warning("AEP heal context contract stamp skipped: %s", exc)
     if getattr(request, "original_audit_id", None):
         heal_context["original_audit_id"] = request.original_audit_id
     # Target page for the heal. The orchestrator persists this as completion_details.heal_url,
