@@ -245,6 +245,37 @@ export interface AnalyticsPresenceScenario {
   prescriptive_mode?: boolean
 }
 
+/** Diagnostic 9-box summary from results-by-website-menu (no page URLs). */
+export interface WebsiteMenuBoxes {
+  diagnostic_score: number | null
+  diagnostic_score_out_of: number
+  overall_status?: string | null
+  total_pages_scanned: number
+  total_issues_found: number
+  diagnosis_on?: string | null
+  overview: number
+  accurate: number
+  mistracked: number
+  dark_data: number
+  unutilized: number
+}
+
+/** Website-menu label node (labels only — no page URL lists). */
+export interface WebsiteMenuLabelNode {
+  key: string
+  label: string
+  children: WebsiteMenuLabelNode[]
+}
+
+/** GET /analytics-presence-audit/{id}/results-by-website-menu */
+export interface WebsiteMenuResults {
+  audit_id: number
+  audit_url: string
+  home_host: string
+  boxes: WebsiteMenuBoxes
+  labels: WebsiteMenuLabelNode[]
+}
+
 export interface AuditPageLedgerEntry {
   page_id: string
   url: string
@@ -543,6 +574,18 @@ export class AuditApiService {
   static async getAuditScenarios(auditId: number): Promise<AnalyticsPresenceScenario[]> {
     return ApiClient.get<AnalyticsPresenceScenario[]>(
       `/analytics-presence-audit/${auditId}/scenarios`,
+      undefined,
+      { timeoutMs: AUDIT_READ_TIMEOUT_MS }
+    )
+  }
+
+  /**
+   * Diagnostic boxes + website-menu labels (no page URLs).
+   * Use this first on the results detail page; URLs stay on the /urls endpoint.
+   */
+  static async getResultsByWebsiteMenu(auditId: number): Promise<WebsiteMenuResults> {
+    return ApiClient.get<WebsiteMenuResults>(
+      `/analytics-presence-audit/${auditId}/results-by-website-menu`,
       undefined,
       { timeoutMs: AUDIT_READ_TIMEOUT_MS }
     )

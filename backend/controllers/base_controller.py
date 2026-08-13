@@ -5924,17 +5924,17 @@ def get_analytics_presence_audit_scenarios(audit_id: int, db: Session = Depends(
 @router.get(
     "/api/analytics-presence-audit/{audit_id}/results-by-website-menu",
     tags=["AnalyticsPresenceAudit"],
-    summary="Website menu labels for an audit (no URL lists)",
+    summary="Website menu labels + Diagnostic summary boxes",
 )
 def get_analytics_presence_results_by_website_menu(
     audit_id: int,
     db: Session = Depends(get_db_readonly),
 ):
-    """Return website-menu **labels only** for an audit (sorted by URL count desc).
+    """Return website-menu labels plus the Diagnostic 9-box summary.
 
-    Response is label names/keys only (e.g. Home, Loans → Personal Loan).
-    Scores, state distribution, and page URLs come from
-    ``GET .../results-by-website-menu/urls?label=...``.
+    Boxes: diagnostic score, pages scanned, issues found, diagnosis date,
+    overview / accurate / mistracked / dark data / unutilized.
+    Per-label page URLs stay on ``GET .../results-by-website-menu/urls?label=...``.
     """
     audit = db.get(AnalyticsPresenceAuditDB, audit_id)
     if audit is None:
@@ -5953,13 +5953,14 @@ def get_analytics_presence_results_by_website_menu(
         audit_id=int(audit.id),
         audit_url=str(audit.url or ""),
         scenarios=scenarios,
+        audit=audit,
     )
 
 
 @router.get(
     "/api/analytics-presence-audit/{audit_id}/results-by-website-menu/urls",
     tags=["AnalyticsPresenceAudit"],
-    summary="URL list for one website-menu label",
+    summary="URL list + per-URL scenario results for one website-menu label",
 )
 def get_analytics_presence_website_menu_label_urls(
     audit_id: int,
@@ -5979,11 +5980,11 @@ def get_analytics_presence_website_menu_label_urls(
     ),
     db: Session = Depends(get_db_readonly),
 ):
-    """Return the sub-URL list for one website-menu label under an audit.
+    """Return sub-URLs for one website-menu label, with scenario rows per URL.
 
-    Pass the ``key`` or ``label`` from the labels endpoint. Parent labels return
-    all pages under that section (and child breakdown); child labels return that
-    leaf's pages only.
+    ``pages`` stays the URL string list; ``page_results`` nests Diagnostic table
+    fields (interaction type, tracking event, issue type, technical fix, etc.)
+    under each URL. Child labels get the same shape on ``children[].page_results``.
     """
     audit = db.get(AnalyticsPresenceAuditDB, audit_id)
     if audit is None:

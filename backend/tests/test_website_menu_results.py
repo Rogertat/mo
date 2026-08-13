@@ -15,23 +15,89 @@ from core.audit.website_menu_results import (
 
 def _sample_scenarios():
     return [
-        SimpleNamespace(source_url="https://xerago.ai/", status="PASS"),
-        SimpleNamespace(source_url="https://xerago.ai/", status="FAIL"),
         SimpleNamespace(
+            id=1,
+            scenario_id="home_pass",
+            scenario_title="Adobe Analytics Page View",
+            source_url="https://xerago.ai/",
+            status="PASS",
+            interaction_filter_key="page_view",
+            details="ok",
+            recommendation="",
+            evidence=[],
+            category=None,
+            ui_details=None,
+            element_metadata=None,
+        ),
+        SimpleNamespace(
+            id=2,
+            scenario_id="home_fail",
+            scenario_title="Adobe Analytics Signup",
+            source_url="https://xerago.ai/",
+            status="FAIL",
+            interaction_filter_key="signup",
+            details=None,
+            recommendation="Step 1: Include this data layer snippet",
+            evidence=[],
+            category=None,
+            ui_details=None,
+            element_metadata={"control_label": "Signup"},
+        ),
+        SimpleNamespace(
+            id=3,
+            scenario_id="loan_warn",
+            scenario_title="Adobe Analytics CTA",
             source_url="https://xerago.ai/loans/personal-loan",
             status="WARN",
+            interaction_filter_key="cta",
+            details="mismatch",
+            recommendation="Fix mapping",
+            evidence=[],
+            category=None,
+            ui_details=None,
+            element_metadata=None,
         ),
         SimpleNamespace(
+            id=4,
+            scenario_id="loan_pass",
+            scenario_title="Adobe Analytics Form",
             source_url="https://xerago.ai/loans/personal-loan/emi",
             status="PASS",
+            interaction_filter_key="form",
+            details=None,
+            recommendation="",
+            evidence=[],
+            category=None,
+            ui_details=None,
+            element_metadata=None,
         ),
         SimpleNamespace(
+            id=5,
+            scenario_id="car_orphan",
+            scenario_title="Adobe Analytics Orphan",
             source_url="https://xerago.ai/loans/car-loan",
             status="ORPHAN",
+            interaction_filter_key=None,
+            details=None,
+            recommendation="",
+            evidence=[],
+            category=None,
+            ui_details=None,
+            element_metadata=None,
         ),
         SimpleNamespace(
+            id=6,
+            scenario_id="card_fail",
+            scenario_title="Adobe Analytics Card",
             source_url="https://xerago.ai/credit-cards/rewards",
             status="FAIL",
+            interaction_filter_key="card_click",
+            details=None,
+            recommendation="",
+            evidence=[],
+            category=None,
+            ui_details=None,
+            element_metadata=None,
         ),
     ]
 
@@ -106,13 +172,30 @@ def test_build_website_menu_tree_groups_like_screenshot():
     assert cards["children"][0]["label"] == "Rewards"
 
 
-def test_labels_endpoint_returns_names_only():
+def test_labels_endpoint_returns_names_and_diagnostic_boxes():
+    from datetime import datetime, timezone
+
+    audit = SimpleNamespace(
+        url="https://www.xerago.ai/",
+        health_score=7,
+        overall_status="COMPLETED",
+        created_date=datetime(2026, 8, 13, 3, 2, 47, tzinfo=timezone.utc),
+        evidence_summary={"total_pages_scanned": 1},
+        technical_details={},
+    )
     result = build_website_menu_labels(
         audit_id=99,
         audit_url="https://www.xerago.ai/",
         scenarios=_sample_scenarios(),
+        audit=audit,
     )
-    assert set(result.keys()) == {"audit_id", "audit_url", "home_host", "labels"}
+    assert set(result.keys()) == {
+        "audit_id",
+        "audit_url",
+        "home_host",
+        "boxes",
+        "labels",
+    }
     assert "totals" not in result
     assert [n["key"] for n in result["labels"]] == ["loans", "credit-cards", "home"]
     loans = result["labels"][0]
@@ -131,8 +214,20 @@ def test_labels_endpoint_returns_names_only():
         assert "accurate" not in node
         assert "state_distribution" not in node
         assert "pages" not in node
-        assert "subtitle" not in node
-        assert "interactions" not in node
+
+    boxes = result["boxes"]
+    assert boxes["diagnostic_score"] == 7
+    assert boxes["diagnostic_score_out_of"] == 100
+    assert boxes["overall_status"] == "COMPLETED"
+    assert boxes["total_pages_scanned"] == 1
+    assert boxes["diagnosis_on"] == "2026-08-13T03:02:47+00:00"
+    # sample scenarios: PASS=2, WARN=1, FAIL=2, ORPHAN=1
+    assert boxes["accurate"] == 2
+    assert boxes["mistracked"] == 1
+    assert boxes["dark_data"] == 2
+    assert boxes["unutilized"] == 1
+    assert boxes["overview"] == 6
+    assert boxes["total_issues_found"] == 4  # WARN + FAIL + ORPHAN
 
 
 def test_label_urls_for_section_and_child():
@@ -148,6 +243,8 @@ def test_label_urls_for_section_and_child():
     assert "https://xerago.ai/loans/personal-loan" in section["pages"]
     assert "https://xerago.ai/loans/car-loan" in section["pages"]
     assert len(section["children"]) == 2
+    assert "page_results" in section
+    assert len(section["page_results"]) == len(section["pages"])
 
     child = build_website_menu_label_urls(
         audit_id=99,
@@ -163,6 +260,38 @@ def test_label_urls_for_section_and_child():
         "https://xerago.ai/loans/personal-loan",
         "https://xerago.ai/loans/personal-loan/emi",
     }
+    assert len(child["page_results"]) == 2
+    by_url = {row["url"]: row for row in child["page_results"]}
+    personal = by_url["https://xerago.ai/loans/personal-loan"]
+    assert personal["scenario_count"] == 1
+    assert personal["mistracked"] == 1
+    row = personal["scenarios"][0]
+    assert row["tracking_event"] == "Adobe Analytics CTA"
+    assert row["issue_type"] == "Mistracked"
+    assert row["interaction_type"] == "Cta"
+    assert row["technical_fix"] == "Fix mapping"
+    assert row["status"] == "WARN"
+
+    home = build_website_menu_label_urls(
+        audit_id=99,
+        audit_url="https://www.xerago.ai/",
+        scenarios=_sample_scenarios(),
+        label="home",
+    )
+    assert home is not None
+    assert len(home["page_results"]) == 1
+    home_page = home["page_results"][0]
+    assert home_page["url"] == "https://xerago.ai/"
+    assert home_page["scenario_count"] == 2
+    assert home_page["dark_data"] == 1
+    assert home_page["accurate"] == 1
+    signup = next(
+        s for s in home_page["scenarios"] if s["scenario_id"] == "home_fail"
+    )
+    assert signup["interaction_type"] == "Signup"
+    assert signup["issue_type"] == "Dark Data"
+    assert signup["metadata"] == "Not Applicable"
+    assert signup["technical_fix"].startswith("Step 1:")
 
     missing = build_website_menu_label_urls(
         audit_id=99,

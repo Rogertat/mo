@@ -702,9 +702,17 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
       const auditGroupId = asString(project.audit_group_id) || undefined
       const activePlatform = (project.latest_audit_type || project.latest_audit_types?.[0]) as AuditType | undefined
 
-      let auditId: number | undefined
-      let fetchedAudit: any = null
-      if (!auditGroupId && project.latest_audit_session_id) {
+      // Prefer audits[].id (same shape as project audits API) for website-menu results.
+      const fromAuditsList = Array.isArray(project.audits) ? project.audits[0] : null
+      let auditId: number | undefined =
+        fromAuditsList?.id ??
+        (Number.isFinite(Number(project.audit_id)) ? Number(project.audit_id) : undefined) ??
+        (Number.isFinite(Number(project.latest_audit_id))
+          ? Number(project.latest_audit_id)
+          : undefined)
+      let fetchedAudit: any = fromAuditsList
+
+      if (!auditId && !auditGroupId && project.latest_audit_session_id) {
         try {
           fetchedAudit = await AuditApiService.getAuditBySessionId(project.latest_audit_session_id);
           auditId = fetchedAudit?.id
@@ -755,7 +763,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
 
       const projectAudits = await AuditApiService.getProjectAudits(project.id);
       const audits = Array.isArray(projectAudits?.audits) ? projectAudits.audits : [];
-      if (audits.length > 0 && audits[0].audit_session_id) {
+      if (audits.length > 0 && audits[0].id) {
         const latestAudit = audits[0];
         const auditGroupId = firstString(latestAudit.audit_group_id, latestAudit.technical_details?.audit_group_id) || undefined
 

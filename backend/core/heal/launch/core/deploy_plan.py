@@ -699,7 +699,21 @@ def build_adobe_deploy_plan(
     raw_heal_rows = heal_rows_from_context(heal_context)
     if raw_heal_rows:
         from core.contract.provenance import validate_heal_rows_for_publish
+        from core.heal.launch.core.contract_bridge import ensure_expected_contract_on_heal_row
         from env_defaults import env_adobe_heal_legacy_contract_publish_enabled
+
+        platform = str(
+            heal_context.get("platform")
+            or heal_context.get("heal_platform")
+            or heal_context.get("deploy_platform")
+            or ""
+        ).strip()
+        # Invent blueprint contracts before provenance so Auto Heal without saved
+        # Define Goals is not blocked on expected_contract_missing / legacy rows.
+        raw_heal_rows = [
+            ensure_expected_contract_on_heal_row(row, platform=platform or None)
+            for row in raw_heal_rows
+        ]
 
         define_goal_specs = _resolve_define_goal_specs_for_publish(
             project_data if isinstance(project_data, dict) else {},
@@ -736,6 +750,7 @@ def build_adobe_deploy_plan(
             allow_legacy_exception=legacy_exception_enabled,
             define_goals_confirmed=define_goals_confirmed,
             define_goal_specs=define_goal_specs,
+            platform=platform or None,
         )
         # Bridge Define Goals confirmation into trigger-mode inject inputs.
         # Without this, legacy prescription rows stay ``event_name_not_approved``

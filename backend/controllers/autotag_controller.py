@@ -3863,6 +3863,7 @@ async def trigger_gtm_implementation(
         db.commit()
 
         heal_context = {
+            "platform": "gtm",
             "issue_types": list(request.issue_types or []),
             "categories": list(request.categories or []),
             "scenario_ids": list(request.scenario_ids or []),
@@ -4139,6 +4140,7 @@ async def trigger_adobe_implementation(
             )
 
         heal_context_preview = {
+            "platform": "adobe_launch",
             "issue_types": list(request.issue_types or []),
             "categories": list(request.categories or []),
             "scenario_ids": list(request.scenario_ids or []),
@@ -4716,6 +4718,7 @@ def _build_aep_heal_context(request: Any, schema_details: Dict[str, Any], comple
     from core.platform.aep_websdk.config import resolve_aep_dataset_id
 
     heal_context = {
+        "platform": "aep_websdk",
         "issue_types": list(request.issue_types or []),
         "categories": list(request.categories or []),
         "scenario_ids": list(request.scenario_ids or []),

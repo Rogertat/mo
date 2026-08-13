@@ -48,8 +48,10 @@ import {
   AuditApiService, 
   AnalyticsPresenceAudit, 
   AnalyticsPresenceScenario,
-  formatAuditDate
+  formatAuditDate,
+  type WebsiteMenuResults,
 } from "@/lib/audit-api"
+import { AuditWebsiteMenuFirst } from "@/components/audit-website-menu-first"
 import { isAuditLivePartial, isAuditRunFinished } from "@/lib/audit-in-progress-polling"
 import { logUiResultsError, logUiResultsLoaded } from "@/lib/ui-scan-trace"
 import { auditWebSocket } from "@/services/audit-websocket"
@@ -1180,6 +1182,8 @@ export function AuditResults({
   const [auditData, setAuditData] = useState<AnalyticsPresenceAudit | null>(null)
   auditDataRef.current = auditData
   const [scenarios, setScenarios] = useState<AnalyticsPresenceScenario[]>([])
+  /** Menu-first payload from results-by-website-menu (boxes + labels, no URLs). */
+  const [websiteMenu, setWebsiteMenu] = useState<WebsiteMenuResults | null>(null)
   const [sessionWaitHint, setSessionWaitHint] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -1869,43 +1873,83 @@ export function AuditResults({
     return transformRecommendationForAuditType(backendRecommendation ?? '', resolvedAuditType)
   }
 
-  // Fetch audit data on mount / when ids change.
-  // Prefer by-id; fall back to session. Do not blank the UI when the same audit reloads.
+  // Menu-first: on open, only call results-by-website-menu (boxes + labels).
+  // Do not load by-id / scenarios / URL lists on this first paint.
   useEffect(() => {
     const loadGen = ++resultsLoadGenRef.current
     setError(null)
     setDisplayError(null)
     setSessionWaitHint(null)
+    setWebsiteMenu(null)
+    setAuditData(null)
+    setScenarios([])
+    setLoading(true)
     runFinishedNotifiedRef.current = false
 
-    const existing = auditDataRef.current
-    const sameAuditAlreadyLoaded = Boolean(
-      existing &&
-        ((auditId != null && existing.id === auditId) ||
-          (auditSessionId &&
-            String(existing.audit_session_id ?? "") === String(auditSessionId)))
-    )
-    if (!sameAuditAlreadyLoaded) {
-      setAuditData(null)
-      setScenarios([])
+    const loadMenuFirst = async (id: number) => {
+      try {
+        const menu = await AuditApiService.getResultsByWebsiteMenu(id)
+        if (loadGen !== resultsLoadGenRef.current) return
+        setWebsiteMenu(menu)
+        setError(null)
+        setDisplayError(null)
+        setLoading(false)
+        logUiResultsLoaded({
+          project_id: projectId ?? null,
+          count: 1,
+          status_summary: menu.boxes?.overall_status ?? null,
+          scan_id: null,
+          result_id: menu.audit_id ?? id,
+        })
+      } catch (err) {
+        if (loadGen !== resultsLoadGenRef.current) return
+        console.error("Error fetching website-menu results:", err)
+        logUiResultsError({
+          error: err instanceof Error ? err.message : "Failed to load audit results",
+          scan_id: null,
+        })
+        setError("Failed to load audit results")
+        setLoading(false)
+      }
     }
 
-    if (auditId) {
-      void fetchAuditData(auditId, { loadGen, allowSessionFallback: true })
-    } else if (auditSessionId) {
-      void fetchAuditBySessionId(auditSessionId, 0, loadGen)
-    } else {
-      setError("No audit data available. Please start a new audit.")
-      setLoading(false)
+    if (auditId != null && Number.isFinite(Number(auditId))) {
+      void loadMenuFirst(Number(auditId))
+      return
     }
-  }, [auditId, auditSessionId])
 
-  // If any path successfully loads audit data, clear residual error so the UI stays on results.
+    if (auditSessionId) {
+      // Website-menu endpoint needs a numeric audit id; resolve id once, then menu only.
+      void (async () => {
+        try {
+          const audit = await AuditApiService.getAuditBySessionId(auditSessionId)
+          if (loadGen !== resultsLoadGenRef.current) return
+          if (audit?.id) {
+            await loadMenuFirst(audit.id)
+            return
+          }
+          setError("Failed to load audit results")
+          setLoading(false)
+        } catch (err) {
+          if (loadGen !== resultsLoadGenRef.current) return
+          console.error("Error resolving audit id for website-menu:", err)
+          setError("Failed to load audit results")
+          setLoading(false)
+        }
+      })()
+      return
+    }
+
+    setError("No audit data available. Please start a new audit.")
+    setLoading(false)
+  }, [auditId, auditSessionId, projectId])
+
+  // If menu (or later audit data) loads, clear residual error.
   useEffect(() => {
-    if (!auditData) return
+    if (!websiteMenu && !auditData) return
     setError(null)
     setDisplayError(null)
-  }, [auditData?.id])
+  }, [websiteMenu?.audit_id, auditData?.id])
 
   // Live mode: while the audit is still RUNNING, poll for fresh partial results so the page
   // fills in page-by-page as each URL finishes. Auto-stops once the run is finished.
@@ -5317,15 +5361,13 @@ export function AuditResults({
   }
 
   // Full-page spinner only when we have nothing to show yet.
-  if ((loading || !healMappingsReady) && !auditData) {
+  if (loading && !websiteMenu && !auditData) {
     return (
       <div className="min-h-full max-w-full flex-1 space-y-6 overflow-x-hidden bg-white p-4 pt-6 md:p-8">
         <div className="flex items-center justify-center py-12">
         <div className="text-center max-w-md">
             <div className="mx-auto h-12 w-12 animate-spin rounded-full border-4 border-[#198754] border-t-transparent"></div>
-            <p className="mt-4 text-sm text-[#5F6368]">
-              {loading ? "Loading audit results..." : "Loading heal configuration..."}
-            </p>
+            <p className="mt-4 text-sm text-[#5F6368]">Loading audit results...</p>
             {sessionWaitHint ? (
               <p className="mt-3 text-xs leading-relaxed text-[#5F6368]">{sessionWaitHint}</p>
             ) : null}
@@ -5336,7 +5378,7 @@ export function AuditResults({
   }
 
   // Never replace already-loaded results with a full-page error (stale/failed secondary API).
-  if (displayError && !auditData) {
+  if (displayError && !websiteMenu && !auditData) {
     return (
       <div className="min-h-full max-w-full flex-1 space-y-6 overflow-x-hidden bg-white p-4 pt-6 md:p-8">
         <div className="flex items-center justify-center py-12">
@@ -5344,6 +5386,26 @@ export function AuditResults({
             <XCircle className="mx-auto h-12 w-12 text-[#C62828]" />
             <p className="mt-4 text-sm font-semibold text-[#202124]">Error Loading Results</p>
             <p className="mt-2 text-sm text-[#5F6368]">{displayError}</p>
+            <Button onClick={onBack} className="mt-4">Back to Dashboard</Button>
+          </div>
+        </div>
+      </div>
+    )
+  }
+
+  // First paint: website-menu boxes + labels only (no page URL / scenario APIs).
+  if (websiteMenu) {
+    return <AuditWebsiteMenuFirst results={websiteMenu} onBack={onBack} />
+  }
+
+  if (!auditData) {
+    return (
+      <div className="min-h-full max-w-full flex-1 space-y-6 overflow-x-hidden bg-white p-4 pt-6 md:p-8">
+        <div className="flex items-center justify-center py-12">
+          <div className="text-center">
+            <XCircle className="mx-auto h-12 w-12 text-[#C62828]" />
+            <p className="mt-4 text-sm font-semibold text-[#202124]">Error Loading Results</p>
+            <p className="mt-2 text-sm text-[#5F6368]">Failed to load audit results</p>
             <Button onClick={onBack} className="mt-4">Back to Dashboard</Button>
           </div>
         </div>

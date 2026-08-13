@@ -328,23 +328,131 @@ def _label_only_node(node: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
+def _scenario_status(scenario: Any) -> str:
+    if isinstance(scenario, dict):
+        return str(scenario.get("status") or "").strip().upper()
+    return str(getattr(scenario, "status", "") or "").strip().upper()
+
+
+def _scenario_source_url(scenario: Any, fallback: str = "") -> str:
+    if isinstance(scenario, dict):
+        raw = scenario.get("source_url") or fallback
+    else:
+        raw = getattr(scenario, "source_url", None) or fallback
+    return str(raw or "").strip()
+
+
+def build_diagnostic_boxes(
+    *,
+    audit: Any,
+    scenarios: Iterable[Any],
+) -> Dict[str, Any]:
+    """Nine Diagnostic UI boxes: score / pages / issues / date + Johari cards."""
+    scenario_list = list(scenarios or [])
+    accurate = mistracked = dark_data = unutilized = 0
+    unique_urls: set = set()
+    audit_url = str(getattr(audit, "url", "") or "")
+
+    for scenario in scenario_list:
+        status = _scenario_status(scenario)
+        if status == "PASS":
+            accurate += 1
+        elif status == "WARN":
+            mistracked += 1
+        elif status == "FAIL":
+            dark_data += 1
+        elif status == "ORPHAN":
+            unutilized += 1
+
+        raw_url = _scenario_source_url(scenario, audit_url)
+        if raw_url:
+            unique_urls.add(normalize_audit_url(raw_url))
+
+    overview = accurate + mistracked + dark_data + unutilized
+    total_issues_found = mistracked + dark_data + unutilized
+
+    evidence = getattr(audit, "evidence_summary", None) or {}
+    if not isinstance(evidence, dict):
+        evidence = {}
+    technical = getattr(audit, "technical_details", None) or {}
+    if not isinstance(technical, dict):
+        technical = {}
+    coverage = evidence.get("coverage_summary") or technical.get("coverage_summary") or {}
+    if not isinstance(coverage, dict):
+        coverage = {}
+    requested_urls = technical.get("requested_urls")
+    requested_count = len(requested_urls) if isinstance(requested_urls, list) else 0
+
+    total_pages_scanned = (
+        int(evidence.get("requested_pages") or 0)
+        or int(evidence.get("total_pages_scanned") or 0)
+        or int(coverage.get("urls_declared") or 0)
+        or requested_count
+        or len(unique_urls)
+    )
+
+    health = getattr(audit, "health_score", None)
+    try:
+        diagnostic_score = int(health) if health is not None else None
+    except (TypeError, ValueError):
+        diagnostic_score = None
+
+    created = getattr(audit, "created_date", None)
+    diagnosis_on = created.isoformat() if created is not None and hasattr(created, "isoformat") else None
+
+    overall_status = str(getattr(audit, "overall_status", "") or "").strip() or None
+
+    return {
+        "diagnostic_score": diagnostic_score,
+        "diagnostic_score_out_of": 100,
+        "overall_status": overall_status,
+        "total_pages_scanned": total_pages_scanned,
+        "total_issues_found": total_issues_found,
+        "diagnosis_on": diagnosis_on,
+        "overview": overview,
+        "accurate": accurate,
+        "mistracked": mistracked,
+        "dark_data": dark_data,
+        "unutilized": unutilized,
+    }
+
+
 def build_website_menu_labels(
     *,
     audit_id: int,
     audit_url: str,
     scenarios: Iterable[Any],
+    audit: Any = None,
 ) -> Dict[str, Any]:
-    """Labels-only view: section/child names under the domain (no scores/URLs)."""
+    """Labels + Diagnostic 9-box summary (scores/URLs stay on the /urls endpoint)."""
+    scenario_list = list(scenarios or [])
     tree = build_website_menu_tree(
         audit_id=audit_id,
         audit_url=audit_url,
-        scenarios=scenarios,
+        scenarios=scenario_list,
         include_pages=False,
     )
+    audit_obj = audit
+    if audit_obj is None:
+        # Minimal stand-in when callers only pass id/url (tests).
+        audit_obj = type(
+            "_AuditLite",
+            (),
+            {
+                "url": audit_url,
+                "health_score": None,
+                "overall_status": None,
+                "created_date": None,
+                "evidence_summary": {},
+                "technical_details": {},
+            },
+        )()
+
     return {
         "audit_id": tree["audit_id"],
         "audit_url": tree["audit_url"],
         "home_host": tree["home_host"],
+        "boxes": build_diagnostic_boxes(audit=audit_obj, scenarios=scenario_list),
         "labels": [_label_only_node(node) for node in tree["menu"]],
     }
 
@@ -371,6 +479,203 @@ def _label_matches(node: Dict[str, Any], query: str) -> bool:
     return False
 
 
+_ISSUE_TYPE_BY_STATUS = {
+    "PASS": "Accurate",
+    "WARN": "Mistracked",
+    "FAIL": "Dark Data",
+    "ORPHAN": "Unutilized",
+    "INFO": "Not Present",
+}
+
+
+def _scenario_as_dict(scenario: Any) -> Dict[str, Any]:
+    if isinstance(scenario, dict):
+        return dict(scenario)
+    if hasattr(scenario, "model_dump"):
+        try:
+            return dict(scenario.model_dump())
+        except Exception:
+            pass
+    out: Dict[str, Any] = {}
+    for key in (
+        "id",
+        "audit_id",
+        "scenario_id",
+        "scenario_title",
+        "status",
+        "evidence",
+        "details",
+        "recommendation",
+        "source_url",
+        "interaction_filter_key",
+        "category",
+        "ui_details",
+        "element_metadata",
+        "created_date",
+        "gap_code",
+        "expected_contract",
+        "observed_contract",
+        "prescriptive_mode",
+        "gap_details",
+        "detected_interaction_filter_key",
+        "runtime_interaction_filter_key",
+        "final_interaction_filter_key",
+    ):
+        if hasattr(scenario, key):
+            out[key] = getattr(scenario, key)
+    return out
+
+
+def _interaction_type_label(row: Dict[str, Any]) -> str:
+    meta = row.get("element_metadata") if isinstance(row.get("element_metadata"), dict) else {}
+    for key in (
+        "interaction_label",
+        "control_label",
+        "display_label",
+        "label",
+        "cta_label",
+    ):
+        value = meta.get(key)
+        if value is not None and str(value).strip():
+            return str(value).strip()
+
+    for key in (
+        "interaction_filter_key",
+        "final_interaction_filter_key",
+        "detected_interaction_filter_key",
+        "runtime_interaction_filter_key",
+    ):
+        raw = row.get(key)
+        if raw is not None and str(raw).strip():
+            return humanize_menu_label(str(raw).strip().replace("_", "-"))
+
+    category = row.get("category")
+    if category is not None and str(category).strip():
+        return humanize_menu_label(str(category).strip().replace("_", "-"))
+    return "—"
+
+
+def _metadata_display(row: Dict[str, Any]) -> str:
+    meta = row.get("element_metadata") if isinstance(row.get("element_metadata"), dict) else {}
+    for key in ("metadata_summary", "metadata", "section_label", "page_url"):
+        value = meta.get(key)
+        if value is not None and str(value).strip():
+            return str(value).strip()
+    return "Not Applicable"
+
+
+def serialize_scenario_result(scenario: Any) -> Dict[str, Any]:
+    """One Diagnostic table row (interaction / tracking event / issue type / fix)."""
+    from core.audit.prescriptive_audit_fields import enrich_scenario_api_dict
+
+    enriched = enrich_scenario_api_dict(_scenario_as_dict(scenario))
+    status = str(enriched.get("status") or "").strip().upper()
+    title = str(enriched.get("scenario_title") or "").strip()
+    details = enriched.get("details") or enriched.get("ui_details") or None
+    recommendation = enriched.get("recommendation") or ""
+    created = enriched.get("created_date")
+    if created is not None and hasattr(created, "isoformat"):
+        created = created.isoformat()
+
+    return {
+        "id": enriched.get("id"),
+        "scenario_id": enriched.get("scenario_id"),
+        "scenario_title": title,
+        "tracking_event": title,
+        "status": status or None,
+        "issue_type": _ISSUE_TYPE_BY_STATUS.get(status, status or "—"),
+        "interaction_type": _interaction_type_label(enriched),
+        "interaction_filter_key": enriched.get("interaction_filter_key")
+        or enriched.get("final_interaction_filter_key"),
+        "metadata": _metadata_display(enriched),
+        "detail": details if details not in (None, "") else None,
+        "details": details,
+        "technical_fix": recommendation,
+        "recommendation": recommendation,
+        "evidence": enriched.get("evidence") or [],
+        "category": enriched.get("category"),
+        "ui_details": enriched.get("ui_details"),
+        "element_metadata": enriched.get("element_metadata"),
+        "gap_code": enriched.get("gap_code"),
+        "expected_contract": enriched.get("expected_contract"),
+        "observed_contract": enriched.get("observed_contract"),
+        "gap_details": enriched.get("gap_details"),
+        "prescriptive_mode": enriched.get("prescriptive_mode"),
+        "source_url": enriched.get("source_url"),
+        "created_date": created,
+    }
+
+
+def _empty_url_counts() -> Dict[str, int]:
+    return {
+        "interactions": 0,
+        "accurate": 0,
+        "mistracked": 0,
+        "dark_data": 0,
+        "unutilized": 0,
+        "not_present": 0,
+        "unknown": 0,
+    }
+
+
+def _count_status_into(counts: Dict[str, int], status: str) -> None:
+    counts["interactions"] += 1
+    bucket = _STATUS_BUCKET.get((status or "").strip().upper())
+    if bucket in counts:
+        counts[bucket] += 1
+    else:
+        counts["unknown"] += 1
+
+
+def build_page_results(
+    *,
+    page_urls: Sequence[str],
+    scenarios: Iterable[Any],
+    audit_url: str = "",
+) -> List[Dict[str, Any]]:
+    """Group scenario results under each page URL (Diagnostic table shape)."""
+    wanted = [str(u) for u in page_urls if str(u).strip()]
+    if not wanted:
+        return []
+
+    wanted_set = set(wanted)
+    by_url: Dict[str, List[Dict[str, Any]]] = {url: [] for url in wanted}
+    counts_by_url: Dict[str, Dict[str, int]] = {
+        url: _empty_url_counts() for url in wanted
+    }
+
+    for scenario in scenarios or []:
+        raw_url = _scenario_source_url(scenario, audit_url)
+        if not raw_url:
+            continue
+        normalized = normalize_audit_url(str(raw_url))
+        if normalized not in wanted_set:
+            continue
+        row = serialize_scenario_result(scenario)
+        by_url[normalized].append(row)
+        _count_status_into(counts_by_url[normalized], str(row.get("status") or ""))
+
+    results: List[Dict[str, Any]] = []
+    for url in wanted:
+        counts = counts_by_url[url]
+        scenario_rows = by_url[url]
+        results.append(
+            {
+                "url": url,
+                "scenario_count": len(scenario_rows),
+                "interactions": counts["interactions"],
+                "accurate": counts["accurate"],
+                "mistracked": counts["mistracked"],
+                "dark_data": counts["dark_data"],
+                "unutilized": counts["unutilized"],
+                "not_present": counts["not_present"],
+                "unknown": counts["unknown"],
+                "scenarios": scenario_rows,
+            }
+        )
+    return results
+
+
 def build_website_menu_label_urls(
     *,
     audit_id: int,
@@ -379,15 +684,16 @@ def build_website_menu_label_urls(
     label: str,
     max_pages: Optional[int] = None,
 ) -> Optional[Dict[str, Any]]:
-    """URL list for one menu label (section or child).
+    """URL list + per-URL scenario results for one menu label (section or child).
 
     ``label`` may be a key (``loans``, ``loans/personal-loan``) or display name
     (``Loans``, ``Personal Loan``). Returns ``None`` when no matching label exists.
     """
+    scenario_list = list(scenarios or [])
     tree = build_website_menu_tree(
         audit_id=audit_id,
         audit_url=audit_url,
-        scenarios=scenarios,
+        scenarios=scenario_list,
         include_pages=True,
         max_pages_per_node=None,
     )
@@ -431,6 +737,12 @@ def build_website_menu_label_urls(
         truncated = len(pages) - max_pages
         pages = pages[:max_pages]
 
+    page_results = build_page_results(
+        page_urls=pages,
+        scenarios=scenario_list,
+        audit_url=audit_url,
+    )
+
     children_out: List[Dict[str, Any]] = []
     for child in matched.get("children") or []:
         if not isinstance(child, dict):
@@ -454,6 +766,11 @@ def build_website_menu_label_urls(
                 "state_distribution": child.get("state_distribution"),
                 "pages": child_pages,
                 "pages_truncated": child_truncated,
+                "page_results": build_page_results(
+                    page_urls=child_pages,
+                    scenarios=scenario_list,
+                    audit_url=audit_url,
+                ),
             }
         )
 
@@ -476,5 +793,6 @@ def build_website_menu_label_urls(
         "state_distribution": matched.get("state_distribution"),
         "pages": pages,
         "pages_truncated": truncated,
+        "page_results": page_results,
         "children": children_out,
     }

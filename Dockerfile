@@ -3,6 +3,8 @@
 #
 # Build from the backend directory (requirements.txt + main.py live there):
 #   docker build -f Dockerfile -t xdr-backend ./backend
+# Or from repo root using this file with backend context:
+#   docker build -f Dockerfile -t xdr-backend ./backend
 FROM python:3.12.9-slim-bookworm AS builder
 
 WORKDIR /app
@@ -40,8 +42,20 @@ ENV VNC_RESOLUTION=1280x800x24
 ENV VNC_PORT=5900
 ENV NOVNC_PORT=6080
 ENV HOME=/root
+ENV TZ=UTC
 # Phase 13 page worker concurrency (prefork -c). Override at runtime if needed.
 ENV AUDIT_PAGE_WORKERS=4
+# /api/run_audit + CDP defaults (headless background Chrome; dedicated queue)
+ENV AUDIT_BROWSER_ENGINE=nodriver
+ENV AUDIT_NODRIVER_HEADLESS=true
+ENV AUDIT_RUN_AUDIT_QUEUE=run-audit
+ENV AUDIT_RUN_AUDIT_BEACON_WAIT_S=0.7
+ENV AUDIT_RUN_AUDIT_BEACON_MISS_S=0.35
+ENV AUDIT_RUN_AUDIT_PROGRESS_EVERY=5
+ENV AUDIT_RUN_AUDIT_SCENARIO_COMMIT_EVERY=5
+# Debian chromium package path (nodriver / Chrome-looking binary)
+ENV CHROME_BIN=/usr/bin/chromium
+ENV BROWSER_EXECUTABLE_PATH=/usr/bin/chromium
 
 WORKDIR /app
 
@@ -87,7 +101,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     websockify \
     # Clean up apt caches immediately
     && apt-get clean \
-    && rm -rf /var/lib/apt/lists/*
+    && rm -rf /var/lib/apt/lists/* \
+    # Nodriver looks for google-chrome; Debian ships chromium
+    && (test -x /usr/bin/chromium && ln -sf /usr/bin/chromium /usr/bin/google-chrome || true) \
+    && (test -x /usr/bin/chromium && ln -sf /usr/bin/chromium /usr/bin/google-chrome-stable || true)
 
 # Copy all installed Python packages from the builder stage
 # This will include pydantic, playwright, and ujson, all built for glibc.
@@ -110,6 +127,7 @@ COPY ./ /app
 
 # Embed supervisord.conf — mirrors run-backend + run-audit-worker + run-audit-beat
 # Phase 13: control / discovery / page (prefork) / beat as separate processes.
+# /api/run_audit consumer listens on dedicated run-audit queue (not default celery).
 RUN mkdir -p /etc/supervisor/conf.d/
 RUN cat <<'EOF' > /etc/supervisor/conf.d/supervisord.conf
 [supervisord]
@@ -197,9 +215,9 @@ stdout_logfile_maxbytes=0
 stderr_logfile=/dev/stderr
 stderr_logfile_maxbytes=0
 
-; Analytics presence consumer (core.celery_audit_consumer)
+; Analytics presence consumer for POST /api/run_audit (dedicated run-audit queue)
 [program:audit_consumer]
-command=python -m celery -A core.celery_audit_consumer.app worker -l info --pool=solo -n audit-consumer@%%h
+command=python -m celery -A core.celery_audit_consumer.app worker -l info --pool=solo -Q %(ENV_AUDIT_RUN_AUDIT_QUEUE)s -n audit-consumer@%%h
 directory=/app
 autorestart=true
 priority=20
