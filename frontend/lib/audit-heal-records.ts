@@ -106,6 +106,7 @@ export type HealVerificationResult = {
     data_layer_runtime?: boolean
     network_beacon?: boolean
     payload_mapping?: boolean
+    data_layer_correlation?: boolean
   }
   proofErrors?: string[]
   afterDetails?: string
@@ -263,7 +264,8 @@ const VERIFICATION_STATUS_RANK: Record<string, number> = {
   failed: 3,
   inconclusive: 2,
   // Optimistic client "verifying" must lose to backend PUBLISHED_UNVERIFIED
-  // (proof skipped / not scheduled) so the UI does not spin forever.
+  // (proof skipped / not scheduled) so a refresh does not spin forever.
+  // Active post-heal proof re-stamps verifying after merge (see markHealRecordsVerifying).
   published_unverified: 1,
   verifying: 0,
   pending: 0,
@@ -652,11 +654,11 @@ export function saveHealRecordsForBatch(
   const existing = readHealRecords(projectId)
   const healedAt = new Date().toISOString()
   const actorFields = healActorEventFields()
-  // GTM post-heal runtime proof is off by default — avoid "verifying" rows that
-  // the UI later surfaces as Verification failed after a skipped/failed proof call.
-  // AEP still uses verifying while deferred Edge proof runs.
+  // GTM / Launch / AEP all start as verifying while post-heal runtime proof runs.
   const initialVerificationStatus: HealVerificationStatus =
-    batch.platform === "aep_websdk" || batch.platform === "adobe_launch"
+    batch.platform === "aep_websdk" ||
+    batch.platform === "adobe_launch" ||
+    batch.platform === "gtm"
       ? "verifying"
       : "published_unverified"
   batch.rowKeys.forEach((key) => {
@@ -694,6 +696,24 @@ export function saveHealRecordsForBatch(
     }
   })
   writeHealRecords(projectId, existing)
+}
+
+/** Re-apply verifying after a backend merge that flattened to PUBLISHED_UNVERIFIED. */
+export function markHealRecordsVerifying(projectId: number, rowKeys: string[]): void {
+  if (!projectId || !rowKeys.length) return
+  const existing = readHealRecords(projectId)
+  let changed = false
+  for (const key of rowKeys) {
+    const record = existing[key]
+    if (!record || record.rolledBack) continue
+    if (record.verificationStatus === "verifying") continue
+    // Only lift publish-without-proof / empty — never clobber a finished proof.
+    const status = String(record.verificationStatus ?? "").toLowerCase()
+    if (status && status !== "published_unverified" && status !== "pending") continue
+    existing[key] = { ...record, verificationStatus: "verifying" }
+    changed = true
+  }
+  if (changed) writeHealRecords(projectId, existing)
 }
 
 export function updateHealRecordVerification(

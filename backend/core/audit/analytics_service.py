@@ -3,6 +3,7 @@ import os
 import sys
 import platform
 from datetime import datetime
+from models.base import utc_now
 import uuid
 import logging
 from collections import deque, defaultdict
@@ -150,7 +151,7 @@ log_lock = threading.Lock()
 
 def add_job_log(job_id: str, level: str, message: str):
     """Thread-safe log addition"""
-    timestamp = datetime.now().strftime("%I:%M:%S %p")
+    timestamp = utc_now().strftime("%I:%M:%S %p")
     log_entry = f"[{timestamp}] {level.upper()}: {message}"
     
     with log_lock:
@@ -658,7 +659,7 @@ class AsyncAnalyticsCollector:
                     self.secure_temp_dir = create_secure_temp_subdir(f"xdr_screenshots_{self.job_id}")
                 
                 # Generate secure filename with timestamp
-                timestamp = datetime.now().strftime('%H%M%S_%f')[:-3]  # Include milliseconds
+                timestamp = utc_now().strftime('%H%M%S_%f')[:-3]  # Include milliseconds
                 filename = f"screenshot_{self.job_id}_{step}_{timestamp}.png"
                 screenshot_path = self.secure_temp_dir / filename
                 
@@ -1344,7 +1345,7 @@ class AnalyticsTestRunner:
             job_status[self.job_id] = {
                 "status": "running",
                 "message": "Starting analytics data collection...",
-                "started_at": datetime.now().isoformat()
+                "started_at": utc_now().isoformat()
             }
             
             # Log initial information
@@ -1390,7 +1391,7 @@ class AnalyticsTestRunner:
             job_status[self.job_id].update({
                 "status": "completed",
                 "message": "Analytics testing completed successfully",
-                "completed_at": datetime.now().isoformat()
+                "completed_at": utc_now().isoformat()
             })
             
             add_job_log(self.job_id, "SUCCESS", "Analytics testing job completed successfully!")
@@ -1587,7 +1588,7 @@ class AnalyticsTestRunner:
         job_status[self.job_id].update({
             "status": "failed",
             "message": f"Error: {error_message}",
-            "completed_at": datetime.now().isoformat(),
+            "completed_at": utc_now().isoformat(),
             "error_details": error_details
         })
         
@@ -1728,7 +1729,7 @@ async def get_job_logs(job_id: str, limit: int = 100):
         "job_id": job_id,
         "logs": logs,
         "total_logs": len(job_logs[job_id]),
-        "last_updated": datetime.now().isoformat()
+        "last_updated": utc_now().isoformat()
     }
 
 class LogStreamer:
@@ -1750,7 +1751,7 @@ class LogStreamer:
             if len(current_logs) > last_count:
                 new_logs = current_logs[last_count:]
                 for log in new_logs:
-                    yield f"data: {json.dumps({'log': log, 'timestamp': datetime.now().isoformat()})}\n\n"
+                    yield f"data: {json.dumps({'log': log, 'timestamp': utc_now().isoformat()})}\n\n"
                 last_count = len(current_logs)
             
             # Check if job is finished

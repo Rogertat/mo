@@ -77,8 +77,11 @@ describe("audit-gtm-heal-verify", () => {
     expect(
       buildGtmVerificationBanner({
         verificationStatuses: ["verified", "verified"],
-      })?.kind
-    ).toBe("passed")
+      })
+    ).toEqual({
+      kind: "passed",
+      message: "Verification passed for 2 interactions.",
+    })
     expect(
       buildGtmVerificationBanner({
         verificationStatuses: ["failed", "failed"],

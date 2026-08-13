@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import { useRegionalTime } from "@/context/regional-time-context";
 import { useParams, useSearchParams, useNavigate } from "react-router-dom";
 import {
   Card,
@@ -26,6 +27,7 @@ import { toast } from "@/components/ui/use-toast";
 import {
   getImplementationStatus,
   ImplementationStatus,
+  ImplementationStep,
   pollImplementationStatus,
   PollImplementationResponse,
   fetchActiveImplementations,
@@ -73,6 +75,7 @@ interface Log {
 }
 
 export default function AutoTagProcessPage() {
+  const { formatTime } = useRegionalTime();
   const { id } = useParams();
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
@@ -158,7 +161,7 @@ export default function AutoTagProcessPage() {
       level,
       message,
     };
-    setLogs((prevLogs) => [...prevLogs, newLog]);
+    setLogs((prevLogs: Log[]) => [...prevLogs, newLog]);
   };
 
   // Helper function to check if a step is completed
@@ -432,12 +435,12 @@ export default function AutoTagProcessPage() {
       typeof implementationId === "string" &&
       implementationId.toLowerCase().startsWith("gtm_impl_");
     const isAepWebSdkImplementation =
-      !!implementationStatus?.steps?.some((s) =>
+      !!implementationStatus?.steps?.some((s: ImplementationStep) =>
         String(s?.id ?? "")
           .toLowerCase()
           .includes("tenant_id")
       ) ||
-      !!implementationStatus?.steps?.some((s) =>
+      !!implementationStatus?.steps?.some((s: ImplementationStep) =>
         String(s?.name ?? "").toLowerCase().includes("tenant id")
       );
 
@@ -528,10 +531,10 @@ export default function AutoTagProcessPage() {
     if (!minifiedScriptUrl) {
       if (isAepWebSdkImplementation) {
         const schemaStep = implementationStatus?.steps?.find(
-          (s) => String(s?.id ?? "").toLowerCase() === "schema"
+          (s: ImplementationStep) => String(s?.id ?? "").toLowerCase() === "schema"
         );
         const datasetStep = implementationStatus?.steps?.find(
-          (s) => String(s?.id ?? "").toLowerCase() === "dataset"
+          (s: ImplementationStep) => String(s?.id ?? "").toLowerCase() === "dataset"
         );
         const schemaTitle = (schemaStep as any)?.result?.schema_title as string | undefined;
         const datasetName = (datasetStep as any)?.result?.dataset_name as string | undefined;
@@ -812,7 +815,7 @@ export default function AutoTagProcessPage() {
     const isGtmImplementation =
       typeof implementationId === "string" &&
       implementationId.toLowerCase().startsWith("gtm_impl_");
-    const hasServerStepIds = !!implementationStatus?.steps?.some((s) =>
+    const hasServerStepIds = !!implementationStatus?.steps?.some((s: ImplementationStep) =>
       [
         "configure_server_container",
         "ensure_server_client",
@@ -871,7 +874,7 @@ export default function AutoTagProcessPage() {
                   Waiting for deployment logs...
                 </p>
               ) : (
-                logs.map((log, index) => {
+                logs.map((log: Log, index: number) => {
                   let logLevelColor;
                   if (log.level === "ERROR") {
                     logLevelColor = "text-red-600";
@@ -886,7 +889,7 @@ export default function AutoTagProcessPage() {
                   return (
                     <div key={`${log.timestamp}-${index}`} className="whitespace-pre-wrap">
                       <span className="text-gray-500">
-                        [{new Date(log.timestamp).toLocaleTimeString()}]
+                        [{formatTime(log.timestamp)}]
                       </span>{" "}
                       <span className={`font-semibold ${logLevelColor}`}>
                         {log.level}:

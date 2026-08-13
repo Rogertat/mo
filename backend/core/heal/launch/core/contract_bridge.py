@@ -234,17 +234,20 @@ def _trigger_and_beacon_for_spec(
 
     trigger_types = spec.get("trigger_types") or set()
     metric_interaction = derive_metric_interaction_type(spec)
+    filter = str(filter_key or "").strip().lower()
     if (
         PAGELOAD_CANONICAL in trigger_types
         or bool(spec.get("has_pageload_trigger"))
-        or filter_key == "page_load"
+        or filter == "page_load"
         or metric_interaction == LABEL_PAGE_LOAD
     ):
         return LABEL_PAGE_LOAD, "page"
     if metric_interaction == "Form":
         return "Focus", "link"
-    if metric_interaction == "Scroll":
+    if metric_interaction == "Scroll" or "scroll" in filter:
         return "Scroll", "link"
+    if metric_interaction == "Hover" or "hover" in filter:
+        return "Hover", "link"
     return "Click", "link"
 
 

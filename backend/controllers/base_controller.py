@@ -72,6 +72,7 @@ from core.jobs.audit_enqueue_contract import (
     log_audit_trace,
 )
 from core.jobs.enqueue_scan import TRIGGER_MANUAL, TRIGGER_RUN_NOW
+from core.celery_audit_consumer import handle, handle_multiple_urls
 import json
 import traceback
 import logging
@@ -3662,7 +3663,7 @@ async def save_config_file(request: Request):
         return {
             "status": "success",
             "message": "Config file updated successfully",
-            "timestamp": datetime.now().isoformat()
+            "timestamp": utc_now().isoformat()
         }
         
     except Exception as e:
@@ -3806,7 +3807,7 @@ def update_audit(
         db_audit.status = audit_update.status
     
     # Update the updated_date
-    db_audit.updated_date = datetime.now()
+    db_audit.updated_date = utc_now()
     
     db.add(db_audit)
     db.commit()
@@ -4752,7 +4753,7 @@ def update_audit_log(audit_log_id: int, audit_log_update: AuditLogUpdate, db: Se
         db_audit_log.full_analysis = audit_log_update.full_analysis
     
     # Update the updated_date
-    db_audit_log.updated_date = datetime.now()
+    db_audit_log.updated_date = utc_now()
     
     db.add(db_audit_log)
     db.commit()
@@ -5068,6 +5069,48 @@ async def run_analytics_presence_audit(
         current_user,
         trigger=TRIGGER_MANUAL,
         schedule_id=None,
+    )
+
+
+@router.post(
+    "/api/run_audit",
+    response_model=AnalyticsPresenceAuditResponse,
+    tags=["AnalyticsPresenceAudit"],
+)
+async def audit_page(
+    request: AnalyticsPresenceAuditRequest,
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(get_current_user),
+) -> AnalyticsPresenceAuditResponse:
+    audit_session_id = f"audit_{uuid.uuid4()}"
+    record = insert_running_presence_audit(
+        db,
+        request=request,
+        platform=request.audit_types[0],
+        audit_session_id=audit_session_id,
+        primary_url=request.url,
+        audit_group_id=None,
+        audit_types_requested=None,
+    )
+    audit_id = int(record.id)
+    task_payload = json.dumps(
+        {
+            "request": request.model_dump(mode="json"),
+            "audit_id": audit_id,
+            "audit_session_id": audit_session_id,
+        }
+    )
+    if request.scan_type == SCAN_TYPE_DEEP or request.urls:
+        handle_multiple_urls.delay(task_payload)
+    else:
+        handle.delay(task_payload)
+    return AnalyticsPresenceAuditResponse(
+        audit_session_id=audit_session_id,
+        status="RUNNING",
+        message="Audit started successfully",
+        audit_id=audit_id,
+        task_id=None,
+        supported_interaction_keys=None,
     )
 
 
@@ -5461,7 +5504,7 @@ def get_analytics_presence_audit_dashboard(
             )
 
     def _build_summary(rows: List[Dict[str, Any]], *, row_count: int) -> Dict[str, Any]:
-        now = datetime.utcnow()
+        now = utc_now()
         month_start = datetime(now.year, now.month, 1)
         quarter_month = ((now.month - 1) // 3) * 3 + 1
         quarter_start = datetime(now.year, quarter_month, 1)
@@ -5881,31 +5924,17 @@ def get_analytics_presence_audit_scenarios(audit_id: int, db: Session = Depends(
 @router.get(
     "/api/analytics-presence-audit/{audit_id}/results-by-website-menu",
     tags=["AnalyticsPresenceAudit"],
-    summary="Results by website menu (URL hierarchy)",
+    summary="Website menu labels for an audit (no URL lists)",
 )
 def get_analytics_presence_results_by_website_menu(
     audit_id: int,
-    include_pages: bool = Query(
-        True,
-        description="Include page URL lists under each menu leaf (Home / Personal Loan / …).",
-    ),
-    max_pages_per_node: Optional[int] = Query(
-        None,
-        ge=1,
-        le=5000,
-        description="Optional cap on pages returned per menu node (full url count still reported).",
-    ),
     db: Session = Depends(get_db_readonly),
 ):
-    """Segregate existing audit ``source_url`` rows into a website-menu tree.
+    """Return website-menu **labels only** for an audit (sorted by URL count desc).
 
-    Example for ``https://xerago.ai/`` + loan product URLs:
-
-    - **Home** → only the site root (``xerago.ai``)
-    - **Loans → Personal Loan / Car Loan / …** → URLs under ``/loans/...``
-
-    Metrics match Johari labels: Accurate (PASS), Mistracked (WARN),
-    Dark Data (FAIL), Unutilized (ORPHAN).
+    Response is label names/keys only (e.g. Home, Loans → Personal Loan).
+    Scores, state distribution, and page URLs come from
+    ``GET .../results-by-website-menu/urls?label=...``.
     """
     audit = db.get(AnalyticsPresenceAuditDB, audit_id)
     if audit is None:
@@ -5918,15 +5947,70 @@ def get_analytics_presence_results_by_website_menu(
     )
     scenarios = db.exec(statement).all()
 
-    from core.audit.website_menu_results import build_website_menu_tree
+    from core.audit.website_menu_results import build_website_menu_labels
 
-    return build_website_menu_tree(
+    return build_website_menu_labels(
         audit_id=int(audit.id),
         audit_url=str(audit.url or ""),
         scenarios=scenarios,
-        include_pages=include_pages,
-        max_pages_per_node=max_pages_per_node,
     )
+
+
+@router.get(
+    "/api/analytics-presence-audit/{audit_id}/results-by-website-menu/urls",
+    tags=["AnalyticsPresenceAudit"],
+    summary="URL list for one website-menu label",
+)
+def get_analytics_presence_website_menu_label_urls(
+    audit_id: int,
+    label: str = Query(
+        ...,
+        min_length=1,
+        description=(
+            "Menu label key or display name, e.g. ``loans``, ``Loans``, "
+            "``loans/personal-loan``, or ``Personal Loan``."
+        ),
+    ),
+    max_pages: Optional[int] = Query(
+        None,
+        ge=1,
+        le=10000,
+        description="Optional cap on returned page URLs (full url count still reported).",
+    ),
+    db: Session = Depends(get_db_readonly),
+):
+    """Return the sub-URL list for one website-menu label under an audit.
+
+    Pass the ``key`` or ``label`` from the labels endpoint. Parent labels return
+    all pages under that section (and child breakdown); child labels return that
+    leaf's pages only.
+    """
+    audit = db.get(AnalyticsPresenceAuditDB, audit_id)
+    if audit is None:
+        raise HTTPException(status_code=404, detail=MSG_AUDIT_NOT_FOUND)
+
+    statement = (
+        select(AnalyticsPresenceScenarioDB)
+        .where(AnalyticsPresenceScenarioDB.audit_id == audit_id)
+        .order_by(AnalyticsPresenceScenarioDB.id)
+    )
+    scenarios = db.exec(statement).all()
+
+    from core.audit.website_menu_results import build_website_menu_label_urls
+
+    result = build_website_menu_label_urls(
+        audit_id=int(audit.id),
+        audit_url=str(audit.url or ""),
+        scenarios=scenarios,
+        label=label,
+        max_pages=max_pages,
+    )
+    if result is None:
+        raise HTTPException(
+            status_code=404,
+            detail=f"No website-menu label matched '{label}' for audit {audit_id}.",
+        )
+    return result
 
 
 @router.get(

@@ -472,41 +472,6 @@ async function installAuditMocks(page: Page, options: AuditMockOptions = {}) {
     return list.filter((p) => rowStatus(p) === wanted)
   }
 
-  const startMultiPlatformRun = (
-    project: (typeof state.projects)[number] | undefined,
-    auditTypes: string[],
-    body: Record<string, unknown>
-  ) => {
-    const groupId = `group-e2e-${state.runCalls}`
-    const platforms = auditTypes.map((auditType, index) => {
-      const sessionId = `sess-new-${auditType}-${Date.now()}-${index}`
-      const auditId = 9100 + state.runCalls * 10 + index
-      return {
-        audit_type: auditType,
-        audit_session_id: sessionId,
-        audit_id: auditId,
-        status: "RUNNING",
-      }
-    })
-    if (project) {
-      project.audits = platforms.map((slot) => ({
-        id: slot.audit_id,
-        audit_session_id: slot.audit_session_id,
-        audit_group_id: groupId,
-        overall_status: "RUNNING",
-        status: "RUNNING",
-        health_score: 0,
-        created_date: new Date().toISOString(),
-        technical_details: {
-          audit_type: slot.audit_type,
-          scan_type: body.scan_type ?? "tag_scan",
-          audit_group_id: groupId,
-        },
-      }))
-    }
-    return { groupId, platforms }
-  }
-
   const startSinglePlatformRun = (
     project: (typeof state.projects)[number] | undefined,
     auditTypes: string[],
@@ -516,20 +481,19 @@ async function installAuditMocks(page: Page, options: AuditMockOptions = {}) {
     const sessionId = `sess-new-${Date.now()}`
     const auditId = 9000 + state.runCalls
     if (project) {
-      project.audits = [
-        {
-          id: auditId,
-          audit_session_id: sessionId,
-          overall_status: "RUNNING",
-          status: "RUNNING",
-          health_score: 0,
-          created_date: new Date().toISOString(),
-          technical_details: {
-            audit_type: auditTypes[0] ?? "launch",
-            scan_type: body.scan_type ?? "tag_scan",
-          },
+      const audit = {
+        id: auditId,
+        audit_session_id: sessionId,
+        overall_status: "RUNNING",
+        status: "RUNNING",
+        health_score: 0,
+        created_date: new Date().toISOString(),
+        technical_details: {
+          audit_type: auditTypes[0] ?? "launch",
+          scan_type: body.scan_type ?? "tag_scan",
         },
-      ]
+      }
+      project.audits = [...(project.audits ?? []), audit]
     }
     return { sessionId, auditId, projectId }
   }
@@ -737,7 +701,7 @@ async function installAuditMocks(page: Page, options: AuditMockOptions = {}) {
       return true
     },
     async ({ route, path, method, request }) => {
-      if (!(path.includes("/analytics-presence-audit/run") && method === "POST")) return false
+      if (!(path.includes("/run_audit") && method === "POST")) return false
       state.runCalls += 1
       state.lastRunBody = request.postDataJSON()
       if (options.runFail) {
@@ -748,15 +712,6 @@ async function installAuditMocks(page: Page, options: AuditMockOptions = {}) {
       const projectId = Number(body.project_id || 102)
       const auditTypes = resolveRunAuditTypes(body)
       const project = state.projects.find((p) => p.id === projectId)
-      if (auditTypes.length > 1) {
-        const { groupId, platforms } = startMultiPlatformRun(project, auditTypes, body)
-        await fulfill(route, {
-          audit_group_id: groupId,
-          platforms,
-          message: "Multi-platform audit started",
-        })
-        return true
-      }
       const started = startSinglePlatformRun(project, auditTypes, body, projectId)
       await fulfill(route, {
         audit_id: started.auditId,

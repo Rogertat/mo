@@ -90,7 +90,7 @@ export function AnalyticsPresenceAudit({ projectId, projectName }: AnalyticsPres
       setRunningAudit(true)
       setError(null)
 
-      const result = await AuditApiService.runAnalyticsPresenceAudit({
+      const result = await AuditApiService.runAuditPage({
         project_id: projectId,
         url: newAuditUrl,
         enable_proxy_rotation: true,

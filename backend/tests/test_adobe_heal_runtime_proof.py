@@ -137,7 +137,24 @@ def test_derive_analytics_proof_status_failed_without_beacon():
     )
 
 
-def test_derive_analytics_proof_status_partial_missing_evars():
+def test_derive_analytics_proof_status_dl_correlation_without_beacon_still_fails():
+    """Network-signal-only: DL healCorrelationId alone does not verify without /b/ss/."""
+    assert (
+        derive_analytics_proof_status(
+            data_layer_pass=True,
+            beacon_present=False,
+            payload_complete=False,
+            audit_improved=True,
+            library_build_skipped=False,
+            requires_data_layer=False,
+            data_layer_correlation=True,
+        )
+        == "failed"
+    )
+
+
+def test_derive_analytics_proof_status_beacon_present_verified_even_if_payload_incomplete():
+    """Network-signal-only: /b/ss/ present → verified; payload mapping is optional."""
     assert (
         derive_analytics_proof_status(
             data_layer_pass=True,
@@ -146,11 +163,25 @@ def test_derive_analytics_proof_status_partial_missing_evars():
             audit_improved=True,
             library_build_skipped=False,
         )
-        == "partial"
+        == "verified"
     )
 
 
-def test_derive_analytics_proof_status_strict_payload_fails_incomplete():
+def test_derive_analytics_proof_status_beacon_present_verified_even_without_audit_improved():
+    """AEP parity: network signal alone is enough — audit_improved is diagnostic."""
+    assert (
+        derive_analytics_proof_status(
+            data_layer_pass=False,
+            beacon_present=True,
+            payload_complete=False,
+            audit_improved=False,
+            library_build_skipped=False,
+        )
+        == "verified"
+    )
+
+
+def test_derive_analytics_proof_status_strict_payload_does_not_block_beacon():
     assert (
         derive_analytics_proof_status(
             data_layer_pass=True,
@@ -160,7 +191,7 @@ def test_derive_analytics_proof_status_strict_payload_fails_incomplete():
             library_build_skipped=False,
             strict_payload=True,
         )
-        == "failed"
+        == "verified"
     )
     assert (
         derive_analytics_proof_status(
@@ -172,7 +203,7 @@ def test_derive_analytics_proof_status_strict_payload_fails_incomplete():
             requires_data_layer=False,
             strict_payload=True,
         )
-        == "failed"
+        == "verified"
     )
 
 
@@ -190,7 +221,7 @@ def test_derive_analytics_proof_status_adobe_only_without_data_layer():
     )
 
 
-def test_derive_analytics_proof_status_adobe_only_partial_without_payload():
+def test_derive_analytics_proof_status_adobe_only_beacon_without_payload_verified():
     assert (
         derive_analytics_proof_status(
             data_layer_pass=False,
@@ -200,7 +231,7 @@ def test_derive_analytics_proof_status_adobe_only_partial_without_payload():
             library_build_skipped=False,
             requires_data_layer=False,
         )
-        == "partial"
+        == "verified"
     )
 
 

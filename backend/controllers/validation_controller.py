@@ -14,6 +14,7 @@ import os
 from datetime import datetime
 from pathlib import Path
 from dotenv import load_dotenv
+from models.base import utc_now
 
 # Ensure validation endpoints see backend/.env consistently (dev + prod)
 _BACKEND_ROOT = Path(__file__).resolve().parent.parent
@@ -90,7 +91,7 @@ async def validation_health():
         return {
             "status": "healthy",
             "service": SERVICE_NAME,
-            "timestamp": datetime.now().isoformat(),
+            "timestamp": utc_now().isoformat(),
             "services": {
                 "AsyncDataLayerService": "available",
                 "ExactValidationService": "available",
@@ -108,7 +109,7 @@ async def validation_health():
         return {
             "status": "unhealthy",
             "service": SERVICE_NAME, 
-            "timestamp": datetime.now().isoformat(),
+            "timestamp": utc_now().isoformat(),
             "error": str(e)
         }
 
@@ -391,7 +392,7 @@ async def get_validation_status():
             "status": "/api/validation/status",
         },
         "output_files": [f"output/{SUMMARY_REPORT_FILENAME}", f"output/{ERROR_LOG_FILENAME}"],
-        "timestamp": datetime.now().isoformat()
+        "timestamp": utc_now().isoformat()
     }
 
 @router.post("/validate-custom")
@@ -548,10 +549,10 @@ async def validate_batch(
             })
     
     return {
-        "batch_id": f"batch_{int(datetime.now().timestamp())}",
+        "batch_id": f"batch_{int(utc_now().timestamp())}",
         "total_urls": len(urls),
         "results": results,
-        "timestamp": datetime.now().isoformat()
+        "timestamp": utc_now().isoformat()
     }
 
 # Export the router for use in main app

@@ -9,6 +9,7 @@ REM orchestrator / watchdog / aggregate on audit-control.
 REM Loads backend/.env (REDIS_URL, AUDIT_DEEP_DURABLE_ORCHESTRATION, AUDIT_PAGE_WORKERS).
 REM Optional file logs: ENABLE_CELERY_LOGS=true -> backend/logs/celery/ (default off).
 cd /d "%~dp0backend"
+set TZ=UTC
 if exist "venv1\Scripts\activate.bat" call venv1\Scripts\activate.bat
 
 set "PY_EXE=py"
@@ -23,12 +24,15 @@ echo.
 echo Starting control-plane worker (orchestrator + aggregate; NO discovery)...
 start "audit-control" "%PY_EXE%" -m celery -A core.jobs.audit_celery_app.audit_celery_app worker -Q audit-orchestrator,audit-aggregate -l info -c 1 --pool=solo --prefetch-multiplier=1 -n audit-control@%%h
 
-echo Starting discovery worker (audit.discover_urls / CDP BFS)...
-start "audit-discovery" "%PY_EXE%" -m celery -A core.jobs.audit_celery_app.audit_celery_app worker -Q audit-discovery -l info -c 1 --pool=solo --prefetch-multiplier=1 -n audit-discovery@%%h
+@REM echo Starting discovery worker (audit.discover_urls / CDP BFS)...
+@REM REM --without-gossip: solo pool blocks during CDP BFS; gossip heartbeats stall and
+@REM REM Celery logs false "Substantial drift" warnings (not real NTP skew).
+@REM start "audit-discovery" "%PY_EXE%" -m celery -A core.jobs.audit_celery_app.audit_celery_app worker -Q audit-discovery -l info -c 1 --pool=solo --prefetch-multiplier=1 --without-gossip -n audit-discovery@%%h
 
 echo Starting %AUDIT_PAGE_WORKERS% page worker(s) on queue audit-page...
 for /L %%i in (1,1,%AUDIT_PAGE_WORKERS%) do (
-  start "audit-page-%%i" "%PY_EXE%" -m celery -A core.jobs.audit_celery_app.audit_celery_app worker -Q audit-page -l info -c 1 --pool=solo --prefetch-multiplier=1 -n audit-page-%%i@%%h
+  REM --without-gossip: Chrome page scans block the solo pool; gossip would miss beats.
+  start "audit-page-%%i" "%PY_EXE%" -m celery -A core.jobs.audit_celery_app.audit_celery_app worker -Q audit-page -l info -c 1 --pool=solo --prefetch-multiplier=1 --without-gossip -n audit-page-%%i@%%h
 )
 
 echo.
@@ -46,4 +50,7 @@ echo Run: python -m core.jobs.audit_worker_health  and require workers.foreign =
 echo Linux prod example:
 echo   celery -A core.jobs.audit_celery_app.audit_celery_app worker -Q audit-discovery -l info --pool=solo -c 1 -n audit-discovery@%%%%h
 echo   celery -A core.jobs.audit_celery_app.audit_celery_app worker -Q audit-page -l info --pool=prefork -c %%AUDIT_PAGE_WORKERS%%
+
+echo Starting analytics presence consumer (core.celery_audit_consumer)...
+start "audit-consumer" "%PY_EXE%" -m celery -A core.celery_audit_consumer.app worker -l info --pool=solo -n audit-consumer@%%h
 pause

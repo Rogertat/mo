@@ -26,6 +26,7 @@ import re
 import threading
 import time
 from datetime import datetime
+from models.base import utc_now
 from pathlib import Path
 from typing import Any, Dict, Optional
 
@@ -95,7 +96,7 @@ def _short_property(property_id) -> str:
 
 
 def _now() -> datetime:
-    return datetime.now()
+    return utc_now()
 
 
 def _ts() -> str:

@@ -12,6 +12,7 @@ import json
 from datetime import datetime
 
 from database import get_db, get_db_session
+from models.base import utc_now
 from core.realtime.websocket_manager import websocket_manager
 from core.audit.logger import AuditLogManager
 from middleware.websocket_auth import get_websocket_auth_middleware
@@ -166,7 +167,7 @@ async def test_websocket_endpoint():
     return {
         "status": "success",
         "message": "WebSocket routes are working",
-        "timestamp": datetime.now().isoformat()
+            "timestamp": utc_now().isoformat()
     }
 
 @router.websocket("/test")

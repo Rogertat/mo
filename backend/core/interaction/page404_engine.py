@@ -8,6 +8,7 @@ import logging
 from typing import Dict, List, Optional, Any
 from urllib.parse import urlparse, parse_qs, urljoin
 from datetime import datetime
+from models.base import utc_now
 from playwright.async_api import async_playwright, BrowserContext, Page
 
 
@@ -181,7 +182,7 @@ class FourOhFourFinder:
                 return {
                     'base_url': base_url,
                     'error': str(e),
-                    'timestamp': datetime.now().isoformat(),
+                    'timestamp': utc_now().isoformat(),
                     'audit_mode': mode,
                     'validation': {
                         'status': 'unknown',
@@ -198,7 +199,7 @@ class FourOhFourFinder:
         return {
             'base_url': base_url,
             'junk_url': junk_url,
-            'timestamp': datetime.now().isoformat(),
+            'timestamp': utc_now().isoformat(),
             'http_status': http_status,
             'has_landing_page': False,
             'analytics_detected': {

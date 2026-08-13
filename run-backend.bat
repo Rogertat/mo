@@ -1,6 +1,7 @@
 @echo off
 REM Start FastAPI backend only.
 cd /d "%~dp0backend"
+set TZ=UTC
 if exist "venv1\Scripts\activate.bat" call venv1\Scripts\activate.bat
 
 set "PY_EXE=py"

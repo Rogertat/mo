@@ -40,26 +40,7 @@ export interface ActivityLogRow {
   actor_email?: string | null
 }
 
-function parseBackendTimestampToDate(iso: string): Date {
-  const raw = String(iso || "").trim()
-  // If backend sends naive ISO (no timezone), treat it as UTC.
-  const hasTz = /([zZ]|[+-]\\d{2}:\\d{2})$/.test(raw)
-  return new Date(hasTz ? raw : `${raw}Z`)
-}
-
-function formatActivityTimestamp(iso: string): string {
-  const d = parseBackendTimestampToDate(iso)
-  if (Number.isNaN(d.getTime())) return "—"
-  return new Intl.DateTimeFormat("en-GB", {
-    timeZone: "Asia/Kolkata",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  }).format(d)
-}
+import { useRegionalTime } from "@/context/regional-time-context"
 
 function CategoryIcon({ category }: Readonly<{ category: ActivityCategory }>) {
   const wrap = "h-9 w-9 rounded-full border bg-muted/40 flex items-center justify-center shrink-0"
@@ -112,6 +93,7 @@ function CategoryIcon({ category }: Readonly<{ category: ActivityCategory }>) {
 }
 
 export function SettingsActivityLog() {
+  const { formatDateTime } = useRegionalTime()
   const [rows, setRows] = useState<ActivityLogRow[]>([])
   const [isLoading, setIsLoading] = useState(false)
   const [isExporting, setIsExporting] = useState(false)
@@ -351,7 +333,7 @@ export function SettingsActivityLog() {
                     </pre>
                   </TableCell>
                   <TableCell className="px-4 py-3.5 text-sm text-muted-foreground text-right align-middle whitespace-nowrap">
-                    {formatActivityTimestamp(row.timestamp)}
+                    {formatDateTime(row.timestamp) || "—"}
                   </TableCell>
                 </TableRow>
               ))

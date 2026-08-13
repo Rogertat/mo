@@ -6,7 +6,7 @@ import logging
 import re
 import sys
 import time
-from typing import Any, Awaitable, Callable, List, Optional, Tuple
+from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
 from urllib.error import URLError
 from urllib.request import Request, urlopen
 from urllib.parse import urljoin, urlparse
@@ -342,30 +342,47 @@ async def _crawl_html_with_retry(
     return "", None, target_url, [], max_attempts - 1, last_error
 
 
+def collect_sitemap_candidate_urls(
+    site_root: str, robots_text: Optional[str] = None
+) -> Dict[str, Any]:
+    """Build HTTP sitemap fetch targets from well-known paths + robots.txt."""
+    defaults = [
+        f"{site_root}/sitemap.xml",
+        f"{site_root}/sitemap_index.xml",
+        f"{site_root}/sitemap-index.xml",
+        f"{site_root}/sitemap/sitemap.xml",
+    ]
+    robots_refs: List[str] = []
+    for line in str(robots_text or "").splitlines():
+        stripped = line.strip()
+        if not stripped.lower().startswith("sitemap:"):
+            continue
+        sitemap_url = stripped.split(":", 1)[1].strip()
+        if sitemap_url:
+            robots_refs.append(urljoin(f"{site_root}/", sitemap_url))
+    return {
+        "candidates": list(dict.fromkeys([*defaults, *robots_refs])),
+        "robots_fetched": bool(robots_text),
+        "robots_sitemap_refs": len(robots_refs),
+        "extraction_method": "http_sitemap_xml_loc",
+        "extraction_how": (
+            "HTTP fetch robots.txt Sitemap: lines and sitemap.xml "
+            "<urlset>/<loc> (same-host, no Chrome)"
+        ),
+    }
+
+
 async def _discover_sitemap_urls(base_url: str, input_host: str, max_links: int, audit_logger=None):
     """Discover URLs from sitemap files and robots.txt sitemap declarations."""
     discovered = set()
     parsed_base = urlparse(base_url)
     site_root = f"{parsed_base.scheme}://{parsed_base.netloc}"
 
-    sitemap_candidates = [
-        f"{site_root}/sitemap.xml",
-        f"{site_root}/sitemap_index.xml",
-        f"{site_root}/sitemap-index.xml",
-        f"{site_root}/sitemap/sitemap.xml",
-    ]
-
     robots_url = f"{site_root}/robots.txt"
     robots_text = await _read_text_url_async(robots_url)
-    if robots_text:
-        for line in robots_text.splitlines():
-            line = line.strip()
-            if line.lower().startswith("sitemap:"):
-                sitemap_url = line.split(":", 1)[1].strip()
-                if sitemap_url:
-                    sitemap_candidates.append(urljoin(f"{site_root}/", sitemap_url))
+    candidate_meta = collect_sitemap_candidate_urls(site_root, robots_text)
 
-    queue = deque(dict.fromkeys(sitemap_candidates))
+    queue = deque(candidate_meta["candidates"])
     visited_sitemaps = set()
     while queue and len(discovered) < max_links:
         sitemap_url = queue.popleft()
@@ -419,10 +436,14 @@ async def _discover_sitemap_urls(base_url: str, input_host: str, max_links: int,
                 break
 
     logger.info(
-        "Crawler: sitemap discovery completed base_url=%s sitemap_files=%s sitemap_urls=%s",
+        "Crawler: sitemap discovery completed base_url=%s sitemap_files=%s "
+        "sitemap_urls=%s method=%s robots_fetched=%s robots_sitemap_refs=%s",
         base_url,
         len(visited_sitemaps),
         len(discovered),
+        candidate_meta["extraction_method"],
+        candidate_meta["robots_fetched"],
+        candidate_meta["robots_sitemap_refs"],
     )
     if audit_logger:
         audit_logger.info(
@@ -432,6 +453,11 @@ async def _discover_sitemap_urls(base_url: str, input_host: str, max_links: int,
                 "crawl_url": base_url,
                 "sitemap_files": len(visited_sitemaps),
                 "sitemap_urls": len(discovered),
+                "extraction_method": candidate_meta["extraction_method"],
+                "extraction_how": candidate_meta["extraction_how"],
+                "robots_fetched": candidate_meta["robots_fetched"],
+                "robots_sitemap_refs": candidate_meta["robots_sitemap_refs"],
+                "candidate_count": len(candidate_meta["candidates"]),
             },
         )
     return discovered
