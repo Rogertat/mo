@@ -54,6 +54,11 @@ import {
 import type { DeployProgressSnapshot } from "@/components/gtm-deploy-progress-dialog"
 import type { RollbackProgressSnapshot } from "@/components/aep-rollback-progress-dialog"
 import { useRegionalTime } from "@/context/regional-time-context"
+import {
+  enrichAuditRow,
+  getMistrackedDetailDisplay,
+  type AuditRowContext,
+} from "@/lib/audit-interaction-utils"
 
 type PagesPanelState =
   | { status: "loading" }
@@ -200,6 +205,7 @@ type ScenarioSortColumn =
   | "interaction_type"
   | "issue_type"
   | "metadata"
+  | "detail"
   | "technical_fix"
 
 type SortDirection = "asc" | "desc"
@@ -347,14 +353,18 @@ function collectExpandableKeys(nodes: WebsiteMenuLabelNode[]): string[] {
 
 function scenarioSortValue(
   scenario: WebsiteMenuUrlScenario,
-  column: ScenarioSortColumn
+  column: ScenarioSortColumn,
+  display?: { metadata: string; detail: string; technicalFix: string }
 ): string {
   if (column === "interaction_type") return String(scenario.interaction_type ?? "")
   if (column === "issue_type") return String(scenario.issue_type ?? "")
   if (column === "technical_fix") {
-    return String(scenario.technical_fix || scenario.recommendation || "")
+    return display?.technicalFix || String(scenario.technical_fix || scenario.recommendation || "")
   }
-  return String(scenario.metadata ?? "")
+  if (column === "detail") {
+    return display?.detail || String(scenario.details || scenario.detail || "")
+  }
+  return display?.metadata || String(scenario.metadata ?? "")
 }
 
 function SortableTh({
@@ -573,7 +583,8 @@ function StateDistributionBar({
         </TooltipTrigger>
         <TooltipContent
           side="top"
-          className="w-[220px] border border-[#E5E7EB] bg-white p-3 text-[#202124] shadow-lg"
+          collisionPadding={16}
+          className="z-[80] w-[220px] border border-[#E5E7EB] bg-white p-3 text-[#202124] shadow-lg"
         >
           <p className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-[#5F6368]">
             State distribution
@@ -761,8 +772,97 @@ function toTitleCaseStatus(status: string | null | undefined): string {
     .join(" ")
 }
 
-function scenarioTechnicalFixText(scenario: WebsiteMenuUrlScenario): string {
-  return String(scenario.technical_fix || scenario.recommendation || "").trim()
+function scenarioAuditRowContext(
+  scenario: WebsiteMenuUrlScenario,
+  pageUrl: string
+): AuditRowContext {
+  return {
+    scenario_id: scenario.scenario_id,
+    scenario_title: scenario.scenario_title,
+    category: scenario.category ?? undefined,
+    status: scenario.status,
+    details: scenario.details || scenario.detail || undefined,
+    ui_details: scenario.ui_details || undefined,
+    evidence: scenario.evidence,
+    recommendation: scenario.recommendation || scenario.technical_fix || undefined,
+    source_url: scenario.source_url || pageUrl,
+    interaction_filter_key: scenario.interaction_filter_key,
+    element_metadata: scenario.element_metadata,
+    expected_contract: scenario.expected_contract,
+    observed_contract: scenario.observed_contract,
+    prescriptive_mode: Boolean(scenario.prescriptive_mode),
+    gap_code: scenario.gap_code,
+    gap_details: scenario.gap_details ?? undefined,
+  }
+}
+
+function scenarioDisplayFields(
+  scenario: WebsiteMenuUrlScenario,
+  pageUrl: string,
+  auditType: string
+): { metadata: string; detail: string; technicalFix: string; technicalFixAvailable: boolean } {
+  const ctx = scenarioAuditRowContext(scenario, pageUrl)
+  const enriched = enrichAuditRow(
+    ctx,
+    pageUrl,
+    [],
+    auditType,
+    String(scenario.issue_type ?? "")
+  )
+  const rawDetail = String(
+    scenario.ui_details || scenario.details || scenario.detail || ""
+  ).trim()
+  const formattedDetail = getMistrackedDetailDisplay(
+    scenario.scenario_id,
+    scenario.ui_details || undefined,
+    scenario.details || scenario.detail || undefined,
+    scenario.recommendation || undefined,
+    scenario.status,
+    scenario.gap_details ?? undefined,
+    scenario.observed_contract,
+    scenario.element_metadata,
+    scenario.scenario_title,
+    scenario.evidence,
+    auditType
+  )
+  const detail =
+    formattedDetail && formattedDetail !== "—"
+      ? formattedDetail
+      : rawDetail
+  return {
+    metadata: enriched.metadata,
+    detail,
+    technicalFix: enriched.technicalFix,
+    technicalFixAvailable: enriched.technicalFixAvailable,
+  }
+}
+
+function ClampedCell({
+  value,
+  empty = "—",
+}: Readonly<{ value: string; empty?: string }>) {
+  const text = String(value ?? "").trim()
+  if (!text || text === "—" || /^not applicable$/i.test(text)) {
+    return <span className="text-[#9AA0A6]">{text || empty}</span>
+  }
+  return (
+    <TooltipProvider delayDuration={200}>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <div className="line-clamp-4 min-w-0 w-full cursor-help whitespace-pre-wrap break-words text-[#374151]">
+            {text}
+          </div>
+        </TooltipTrigger>
+        <TooltipContent
+          side="top"
+          collisionPadding={16}
+          className="z-[80] max-w-2xl p-3 text-xs bg-gray-900 text-white"
+        >
+          <p className="whitespace-pre-wrap">{text}</p>
+        </TooltipContent>
+      </Tooltip>
+    </TooltipProvider>
+  )
 }
 
 function shouldShowScenarioTechnicalFix(scenario: WebsiteMenuUrlScenario): boolean {
@@ -776,9 +876,11 @@ function shouldShowScenarioTechnicalFix(scenario: WebsiteMenuUrlScenario): boole
 function MenuPageScenarioTable({
   page,
   heal,
+  auditType = "",
 }: Readonly<{
   page: WebsiteMenuPageResult
   heal?: WebsiteMenuHealActions | null
+  auditType?: string
 }>) {
   const [selectedKeys, setSelectedKeys] = useState<Set<string>>(() => new Set())
   const [sortColumn, setSortColumn] = useState<ScenarioSortColumn | null>(null)
@@ -877,13 +979,23 @@ function MenuPageScenarioTable({
           if (!interactionTypeFilters.includes(interactionType)) return false
         }
         if (!query) return true
+        const display = scenarioDisplayFields(
+          scenario,
+          page.url,
+          auditType || heal?.deployPlatform || ""
+        )
         const haystack = [
           scenario.interaction_type,
           scenario.tracking_event,
           scenario.scenario_title,
           scenario.issue_type,
           scenario.status,
+          display.metadata,
+          display.detail,
+          display.technicalFix,
           scenario.metadata,
+          scenario.details,
+          scenario.detail,
           scenario.technical_fix,
           scenario.recommendation,
         ]
@@ -892,17 +1004,29 @@ function MenuPageScenarioTable({
         return haystack.includes(query)
       })
     if (!sortColumn) return entries
+    const type = auditType || heal?.deployPlatform || ""
     return [...entries].sort((a, b) =>
       compareSortValues(
-        scenarioSortValue(a.scenario, sortColumn),
-        scenarioSortValue(b.scenario, sortColumn),
+        scenarioSortValue(
+          a.scenario,
+          sortColumn,
+          scenarioDisplayFields(a.scenario, page.url, type)
+        ),
+        scenarioSortValue(
+          b.scenario,
+          sortColumn,
+          scenarioDisplayFields(b.scenario, page.url, type)
+        ),
         sortDirection
       )
     )
   }, [
+    auditType,
+    heal?.deployPlatform,
     interactionTypeFilters,
     issueTypeFilters,
     page.scenarios,
+    page.url,
     scenarioSearch,
     sortColumn,
     sortDirection,
@@ -1349,16 +1473,17 @@ function MenuPageScenarioTable({
           </div>
         ) : null}
 
-        <div className="relative z-0 min-w-0 overflow-hidden rounded-lg border border-[#E5E7EB] bg-white">
-        <table className="w-full table-fixed border-collapse">
+        <div className="relative z-0 min-w-0 overflow-x-auto rounded-lg border border-[#E5E7EB] bg-white">
+        <table className="w-full min-w-[1280px] table-fixed border-collapse">
           <colgroup>
-            <col className="w-[8%]" />
+            <col className="w-[6%]" />
+            <col className="w-[12%]" />
+            <col className="w-[13%]" />
+            <col className="w-[10%]" />
             <col className="w-[16%]" />
+            <col className="w-[17%]" />
             <col className="w-[12%]" />
             <col className="w-[14%]" />
-            <col className="w-[20%]" />
-            <col className="w-[13%]" />
-            <col className="w-[17%]" />
           </colgroup>
           <thead>
             <tr className="border-b border-[#E5E7EB] bg-[#F9FAFB]">
@@ -1394,6 +1519,13 @@ function MenuPageScenarioTable({
                 onSort={toggleScenarioSort}
               />
               <SortableTh
+                label="Metadata"
+                column="metadata"
+                activeColumn={sortColumn}
+                direction={sortDirection}
+                onSort={toggleScenarioSort}
+              />
+              <SortableTh
                 label="Issue Type"
                 column="issue_type"
                 activeColumn={sortColumn}
@@ -1401,8 +1533,8 @@ function MenuPageScenarioTable({
                 onSort={toggleScenarioSort}
               />
               <SortableTh
-                label="Metadata"
-                column="metadata"
+                label="Detail"
+                column="detail"
                 activeColumn={sortColumn}
                 direction={sortDirection}
                 onSort={toggleScenarioSort}
@@ -1421,7 +1553,7 @@ function MenuPageScenarioTable({
           <tbody>
             {scenarioEntries.length === 0 ? (
               <tr>
-                <td colSpan={7} className="px-2.5 py-6 text-center text-[13px] text-[#5F6368]">
+                <td colSpan={8} className="px-2.5 py-6 text-center text-[13px] text-[#5F6368]">
                   {hasActiveScenarioFilters
                     ? "No scenarios match your filters."
                     : "No scenario results for this page."}
@@ -1448,6 +1580,11 @@ function MenuPageScenarioTable({
                 const rowRollbackBusy =
                   isRowRollbackInProgress &&
                   !(rollbackSnapshot?.done || rollbackSnapshot?.failed)
+                const display = scenarioDisplayFields(
+                  scenario,
+                  page.url,
+                  auditType || heal?.deployPlatform || ""
+                )
 
                 return (
                   <tr
@@ -1487,6 +1624,9 @@ function MenuPageScenarioTable({
                     <td className="min-w-0 px-2.5 py-1.5 text-left text-[13px] break-words text-[#202124]">
                       {scenario.interaction_type || "—"}
                     </td>
+                    <td className="min-w-0 px-2.5 py-1.5 text-left text-[13px]">
+                      <ClampedCell value={display.metadata} />
+                    </td>
                     <td
                       className={cn(
                         "min-w-0 px-2.5 py-1.5 text-left text-[13px] font-medium break-words",
@@ -1502,34 +1642,17 @@ function MenuPageScenarioTable({
                         ) : null}
                       </div>
                     </td>
-                    <td className="min-w-0 px-2.5 py-1.5 text-left text-[13px] break-words text-[#202124]">
-                      {scenario.metadata || "—"}
+                    <td className="min-w-0 px-2.5 py-1.5 text-left text-[13px]">
+                      <ClampedCell value={display.detail} />
                     </td>
-                    <td className="min-w-0 px-2.5 py-1.5 text-left text-[13px] text-[#202124]">
-                      {(() => {
-                        const showFix = shouldShowScenarioTechnicalFix(scenario)
-                        const fixText = scenarioTechnicalFixText(scenario)
-                        if (!showFix || !fixText) {
-                          return <span className="text-[#9AA0A6]">—</span>
-                        }
-                        return (
-                          <TooltipProvider>
-                            <Tooltip>
-                              <TooltipTrigger asChild>
-                                <div className="line-clamp-3 min-w-0 w-full cursor-help whitespace-pre-wrap break-words text-[#374151]">
-                                  {fixText}
-                                </div>
-                              </TooltipTrigger>
-                              <TooltipContent
-                                side="top"
-                                className="max-w-2xl p-3 text-xs bg-gray-900 text-white z-50"
-                              >
-                                <p className="whitespace-pre-wrap">{fixText}</p>
-                              </TooltipContent>
-                            </Tooltip>
-                          </TooltipProvider>
-                        )
-                      })()}
+                    <td className="min-w-0 px-2.5 py-1.5 text-left text-[13px]">
+                      {shouldShowScenarioTechnicalFix(scenario) &&
+                      display.technicalFixAvailable &&
+                      display.technicalFix ? (
+                        <ClampedCell value={display.technicalFix} />
+                      ) : (
+                        <span className="text-[#9AA0A6]">—</span>
+                      )}
                     </td>
                     <td className="min-w-0 px-2.5 py-1.5 text-left">
                       {isRowRollbackInProgress && !rollbackSnapshot?.done ? (
@@ -2118,12 +2241,14 @@ type AuditWebsiteMenuFirstProps = {
   readonly results: WebsiteMenuResults
   readonly onBack: () => void
   readonly heal?: WebsiteMenuHealActions | null
+  readonly auditType?: string
 }
 
 export function AuditWebsiteMenuFirst({
   results,
   onBack,
   heal = null,
+  auditType = "",
 }: AuditWebsiteMenuFirstProps) {
   const { formatDate, formatTime } = useRegionalTime()
   const boxes = results.boxes
@@ -2371,7 +2496,7 @@ export function AuditWebsiteMenuFirst({
           </p>
         </div>
 
-        <MenuPageScenarioTable page={selectedPage} heal={heal} />
+        <MenuPageScenarioTable page={selectedPage} heal={heal} auditType={auditType} />
       </div>
     )
   }

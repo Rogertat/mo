@@ -316,6 +316,10 @@ export interface WebsiteMenuUrlScenario {
   expected_contract?: Record<string, unknown> | null
   observed_contract?: Record<string, unknown> | null
   element_metadata?: Record<string, unknown> | null
+  ui_details?: string | null
+  category?: string | null
+  gap_details?: unknown[] | null
+  prescriptive_mode?: boolean | null
 }
 
 export interface WebsiteMenuPageResult {

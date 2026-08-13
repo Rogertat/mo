@@ -5476,6 +5476,7 @@ export function AuditResults({
         <AuditWebsiteMenuFirst
           results={websiteMenu}
           onBack={onBack}
+          auditType={resolvedAuditType}
           heal={{
             healRecords,
             deployConfigured,
