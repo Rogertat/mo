@@ -150,19 +150,6 @@ export function OnboardingReviewStep() {
           Your account is ready. Connect platforms now or finish setup from Configuration after you reach the dashboard.
         </AlertDescription>
       </Alert>
-
-      <Card>
-        <CardContent className="flex items-center gap-4 p-4">
-          <div className="h-10 w-10 shrink-0 rounded-lg bg-muted" />
-          <div className="min-w-0 flex-1">
-            <p className="text-sm font-semibold text-foreground">What happens next</p>
-            <p className="text-sm text-muted-foreground">
-              Redirect to Dashboard → connect integrations → run your first audit
-            </p>
-          </div>
-          <span className="text-sm font-semibold text-blue-600">→ /</span>
-        </CardContent>
-      </Card>
     </div>
   )
 }

@@ -588,11 +588,14 @@ test.describe("Login /login", () => {
     expect(page.url()).not.toContain("session_token")
   })
 
-  test("5. Sign up navigates to onboarding", async ({ page }) => {
+  test("5. Sign up navigates to signup page", async ({ page }) => {
     await installLoginMocks(page)
     await gotoLogin(page)
     await page.getByRole("button", { name: /^Sign up$/i }).click()
-    await expect(page).toHaveURL(/\/onboarding/, { timeout: 15_000 })
+    await expect(page).toHaveURL(/\/signup/, { timeout: 15_000 })
+    await expect(page.getByRole("heading", { name: /Create your .* account/i })).toBeVisible({
+      timeout: 30_000,
+    })
   })
 
   test("6. default branding renders when white-label assets missing", async ({ page }) => {

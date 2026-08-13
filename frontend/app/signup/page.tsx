@@ -1,14 +1,23 @@
-"use client";
+"use client"
 
-import { useEffect } from "react";
-import { useNavigate } from "react-router-dom";
+import { Suspense } from "react"
+import SignupPage from "@/components/auth/signup-page"
 
-export default function SignupPage() {
-  const navigate = useNavigate();
+function SignupLoading() {
+  return (
+    <div className="flex min-h-screen items-center justify-center bg-white">
+      <div className="text-center">
+        <div className="mx-auto mb-4 h-12 w-12 animate-spin rounded-full border-b-2 border-green-600" />
+        <p className="text-gray-600">Loading sign up…</p>
+      </div>
+    </div>
+  )
+}
 
-  useEffect(() => {
-    navigate("/onboarding?step=2", { replace: true });
-  }, [navigate]);
-
-  return null;
+export default function SignupRoutePage() {
+  return (
+    <Suspense fallback={<SignupLoading />}>
+      <SignupPage />
+    </Suspense>
+  )
 }
