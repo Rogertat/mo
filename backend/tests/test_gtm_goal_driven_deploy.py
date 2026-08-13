@@ -1033,3 +1033,80 @@ def test_gtm_gesture_family_inject_uses_family_selectors():
     assert ".swiper" not in merged
     assert _drop_gesture_selectors([".swiper", ".apply-now"]) == [".apply-now"]
 
+
+def test_gtm_search_submit_inject_on_enter_not_click():
+    from core.heal.launch.core.contract_bridge import stamp_heal_rows_for_platform
+    from core.platform.gtm.deploy_catalog import build_gtm_event_definitions_from_heal_rows
+    from core.platform.gtm.heal_executor import (
+        _collect_gtm_change_inject_specs,
+        _collect_gtm_click_inject_specs,
+        _collect_gtm_search_inject_specs,
+        _ensure_gtm_click_link_parameters,
+        _gtm_search_source_html,
+    )
+
+    row = {
+        "scenario_id": "internal_search_tracking",
+        "scenario_title": "Internal Search",
+        "interaction_filter_key": "search",
+        "category": "Internal search",
+        "element_metadata": {
+            "tag": "input",
+            "selector": 'input[placeholder*="Search"]',
+            "selector_unique": True,
+            "type": "search",
+        },
+    }
+    rows = stamp_heal_rows_for_platform([row], platform="gtm")
+    defs = _ensure_gtm_click_link_parameters(
+        build_gtm_event_definitions_from_heal_rows(rows)
+    )
+    assert defs
+    assert defs[0]["event_name"] == "search"
+    assert defs[0]["parameters"].get("search_term") == "search_term"
+    assert "searchTerm" not in defs[0]["parameters"]
+
+    assert _collect_gtm_click_inject_specs(rows, defs) == []
+    assert _collect_gtm_change_inject_specs(rows, defs) == []
+    specs = _collect_gtm_search_inject_specs(rows, defs)
+    assert len(specs) == 1
+    assert specs[0]["event_name"] == "search"
+    assert specs[0]["search_term_key"] == "search_term"
+    assert any("Search" in s or "search" in s for s in specs[0]["selectors"])
+
+    html = _gtm_search_source_html(
+        "search",
+        specs[0]["selectors"],
+        search_term_key="search_term",
+    )
+    assert 'var eventName = "search"' in html
+    assert 'var termKey = "search_term"' in html
+    assert "document.addEventListener('keydown'" in html
+    assert "document.addEventListener('submit'" in html
+    assert "document.addEventListener('click'" not in html
+    assert "window.dataLayer.push(payload)" in html
+    assert "payload[termKey] = term" in html
+
+
+def test_gtm_search_event_def_invents_when_datalayer_event_empty():
+    from core.platform.gtm.deploy_catalog import build_gtm_event_definitions_from_heal_rows
+
+    defs = build_gtm_event_definitions_from_heal_rows(
+        [
+            {
+                "expected_contract": {
+                    "platform": "gtm",
+                    "interaction_filter_key": "search",
+                    "datalayer_event_name": "",
+                    "event_trigger_type": "submit",
+                    "dimension_mappings": [
+                        {"name": "Search Term", "data_layer_path": "search_term"},
+                    ],
+                }
+            }
+        ]
+    )
+    assert defs == [
+        {"event_name": "search", "parameters": {"search_term": "search_term"}}
+    ]
+

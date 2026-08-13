@@ -46,6 +46,7 @@ from core.platform.gtm.ga4_collect_utils import (
     GTM_MEDIA_INTERACTION_FILTER_KEYS,
     GTM_NAVIGATION_INTERACTION_FILTER_KEYS,
     GTM_POPUP_INTERACTION_FILTER_KEYS,
+    GTM_SEARCH_INTERACTION_FILTER_KEYS,
     GTM_SELECTION_CHANGE_INTERACTION_FILTER_KEYS,
     GTM_SELECTION_CLICK_INTERACTION_FILTER_KEYS,
 )
@@ -99,7 +100,19 @@ _GTM_NON_CLICK_FILTER_KEYS = frozenset(
         "video_start",
         "video_complete",
         "video_progress",
+        # Internal search uses submit/Enter inject — never click on the input.
+        "search",
     }
+)
+
+_GTM_DEFAULT_SEARCH_SELECTORS = (
+    'input[type="search"]',
+    'input[role="searchbox"]',
+    'input[name*="search" i]',
+    'input[id*="search" i]',
+    'input[placeholder*="search" i]',
+    'input[aria-label*="search" i]',
+    '[role="search"] input',
 )
 
 
@@ -521,6 +534,8 @@ def _gtm_event_name_from_heal_row(row: Dict[str, Any]) -> str:
         return direct_name
     if filter_key in GTM_AUTH_INTERACTION_FILTER_KEYS:
         return filter_key
+    if filter_key in GTM_SEARCH_INTERACTION_FILTER_KEYS:
+        return "search"
     if filter_key in GTM_INPUT_INTERACTION_FILTER_KEYS:
         return filter_key
     if filter_key in GTM_SELECTION_CLICK_INTERACTION_FILTER_KEYS:
@@ -660,6 +675,24 @@ def _ensure_gtm_click_link_parameters(
         is_visibility = _is_gtm_visibility_event_definition(probe)
         is_hover = _is_gtm_hover_event_definition(probe)
         is_gesture = str(ed.get("event_name") or "").strip().lower() in GTM_GESTURE_INTERACTION_FILTER_KEYS
+        is_search = str(ed.get("event_name") or "").strip().lower() in GTM_SEARCH_INTERACTION_FILTER_KEYS | {
+            "view_search_results"
+        }
+        if is_search:
+            # Remap camelCase mistakes; keep GA4 recommended search_term.
+            if "searchTerm" in params and "search_term" not in params:
+                params["search_term"] = params.pop("searchTerm") or "search_term"
+            elif "searchTerm" in params:
+                params.pop("searchTerm", None)
+            if not any(
+                str(v).strip().lower() in {"search_term", "search.keyword", "keyword"}
+                or "search_term" in str(k).lower()
+                for k, v in params.items()
+            ):
+                params["search_term"] = "search_term"
+            ed["parameters"] = params
+            out.append(ed)
+            continue
         if is_click or is_visibility or is_hover or is_gesture:
             has_text = any(
                 str(v).strip().lower() in {"link_text", "linktext", "text", "label"}
@@ -893,6 +926,74 @@ def _collect_gtm_change_inject_specs(
     return specs
 
 
+def _collect_gtm_search_inject_specs(
+    heal_rows: List[Dict[str, Any]],
+    event_definitions: List[Dict[str, Any]],
+) -> List[Dict[str, Any]]:
+    """Group CSS selectors by dataLayer event for GTM search submit/Enter inject."""
+    from core.heal.launch.core.launch_rule_scope import resolve_element_selector_for_heal
+
+    event_defs_by_name = {
+        str(ed.get("event_name") or "").strip(): ed
+        for ed in (event_definitions or [])
+        if isinstance(ed, dict) and str(ed.get("event_name") or "").strip()
+    }
+    selectors_by_event: Dict[str, List[str]] = {}
+
+    for row in heal_rows or []:
+        if not isinstance(row, dict):
+            continue
+        filter_key = _gtm_click_filter_key_from_row(row)
+        if filter_key not in GTM_SEARCH_INTERACTION_FILTER_KEYS:
+            continue
+        event_name = _gtm_event_name_from_heal_row(row) or "search"
+        if not event_name:
+            continue
+        element = _gtm_element_metadata_from_row(row)
+        selector = resolve_element_selector_for_heal(filter_key, element)
+        parts = [p.strip() for p in str(selector or "").split(",") if p.strip()]
+        if not parts:
+            parts = list(_GTM_DEFAULT_SEARCH_SELECTORS)
+        bucket = selectors_by_event.setdefault(event_name, [])
+        for part in parts:
+            if part not in bucket:
+                bucket.append(part)
+
+    specs: List[Dict[str, Any]] = []
+    for event_name, selectors in selectors_by_event.items():
+        if not selectors:
+            continue
+        event_def = event_defs_by_name.get(event_name) or {
+            "event_name": event_name,
+            "parameters": {"search_term": "search_term"},
+        }
+        term_key = "search_term"
+        params = (
+            event_def.get("parameters")
+            if isinstance(event_def.get("parameters"), dict)
+            else {}
+        )
+        for param_name, path in (params or {}).items():
+            pl = str(path or "").strip().lower()
+            pn = str(param_name or "").strip().lower()
+            raw_path = str(path or "").strip()
+            if not raw_path:
+                continue
+            if pl in {"search_term", "search.keyword", "keyword", "searchterm"} or (
+                "search" in pn and "term" in pn
+            ):
+                term_key = raw_path if raw_path.lower() != "search.keyword" else "search_term"
+                break
+        specs.append(
+            {
+                "event_name": event_name,
+                "selectors": selectors,
+                "search_term_key": term_key or "search_term",
+            }
+        )
+    return specs
+
+
 def _collect_gtm_hover_inject_specs(
     heal_rows: List[Dict[str, Any]],
     event_definitions: List[Dict[str, Any]],
@@ -998,6 +1099,77 @@ def _gtm_change_source_html(
         "    payload[formNameKey] = name;\n"
         "    payload[fieldNameKey] = name;\n"
         "    window.dataLayer.push(payload);\n"
+        "  }, true);\n"
+        "})();\n"
+        "</script>"
+    )
+
+
+def _gtm_search_source_html(
+    event_name: str,
+    selectors: List[str],
+    *,
+    search_term_key: str = "search_term",
+) -> str:
+    """Custom HTML: search input Enter / form submit → dataLayer push with search_term."""
+    event_json = json.dumps(str(event_name or "search").strip() or "search")
+    selectors_json = json.dumps([str(s).strip() for s in selectors if str(s).strip()])
+    term_key_json = json.dumps(
+        str(search_term_key or "search_term").strip() or "search_term"
+    )
+    guard = re.sub(r"[^a-zA-Z0-9_]", "_", str(event_name or "search"))
+    return (
+        "<script>\n"
+        "(function(){\n"
+        f"  if (window.__aaSearchHealInstalled_{guard}) return;\n"
+        f"  window.__aaSearchHealInstalled_{guard} = true;\n"
+        "  window.dataLayer = window.dataLayer || [];\n"
+        f"  var selectors = {selectors_json};\n"
+        f"  var eventName = {event_json};\n"
+        f"  var termKey = {term_key_json};\n"
+        "  var lastPush = { term: '', at: 0 };\n"
+        "  function matchEl(target){\n"
+        "    if (!target || !target.closest) return null;\n"
+        "    for (var i = 0; i < selectors.length; i++) {\n"
+        "      try {\n"
+        "        var hit = target.closest(selectors[i]);\n"
+        "        if (hit) return hit;\n"
+        "      } catch (e) {}\n"
+        "    }\n"
+        "    return null;\n"
+        "  }\n"
+        "  function termFrom(el){\n"
+        "    if (!el) return '';\n"
+        "    return String(el.value || el.getAttribute('value') || '').trim();\n"
+        "  }\n"
+        "  function pushTerm(el){\n"
+        "    var term = termFrom(el);\n"
+        "    if (!term) return;\n"
+        "    var now = Date.now();\n"
+        "    if (term === lastPush.term && (now - lastPush.at) < 750) return;\n"
+        "    lastPush = { term: term, at: now };\n"
+        "    var payload = { event: eventName };\n"
+        "    payload[termKey] = term;\n"
+        "    window.dataLayer.push(payload);\n"
+        "  }\n"
+        "  document.addEventListener('keydown', function(ev){\n"
+        "    if (!ev) return;\n"
+        "    var isEnter = ev.key === 'Enter' || ev.keyCode === 13 || ev.which === 13;\n"
+        "    if (!isEnter) return;\n"
+        "    var el = matchEl(ev.target);\n"
+        "    if (!el) return;\n"
+        "    pushTerm(el);\n"
+        "  }, true);\n"
+        "  document.addEventListener('submit', function(ev){\n"
+        "    var form = ev && ev.target;\n"
+        "    if (!form || !form.querySelectorAll) return;\n"
+        "    var nodes = form.querySelectorAll('input, textarea');\n"
+        "    for (var i = 0; i < nodes.length; i++) {\n"
+        "      if (matchEl(nodes[i])) {\n"
+        "        pushTerm(nodes[i]);\n"
+        "        return;\n"
+        "      }\n"
+        "    }\n"
         "  }, true);\n"
         "})();\n"
         "</script>"
@@ -3315,6 +3487,135 @@ def _execute_gtm_implementation_with_db_update(
                             _gtm_log(
                                 "INFO",
                                 f"Change source tag created for event '{event_name}' "
+                                f"({len(selectors)} selector(s))",
+                            )
+                        )
+
+                # Search submit inject: Custom HTML on All Pages → Enter/form submit
+                # → dataLayer.push({ event, search_term }).
+                search_specs = _collect_gtm_search_inject_specs(
+                    click_heal_rows, event_definitions
+                )
+                for spec in search_specs:
+                    event_name = str(spec.get("event_name") or "").strip()
+                    selectors = list(spec.get("selectors") or [])
+                    if not event_name or not selectors:
+                        continue
+                    source_tag_name = (
+                        f"AA|TAG|{project_key}|{_sanitize_key(event_name)}|search_source"
+                    )
+                    existing_source = existing_tags_by_name.get(source_tag_name)
+                    prior_html = _html_parameter_from_gtm_tag(existing_source)
+                    if (
+                        existing_source
+                        and existing_source.get("tagId")
+                        and not prior_html
+                    ):
+                        source_tag_id = str(existing_source.get("tagId"))
+                        fetch_resp = _gtm_request_with_retry(
+                            client,
+                            "GET",
+                            f"{base}/tags/{source_tag_id}",
+                            headers=headers,
+                        )
+                        if fetch_resp.status_code in [200, 201]:
+                            fetched = fetch_resp.json()
+                            if isinstance(fetched, dict):
+                                existing_tags_by_name[source_tag_name] = fetched
+                                existing_source = fetched
+                                prior_html = _html_parameter_from_gtm_tag(fetched)
+                    prior_selectors = _extract_selectors_from_click_source_html(prior_html)
+                    selectors = _merge_gtm_click_selectors(prior_selectors, selectors)
+                    source_tag_payload = {
+                        "name": source_tag_name,
+                        "type": "html",
+                        "parameter": [
+                            {
+                                "type": "template",
+                                "key": "html",
+                                "value": _gtm_search_source_html(
+                                    event_name,
+                                    selectors,
+                                    search_term_key=str(
+                                        spec.get("search_term_key") or "search_term"
+                                    ),
+                                ),
+                            },
+                            {
+                                "type": "boolean",
+                                "key": "supportDocumentWrite",
+                                "value": "false",
+                            },
+                        ],
+                        "firingTriggerId": [pageview_trigger_id] if pageview_trigger_id else [],
+                        "tagFiringOption": "oncePerLoad",
+                    }
+                    if existing_source and existing_source.get("tagId"):
+                        source_tag_id = str(existing_source.get("tagId"))
+                        source_resp = _gtm_request_with_retry(
+                            client,
+                            "PUT",
+                            f"{base}/tags/{source_tag_id}",
+                            headers=headers,
+                            json_body=source_tag_payload,
+                        )
+                        if source_resp.status_code not in [200, 201]:
+                            raise RuntimeError(
+                                f"Search source tag update failed for {event_name}: "
+                                f"{source_resp.status_code} {source_resp.text}"
+                            )
+                        updated_tags += 1
+                        existing_tags_by_name[source_tag_name] = {
+                            **dict(existing_source),
+                            "name": source_tag_name,
+                            "tagId": source_tag_id,
+                            "parameter": source_tag_payload["parameter"],
+                        }
+                        record_updated(
+                            deploy_manifest,
+                            "tags",
+                            source_tag_id,
+                            source_tag_name,
+                            event_name=event_name,
+                        )
+                        logs.append(
+                            _gtm_log(
+                                "INFO",
+                                f"Search source tag updated for event '{event_name}' "
+                                f"({len(selectors)} selector(s))",
+                            )
+                        )
+                    else:
+                        source_resp = _gtm_request_with_retry(
+                            client,
+                            "POST",
+                            f"{base}/tags",
+                            headers=headers,
+                            json_body=source_tag_payload,
+                        )
+                        if source_resp.status_code not in [200, 201]:
+                            raise RuntimeError(
+                                f"Search source tag creation failed for {event_name}: "
+                                f"{source_resp.status_code} {source_resp.text}"
+                            )
+                        source_tag_id = str(source_resp.json().get("tagId", "")).strip()
+                        record_created(
+                            deploy_manifest,
+                            "tags",
+                            source_tag_id,
+                            source_tag_name,
+                            event_name=event_name,
+                        )
+                        created_tags += 1
+                        existing_tags_by_name[source_tag_name] = {
+                            "name": source_tag_name,
+                            "tagId": source_tag_id,
+                            "parameter": source_tag_payload["parameter"],
+                        }
+                        logs.append(
+                            _gtm_log(
+                                "INFO",
+                                f"Search source tag created for event '{event_name}' "
                                 f"({len(selectors)} selector(s))",
                             )
                         )
