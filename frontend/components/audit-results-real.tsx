@@ -949,6 +949,75 @@ function buildIssueRowKey(
   return `${cat}::${scenarioPart}::${iterationIndex}`
 }
 
+type HealConfirmRow = {
+  category?: string
+  scenario_id?: string
+  scenario_title?: string
+  interaction_type?: string
+  details?: string
+}
+
+function collectHealInteractionLabels(rows: HealConfirmRow[] | undefined): string[] {
+  const seen = new Set<string>()
+  const labels: string[] = []
+  for (const row of rows ?? []) {
+    const label = String(
+      row.interaction_type ||
+        row.scenario_title ||
+        row.details ||
+        row.category ||
+        ""
+    ).trim()
+    if (!label) continue
+    const key = label.toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    labels.push(label)
+  }
+  return labels
+}
+
+function HealSelectedInteractionsSummary({
+  rows,
+  issueTypes,
+}: {
+  readonly rows?: HealConfirmRow[]
+  readonly issueTypes?: string[]
+}) {
+  const interactions = collectHealInteractionLabels(rows)
+  const count = rows?.length ?? 0
+  return (
+    <>
+      <div className="mb-2">
+        {count > 0
+          ? `You selected ${count} issue${count === 1 ? "" : "s"} to auto heal.`
+          : "You selected issues to auto heal."}
+      </div>
+      {interactions.length > 0 ? (
+        <div className="mb-3">
+          <p className="mb-1.5 font-medium text-foreground">
+            {interactions.length === 1
+              ? "Interaction to heal"
+              : `Interactions to heal (${interactions.length})`}
+          </p>
+          <ul className="max-h-40 list-disc overflow-y-auto rounded-md border border-[#E5E7EB] bg-[#F9FAFB] px-5 py-2 text-foreground">
+            {interactions.map((name) => (
+              <li key={name} className="py-0.5">
+                {name}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : issueTypes?.length ? (
+        <div className="mb-2">
+          You selected:{" "}
+          <span className="font-medium text-foreground">{issueTypes.join(", ")}</span>.
+        </div>
+      ) : null}
+    </>
+  )
+}
+
 function isRowReadyForRollback(
   healRecords: Record<string, AuditHealRecord>,
   url: string,
@@ -1033,6 +1102,7 @@ export function AuditResults({
       category?: string
       scenario_id?: string
       scenario_title?: string
+      interaction_type?: string
       details?: string
       status?: string
       evidence?: string[]
@@ -1089,6 +1159,7 @@ export function AuditResults({
         category?: string
         scenario_id?: string
         scenario_title?: string
+        interaction_type?: string
         details?: string
         status?: string
         evidence?: string[]
@@ -3436,6 +3507,7 @@ export function AuditResults({
         category?: string
         scenario_id?: string
         scenario_title?: string
+        interaction_type?: string
         details?: string
         status?: string
         evidence?: string[]
@@ -3551,6 +3623,7 @@ export function AuditResults({
         category?: string
         scenario_id?: string
         scenario_title?: string
+        interaction_type?: string
         details?: string
         status?: string
         evidence?: string[]
@@ -5407,6 +5480,7 @@ export function AuditResults({
             healRecords,
             deployConfigured,
             isEditorUser,
+            isViewerUser,
             hasProject: Boolean(effectiveProjectId),
             connectDisabledTitle: healConnectDisabledTitle,
             deployPlatform,
@@ -5437,6 +5511,9 @@ export function AuditResults({
             },
             onRequestRollback: (storageKey, rowContext) => {
               openRollbackConfirm(storageKey, rowContext)
+            },
+            onRequestBulkRollback: (storageKeys) => {
+              openBulkRollbackConfirm(storageKeys)
             },
           }}
         />
@@ -5483,19 +5560,10 @@ export function AuditResults({
                       deploy. Nothing changes on the site until then.
                     </div>
                   ) : null}
-                  <div className="mb-2">
-                    {pendingHeal?.issueTypes?.length ? (
-                      <>
-                        You selected:{" "}
-                        <span className="font-medium text-foreground">
-                          {pendingHeal.issueTypes.join(", ")}
-                        </span>
-                        .
-                      </>
-                    ) : (
-                      <>You selected issues to auto heal.</>
-                    )}
-                  </div>
+                  <HealSelectedInteractionsSummary
+                    rows={pendingHeal?.rows}
+                    issueTypes={pendingHeal?.issueTypes}
+                  />
                   {healDeploying ? (
                     <div className="mt-3 flex items-center gap-3 rounded-md border border-indigo-200 bg-indigo-50 px-3 py-3 text-indigo-900">
                       <Loader2 className="h-4 w-4 shrink-0 animate-spin" />
@@ -5607,8 +5675,16 @@ export function AuditResults({
                     </div>
                   ) : null}
                   <div className="mb-2">
-                    {pendingRollback?.issueTypes?.length ||
-                    pendingRollback?.categories?.length ? (
+                    {pendingBulkRollbackKeys && pendingBulkRollbackKeys.length > 1 ? (
+                      <>
+                        You selected{" "}
+                        <span className="font-medium text-foreground">
+                          {pendingBulkRollbackKeys.length} issues
+                        </span>{" "}
+                        to roll back. Issues healed in the same deploy batch are rolled back together.
+                      </>
+                    ) : pendingRollback?.issueTypes?.length ||
+                      pendingRollback?.categories?.length ? (
                       <>
                         You selected:{" "}
                         <span className="font-medium text-foreground">
@@ -5623,7 +5699,8 @@ export function AuditResults({
                       <>You selected an issue to roll back.</>
                     )}
                   </div>
-                  {pendingRollback?.scenarioTitle ? (
+                  {pendingRollback?.scenarioTitle &&
+                  !(pendingBulkRollbackKeys && pendingBulkRollbackKeys.length > 1) ? (
                     <div className="mt-2 text-foreground">
                       <span className="font-medium">Issue:</span> “{pendingRollback.scenarioTitle}”
                     </div>
@@ -6029,19 +6106,10 @@ export function AuditResults({
                       runs the deploy. Nothing changes on the site until then.
                     </div>
                   ) : null}
-                  <div className="mb-2">
-                    {pendingHeal?.issueTypes?.length ? (
-                      <>
-                        You selected:{" "}
-                        <span className="font-medium text-foreground">
-                          {pendingHeal.issueTypes.join(", ")}
-                        </span>
-                        .
-                      </>
-                    ) : (
-                      <>You selected issues to auto heal.</>
-                    )}
-                  </div>
+                  <HealSelectedInteractionsSummary
+                    rows={pendingHeal?.rows}
+                    issueTypes={pendingHeal?.issueTypes}
+                  />
                   {healDeploying ? (
                     <div className="mb-3 flex items-center gap-3 rounded-md border border-indigo-200 bg-indigo-50 px-3 py-3 text-indigo-900">
                       <Loader2 className="h-4 w-4 shrink-0 animate-spin" />

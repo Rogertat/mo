@@ -315,9 +315,9 @@ export function Integrations({
   }
 
   const tableHeadClass =
-    "overflow-hidden text-ellipsis whitespace-nowrap border-b border-[#E5E7EB] px-4 py-3.5 text-left align-middle text-[14px] font-bold text-black"
+    "min-w-0 overflow-hidden text-ellipsis whitespace-nowrap border-b border-[#E5E7EB] px-3 py-3.5 text-left align-middle text-[14px] font-bold text-black"
   const tableCellClass =
-    "overflow-hidden border-b border-[#E5E7EB] px-4 py-3.5 align-middle text-[14px]"
+    "min-w-0 overflow-hidden break-words border-b border-[#E5E7EB] px-3 py-3.5 align-middle text-[14px]"
 
   const renderSortableHead = (label: string, column: ConnectedSortColumn, className?: string) => {
     const active = sortColumn === column
@@ -774,7 +774,7 @@ export function Integrations({
             })}
           </div>
 
-          <div className="space-y-4">
+          <div className="min-w-0 space-y-4">
             <div className="flex flex-row items-center justify-between gap-3">
               <h3 className="text-base font-semibold text-[#202124]">All active connections</h3>
               <Badge variant="outline" className="rounded-md border-[#E5E7EB] text-[#5F6368]">
@@ -786,8 +786,17 @@ export function Integrations({
               </Badge>
             </div>
 
-            <div className="relative z-0 w-full overflow-x-auto rounded-lg border border-[#E5E7EB] bg-white">
-              <table className="w-full min-w-[800px] border-collapse">
+            <div className="relative z-0 min-w-0 overflow-hidden rounded-lg border border-[#E5E7EB] bg-white">
+              <table className="w-full table-fixed border-collapse">
+                <colgroup>
+                  <col className="w-[18%]" />
+                  <col className="w-[13%]" />
+                  <col className="w-[14%]" />
+                  <col className="w-[16%]" />
+                  <col className="w-[8%]" />
+                  <col className="w-[11%]" />
+                  <col className="w-[20%]" />
+                </colgroup>
                 <thead>
                   <tr className="bg-[#F3F4F6]">
                     {renderSortableHead("Integration", "integration")}
@@ -843,7 +852,7 @@ export function Integrations({
                             </Badge>
                           </td>
                           <td className={cn(tableCellClass, "text-right")}>
-                            <div className="inline-flex gap-1.5">
+                            <div className="flex flex-wrap justify-end gap-1.5">
                               <Button
                                 variant="outline"
                                 size="sm"

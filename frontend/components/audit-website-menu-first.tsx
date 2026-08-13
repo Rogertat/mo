@@ -64,6 +64,7 @@ export type WebsiteMenuHealActions = {
   readonly healRecords?: Record<string, AuditHealRecord>
   readonly deployConfigured?: boolean
   readonly isEditorUser?: boolean
+  readonly isViewerUser?: boolean
   readonly hasProject?: boolean
   readonly connectDisabledTitle?: string
   readonly deployPlatform?: string
@@ -83,6 +84,7 @@ export type WebsiteMenuHealActions = {
       category?: string
       scenario_id?: string
       scenario_title?: string
+      interaction_type?: string
       details?: string
       status?: string
       evidence?: string[]
@@ -100,6 +102,7 @@ export type WebsiteMenuHealActions = {
     storageKey: string,
     rowContext?: { scenario_title?: string; details?: string }
   ) => void
+  readonly onRequestBulkRollback?: (storageKeys: string[]) => void
 }
 
 const ROLLBACK_BUTTON_CLASS =
@@ -168,6 +171,18 @@ function menuDeployProgressUi(opts: {
 const AUTO_HEAL_BUTTON_CLASS =
   "h-7 max-w-full border-green-600 px-2 text-[11px] font-medium text-green-600 hover:bg-green-50 hover:text-green-700 disabled:opacity-50"
 
+const BULK_HEAL_BUTTON_CLASS =
+  "h-8 border-green-600 px-3 text-xs font-semibold text-green-700 hover:bg-green-50 hover:text-green-800 disabled:opacity-50"
+
+const BULK_HEAL_ALL_BUTTON_CLASS =
+  "h-8 bg-[#198754] px-3 text-xs font-semibold text-white hover:bg-[#157347] disabled:opacity-50"
+
+const BULK_ROLLBACK_BUTTON_CLASS =
+  "h-8 border-amber-600 px-3 text-xs font-semibold text-amber-800 hover:bg-amber-50 hover:text-amber-900 disabled:opacity-50"
+
+const BULK_ROLLBACK_ALL_BUTTON_CLASS =
+  "h-8 bg-amber-600 px-3 text-xs font-semibold text-white hover:bg-amber-700 disabled:opacity-50"
+
 const MENU_TABLE_HEAD_CLASS =
   "overflow-hidden px-2.5 py-2 text-left text-[13px] font-bold text-black text-ellipsis whitespace-nowrap"
 
@@ -183,10 +198,9 @@ type MenuSortColumn =
 
 type ScenarioSortColumn =
   | "interaction_type"
-  | "tracking_event"
   | "issue_type"
-  | "status"
   | "metadata"
+  | "technical_fix"
 
 type SortDirection = "asc" | "desc"
 
@@ -336,11 +350,10 @@ function scenarioSortValue(
   column: ScenarioSortColumn
 ): string {
   if (column === "interaction_type") return String(scenario.interaction_type ?? "")
-  if (column === "tracking_event") {
-    return String(scenario.tracking_event || scenario.scenario_title || "")
-  }
   if (column === "issue_type") return String(scenario.issue_type ?? "")
-  if (column === "status") return String(scenario.status ?? "")
+  if (column === "technical_fix") {
+    return String(scenario.technical_fix || scenario.recommendation || "")
+  }
   return String(scenario.metadata ?? "")
 }
 
@@ -399,6 +412,39 @@ function scenarioCategory(scenario: WebsiteMenuUrlScenario): string {
     String(scenario.issue_type ?? "").trim() ||
     "issue"
   )
+}
+
+function scenarioInteractionLabel(scenario: WebsiteMenuUrlScenario): string {
+  return (
+    String(scenario.interaction_type ?? "").trim() ||
+    String(scenario.scenario_title ?? "").trim() ||
+    String(scenario.tracking_event ?? "").trim()
+  )
+}
+
+function healRowFromScenario(scenario: WebsiteMenuUrlScenario, pageUrl: string) {
+  const category = scenarioCategory(scenario)
+  const interactionLabel = scenarioInteractionLabel(scenario)
+  return {
+    category,
+    scenario_id: scenario.scenario_id,
+    scenario_title: interactionLabel || scenario.tracking_event,
+    interaction_type: String(scenario.interaction_type ?? "").trim() || undefined,
+    details:
+      scenario.detail ||
+      scenario.details ||
+      scenario.issue_type ||
+      undefined,
+    status: scenario.status,
+    evidence: scenario.evidence,
+    recommendation: scenario.recommendation || undefined,
+    interaction_filter_key: scenario.interaction_filter_key ?? null,
+    gap_code: scenario.gap_code ?? null,
+    expected_contract: scenario.expected_contract ?? null,
+    observed_contract: scenario.observed_contract ?? null,
+    element_metadata: scenario.element_metadata ?? null,
+    source_url: pageUrl,
+  }
 }
 
 function scoreChipClass(score: number | null, overallStatus?: string | null): {
@@ -699,8 +745,7 @@ function distributionFromPageCounts(
 function issueTypeTextClass(issueType: string | null | undefined): string {
   const t = String(issueType ?? "").toLowerCase()
   if (t.includes("accurate")) return "text-[#198754]"
-  if (t.includes("mistrack")) return "text-[#EF6C00]"
-  if (t.includes("dark")) return "text-[#475569]"
+  if (t.includes("mistrack") || t.includes("dark")) return "text-[#C62828]"
   if (t.includes("unutil")) return "text-[#3B82F6]"
   return "text-[#202124]"
 }
@@ -716,18 +761,16 @@ function toTitleCaseStatus(status: string | null | undefined): string {
     .join(" ")
 }
 
-function scenarioStatusChipClass(status: string | null | undefined): string {
-  const normalized = String(status ?? "").trim().toUpperCase()
-  if (normalized === "PASS" || normalized === "PASSED" || normalized === "SUCCESS") {
-    return "rounded-full border-0 bg-[#198754] text-white hover:!bg-[#198754]"
-  }
-  if (normalized === "FAIL" || normalized === "FAILED" || normalized === "ERROR") {
-    return "rounded-full border-0 bg-[#C62828] text-white hover:!bg-[#C62828]"
-  }
-  if (normalized === "WARN" || normalized === "WARNING") {
-    return "rounded-full border-0 bg-[#EF6C00] text-white hover:!bg-[#EF6C00]"
-  }
-  return "rounded-full border-0 bg-[#4B5563] text-white hover:!bg-[#4B5563]"
+function scenarioTechnicalFixText(scenario: WebsiteMenuUrlScenario): string {
+  return String(scenario.technical_fix || scenario.recommendation || "").trim()
+}
+
+function shouldShowScenarioTechnicalFix(scenario: WebsiteMenuUrlScenario): boolean {
+  const status = String(scenario.status ?? "").toUpperCase()
+  if (status === "PASS" || status === "PASSED" || status === "SUCCESS") return false
+  const issue = String(scenario.issue_type ?? "").toLowerCase()
+  if (issue.includes("accurate")) return false
+  return true
 }
 
 function MenuPageScenarioTable({
@@ -748,6 +791,7 @@ function MenuPageScenarioTable({
   const healRecords = heal?.healRecords ?? {}
   const deployConfigured = Boolean(heal?.deployConfigured)
   const isEditorUser = Boolean(heal?.isEditorUser)
+  const isViewerUser = Boolean(heal?.isViewerUser)
   const hasProject = Boolean(heal?.hasProject)
   const healRunning = Boolean(heal?.healRunning)
   const deployPlatform = heal?.deployPlatform
@@ -840,6 +884,8 @@ function MenuPageScenarioTable({
           scenario.issue_type,
           scenario.status,
           scenario.metadata,
+          scenario.technical_fix,
+          scenario.recommendation,
         ]
           .map((value) => String(value ?? "").toLowerCase())
           .join(" ")
@@ -908,6 +954,121 @@ function MenuPageScenarioTable({
   const someSelectableSelected =
     selectableKeys.some((key) => selectedKeys.has(key)) && !allSelectableSelected
 
+  const healableEntries = useMemo(
+    () =>
+      scenarioEntries.filter(({ scenario, rowKey }) => {
+        const storageKey = healRecordStorageKey(page.url, rowKey)
+        if (isStorageKeyHealBusy(storageKey)) return false
+        if (isHealRecordReadyForRollback(healRecords[storageKey], deployPlatform)) {
+          return false
+        }
+        const status = String(scenario.status ?? "").toUpperCase()
+        return status === "FAIL" || status === "WARN" || status === "FAILED"
+      }),
+    [deployPlatform, healRecords, isStorageKeyHealBusy, page.url, scenarioEntries]
+  )
+
+  const rollbackReadyEntries = useMemo(
+    () =>
+      scenarioEntries.filter(({ rowKey }) => {
+        const storageKey = healRecordStorageKey(page.url, rowKey)
+        if (
+          activeRollbackRowKeySet.has(storageKey) ||
+          rollingBackRowKey === storageKey
+        ) {
+          return false
+        }
+        return isHealRecordReadyForRollback(healRecords[storageKey], deployPlatform)
+      }),
+    [
+      activeRollbackRowKeySet,
+      deployPlatform,
+      healRecords,
+      page.url,
+      rollingBackRowKey,
+      scenarioEntries,
+    ]
+  )
+
+  const selectedHealEntries = useMemo(
+    () => healableEntries.filter(({ rowKey }) => selectedKeys.has(rowKey)),
+    [healableEntries, selectedKeys]
+  )
+  const selectedRollbackEntries = useMemo(
+    () => rollbackReadyEntries.filter(({ rowKey }) => selectedKeys.has(rowKey)),
+    [rollbackReadyEntries, selectedKeys]
+  )
+
+  const canMutateTags = deployConfigured || isEditorUser
+  const healActionBlockedTitle = healRunning
+    ? "Auto Heal is already running in the background"
+    : !hasProject
+      ? "Link this audit to a project before using Auto Heal"
+      : !deployConfigured && !isEditorUser
+        ? connectTitle
+        : undefined
+  const rollbackActionBlockedTitle = rollbackRunning
+    ? "A rollback is already running in the background"
+    : !hasProject
+      ? "Link this audit to a project before using Rollback"
+      : !deployConfigured && !isEditorUser
+        ? connectTitle
+        : undefined
+
+  const requestHealForEntries = (
+    entries: Array<{
+      scenario: WebsiteMenuUrlScenario
+      index: number
+      rowKey: string
+    }>
+  ) => {
+    if (!heal?.onRequestHeal || entries.length === 0) return
+    if (healRunning || !canMutateTags) return
+    if (deployConfigured && !hasProject) return
+    heal.onRequestHeal({
+      url: page.url,
+      categories: Array.from(
+        new Set(entries.map(({ scenario }) => scenarioCategory(scenario)))
+      ),
+      rowKeys: entries.map(({ rowKey }) => healRecordStorageKey(page.url, rowKey)),
+      rows: entries.map(({ scenario }) => healRowFromScenario(scenario, page.url)),
+    })
+  }
+
+  const requestRollbackForEntries = (
+    entries: Array<{ rowKey: string; scenario: WebsiteMenuUrlScenario }>
+  ) => {
+    if (entries.length === 0 || rollbackRunning || !canMutateTags) return
+    if (deployConfigured && !hasProject) return
+    const storageKeys = entries.map(({ rowKey }) =>
+      healRecordStorageKey(page.url, rowKey)
+    )
+    if (storageKeys.length > 1 && heal?.onRequestBulkRollback) {
+      heal.onRequestBulkRollback(storageKeys)
+      return
+    }
+    const first = entries[0]
+    heal?.onRequestRollback?.(storageKeys[0], {
+      scenario_title: first.scenario.scenario_title || first.scenario.tracking_event,
+      details:
+        first.scenario.detail ||
+        first.scenario.details ||
+        first.scenario.issue_type ||
+        undefined,
+    })
+  }
+
+  const showBulkHealSelected = selectedHealEntries.length >= 1
+  const showBulkHealAll = healableEntries.length >= 1
+  const showBulkRollbackSelected = selectedRollbackEntries.length >= 1
+  const showBulkRollbackAll = rollbackReadyEntries.length >= 1
+  const showBulkActions =
+    !isViewerUser &&
+    (showBulkHealSelected ||
+      showBulkHealAll ||
+      showBulkRollbackSelected ||
+      showBulkRollbackAll)
+
   const toggleSelectAll = () => {
     setSelectedKeys((prev) => {
       if (selectableKeys.length === 0) return prev
@@ -937,7 +1098,7 @@ function MenuPageScenarioTable({
 
   return (
     <AuditHealHistoryProvider>
-      <div className="space-y-2">
+      <div className="min-w-0 space-y-2">
         <div className="relative z-20">
           <div className="flex flex-col items-start justify-between gap-3 sm:flex-row sm:items-center">
             <p className="text-sm text-[#5F6368]">
@@ -1103,8 +1264,102 @@ function MenuPageScenarioTable({
           </div>
         </div>
 
-        <div className="relative z-0 overflow-x-auto rounded-lg border border-[#E5E7EB] bg-white">
-        <table className="w-full min-w-[920px] border-collapse">
+        {showBulkActions ? (
+          <div className="flex flex-wrap items-center gap-2">
+            {showBulkHealSelected ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className={BULK_HEAL_BUTTON_CLASS}
+                disabled={Boolean(healActionBlockedTitle)}
+                title={
+                  healActionBlockedTitle ||
+                  (isEditorUser
+                    ? `Request auto heal for ${selectedHealEntries.length} selected issue${
+                        selectedHealEntries.length === 1 ? "" : "s"
+                      }`
+                    : `Heal ${selectedHealEntries.length} selected issue${
+                        selectedHealEntries.length === 1 ? "" : "s"
+                      }`)
+                }
+                onClick={() => requestHealForEntries(selectedHealEntries)}
+              >
+                {isEditorUser ? "Request Heal Selected" : "Heal Selected"} (
+                {selectedHealEntries.length})
+              </Button>
+            ) : null}
+            {showBulkHealAll ? (
+              <Button
+                type="button"
+                size="sm"
+                className={BULK_HEAL_ALL_BUTTON_CLASS}
+                disabled={Boolean(healActionBlockedTitle)}
+                title={
+                  healActionBlockedTitle ||
+                  (isEditorUser
+                    ? "Request a heal for every healable issue on this page"
+                    : "Heal every healable issue on this page")
+                }
+                onClick={() => requestHealForEntries(healableEntries)}
+              >
+                {isEditorUser ? "Request Heal All" : "Heal All"}
+              </Button>
+            ) : null}
+            {showBulkRollbackSelected ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className={BULK_ROLLBACK_BUTTON_CLASS}
+                disabled={Boolean(rollbackActionBlockedTitle)}
+                title={
+                  rollbackActionBlockedTitle ||
+                  (isEditorUser
+                    ? `Request rollback for ${selectedRollbackEntries.length} selected issue${
+                        selectedRollbackEntries.length === 1 ? "" : "s"
+                      }`
+                    : `Roll back ${selectedRollbackEntries.length} selected issue${
+                        selectedRollbackEntries.length === 1 ? "" : "s"
+                      }`)
+                }
+                onClick={() => requestRollbackForEntries(selectedRollbackEntries)}
+              >
+                {isEditorUser ? "Request Rollback Selected" : "Roll Back Selected"} (
+                {selectedRollbackEntries.length})
+              </Button>
+            ) : null}
+            {showBulkRollbackAll ? (
+              <Button
+                type="button"
+                size="sm"
+                className={BULK_ROLLBACK_ALL_BUTTON_CLASS}
+                disabled={Boolean(rollbackActionBlockedTitle)}
+                title={
+                  rollbackActionBlockedTitle ||
+                  (isEditorUser
+                    ? "Request rollback for every auto-healed issue on this page"
+                    : "Roll back every auto-healed issue on this page")
+                }
+                onClick={() => requestRollbackForEntries(rollbackReadyEntries)}
+              >
+                {isEditorUser ? "Request Rollback All" : "Roll Back All"}
+              </Button>
+            ) : null}
+          </div>
+        ) : null}
+
+        <div className="relative z-0 min-w-0 overflow-hidden rounded-lg border border-[#E5E7EB] bg-white">
+        <table className="w-full table-fixed border-collapse">
+          <colgroup>
+            <col className="w-[8%]" />
+            <col className="w-[16%]" />
+            <col className="w-[12%]" />
+            <col className="w-[14%]" />
+            <col className="w-[20%]" />
+            <col className="w-[13%]" />
+            <col className="w-[17%]" />
+          </colgroup>
           <thead>
             <tr className="border-b border-[#E5E7EB] bg-[#F9FAFB]">
               <th className={cn(MENU_TABLE_HEAD_CLASS, "whitespace-nowrap")}>
@@ -1139,22 +1394,8 @@ function MenuPageScenarioTable({
                 onSort={toggleScenarioSort}
               />
               <SortableTh
-                label="Tracking Event"
-                column="tracking_event"
-                activeColumn={sortColumn}
-                direction={sortDirection}
-                onSort={toggleScenarioSort}
-              />
-              <SortableTh
                 label="Issue Type"
                 column="issue_type"
-                activeColumn={sortColumn}
-                direction={sortDirection}
-                onSort={toggleScenarioSort}
-              />
-              <SortableTh
-                label="Status"
-                column="status"
                 activeColumn={sortColumn}
                 direction={sortDirection}
                 onSort={toggleScenarioSort}
@@ -1166,6 +1407,13 @@ function MenuPageScenarioTable({
                 direction={sortDirection}
                 onSort={toggleScenarioSort}
               />
+              <SortableTh
+                label="Technical Fix"
+                column="technical_fix"
+                activeColumn={sortColumn}
+                direction={sortDirection}
+                onSort={toggleScenarioSort}
+              />
               <th className={MENU_TABLE_HEAD_CLASS}>Auto Heal</th>
               <th className={MENU_TABLE_HEAD_CLASS}>Heal Status</th>
             </tr>
@@ -1173,7 +1421,7 @@ function MenuPageScenarioTable({
           <tbody>
             {scenarioEntries.length === 0 ? (
               <tr>
-                <td colSpan={8} className="px-2.5 py-6 text-center text-[13px] text-[#5F6368]">
+                <td colSpan={7} className="px-2.5 py-6 text-center text-[13px] text-[#5F6368]">
                   {hasActiveScenarioFilters
                     ? "No scenarios match your filters."
                     : "No scenario results for this page."}
@@ -1206,7 +1454,7 @@ function MenuPageScenarioTable({
                     key={scenario.id ?? scenario.scenario_id ?? `${page.url}-${index}`}
                     className="border-b border-[#E5E7EB] bg-white last:border-b-0 hover:bg-[#F9FAFB]"
                   >
-                    <td className="px-2.5 py-1.5 text-left">
+                    <td className="min-w-0 px-2.5 py-1.5 text-left">
                       {showHeal || showRollback ? (
                         <input
                           type="checkbox"
@@ -1236,39 +1484,54 @@ function MenuPageScenarioTable({
                         <span className="text-[#9AA0A6]">—</span>
                       )}
                     </td>
-                    <td className="px-2.5 py-1.5 text-left text-[13px] text-[#202124]">
+                    <td className="min-w-0 px-2.5 py-1.5 text-left text-[13px] break-words text-[#202124]">
                       {scenario.interaction_type || "—"}
-                    </td>
-                    <td className="px-2.5 py-1.5 text-left text-[13px] text-[#202124]">
-                      {scenario.tracking_event || scenario.scenario_title || "—"}
                     </td>
                     <td
                       className={cn(
-                        "px-2.5 py-1.5 text-left text-[13px] font-medium",
+                        "min-w-0 px-2.5 py-1.5 text-left text-[13px] font-medium break-words",
                         issueTypeTextClass(scenario.issue_type)
                       )}
                     >
-                      {scenario.issue_type || "—"}
+                      <div className="flex flex-col gap-0.5">
+                        <span>{scenario.issue_type || "—"}</span>
+                        {scenario.status ? (
+                          <span className="text-[11px] font-medium opacity-80">
+                            {toTitleCaseStatus(scenario.status)}
+                          </span>
+                        ) : null}
+                      </div>
                     </td>
-                    <td className="px-2.5 py-1.5 text-left text-[13px]">
-                      {scenario.status ? (
-                        <Badge
-                          className={cn(
-                            "px-2.5 py-0.5 text-xs font-medium",
-                            scenarioStatusChipClass(scenario.status)
-                          )}
-                          variant="secondary"
-                        >
-                          {toTitleCaseStatus(scenario.status)}
-                        </Badge>
-                      ) : (
-                        "—"
-                      )}
-                    </td>
-                    <td className="px-2.5 py-1.5 text-left text-[13px] text-[#202124]">
+                    <td className="min-w-0 px-2.5 py-1.5 text-left text-[13px] break-words text-[#202124]">
                       {scenario.metadata || "—"}
                     </td>
-                    <td className="px-2.5 py-1.5 text-left">
+                    <td className="min-w-0 px-2.5 py-1.5 text-left text-[13px] text-[#202124]">
+                      {(() => {
+                        const showFix = shouldShowScenarioTechnicalFix(scenario)
+                        const fixText = scenarioTechnicalFixText(scenario)
+                        if (!showFix || !fixText) {
+                          return <span className="text-[#9AA0A6]">—</span>
+                        }
+                        return (
+                          <TooltipProvider>
+                            <Tooltip>
+                              <TooltipTrigger asChild>
+                                <div className="line-clamp-3 min-w-0 w-full cursor-help whitespace-pre-wrap break-words text-[#374151]">
+                                  {fixText}
+                                </div>
+                              </TooltipTrigger>
+                              <TooltipContent
+                                side="top"
+                                className="max-w-2xl p-3 text-xs bg-gray-900 text-white z-50"
+                              >
+                                <p className="whitespace-pre-wrap">{fixText}</p>
+                              </TooltipContent>
+                            </Tooltip>
+                          </TooltipProvider>
+                        )
+                      })()}
+                    </td>
+                    <td className="min-w-0 px-2.5 py-1.5 text-left">
                       {isRowRollbackInProgress && !rollbackSnapshot?.done ? (
                         (() => {
                           const progress = Math.round(rollbackSnapshot?.progress ?? 0)
@@ -1405,35 +1668,7 @@ function MenuPageScenarioTable({
                             if (healRunning || rowHealBusy) return
                             if (!isSelected || !heal?.onRequestHeal) return
                             if (!deployConfigured && !isEditorUser) return
-                            const category = scenarioCategory(scenario)
-                            heal.onRequestHeal({
-                              url: page.url,
-                              categories: [category],
-                              rowKeys: [storageKey],
-                              rows: [
-                                {
-                                  category,
-                                  scenario_id: scenario.scenario_id,
-                                  scenario_title:
-                                    scenario.scenario_title || scenario.tracking_event,
-                                  details:
-                                    scenario.detail ||
-                                    scenario.details ||
-                                    scenario.issue_type ||
-                                    undefined,
-                                  status: scenario.status,
-                                  evidence: scenario.evidence,
-                                  recommendation: scenario.recommendation || undefined,
-                                  interaction_filter_key:
-                                    scenario.interaction_filter_key ?? null,
-                                  gap_code: scenario.gap_code ?? null,
-                                  expected_contract: scenario.expected_contract ?? null,
-                                  observed_contract: scenario.observed_contract ?? null,
-                                  element_metadata: scenario.element_metadata ?? null,
-                                  source_url: page.url,
-                                },
-                              ],
-                            })
+                            requestHealForEntries([{ scenario, index, rowKey }])
                           }}
                         >
                           {isEditorUser ? "Request Heal" : "Heal Now"}
@@ -1442,7 +1677,7 @@ function MenuPageScenarioTable({
                         <span className="text-[#9AA0A6]">—</span>
                       )}
                     </td>
-                    <td className="px-2.5 py-1.5 text-left">
+                    <td className="min-w-0 overflow-hidden px-2.5 py-1.5 text-left">
                       {isRowHealInProgress ? (
                         (() => {
                           const progress = Math.round(deploySnapshot?.progress ?? 0)
@@ -1491,10 +1726,12 @@ function MenuPageScenarioTable({
                           )
                         })()
                       ) : (
-                        <AuditHealStatusCell
-                          events={healRecord?.history ?? []}
-                          displayEvent={buildHealStatusDisplayEvent(healRecord)}
-                        />
+                        <div className="min-w-0 max-w-full overflow-hidden">
+                          <AuditHealStatusCell
+                            events={healRecord?.history ?? []}
+                            displayEvent={buildHealStatusDisplayEvent(healRecord)}
+                          />
+                        </div>
                       )}
                     </td>
                   </tr>

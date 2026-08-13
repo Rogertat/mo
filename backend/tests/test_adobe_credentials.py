@@ -2,6 +2,7 @@
 
 import json
 
+import httpx
 import pytest
 from fastapi import HTTPException
 
@@ -156,3 +157,13 @@ def test_format_implementation_error_uses_http_exception_detail():
         format_implementation_error(exc)
         == "Client data layer extension not found for data element creation."
     )
+
+
+def test_format_implementation_error_maps_empty_connect_timeout():
+    exc = httpx.ConnectTimeout(
+        "",
+        request=httpx.Request("POST", "https://reactor.adobe.io/rules"),
+    )
+    message = format_implementation_error(exc)
+    assert "ConnectTimeout" in message
+    assert "retry Auto Heal" in message

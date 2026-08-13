@@ -224,9 +224,6 @@ function CategoryRow({
                   >
                     <div className="min-w-0 flex-1 basis-[12rem]">
                       <div className="text-sm font-medium text-foreground">{item.name}</div>
-                      <code className="mt-0.5 block text-[11px] font-mono text-muted-foreground">
-                        {item.interaction_key}
-                      </code>
                     </div>
                     <div className="flex shrink-0 flex-wrap items-center gap-2">
                       {showTierSwitch ? (
