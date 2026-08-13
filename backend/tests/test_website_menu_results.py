@@ -10,6 +10,7 @@ from core.audit.website_menu_results import (
     build_website_menu_tree,
     classify_url_menu_path,
     humanize_menu_label,
+    serialize_scenario_result,
 )
 
 
@@ -320,3 +321,85 @@ def test_label_urls_for_section_and_child():
         label="does-not-exist",
     )
     assert missing is None
+
+
+def test_serialize_preserves_and_falls_back_details():
+    stored = serialize_scenario_result(
+        SimpleNamespace(
+            id=1,
+            scenario_id="cdp_gtm_page_load",
+            scenario_title="GTM Page Load",
+            status="FAIL",
+            details="No GTM/GA4 page view beacon observed after load.",
+            ui_details=None,
+            recommendation="",
+            evidence=[],
+            source_url="https://example.com/",
+            interaction_filter_key="page_load",
+            category=None,
+            element_metadata=None,
+        )
+    )
+    assert stored["details"] == "No GTM/GA4 page view beacon observed after load."
+    assert stored["detail"] == stored["details"]
+
+    fallback = serialize_scenario_result(
+        SimpleNamespace(
+            id=2,
+            scenario_id="cdp_gtm_button_click_1",
+            scenario_title="GTM Button Click",
+            status="FAIL",
+            details=None,
+            ui_details=None,
+            recommendation="",
+            evidence=[],
+            source_url="https://example.com/",
+            interaction_filter_key="button_click",
+            category=None,
+            element_metadata={"control_label": "Customize"},
+        )
+    )
+    assert fallback["details"] == "No GTM/GA4 beacon observed after 'Customize'."
+    assert fallback["detail"] == fallback["details"]
+
+    page_load = serialize_scenario_result(
+        SimpleNamespace(
+            id=3,
+            scenario_id="cdp_adobe_page_load",
+            scenario_title="Adobe Analytics Page Load",
+            status="FAIL",
+            details=None,
+            ui_details=None,
+            recommendation="",
+            evidence=[],
+            source_url="https://example.com/",
+            interaction_filter_key="page_load",
+            category=None,
+            element_metadata=None,
+        )
+    )
+    assert page_load["details"] == "No Adobe Analytics page view beacon observed after load."
+
+    accurate = serialize_scenario_result(
+        SimpleNamespace(
+            id=4,
+            scenario_id="cdp_adobe_click_phone",
+            scenario_title="Adobe Analytics Click Phone",
+            status="PASS",
+            details=(
+                "https://123.112.2o7.net/b/ss/123/1/JS-2.27.0-LGU4/"
+                "s81287772045182?AQB=1&ndh=1&pf=1"
+            ),
+            ui_details=None,
+            recommendation="",
+            evidence=[
+                "https://123.112.2o7.net/b/ss/123/1/JS-2.27.0-LGU4/s81287772045182?AQB=1"
+            ],
+            source_url="https://example.com/",
+            interaction_filter_key="click_phone",
+            category=None,
+            element_metadata={"control_label": "Click Phone"},
+        )
+    )
+    assert not str(accurate["details"]).startswith("http")
+    assert accurate["details"] == "Adobe Analytics beacon observed after 'Click Phone'."

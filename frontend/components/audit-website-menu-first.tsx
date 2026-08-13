@@ -796,6 +796,123 @@ function scenarioAuditRowContext(
   }
 }
 
+function nonemptyDetailText(value: unknown): string {
+  const text = String(value ?? "").trim()
+  if (!text || text === "—" || text === "-" || /^not applicable$/i.test(text)) {
+    return ""
+  }
+  return text
+}
+
+function isRawBeaconText(text: string): boolean {
+  const lowered = text.trim().toLowerCase()
+  return lowered.startsWith("http://") || lowered.startsWith("https://")
+}
+
+function isAccurateStatus(status: unknown): boolean {
+  return ["PASS", "PASSED", "SUCCESS"].includes(String(status ?? "").trim().toUpperCase())
+}
+
+function readableDetailText(value: unknown, accurate: boolean): string {
+  const text = nonemptyDetailText(value)
+  if (!text) return ""
+  if (accurate && isRawBeaconText(text)) return ""
+  return text
+}
+
+function controlLabelFromScenario(scenario: WebsiteMenuUrlScenario): string {
+  const meta = scenario.element_metadata
+  if (meta && typeof meta === "object") {
+    for (const key of [
+      "control_label",
+      "interaction_label",
+      "display_label",
+      "cta_label",
+      "label",
+    ] as const) {
+      const value = nonemptyDetailText(meta[key])
+      if (value) return value
+    }
+  }
+  return nonemptyDetailText(scenario.interaction_type)
+}
+
+function platformBeaconLabel(
+  scenario: WebsiteMenuUrlScenario,
+  auditType: string
+): string {
+  const blob = [
+    scenario.scenario_id,
+    scenario.scenario_title,
+    scenario.category,
+    auditType,
+  ]
+    .map((part) => String(part ?? ""))
+    .join(" ")
+    .toLowerCase()
+  if (blob.includes("aep") || blob.includes("websdk")) return "AEP"
+  if (blob.includes("launch") || blob.includes("adobe")) return "Adobe Analytics"
+  return "GTM/GA4"
+}
+
+function websiteMenuDetailFallback(
+  scenario: WebsiteMenuUrlScenario,
+  auditType: string
+): string {
+  const status = String(scenario.status ?? "").trim().toUpperCase()
+  const filterKey = String(scenario.interaction_filter_key ?? "")
+    .trim()
+    .toLowerCase()
+  const scenarioId = String(scenario.scenario_id ?? "").trim().toLowerCase()
+  const blob = `${filterKey} ${scenarioId} ${scenario.interaction_type ?? ""}`.toLowerCase()
+  const isPageLoad =
+    filterKey === "page_load" ||
+    filterKey === "page_view" ||
+    blob.includes("page_load") ||
+    blob.includes("page_view")
+  const label = controlLabelFromScenario(scenario)
+  const beacon = platformBeaconLabel(scenario, auditType)
+  const usableLabel = label && label !== "—" ? label : ""
+
+  if (isPageLoad) {
+    if (status === "FAIL" || status === "FAILED") {
+      return `No ${beacon} page view beacon observed after load.`
+    }
+    if (status === "PASS" || status === "PASSED" || status === "SUCCESS") {
+      return `${beacon} page view beacon observed.`
+    }
+    if (status === "WARN") {
+      return `${beacon} page view was observed, but the payload is incomplete.`
+    }
+  }
+
+  if (status === "FAIL" || status === "FAILED") {
+    if (usableLabel) return `No ${beacon} beacon observed after '${usableLabel}'.`
+    return `No ${beacon} beacon observed after this interaction.`
+  }
+  if (status === "PASS" || status === "PASSED" || status === "SUCCESS") {
+    if (usableLabel) return `${beacon} beacon observed after '${usableLabel}'.`
+    return `${beacon} beacon observed after this interaction.`
+  }
+  if (status === "WARN" && usableLabel) {
+    return `${beacon} tracking after '${usableLabel}' does not match the expected event.`
+  }
+  return ""
+}
+
+function evidenceDetailText(evidence: unknown): string {
+  if (!Array.isArray(evidence)) return ""
+  for (const item of evidence) {
+    const text = nonemptyDetailText(item)
+    if (!text) continue
+    if (text.startsWith("__METADATA_") || text.startsWith("{") || text.startsWith("[")) {
+      continue
+    }
+    return text
+  }
+  return ""
+}
+
 function scenarioDisplayFields(
   scenario: WebsiteMenuUrlScenario,
   pageUrl: string,
@@ -809,26 +926,33 @@ function scenarioDisplayFields(
     auditType,
     String(scenario.issue_type ?? "")
   )
-  const rawDetail = String(
-    scenario.ui_details || scenario.details || scenario.detail || ""
-  ).trim()
-  const formattedDetail = getMistrackedDetailDisplay(
-    scenario.scenario_id,
-    scenario.ui_details || undefined,
-    scenario.details || scenario.detail || undefined,
-    scenario.recommendation || undefined,
-    scenario.status,
-    scenario.gap_details ?? undefined,
-    scenario.observed_contract,
-    scenario.element_metadata,
-    scenario.scenario_title,
-    scenario.evidence,
-    auditType
+  const accurate = isAccurateStatus(scenario.status)
+  const rawDetail = readableDetailText(
+    scenario.ui_details || scenario.details || scenario.detail,
+    accurate
+  )
+  const formattedDetail = readableDetailText(
+    getMistrackedDetailDisplay(
+      scenario.scenario_id || scenario.interaction_filter_key,
+      scenario.ui_details || undefined,
+      scenario.details || scenario.detail || undefined,
+      scenario.recommendation || undefined,
+      scenario.status,
+      scenario.gap_details ?? undefined,
+      scenario.observed_contract,
+      scenario.element_metadata,
+      scenario.scenario_title,
+      scenario.evidence,
+      auditType
+    ),
+    accurate
   )
   const detail =
-    formattedDetail && formattedDetail !== "—"
-      ? formattedDetail
-      : rawDetail
+    formattedDetail ||
+    rawDetail ||
+    (accurate ? "" : evidenceDetailText(scenario.evidence)) ||
+    websiteMenuDetailFallback(scenario, auditType) ||
+    "—"
   return {
     metadata: enriched.metadata,
     detail,
