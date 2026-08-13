@@ -2,6 +2,10 @@
 
 Runs page visits in the background with headless Chromium and records every
 pipeline move in both Python logs and ``technical_details.run_audit_moves``.
+
+When ``ENABLE_LOGS`` + ``INTERACTION_LOG`` are true, also writes per-run crawl
+files under ``logs/main/<adobe|gtm|aep>_crawl/`` (summary + ``*_details.txt``)
+for Launch, GTM, and AEP — same layout as durable Page Scan.
 """
 
 from __future__ import annotations
@@ -12,18 +16,28 @@ import logging
 import os
 import platform
 import sys
+import time
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 import nodriver as uc
 from celery import Celery
+from celery.signals import after_setup_logger, after_setup_task_logger
 from nodriver import cdp
+
+# Ensure ENABLE_LOGS / INTERACTION_LOG / Redis URLs from backend/.env apply
+# before broker resolution (audit-consumer is a separate Celery app).
+from core.jobs.audit_task_config import load_backend_dotenv  # noqa: E402
+
+load_backend_dotenv()
 
 from core.audit.cdp_slice.aep_catalog import launch_slice_keys
 from core.deep_scan import resolve_url_list
+from core.platform.ids import normalize_platform_id
 from core.tag_platforms.base import platform_slice
 from db.engine import get_db_session
 from models.analytics_presence import AnalyticsPresenceAuditDB, AnalyticsPresenceScenarioDB
+from monitoring.logging_config import attach_celery_file_handler
 
 logger = logging.getLogger(__name__)
 
@@ -42,6 +56,16 @@ app.conf.task_routes = {
     "core.celery_audit_consumer.handle": {"queue": RUN_AUDIT_QUEUE},
     "core.celery_audit_consumer.handle_multiple_urls": {"queue": RUN_AUDIT_QUEUE},
 }
+
+
+@after_setup_logger.connect
+def _attach_consumer_celery_file_logger(logger=None, **_kwargs):
+    attach_celery_file_handler(logger)
+
+
+@after_setup_task_logger.connect
+def _attach_consumer_celery_task_file_logger(logger=None, **_kwargs):
+    attach_celery_file_handler(logger)
 
 
 def _utc_now_iso() -> str:
@@ -91,6 +115,15 @@ def _beacon_miss_s() -> float:
     return _env_float("AUDIT_RUN_AUDIT_BEACON_MISS_S", 0.35, minimum=0.05)
 
 
+def _page_load_wait_s() -> float:
+    """Wait window after navigate for Page View evidence (longer than click miss).
+
+    Citibank / Launch + Alloy often send the first ``/ee/.../interact`` Page View
+    several seconds after ``tab.get`` (redirect, consent, library load). 2s is too short.
+    """
+    return _env_float("AUDIT_RUN_AUDIT_PAGE_LOAD_WAIT_S", 6.0, minimum=0.5)
+
+
 def _progress_every() -> int:
     # Persist interaction progress every N keys (always log; always flush milestones).
     return _env_int("AUDIT_RUN_AUDIT_PROGRESS_EVERY", 5, minimum=1)
@@ -98,6 +131,152 @@ def _progress_every() -> int:
 
 def _scenario_commit_every() -> int:
     return _env_int("AUDIT_RUN_AUDIT_SCENARIO_COMMIT_EVERY", 5, minimum=1)
+
+
+def _query_param(url: str, key: str) -> str:
+    try:
+        from urllib.parse import parse_qs, urlparse
+
+        values = parse_qs(urlparse(str(url or "")).query).get(key) or []
+        return str(values[0] or "").strip() if values else ""
+    except Exception:
+        return ""
+
+
+def _beacon_record(url: str, body: str = "") -> Dict[str, Any]:
+    """Normalize a captured network hit for later classification."""
+    url_text = str(url or "")
+    body_text = str(body or "")
+    return {
+        "url": url_text,
+        "body": body_text,
+        "t": time.monotonic(),
+        "request_id": _query_param(url_text, "requestId"),
+        "config_id": _query_param(url_text, "configId"),
+    }
+
+
+def _hit_urls(hits: List[Dict[str, Any]]) -> List[str]:
+    return [str(h.get("url") or "") for h in hits if str(h.get("url") or "").strip()]
+
+
+def _classify_hit(platform_id: str, hit: Dict[str, Any]) -> str:
+    from core.audit.cdp_slice.beacon import classify_beacon_kind
+
+    return classify_beacon_kind(
+        platform_id,
+        str(hit.get("url") or ""),
+        str(hit.get("body") or ""),
+    )
+
+
+def _prefer_kind_for_key(key: str, action: str) -> str:
+    """Which beacon kind this interaction should accept as PASS evidence."""
+    key_l = str(key or "").strip().lower()
+    action_l = str(action or "").strip().lower()
+    if key_l in {"page_load", "page_view"} or action_l == "page_load":
+        return "page_view"
+    if "scroll" in key_l or action_l in {"scroll", "scroll_h"}:
+        return "scroll"
+    if action_l in {"observe"}:
+        return "any"
+    # Clicks / forms / nav: require interaction evidence, not destination page_view alone.
+    return "click"
+
+
+def _filter_hits_for_prefer(
+    platform_id: str,
+    hits: List[Dict[str, Any]],
+    prefer: str,
+) -> List[Dict[str, Any]]:
+    """Select hits that satisfy the preferred beacon kind for an interaction."""
+    if prefer == "any":
+        return list(hits)
+    matched: List[Dict[str, Any]] = []
+    for hit in hits:
+        kind = _classify_hit(platform_id, hit)
+        if prefer == "page_view" and kind == "page_view":
+            matched.append(hit)
+        elif prefer == "scroll" and kind == "scroll":
+            matched.append(hit)
+        elif prefer == "click" and kind == "click":
+            # Destination page_view alone must not PASS a click/CTA row.
+            matched.append(hit)
+    if matched:
+        return matched
+    # Fallback for page_view when POST body was empty (URL-only CDP capture):
+    # accept platform tracking that is not clearly click/scroll/identity.
+    if prefer == "page_view":
+        return [
+            h
+            for h in hits
+            if _classify_hit(platform_id, h) in {"page_view", "other"}
+        ]
+    return []
+
+
+def _select_preferred_hits(
+    platform: Any,
+    platform_id: str,
+    bucket: List[Dict[str, Any]],
+    since: int,
+    prefer: str,
+) -> List[Dict[str, Any]]:
+    raw = [
+        h
+        for h in bucket[since:]
+        if platform.is_tracking(str(h.get("url") or ""))
+    ]
+    return _filter_hits_for_prefer(platform_id, raw, prefer)
+
+
+def _merge_beacon(bucket: List[Dict[str, Any]], rec: Dict[str, Any]) -> None:
+    url = str(rec.get("url") or "")
+    body = str(rec.get("body") or "")
+    rid = str(rec.get("request_id") or "")
+    for existing in bucket:
+        if rid and str(existing.get("request_id") or "") == rid:
+            if body and not str(existing.get("body") or ""):
+                existing["body"] = body
+            return
+        if str(existing.get("url") or "") == url and str(existing.get("body") or "") == body:
+            return
+    bucket.append(rec)
+
+
+async def _drain_js_beacons(tab: Any, bucket: List[Dict[str, Any]]) -> int:
+    """Pull sendBeacon/fetch bodies the CDP RequestWillBeSent hook often misses."""
+    added = 0
+    try:
+        raw = await tab.evaluate(
+            "JSON.stringify(window.__cdpAuditBeaconCapture || [])"
+        )
+        await tab.evaluate("window.__cdpAuditBeaconCapture = []; true;")
+    except Exception:
+        return 0
+    if not isinstance(raw, str):
+        return 0
+    try:
+        items = json.loads(raw)
+    except json.JSONDecodeError:
+        return 0
+    if not isinstance(items, list):
+        return 0
+    before = len(bucket)
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        rec = _beacon_record(str(item.get("url") or ""), str(item.get("body") or ""))
+        _merge_beacon(bucket, rec)
+    return max(0, len(bucket) - before)
+
+
+def _ordered_scope(scope: List[str]) -> List[str]:
+    """Evaluate page_load first so load-time Page View is not checked too late."""
+    keys = [str(k).strip() for k in (scope or []) if str(k).strip()]
+    if "page_load" not in keys:
+        return keys
+    return ["page_load"] + [k for k in keys if k != "page_load"]
 
 
 def _append_move(
@@ -148,30 +327,236 @@ def _append_move(
         logger.warning("run_audit move persist failed audit_id=%s move=%s err=%s", audit_id, move, exc)
 
 
+def _resolve_audit_type(raw: Any) -> str:
+    """Normalize Launch / GTM / AEP so crawl files land in the right folder."""
+    return normalize_platform_id(str(raw or "launch"))
+
+
+def _project_id_from_req(req: Optional[Dict[str, Any]]) -> Optional[int]:
+    if not isinstance(req, dict):
+        return None
+    try:
+        pid = req.get("project_id")
+        return int(pid) if pid is not None else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _start_crawl_logging(
+    *,
+    audit_session_id: Optional[str],
+    audit_type: str,
+    project_id: Optional[int] = None,
+    initial_url: Optional[str] = None,
+    audit_id: Optional[int] = None,
+) -> None:
+    """Open ``logs/main/<platform>_crawl`` summary + detail files for this run."""
+    if not audit_session_id:
+        return
+    try:
+        from core.audit.logger import AuditLogger
+        from core.interaction.detection_logger import (
+            get_interaction_detection_run,
+            start_interaction_detection_run,
+        )
+
+        platform_id = _resolve_audit_type(audit_type)
+        # AuditLogger writes audit_*.txt under the same crawl folder.
+        AuditLogger(
+            audit_session_id,
+            project_id,
+            audit_type=platform_id,
+        )
+        if get_interaction_detection_run(audit_session_id) is None:
+            start_interaction_detection_run(
+                audit_session_id,
+                platform_id,
+                project_id=project_id,
+                initial_url=initial_url,
+            )
+        run = get_interaction_detection_run(audit_session_id)
+        if run is not None:
+            run.line(
+                f"run_audit consumer crawl log started "
+                f"platform={platform_id} pipeline=celery_audit_consumer"
+            )
+            if audit_id is not None:
+                _stamp_crawl_log_paths(int(audit_id), run)
+    except Exception as exc:
+        logger.debug("crawl logging start skipped: %s", exc)
+
+
+def _stamp_crawl_log_paths(audit_id: int, run: Any) -> None:
+    """Persist crawl log paths on the audit row for easy discovery."""
+    try:
+        summary = getattr(run, "file_path", None)
+        detail = getattr(run, "detail_path", None)
+        with get_db_session() as db:
+            audit = db.get(AnalyticsPresenceAuditDB, audit_id)
+            if audit is None:
+                return
+            technical = dict(audit.technical_details or {})
+            if summary is not None:
+                technical["crawl_log_summary"] = str(summary)
+            if detail is not None:
+                technical["crawl_log_detail"] = str(detail)
+            technical["crawl_log_pipeline"] = "celery_audit_consumer"
+            audit.technical_details = technical
+            db.add(audit)
+            db.commit()
+    except Exception as exc:
+        logger.debug("crawl log path stamp skipped: %s", exc)
+
+
+def _end_crawl_logging(
+    audit_session_id: Optional[str],
+    **summary: Any,
+) -> None:
+    if not audit_session_id:
+        return
+    try:
+        from core.interaction.detection_logger import end_interaction_detection_run
+
+        end_interaction_detection_run(audit_session_id, **summary)
+    except Exception as exc:
+        logger.debug("crawl logging end skipped: %s", exc)
+
+
+def _crawl_run(audit_session_id: Optional[str]) -> Any:
+    if not audit_session_id:
+        return None
+    try:
+        from core.interaction.detection_logger import get_interaction_detection_run
+
+        return get_interaction_detection_run(audit_session_id)
+    except Exception:
+        return None
+
+
+def _log_page_start(
+    audit_session_id: Optional[str],
+    url: str,
+    *,
+    url_index: Optional[int] = None,
+    total_urls: Optional[int] = None,
+    audit_type: str = "launch",
+) -> None:
+    run = _crawl_run(audit_session_id)
+    if run is None:
+        return
+    try:
+        run.url_start(
+            url,
+            url_index=url_index,
+            total_urls=total_urls,
+            engine_label=f"celery_audit_consumer/{_resolve_audit_type(audit_type)}",
+        )
+        run.stage(url, "page_visit", "started")
+    except Exception:
+        pass
+
+
+def _log_interaction_result(
+    audit_session_id: Optional[str],
+    *,
+    url: str,
+    key: str,
+    action: str,
+    label: str,
+    index: int,
+    status: str,
+    hits: List[str],
+    selector: Optional[str] = None,
+    duration_s: Optional[float] = None,
+    note: Optional[str] = None,
+) -> None:
+    """Write one ATTEMPT line + beacon URLs into the platform crawl detail file."""
+    run = _crawl_run(audit_session_id)
+    if run is None:
+        return
+    try:
+        tracking = "NONE"
+        if hits:
+            # Keep a few beacon URLs so Page View / click diagnosis is visible in the log.
+            tracking = " | ".join(str(h)[:180] for h in hits[:3])
+        run.interaction_attempt(
+            url=url,
+            stage="run_audit",
+            action=action or "observe",
+            label=label or key,
+            index=index,
+            outcome="ok" if str(status).upper() == "PASS" else "miss",
+            duration_s=duration_s,
+            selector=selector,
+            tracking=tracking,
+            note=note,
+            interaction_type=key,
+        )
+        if hits:
+            run.detail_line(
+                f"BEACONS [{key}] count={len(hits)} "
+                + " || ".join(str(h)[:220] for h in hits[:5])
+            )
+    except Exception:
+        pass
+
+
+def _log_page_done(
+    audit_session_id: Optional[str],
+    url: str,
+    *,
+    scenarios: Optional[List[Dict[str, Any]]] = None,
+    attempted: int = 0,
+    passed: int = 0,
+) -> None:
+    run = _crawl_run(audit_session_id)
+    if run is None:
+        return
+    try:
+        run.stage(
+            url,
+            "page_visit",
+            "completed",
+            interaction_count=attempted,
+        )
+        if scenarios:
+            run.page_interaction_rollup(url, scenarios=scenarios)
+        run.line(f"page done attempted={attempted} passed={passed} | {url}")
+    except Exception:
+        pass
+
+
 async def _wait_for_tracking(
     platform: Any,
-    bucket: List[str],
+    platform_id: str,
+    bucket: List[Dict[str, Any]],
     before: int,
     *,
-    action: str,
-) -> List[str]:
-    """Poll network hits; exit early on first tracking URL or miss budget."""
-    wait_s = _beacon_wait_s()
-    miss_s = _beacon_miss_s()
-    if action in ("page_load", "observe"):
-        wait_s = min(wait_s, miss_s, 0.25)
-        miss_s = wait_s
+    prefer: str = "any",
+    wait_s: Optional[float] = None,
+    miss_s: Optional[float] = None,
+    tab: Any = None,
+) -> List[Dict[str, Any]]:
+    """Poll captured hits; exit early on preferred tracking kind or miss budget."""
+    wait = _beacon_wait_s() if wait_s is None else float(wait_s)
+    miss = _beacon_miss_s() if miss_s is None else float(miss_s)
+    wait = max(0.05, wait)
+    miss = max(0.05, miss)
     loop = asyncio.get_running_loop()
     start = loop.time()
+
+    async def _window() -> List[Dict[str, Any]]:
+        if tab is not None:
+            await _drain_js_beacons(tab, bucket)
+        return _select_preferred_hits(platform, platform_id, bucket, before, prefer)
+
     while True:
-        hits = [u for u in bucket[before:] if platform.is_tracking(u)]
+        hits = await _window()
         if hits:
-            await asyncio.sleep(min(0.12, wait_s))
-            return [u for u in bucket[before:] if platform.is_tracking(u)]
+            await asyncio.sleep(min(0.12, wait))
+            return await _window()
         elapsed = loop.time() - start
-        if elapsed >= miss_s:
-            return []
-        if elapsed >= wait_s:
+        if elapsed >= miss or elapsed >= wait:
             return []
         await asyncio.sleep(0.05)
 
@@ -224,31 +609,58 @@ async def act(tab, spec):
         )
 
 
-async def visit_page(url, audit_id, scope, audit_type, scenario_offset):
-    bucket: List[str] = []
+async def visit_page(
+    url,
+    audit_id,
+    scope,
+    audit_type,
+    scenario_offset,
+    *,
+    audit_session_id: Optional[str] = None,
+    url_index: Optional[int] = None,
+    total_urls: Optional[int] = None,
+):
+    bucket: List[Dict[str, Any]] = []
 
     def on_request(event):
-        bucket.append(str(getattr(event.request, "url", "") or ""))
+        request = getattr(event, "request", None)
+        req_url = str(getattr(request, "url", "") or "")
+        body = str(getattr(request, "post_data", "") or "")
+        bucket.append(_beacon_record(req_url, body))
 
-    platform = platform_slice(audit_type)
-    specs = platform.specs(scope)
+    platform_id = _resolve_audit_type(audit_type)
+    platform = platform_slice(platform_id)
+    ordered_keys = _ordered_scope(scope)
+    specs = platform.specs(ordered_keys)
     headless = _headless_enabled()
     progress_every = _progress_every()
     commit_every = _scenario_commit_every()
     browser = None
     n = 0
     passed = 0
+    page_scenarios: List[Dict[str, Any]] = []
+    page_load_hits: Optional[List[Dict[str, Any]]] = None
+    page_load_duration_s = 0.0
+    navigate_before = 0
+    _log_page_start(
+        audit_session_id,
+        url,
+        url_index=url_index,
+        total_urls=total_urls,
+        audit_type=platform_id,
+    )
     _append_move(
         audit_id,
         "page_visit_start",
         url=url,
-        audit_type=audit_type,
+        audit_type=platform_id,
         scope_count=len(scope),
         specs_resolved=len(specs),
         headless=headless,
         scenario_offset=scenario_offset,
         beacon_wait_s=_beacon_wait_s(),
         beacon_miss_s=_beacon_miss_s(),
+        page_load_wait_s=_page_load_wait_s(),
     )
     try:
         _append_move(audit_id, "chromium_launch_start", url=url, headless=headless)
@@ -257,12 +669,46 @@ async def visit_page(url, audit_id, scope, audit_type, scenario_offset):
         tab = await browser.get("about:blank")
         await tab.send(cdp.network.enable())
         tab.add_handler(cdp.network.RequestWillBeSent, on_request)
+        try:
+            from core.audit.sendbeacon_hook import FETCH_HOOK, SENDBEACON_HOOK
+
+            hook_src = "\n".join([SENDBEACON_HOOK, FETCH_HOOK])
+            await tab.send(cdp.page.add_script_to_evaluate_on_new_document(source=hook_src))
+        except Exception as exc:
+            logger.debug("beacon hooks install skipped: %s", exc)
         _append_move(audit_id, "page_navigate_start", url=url)
+        navigate_before = len(bucket)
+        t_nav = time.monotonic()
         await tab.get(url)
         _append_move(audit_id, "page_navigate_ok", url=url)
+        # Capture load-time Page View immediately — do not defer until late in scope.
+        if "page_load" in specs:
+            load_wait = _page_load_wait_s()
+            page_load_hits = await _wait_for_tracking(
+                platform,
+                platform_id,
+                bucket,
+                navigate_before,
+                prefer="page_view",
+                wait_s=load_wait,
+                miss_s=load_wait,
+                tab=tab,
+            )
+            page_load_duration_s = time.monotonic() - t_nav
+            _append_move(
+                audit_id,
+                "page_load_window_done",
+                persist=False,
+                url=url,
+                hit_count=len(page_load_hits or []),
+                duration_s=round(page_load_duration_s, 3),
+                kinds=[
+                    _classify_hit(platform_id, h) for h in (page_load_hits or [])[:5]
+                ],
+            )
         with get_db_session() as db:
             pending_commits = 0
-            for key in scope:
+            for key in ordered_keys:
                 print(f"Processing scope: {key}, time: {_utc_now_iso()}")
                 spec = specs.get(key)
                 if spec is None:
@@ -274,6 +720,17 @@ async def visit_page(url, audit_id, scope, audit_type, scenario_offset):
                         key=key,
                         total_n=n + scenario_offset,
                         passed=passed,
+                    )
+                    _log_interaction_result(
+                        audit_session_id,
+                        url=url,
+                        key=key,
+                        action="skip",
+                        label=key,
+                        index=n + 1,
+                        status="FAIL",
+                        hits=[],
+                        note="no_spec",
                     )
                     continue
                 _append_move(
@@ -287,12 +744,33 @@ async def visit_page(url, audit_id, scope, audit_type, scenario_offset):
                     total_n=n + scenario_offset,
                     passed=passed,
                 )
-                before = len(bucket)
+                prefer = _prefer_kind_for_key(key, str(getattr(spec, "action", "") or ""))
+                t0 = time.monotonic()
                 try:
-                    await act(tab, spec)
-                    hits = await _wait_for_tracking(
-                        platform, bucket, before, action=spec.action
-                    )
+                    if key == "page_load":
+                        await _drain_js_beacons(tab, bucket)
+                        hits = _select_preferred_hits(
+                            platform,
+                            platform_id,
+                            bucket,
+                            navigate_before,
+                            "page_view",
+                        )
+                        if not hits:
+                            hits = page_load_hits or []
+                        duration_s = page_load_duration_s
+                    else:
+                        before = len(bucket)
+                        await act(tab, spec)
+                        hits = await _wait_for_tracking(
+                            platform,
+                            platform_id,
+                            bucket,
+                            before,
+                            prefer=prefer,
+                            tab=tab,
+                        )
+                        duration_s = time.monotonic() - t0
                 except Exception as exc:
                     logger.warning(
                         "interaction loop failed key=%s url=%s err=%s",
@@ -301,6 +779,7 @@ async def visit_page(url, audit_id, scope, audit_type, scenario_offset):
                         exc,
                     )
                     hits = []
+                    duration_s = time.monotonic() - t0
                     _append_move(
                         audit_id,
                         "interaction_error",
@@ -308,20 +787,52 @@ async def visit_page(url, audit_id, scope, audit_type, scenario_offset):
                         key=key,
                         error=str(exc)[:300],
                     )
+                evidence_urls = _hit_urls(hits)
+                kinds = [_classify_hit(platform_id, h) for h in hits[:5]]
                 n += 1
-                if hits:
+                if evidence_urls:
                     passed += 1
-                status = "PASS" if hits else "FAIL"
+                status = "PASS" if evidence_urls else "FAIL"
+                scenario_id = f"scenario_{scenario_offset + n}"
                 db.add(
                     AnalyticsPresenceScenarioDB(
                         audit_id=audit_id,
-                        scenario_id=f"scenario_{scenario_offset + n}",
+                        scenario_id=scenario_id,
                         scenario_title=spec.label,
                         status=status,
                         source_url=url,
                         interaction_filter_key=key,
-                        evidence=hits[:3],
+                        evidence=evidence_urls[:3],
                     )
+                )
+                page_scenarios.append(
+                    {
+                        "scenario_id": scenario_id,
+                        "scenario_title": spec.label,
+                        "status": status,
+                        "interaction_filter_key": key,
+                        "source_url": url,
+                        "evidence": evidence_urls[:5],
+                        "element_metadata": {
+                            "selector": getattr(spec, "selector", None),
+                            "control_label": spec.label,
+                            "prefer_kind": prefer,
+                            "observed_kinds": kinds,
+                        },
+                    }
+                )
+                _log_interaction_result(
+                    audit_session_id,
+                    url=url,
+                    key=key,
+                    action=str(getattr(spec, "action", "") or "observe"),
+                    label=str(spec.label or key),
+                    index=n,
+                    status=status,
+                    hits=evidence_urls,
+                    selector=str(getattr(spec, "selector", "") or "") or None,
+                    duration_s=duration_s,
+                    note=f"prefer={prefer}; kinds={','.join(kinds) or 'none'}",
                 )
                 pending_commits += 1
                 if pending_commits >= commit_every or status == "PASS":
@@ -332,7 +843,7 @@ async def visit_page(url, audit_id, scope, audit_type, scenario_offset):
                     status == "PASS"
                     or n == 1
                     or n % progress_every == 0
-                    or n == len(scope)
+                    or n == len(ordered_keys)
                 )
                 _append_move(
                     audit_id,
@@ -341,17 +852,90 @@ async def visit_page(url, audit_id, scope, audit_type, scenario_offset):
                     url=url,
                     key=key,
                     status=status,
-                    hit_count=len(hits),
+                    hit_count=len(evidence_urls),
+                    prefer_kind=prefer,
+                    observed_kinds=kinds,
                     total_n=scenario_offset + n,
                     passed=passed,
                 )
             if pending_commits:
                 db.commit()
+        # Alloy Page View often arrives after the initial wait (consent / Launch).
+        # Re-bind any page_view XDM from this navigation onto the page_load row.
+        if "page_load" in specs:
+            try:
+                await _drain_js_beacons(tab, bucket)
+            except Exception:
+                pass
+            late_hits = _select_preferred_hits(
+                platform, platform_id, bucket, navigate_before, "page_view"
+            )
+            for row in page_scenarios:
+                if str(row.get("interaction_filter_key") or "") != "page_load":
+                    continue
+                if str(row.get("status") or "").upper() == "PASS":
+                    break
+                if not late_hits:
+                    break
+                evidence_urls = _hit_urls(late_hits)
+                kinds = [_classify_hit(platform_id, h) for h in late_hits[:5]]
+                row["status"] = "PASS"
+                row["evidence"] = evidence_urls[:5]
+                meta = dict(row.get("element_metadata") or {})
+                meta["observed_kinds"] = kinds
+                meta["late_bind"] = True
+                row["element_metadata"] = meta
+                passed += 1
+                try:
+                    with get_db_session() as db:
+                        q = db.query(AnalyticsPresenceScenarioDB).filter(
+                            AnalyticsPresenceScenarioDB.audit_id == audit_id,
+                            AnalyticsPresenceScenarioDB.interaction_filter_key
+                            == "page_load",
+                            AnalyticsPresenceScenarioDB.source_url == url,
+                        )
+                        scen = q.order_by(AnalyticsPresenceScenarioDB.id.desc()).first()
+                        if scen is not None:
+                            scen.status = "PASS"
+                            scen.evidence = evidence_urls[:3]
+                            db.add(scen)
+                            db.commit()
+                except Exception as exc:
+                    logger.debug("page_load late-bind db update skipped: %s", exc)
+                _log_interaction_result(
+                    audit_session_id,
+                    url=url,
+                    key="page_load",
+                    action="page_load",
+                    label="Page load",
+                    index=1,
+                    status="PASS",
+                    hits=evidence_urls,
+                    selector="body",
+                    duration_s=page_load_duration_s,
+                    note=f"late_bind prefer=page_view; kinds={','.join(kinds) or 'none'}",
+                )
+                _append_move(
+                    audit_id,
+                    "page_load_late_bind",
+                    url=url,
+                    hit_count=len(evidence_urls),
+                    observed_kinds=kinds,
+                    passed=passed,
+                )
+                break
     finally:
         if browser is not None:
             _append_move(audit_id, "chromium_close_start", url=url, headless=headless)
             await browser.aclose()
             _append_move(audit_id, "chromium_close_ok", url=url, headless=headless)
+    _log_page_done(
+        audit_session_id,
+        url,
+        scenarios=page_scenarios,
+        attempted=n,
+        passed=passed,
+    )
     _append_move(
         audit_id,
         "page_visit_done",
@@ -364,7 +948,13 @@ async def visit_page(url, audit_id, scope, audit_type, scenario_offset):
     return n, passed, scenario_offset + n
 
 
-def finalize_audit(audit_id, total_n, total_passed):
+def finalize_audit(
+    audit_id,
+    total_n,
+    total_passed,
+    *,
+    audit_session_id: Optional[str] = None,
+):
     failed = max(0, int(total_n) - int(total_passed))
     if total_n <= 0:
         overall = "FAIL"
@@ -374,6 +964,7 @@ def finalize_audit(audit_id, total_n, total_passed):
         overall = "FAIL"
     else:
         overall = "WARN"
+    health = int(100 * total_passed / total_n) if total_n else 0
     with get_db_session() as db:
         audit = db.get(AnalyticsPresenceAuditDB, audit_id)
         if audit is not None:
@@ -381,7 +972,7 @@ def finalize_audit(audit_id, total_n, total_passed):
             audit.total_scenarios = total_n
             audit.passed_scenarios = total_passed
             audit.failed_scenarios = failed
-            audit.health_score = int(100 * total_passed / total_n) if total_n else 0
+            audit.health_score = health
             technical = dict(audit.technical_details or {})
             technical["run_audit_finished_at"] = _utc_now_iso()
             technical["run_audit_pipeline"] = "celery_audit_consumer"
@@ -395,12 +986,51 @@ def finalize_audit(audit_id, total_n, total_passed):
         passed=total_passed,
         overall_status=overall,
     )
+    _end_crawl_logging(
+        audit_session_id,
+        overall_status=overall,
+        health_score=health,
+        total_scenarios=total_n,
+        passed=total_passed,
+        failed=failed,
+        note="celery_audit_consumer",
+    )
 
 
-async def visit(url, audit_id, scope, audit_type):
+async def visit(
+    url,
+    audit_id,
+    scope,
+    audit_type,
+    *,
+    audit_session_id: Optional[str] = None,
+    project_id: Optional[int] = None,
+):
+    platform_id = _resolve_audit_type(audit_type)
+    _start_crawl_logging(
+        audit_session_id=audit_session_id,
+        audit_type=platform_id,
+        project_id=project_id,
+        initial_url=url,
+        audit_id=audit_id,
+    )
     try:
-        n, passed, _ = await visit_page(url, audit_id, scope, audit_type, 0)
-        finalize_audit(audit_id, n, passed)
+        n, passed, _ = await visit_page(
+            url,
+            audit_id,
+            scope,
+            platform_id,
+            0,
+            audit_session_id=audit_session_id,
+            url_index=1,
+            total_urls=1,
+        )
+        finalize_audit(
+            audit_id,
+            n,
+            passed,
+            audit_session_id=audit_session_id,
+        )
     except Exception as exc:
         logger.exception("run_audit visit failed audit_id=%s url=%s", audit_id, url)
         _append_move(
@@ -424,32 +1054,60 @@ async def visit(url, audit_id, scope, audit_type):
                 audit.technical_details = technical
                 db.add(audit)
                 db.commit()
+        _end_crawl_logging(
+            audit_session_id,
+            overall_status="FAILED",
+            error=str(exc)[:500],
+            note="celery_audit_consumer",
+        )
 
 
-async def run_multi(audit_id, req):
+async def run_multi(audit_id, req, *, audit_session_id: Optional[str] = None):
+    platform_id = _resolve_audit_type(
+        req.get("audit_type") or (req.get("audit_types") or ["launch"])[0]
+    )
+    project_id = _project_id_from_req(req)
     try:
         urls = await resolve_url_list(req)
         scope = _resolve_scope(req)
-        audit_type = req.get("audit_type") or (req.get("audit_types") or ["launch"])[0]
+        _start_crawl_logging(
+            audit_session_id=audit_session_id,
+            audit_type=platform_id,
+            project_id=project_id,
+            initial_url=urls[0] if urls else req.get("url"),
+            audit_id=audit_id,
+        )
         _append_move(
             audit_id,
             "multi_url_start",
             url_count=len(urls),
             scope_count=len(scope),
-            audit_type=audit_type,
+            audit_type=platform_id,
             headless=_headless_enabled(),
             urls=urls[:20],
         )
         scenario_offset = 0
         total_n = 0
         total_passed = 0
-        for url in urls:
+        for idx, url in enumerate(urls, start=1):
             n, passed, scenario_offset = await visit_page(
-                url, audit_id, scope, audit_type, scenario_offset
+                url,
+                audit_id,
+                scope,
+                platform_id,
+                scenario_offset,
+                audit_session_id=audit_session_id,
+                url_index=idx,
+                total_urls=len(urls),
             )
             total_n += n
             total_passed += passed
-        finalize_audit(audit_id, total_n, total_passed)
+        finalize_audit(
+            audit_id,
+            total_n,
+            total_passed,
+            audit_session_id=audit_session_id,
+        )
     except Exception as exc:
         logger.exception("run_audit multi failed audit_id=%s", audit_id)
         _append_move(
@@ -472,7 +1130,12 @@ async def run_multi(audit_id, req):
                 audit.technical_details = technical
                 db.add(audit)
                 db.commit()
-
+        _end_crawl_logging(
+            audit_session_id,
+            overall_status="FAILED",
+            error=str(exc)[:500],
+            note="celery_audit_consumer",
+        )
 
 def _run_async(coro):
     if platform.system() == "Windows" and sys.version_info >= (3, 8):
@@ -498,7 +1161,9 @@ def handle(item):
     audit_id = int(payload["audit_id"])
     session_id = payload.get("audit_session_id")
     scope = _resolve_scope(req)
-    audit_type = req.get("audit_type") or (req.get("audit_types") or ["launch"])[0]
+    audit_type = _resolve_audit_type(
+        req.get("audit_type") or (req.get("audit_types") or ["launch"])[0]
+    )
     headless = _headless_enabled()
     logger.info(
         "run_audit handle received audit_id=%s session=%s url=%s scope=%s headless=%s scan_type=%s",
@@ -526,6 +1191,8 @@ def handle(item):
             audit_id,
             scope,
             audit_type,
+            audit_session_id=session_id,
+            project_id=_project_id_from_req(req),
         )
     )
 
@@ -553,4 +1220,4 @@ def handle_multiple_urls(item):
         endpoint="/api/run_audit",
         has_urls=bool(req.get("urls")),
     )
-    _run_async(run_multi(audit_id, req))
+    _run_async(run_multi(audit_id, req, audit_session_id=session_id))

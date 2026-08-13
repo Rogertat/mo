@@ -43,6 +43,7 @@ Do not raise the schedule stuck timer to “cover” CDP discovery.
 
 | Knob | Default | Role |
 |------|---------|------|
+| `AUDIT_DEEP_DISCOVERY_BATCH_SIZE` | `10` | Progressive handoff: enqueue + fan-out page work every N discovered URLs while BFS continues |
 | `AUDIT_DEEP_CDP_DISCOVERY_BUDGET_S` | `900` | **Floor** for CDP BFS discovery wall time |
 | `AUDIT_DEEP_CDP_DISCOVERY_BUDGET_BASE_S` | `300` | Fixed overhead (browser + seeds) |
 | `AUDIT_DEEP_CDP_DISCOVERY_AVG_S_PER_PAGE` | `1.5` | Average seconds per page in the page-length estimate |

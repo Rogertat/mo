@@ -118,6 +118,7 @@ def run_cdp_bfs_discovery_sync(
     audit_logger: Any = None,
     deadline_s: Optional[float] = None,
     estimated_pages: Optional[int] = None,
+    url_batch_callback: Optional[Any] = None,
 ) -> Any:
     """Run CDP BFS on a Windows-Proactor-capable loop."""
     from core.audit.deep_scan.cdp_bfs_crawler import run_cdp_bfs_discovery
@@ -132,6 +133,7 @@ def run_cdp_bfs_discovery_sync(
             audit_logger=audit_logger,
             deadline_s=deadline_s,
             estimated_pages=estimated_pages,
+            url_batch_callback=url_batch_callback,
         )
     )
 
@@ -145,10 +147,13 @@ def discover_urls_with_chrome_or_fallback(
     requested_page_target: Optional[int] = None,
     audit_logger: Any = None,
     force_sitemap_fallback: bool = False,
+    url_batch_callback: Optional[Any] = None,
 ) -> Dict[str, Any]:
     """Collect seeds, try CDP Chrome discovery, fall back to sitemap/inventory.
 
     Works the same for Launch / GTM / AEP — platform is only used for logging.
+    When ``url_batch_callback`` is provided, newly discovered URLs are streamed
+    to it during CDP BFS (and seed lists are offered for sitemap-only mode).
     """
     from core.audit.deep_scan.durable_crawl_log import log_durable_event
     from core.audit.page_scan.cdp_runner import format_page_collection_error
@@ -261,6 +266,7 @@ def discover_urls_with_chrome_or_fallback(
                 audit_logger=audit_logger,
                 deadline_s=discovery_budget_s,
                 estimated_pages=estimated_pages or None,
+                url_batch_callback=url_batch_callback,
             )
             rendered_urls = list(discovery.urls or rendered_urls)
             frontier_empty = bool(discovery.frontier_empty)
@@ -385,6 +391,20 @@ def discover_urls_with_chrome_or_fallback(
         discovery_meta["sitemap_truncated"] = True
     if fallback_reason:
         discovery_meta["discovery_fallback_reason"] = fallback_reason
+
+    if url_batch_callback is not None:
+        seed_offer: List[str] = []
+        for group in ("entry", "inventory_seeds", "sitemap", "historical"):
+            seed_offer.extend(list(seed_sources.get(group) or []))
+        seed_offer.extend(list(rendered_urls or []))
+        try:
+            url_batch_callback(seed_offer)
+        except Exception as batch_exc:
+            logger.debug(
+                "discover_urls seed batch callback failed session=%s: %s",
+                audit_session_id,
+                batch_exc,
+            )
 
     return {
         "seed_sources": seed_sources,
