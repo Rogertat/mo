@@ -216,6 +216,10 @@ def _filter_key_from_scenario_title(row: Dict[str, Any]) -> str:
 
     # Phrase hints when slug is not an exact registry key.
     for needle, filter_key in (
+        ("forgot password", "forgot_password"),
+        ("password toggle", "password_toggle"),
+        ("social login", "social_login"),
+        ("otp verification", "otp_verification"),
         ("breadcrumb", "breadcrumb_navigation"),
         ("hamburger", "hamburger_menu"),
         ("pagination", "pagination"),
@@ -631,6 +635,45 @@ def ensure_heal_row_inject_prerequisites(row: Dict[str, Any]) -> Dict[str, Any]:
     return enriched
 
 
+def _contract_ready_for_inject(contract: Optional[TrackingContract]) -> bool:
+    """Inject needs event name + root + at least one required field path."""
+    if contract is None:
+        return False
+    return bool(
+        str(contract.datalayer_event_name or "").strip()
+        and str(contract.datalayer_root or "").strip()
+        and list(contract.required_field_paths or [])
+    )
+
+
+def _seed_element_from_incomplete_contract(
+    element: Dict[str, Any],
+    contract: TrackingContract,
+) -> Dict[str, Any]:
+    """Preserve prescription labels when replacing an incomplete audit contract."""
+    seeded = dict(element or {})
+    push = contract.expected_datalayer_push
+    push = push if isinstance(push, dict) else {}
+    nested = push.get(str(contract.datalayer_root or "").strip())
+    nested = nested if isinstance(nested, dict) else {}
+    label = str(
+        push.get("label")
+        or nested.get("label")
+        or push.get("element")
+        or nested.get("element")
+        or ""
+    ).strip()
+    if label:
+        seeded.setdefault("text", label)
+        seeded.setdefault("control_label", label)
+    category = str(
+        push.get("category") or nested.get("category") or ""
+    ).strip()
+    if category:
+        seeded.setdefault("category", category)
+    return seeded
+
+
 def ensure_expected_contract_on_heal_row(
     row: Dict[str, Any],
     *,
@@ -638,9 +681,11 @@ def ensure_expected_contract_on_heal_row(
 ) -> Dict[str, Any]:
     """Attach ``expected_contract`` for heal deploy.
 
-    Prefer site-observed pushes when present. Otherwise keep an existing contract.
-    When neither exists, invent from the tracking blueprint so Auto Heal can still
-    create Launch/GTM/AEP rules without saved Define Goals metrics.
+    Prefer site-observed pushes when present. Keep an existing contract only when
+    it is inject-complete (event + root + required paths). Incomplete legacy
+    prescription contracts (flat clickInteraction pushes without
+    ``datalayer_root`` / ``required_field_paths``) are replaced from the tracking
+    blueprint so Auto Heal is not blocked as ``payload_contract_incomplete``.
     """
     if not isinstance(row, dict):
         return row
@@ -655,10 +700,13 @@ def ensure_expected_contract_on_heal_row(
     if _read_observed_pushes(row):
         return apply_site_observed_to_heal_row(row)
 
-    if read_expected_contract(row) is not None:
+    existing = read_expected_contract(row)
+    if _contract_ready_for_inject(existing):
         return row
 
     filter_key = _resolve_interaction_filter_key_for_row(row)
+    if not filter_key and existing is not None:
+        filter_key = str(existing.interaction_filter_key or "").strip()
     if not filter_key:
         return row
 
@@ -671,7 +719,11 @@ def ensure_expected_contract_on_heal_row(
         or PLATFORM_ADOBE_LAUNCH
     )
     element = element_context_from_heal_row(row)
+    if existing is not None:
+        element = _seed_element_from_incomplete_contract(element, existing)
     discovery_id = str(row.get("discovery_id") or "").strip() or None
+    if not discovery_id and existing is not None:
+        discovery_id = str(existing.discovery_id or "").strip() or None
     contract = generate_contract(
         filter_key,
         plat,

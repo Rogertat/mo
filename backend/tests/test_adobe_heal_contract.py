@@ -836,6 +836,94 @@ def test_ensure_expected_contract_resolves_opaque_scenario_from_title():
     assert (contract.get("provenance") or {}).get("contract_source") == "blueprint_structural"
 
 
+def test_ensure_expected_contract_replaces_incomplete_legacy_prescription():
+    """Flat clickInteraction prescription without root/paths blocked inject; replace it."""
+    row = ensure_expected_contract_on_heal_row(
+        {
+            "scenario_id": "scenario_4",
+            "scenario_title": "Forgot password",
+            "category": "Authentication",
+            "gap_code": "missing_datalayer",
+            "expected_contract": {
+                "datalayer_event_name": "clickInteraction",
+                "expected_datalayer_push": {
+                    "event": "clickInteraction",
+                    "label": "Forgot password",
+                    "category": "Authentication",
+                    "subtype": "Authentication",
+                },
+                "provenance": {
+                    "contract_source": "legacy_unverified",
+                    "publish_authorized": False,
+                },
+            },
+            "element_metadata": {
+                "tag": "a",
+                "selector": "a.forgot-password",
+                "selector_source": "css",
+                "selector_unique": True,
+                "text": "Forgot password",
+            },
+        },
+        platform="adobe_launch",
+    )
+    contract = row.get("expected_contract")
+    assert isinstance(contract, dict)
+    assert str(row.get("interaction_filter_key") or "") == "forgot_password"
+    assert str(contract.get("datalayer_root") or "").strip()
+    assert list(contract.get("required_field_paths") or [])
+    assert (contract.get("provenance") or {}).get("contract_source") == "blueprint_structural"
+
+
+def test_build_adobe_deploy_plan_authorizes_incomplete_forgot_password_heal():
+    """Regression: trigger_mode payload_contract_incomplete on Forgot password."""
+    from core.heal.launch.core.deploy_plan import build_adobe_deploy_plan
+
+    plan = build_adobe_deploy_plan(
+        {"goals": []},
+        {
+            "platform": "adobe_launch",
+            "scenario_ids": ["scenario_4"],
+            "heal_rows": [
+                {
+                    "scenario_id": "scenario_4",
+                    "scenario_title": "Forgot password",
+                    "category": "Authentication",
+                    "gap_code": "missing_datalayer",
+                    "expected_contract": {
+                        "datalayer_event_name": "clickInteraction",
+                        "expected_datalayer_push": {
+                            "event": "clickInteraction",
+                            "label": "Forgot password",
+                            "category": "Authentication",
+                            "subtype": "Authentication",
+                        },
+                        "provenance": {"contract_source": "legacy_unverified"},
+                    },
+                    "element_metadata": {
+                        "tag": "a",
+                        "selector": "a.forgot-password",
+                        "selector_source": "css",
+                        "selector_unique": True,
+                        "text": "Forgot password",
+                    },
+                }
+            ],
+            "define_goals_contract_confirmed": True,
+            "original_audit_id": 2864,
+            "audit_session_id": "audit_session_forgot",
+        },
+    )
+    provenance = plan.get("provenance_validation") or {}
+    assert provenance.get("publish_authorized") is True, provenance.get("blockers")
+    trigger = plan.get("trigger_mode_validation") or {}
+    assert trigger.get("publish_authorized") is True, trigger.get("blockers")
+    assert not any(
+        str(b.get("trigger_mode_reason") or "") == "payload_contract_incomplete"
+        for b in (trigger.get("blockers") or [])
+    )
+
+
 def test_build_adobe_deploy_plan_authorizes_blueprint_invent_without_saved_goals():
     """Regression: contract_provenance_not_authorized / expected_contract_missing."""
     from core.heal.launch.core.deploy_plan import build_adobe_deploy_plan
