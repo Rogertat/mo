@@ -27,11 +27,15 @@ export function OnboardingStepper({ currentStep }: OnboardingStepperProps) {
                   className={cn(
                     "flex h-9 w-9 items-center justify-center rounded-full text-sm font-bold shrink-0",
                     done && "bg-emerald-600 text-white",
-                    active && "ring-2 ring-blue-600 ring-offset-2 bg-white text-blue-600",
+                    active && "bg-blue-600 text-white ring-4 ring-blue-100",
                     !done && !active && "border border-gray-300 bg-gray-50 text-gray-400",
                   )}
                 >
-                  {done ? "✓" : step.id}
+                  {done ? "✓" : null}
+                  {active ? (
+                    <span className="h-2.5 w-2.5 rounded-full bg-white" aria-hidden />
+                  ) : null}
+                  {!done && !active ? step.id : null}
                 </div>
                 <div className="mt-2 text-center">
                   <div

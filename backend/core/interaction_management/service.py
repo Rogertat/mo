@@ -189,39 +189,66 @@ def list_audit_interaction_scope(
     *,
     mode: str = "default",
     tier_key: Optional[str] = None,
+    tier_keys: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
-    """Active interaction keys for the audit wizard (Default or Tier-based)."""
+    """Active interaction keys for the audit wizard (Default or Tier-based).
+
+    Tier mode accepts one ``tier_key`` or many ``tier_keys``. Multiple tiers return
+    ``by_tier`` plus a de-duplicated ``interaction_keys`` union for the runner.
+    """
     cleaned_mode = (mode or "default").strip().lower()
     if cleaned_mode in {"tier", "domain", PROFILE_TYPE_DOMAIN}:
-        selected = normalize_selected_profile(
-            PROFILE_TYPE_DOMAIN,
-            None,
-            tier_key=tier_key or "tier_1",
-        )
-        # Seed/sync so first-time tier audits see the split catalog.
-        tier_rows = _build_tier_seed_rows(session)
-        seed_entries_for_profiles_if_empty(
-            session,
-            tier_rows,
-            profile_type=PROFILE_TYPE_DOMAIN,
-            profile_key=selected["profile_key"],
-        )
-        entries = list_entries(
-            session,
-            profile_type=PROFILE_TYPE_DOMAIN,
-            profile_key=selected["profile_key"],
-        )
-        keys = [
-            str(row.interaction_key).strip()
-            for row in entries
-            if bool(row.is_active) and str(row.interaction_key or "").strip()
-        ]
+        requested: List[str] = []
+        for raw in list(tier_keys or []):
+            key = str(raw or "").strip().lower()
+            if key and key not in requested:
+                requested.append(key)
+        single = str(tier_key or "").strip().lower()
+        if single and single not in requested:
+            requested.insert(0, single)
+        if not requested:
+            requested = ["tier_1"]
+
+        by_tier: Dict[str, List[str]] = {}
+        union: List[str] = []
+        seen: set[str] = set()
+        for tk in requested:
+            selected = normalize_selected_profile(
+                PROFILE_TYPE_DOMAIN,
+                None,
+                tier_key=tk,
+            )
+            tier_rows = _build_tier_seed_rows(session)
+            seed_entries_for_profiles_if_empty(
+                session,
+                tier_rows,
+                profile_type=PROFILE_TYPE_DOMAIN,
+                profile_key=selected["profile_key"],
+            )
+            entries = list_entries(
+                session,
+                profile_type=PROFILE_TYPE_DOMAIN,
+                profile_key=selected["profile_key"],
+            )
+            keys = [
+                str(row.interaction_key).strip()
+                for row in entries
+                if bool(row.is_active) and str(row.interaction_key or "").strip()
+            ]
+            by_tier[selected["tier_key"] or tk] = keys
+            for key in keys:
+                if key not in seen:
+                    seen.add(key)
+                    union.append(key)
+
         return {
             "mode": "tier",
-            "tier_key": selected["tier_key"],
-            "profile_label": selected["profile_label"],
-            "interaction_keys": keys,
-            "total": len(keys),
+            "tier_key": requested[0] if len(requested) == 1 else "",
+            "tier_keys": requested,
+            "by_tier": by_tier,
+            "profile_label": "Tier-based",
+            "interaction_keys": union,
+            "total": len(union),
             "tiers": TIER_PROFILES,
         }
 
@@ -237,6 +264,8 @@ def list_audit_interaction_scope(
     return {
         "mode": "default",
         "tier_key": "",
+        "tier_keys": [],
+        "by_tier": {},
         "profile_label": "Default",
         "interaction_keys": keys,
         "total": len(keys),

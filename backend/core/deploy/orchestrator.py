@@ -146,6 +146,11 @@ class StepStatus(str, Enum):
 
 def format_implementation_error(exc: Exception) -> str:
     """Return a user-facing deploy error message (HTTPException detail when present)."""
+    from core.platform.launch.reactor_client import (
+        format_reactor_transport_error,
+        is_reactor_timeout_error,
+    )
+
     detail = getattr(exc, "detail", None)
     if isinstance(detail, str) and detail.strip():
         return detail.strip()
@@ -156,6 +161,8 @@ def format_implementation_error(exc: Exception) -> str:
         if text.startswith("500:"):
             return text[4:].strip() or text
         return text
+    if is_reactor_timeout_error(exc):
+        return format_reactor_transport_error(exc, "REQUEST", "Adobe Launch")
     return exc.__class__.__name__
 
 
@@ -4125,7 +4132,7 @@ class AutotagService:
         headers: Optional[Dict[str, str]] = None,
         **kwargs: Any,
     ) -> httpx.Response:
-        """Issue a Reactor API request with 429 rate-limit retry."""
+        """Issue a Reactor API request with retry on 429/5xx and network timeouts."""
         from core.platform.launch.reactor_client import reactor_request_with_retry
 
         return await reactor_request_with_retry(
@@ -4811,7 +4818,9 @@ class AutotagService:
             component_name = (
                 (payload.get("data") or {}).get("attributes") or {}
             ).get("name", "component")
-            response = await client.post(url, json=payload, headers=headers)
+            response = await self._reactor_request(
+                client, "POST", url, json=payload, headers=headers
+            )
             if response.status_code not in [200, 201]:
                 raise ValueError(
                     f"Failed to create {component_name} for rule {rule['name']}: {response.text}"
@@ -10364,12 +10373,16 @@ async def execute_implementation(
     except Exception as e:
         if launch_heal_run_logger is not None:
             try:
-                launch_heal_run_logger.log_error(f"deploy failed: {e}")
+                launch_heal_run_logger.log_error(
+                    f"deploy failed: {format_implementation_error(e)}"
+                )
                 if deploy_manifest:
                     launch_heal_run_logger.log_manifest(
                         deploy_manifest, label="manifest at failure"
                     )
-                launch_heal_run_logger.finish({"error": str(e)}, success=False)
+                launch_heal_run_logger.finish(
+                    {"error": format_implementation_error(e)}, success=False
+                )
             except Exception:  # noqa: BLE001
                 pass
         logger.error(f"❌ Critical error in implementation {implementation_id}: {e}", exc_info=True)
