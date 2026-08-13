@@ -7,6 +7,7 @@ from core.platform.gtm.ga4_collect_utils import (
     GTM_AUTH_INTERACTION_FILTER_KEYS,
     GTM_FEEDBACK_INTERACTION_FILTER_KEYS,
     GTM_GESTURE_INTERACTION_FILTER_KEYS,
+    GTM_HOVER_INTERACTION_FILTER_KEYS,
     GTM_INPUT_INTERACTION_FILTER_KEYS,
     GTM_MEDIA_INTERACTION_FILTER_KEYS,
     GTM_NAVIGATION_INTERACTION_FILTER_KEYS,
@@ -231,6 +232,8 @@ def build_gtm_event_definitions_from_heal_rows(heal_rows: List[Dict[str, Any]]) 
             event_name = filter_key
         if filter_key in GTM_GESTURE_INTERACTION_FILTER_KEYS:
             event_name = filter_key
+        if filter_key in GTM_HOVER_INTERACTION_FILTER_KEYS:
+            event_name = filter_key
         if not event_name:
             # Legacy GTM scroll/auth blueprints left datalayer_event_name empty.
             trigger = str(contract.get("event_trigger_type") or "").strip().lower()
@@ -247,6 +250,8 @@ def build_gtm_event_definitions_from_heal_rows(heal_rows: List[Dict[str, Any]]) 
             elif filter_key in GTM_NAVIGATION_INTERACTION_FILTER_KEYS:
                 event_name = filter_key
             elif filter_key in GTM_POPUP_INTERACTION_FILTER_KEYS:
+                event_name = filter_key
+            elif filter_key in GTM_HOVER_INTERACTION_FILTER_KEYS:
                 event_name = filter_key
             elif filter_key in GTM_MEDIA_INTERACTION_FILTER_KEYS:
                 event_name = filter_key

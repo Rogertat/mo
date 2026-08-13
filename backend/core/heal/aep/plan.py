@@ -1387,6 +1387,17 @@ def enrich_heal_row_element_metadata(row: Dict[str, Any]) -> Dict[str, Any]:
     filter_key = str(enriched_row.get("interaction_filter_key") or "").strip().lower()
     if not filter_key:
         filter_key = _filter_key_from_cdp_scenario_id(sid)
+    if not filter_key:
+        try:
+            from core.heal.launch.core.contract_bridge import (
+                _resolve_interaction_filter_key_for_row,
+            )
+
+            filter_key = str(
+                _resolve_interaction_filter_key_for_row(enriched_row) or ""
+            ).strip().lower()
+        except Exception:
+            filter_key = ""
     recipe_id = resolve_aep_recipe(sid, interaction_filter_key=filter_key or None) if sid else None
     trigger = str(AEP_HEAL_RECIPES[recipe_id].get("trigger") or "") if recipe_id else ""
     if recipe_id == "aep_internal_search_classified" and not filter_key:
@@ -1536,6 +1547,17 @@ def build_aep_heal_plan(
         filter_key = str(row.get("interaction_filter_key") or "").strip().lower()
         if not filter_key:
             filter_key = _filter_key_from_cdp_scenario_id(sid)
+        if not filter_key:
+            try:
+                from core.heal.launch.core.contract_bridge import (
+                    _resolve_interaction_filter_key_for_row,
+                )
+
+                filter_key = str(
+                    _resolve_interaction_filter_key_for_row(row) or ""
+                ).strip().lower()
+            except Exception:
+                filter_key = ""
         recipe_id = resolve_aep_recipe(sid, interaction_filter_key=filter_key or None)
         if recipe_id is None:
             skipped.append(sid)

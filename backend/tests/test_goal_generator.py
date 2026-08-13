@@ -155,3 +155,57 @@ def test_generate_form_and_scroll_contracts():
     assert form_result["metrics"][0]["events"][0]["datalayer_event_name"] == ""
     assert scroll_result["metrics"][0]["events"][0]["datalayer_event_name"] == ""
     assert scroll_result["metrics"][0]["metadata"]["push_target"] == "dataLayer"
+
+
+def test_hover_dropdown_contract_generates_hover_trigger_not_click():
+    """Regression: mouseover hover contracts must not collapse to Click.
+
+    That bug made Launch heal extract a Click rule, then filter it out for
+    hover/mouseover selection → "No Adobe Launch tracking rules could be generated".
+    """
+    from core.heal.launch.core.deploy_plan import filter_rules_for_heal_selection
+
+    result = generate_from_contract_dicts(
+        [
+            {
+                "interaction_filter_key": "hover_dropdown",
+                "platform": "adobe_launch",
+                "datalayer_event_name": "hoverDropdown",
+                "datalayer_root": "hover",
+                "event_trigger_type": "mouseover",
+                "beacon_type": "link",
+                "required_field_paths": ["hover.element"],
+                "dimension_mappings": [
+                    {"name": "Hover Element", "data_layer_path": "hover.element"}
+                ],
+                "scenario_id": "cdp_launch_hover_dropdown_1",
+                "coarse_interaction": "Hover",
+                "issue_types": ["Hover"],
+            }
+        ]
+    )
+    assert result["metric_count"] == 1
+    event = result["metrics"][0]["events"][0]
+    assert event["event_trigger_type"] == "Hover"
+    assert event["datalayer_event_name"] == "hoverDropdown"
+
+    kept = filter_rules_for_heal_selection(
+        [
+            {
+                "rule_name": "Hover Dropdown",
+                "trigger_type": event["event_trigger_type"],
+                "event_name": event["datalayer_event_name"],
+            }
+        ],
+        {
+            "scenario_ids": ["cdp_launch_hover_dropdown_1"],
+            "heal_rows": [
+                {
+                    "scenario_id": "cdp_launch_hover_dropdown_1",
+                    "interaction_filter_key": "hover_dropdown",
+                    "category": "Hover",
+                }
+            ],
+        },
+    )
+    assert len(kept) == 1

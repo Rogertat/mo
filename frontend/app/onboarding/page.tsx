@@ -7,7 +7,9 @@ import { Toaster } from "@/components/ui/toaster"
 export default function OnboardingPage() {
   return (
     <QueryProvider>
-      <OnboardingWizard />
+      <div className="h-full min-h-0">
+        <OnboardingWizard />
+      </div>
       <Toaster />
     </QueryProvider>
   )

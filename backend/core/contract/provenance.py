@@ -170,6 +170,34 @@ def build_define_goals_provenance(
     }
 
 
+def build_blueprint_structural_provenance(
+    *,
+    audit_id: Any = None,
+    audit_session_id: str = "",
+    scenario_id: str = "",
+    row_key: str = "",
+    source_url: str = "",
+    interaction_filter_key: str = "",
+) -> Dict[str, Any]:
+    """Provenance for contracts invented from the tracking blueprint at heal time.
+
+    Publish still requires Auto Heal confirmation (same gate as define_goals).
+    """
+    return {
+        "schema_version": CONTRACT_SCHEMA_VERSION,
+        "contract_source": "blueprint_structural",
+        "derivation_policy_version": DERIVATION_POLICY_VERSION,
+        "publish_authorized": False,
+        "audit_id": audit_id,
+        "audit_session_id": str(audit_session_id or "").strip() or None,
+        "scenario_id": str(scenario_id or "").strip() or None,
+        "row_key": str(row_key or "").strip() or None,
+        "source_url": str(source_url or "").strip() or None,
+        "interaction_filter_key": str(interaction_filter_key or "").strip() or None,
+        "captured_at": utc_now_iso(),
+    }
+
+
 def normalize_provenance(value: Any) -> Dict[str, Any]:
     """Read provenance without upgrading unverifiable legacy data."""
     if not isinstance(value, dict):
@@ -354,7 +382,7 @@ def assess_contract_provenance(
             str(provenance.get("payload_hash") or ""),
         ):
             reasons.append("payload_hash_mismatch")
-    elif source in {"define_goals", "approved_injected"}:
+    elif source in {"define_goals", "approved_injected", "blueprint_structural"}:
         if not define_goals_confirmed:
             reasons.append("define_goals_confirmation_required")
     elif source == "legacy_unverified":
@@ -392,6 +420,7 @@ def validate_heal_rows_for_publish(
     allow_legacy_exception: bool = False,
     define_goals_confirmed: bool = False,
     define_goal_specs: Optional[List[Dict[str, Any]]] = None,
+    platform: Optional[str] = None,
 ) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
     """Enrich legacy audit rows from retained evidence, then validate every contract.
 
@@ -400,9 +429,12 @@ def validate_heal_rows_for_publish(
     2. If still missing, stamp a ``define_goals`` contract from matched metric specs
        (auto-selected or saved Define Goals). Authorization still requires
        ``define_goals_confirmed`` (or legacy exception for legacy sources).
+    3. If still missing, invent a ``blueprint_structural`` contract so Auto Heal can
+       publish without saved Define Goals when the UI confirmed the selection.
     """
     from core.contract.goal_generator_from_observed import apply_site_observed_to_heal_row
     from core.heal.launch.core.contract_bridge import (
+        ensure_expected_contract_on_heal_row,
         ensure_heal_row_inject_prerequisites,
         stamp_define_goals_contract_on_heal_row,
     )
@@ -433,6 +465,13 @@ def validate_heal_rows_for_publish(
                 define_goal_specs,
                 audit_id=audit_id,
                 audit_session_id=audit_session_id,
+            )
+            contract = row.get("expected_contract")
+
+        if not isinstance(contract, dict):
+            row = ensure_expected_contract_on_heal_row(
+                row,
+                platform=platform,
             )
             contract = row.get("expected_contract")
 
@@ -488,6 +527,7 @@ __all__ = [
     "CONTRACT_SCHEMA_VERSION",
     "CONTRACT_SOURCES",
     "DERIVATION_POLICY_VERSION",
+    "build_blueprint_structural_provenance",
     "build_define_goals_provenance",
     "build_site_observed_provenance",
     "canonical_payload_json",

@@ -1,6 +1,7 @@
 """Tests for contract-driven Adobe Launch Auto Heal."""
 
 from core.heal.launch.core.contract_bridge import (
+    ensure_expected_contract_on_heal_row,
     ensure_heal_row_inject_prerequisites,
     enrich_scoped_project_data_with_contracts,
     extract_contracts_from_heal_rows,
@@ -796,3 +797,286 @@ def test_build_adobe_deploy_plan_from_site_aligned_contracts():
         for item in data_element_action.get("payload", {}).get("data_elements") or []
     ]
     assert paths == ["clickInteraction.label", "clickInteraction.category"]
+
+
+def test_ensure_expected_contract_invents_blueprint_when_missing():
+    """Heal rows without Define Goals / observed pushes still get a blueprint contract."""
+    row = ensure_expected_contract_on_heal_row(
+        {
+            "scenario_id": "cdp_launch_hover_dropdown_1",
+            "interaction_filter_key": "hover_dropdown",
+            "category": "Hover",
+        },
+        platform="adobe_launch",
+    )
+    contract = row.get("expected_contract")
+    assert isinstance(contract, dict)
+    assert str(contract.get("datalayer_event_name") or "").strip()
+    assert str(contract.get("interaction_filter_key") or "") == "hover_dropdown"
+    assert str(contract.get("platform") or "") == "adobe_launch"
+    provenance = contract.get("provenance") or {}
+    assert provenance.get("contract_source") == "blueprint_structural"
+
+
+def test_ensure_expected_contract_resolves_opaque_scenario_from_title():
+    """scenario_23-style ids still invent via scenario_title (breadcrumb)."""
+    row = ensure_expected_contract_on_heal_row(
+        {
+            "scenario_id": "scenario_23",
+            "scenario_title": "Adobe Analytics Breadcrumb Navigation",
+            "category": "Navigation",
+            "gap_code": GAP_MISSING_TRACKING,
+        },
+        platform="adobe_launch",
+    )
+    contract = row.get("expected_contract")
+    assert isinstance(contract, dict), "title should resolve breadcrumb_navigation"
+    assert str(row.get("interaction_filter_key") or "") == "breadcrumb_navigation"
+    assert str(contract.get("datalayer_event_name") or "").strip()
+    assert (contract.get("provenance") or {}).get("contract_source") == "blueprint_structural"
+
+
+def test_ensure_expected_contract_repairs_nested_push_without_root():
+    """Signup-style prescription: nested clickInteraction, root-only paths, no root."""
+    row = ensure_expected_contract_on_heal_row(
+        {
+            "scenario_id": "scenario_1",
+            "scenario_title": "Signup",
+            "category": "Tag Presence Audit",
+            "gap_code": "missing_datalayer",
+            "event_name_approved": True,
+            "data_layer_namespace": "adobeDataLayer",
+            "expected_contract": {
+                "platform": "adobe_launch",
+                "datalayer_event_name": "clickInteraction",
+                "event_trigger_type": "click",
+                "required_field_paths": ["clickInteraction"],
+                "expected_datalayer_push": {
+                    "event": "clickInteraction",
+                    "clickInteraction": {
+                        "label": "Signup",
+                        "category": "Authentication",
+                        "subtype": "Authentication",
+                    },
+                },
+                "provenance": {"contract_source": "legacy_unverified"},
+            },
+            "element_metadata": {
+                "tag": "a",
+                "selector": "a.signup",
+                "selector_source": "css",
+                "selector_unique": True,
+                "text": "Signup",
+            },
+        },
+        platform="adobe_launch",
+    )
+    contract = row.get("expected_contract") or {}
+    assert str(contract.get("datalayer_root") or "") == "clickInteraction"
+    assert any("." in str(p) for p in (contract.get("required_field_paths") or []))
+    assert str(row.get("interaction_filter_key") or "") == "signup"
+
+
+def test_build_adobe_deploy_plan_authorizes_signup_incomplete_prescription():
+    from core.heal.launch.core.deploy_plan import build_adobe_deploy_plan
+
+    plan = build_adobe_deploy_plan(
+        {"goals": []},
+        {
+            "platform": "adobe_launch",
+            "scenario_ids": ["scenario_1"],
+            "heal_rows": [
+                {
+                    "scenario_id": "scenario_1",
+                    "scenario_title": "Signup",
+                    "category": "Tag Presence Audit",
+                    "gap_code": "missing_datalayer",
+                    "event_name_approved": True,
+                    "data_layer_namespace": "adobeDataLayer",
+                    "expected_contract": {
+                        "platform": "adobe_launch",
+                        "datalayer_event_name": "clickInteraction",
+                        "event_trigger_type": "click",
+                        "required_field_paths": ["clickInteraction"],
+                        "expected_datalayer_push": {
+                            "event": "clickInteraction",
+                            "clickInteraction": {
+                                "label": "Signup",
+                                "category": "Authentication",
+                                "subtype": "Authentication",
+                            },
+                        },
+                        "provenance": {"contract_source": "legacy_unverified"},
+                    },
+                    "element_metadata": {
+                        "tag": "a",
+                        "selector": "a.signup",
+                        "selector_source": "css",
+                        "selector_unique": True,
+                        "text": "Signup",
+                    },
+                }
+            ],
+            "define_goals_contract_confirmed": True,
+            "original_audit_id": 2864,
+            "audit_session_id": "audit_session_signup",
+        },
+    )
+    assert (plan.get("provenance_validation") or {}).get("publish_authorized") is True
+    trigger = plan.get("trigger_mode_validation") or {}
+    assert trigger.get("publish_authorized") is True, trigger.get("blockers")
+    assert not any(
+        str(b.get("trigger_mode_reason") or "") == "payload_contract_incomplete"
+        for b in (trigger.get("blockers") or [])
+    )
+
+
+def test_ensure_expected_contract_replaces_incomplete_legacy_prescription():
+    """Flat clickInteraction prescription without root/paths blocked inject; replace it."""
+    row = ensure_expected_contract_on_heal_row(
+        {
+            "scenario_id": "scenario_4",
+            "scenario_title": "Forgot password",
+            "category": "Authentication",
+            "gap_code": "missing_datalayer",
+            "expected_contract": {
+                "datalayer_event_name": "clickInteraction",
+                "expected_datalayer_push": {
+                    "event": "clickInteraction",
+                    "label": "Forgot password",
+                    "category": "Authentication",
+                    "subtype": "Authentication",
+                },
+                "provenance": {
+                    "contract_source": "legacy_unverified",
+                    "publish_authorized": False,
+                },
+            },
+            "element_metadata": {
+                "tag": "a",
+                "selector": "a.forgot-password",
+                "selector_source": "css",
+                "selector_unique": True,
+                "text": "Forgot password",
+            },
+        },
+        platform="adobe_launch",
+    )
+    contract = row.get("expected_contract")
+    assert isinstance(contract, dict)
+    assert str(row.get("interaction_filter_key") or "") == "forgot_password"
+    assert str(contract.get("datalayer_root") or "").strip()
+    assert list(contract.get("required_field_paths") or [])
+    assert (contract.get("provenance") or {}).get("contract_source") == "blueprint_structural"
+
+
+def test_build_adobe_deploy_plan_authorizes_incomplete_forgot_password_heal():
+    """Regression: trigger_mode payload_contract_incomplete on Forgot password."""
+    from core.heal.launch.core.deploy_plan import build_adobe_deploy_plan
+
+    plan = build_adobe_deploy_plan(
+        {"goals": []},
+        {
+            "platform": "adobe_launch",
+            "scenario_ids": ["scenario_4"],
+            "heal_rows": [
+                {
+                    "scenario_id": "scenario_4",
+                    "scenario_title": "Forgot password",
+                    "category": "Authentication",
+                    "gap_code": "missing_datalayer",
+                    "expected_contract": {
+                        "datalayer_event_name": "clickInteraction",
+                        "expected_datalayer_push": {
+                            "event": "clickInteraction",
+                            "label": "Forgot password",
+                            "category": "Authentication",
+                            "subtype": "Authentication",
+                        },
+                        "provenance": {"contract_source": "legacy_unverified"},
+                    },
+                    "element_metadata": {
+                        "tag": "a",
+                        "selector": "a.forgot-password",
+                        "selector_source": "css",
+                        "selector_unique": True,
+                        "text": "Forgot password",
+                    },
+                }
+            ],
+            "define_goals_contract_confirmed": True,
+            "original_audit_id": 2864,
+            "audit_session_id": "audit_session_forgot",
+        },
+    )
+    provenance = plan.get("provenance_validation") or {}
+    assert provenance.get("publish_authorized") is True, provenance.get("blockers")
+    trigger = plan.get("trigger_mode_validation") or {}
+    assert trigger.get("publish_authorized") is True, trigger.get("blockers")
+    assert not any(
+        str(b.get("trigger_mode_reason") or "") == "payload_contract_incomplete"
+        for b in (trigger.get("blockers") or [])
+    )
+
+
+def test_build_adobe_deploy_plan_authorizes_blueprint_invent_without_saved_goals():
+    """Regression: contract_provenance_not_authorized / expected_contract_missing."""
+    from core.heal.launch.core.deploy_plan import build_adobe_deploy_plan
+
+    plan = build_adobe_deploy_plan(
+        {"goals": []},
+        {
+            "platform": "adobe_launch",
+            "scenario_ids": ["scenario_23"],
+            "heal_rows": [
+                {
+                    "scenario_id": "scenario_23",
+                    "scenario_title": "Adobe Analytics Breadcrumb Navigation",
+                    "category": "Navigation",
+                    "gap_code": GAP_MISSING_TRACKING,
+                    "element_metadata": {
+                        "tag": "a",
+                        "selector": "nav[aria-label='breadcrumb'] a",
+                        "selector_source": "css",
+                        "selector_unique": True,
+                    },
+                }
+            ],
+            "define_goals_contract_confirmed": True,
+            "original_audit_id": 1700,
+            "audit_session_id": "audit_session_breadcrumb",
+        },
+    )
+    provenance = plan.get("provenance_validation") or {}
+    assert provenance.get("publish_authorized") is True, provenance.get("blockers")
+    assert not provenance.get("blockers")
+    decisions = provenance.get("decisions") or []
+    assert decisions
+    assert decisions[0].get("contract_source") == "blueprint_structural"
+
+
+def test_scope_project_data_invents_metrics_without_saved_goals():
+    """Empty project goals + heal rows → blueprint metrics → deploy validation passes."""
+    heal_rows = [
+        {
+            "scenario_id": "cdp_launch_button_click_1",
+            "interaction_filter_key": "button_click",
+            "category": "Button / CTA",
+            "gap_code": GAP_MISSING_TRACKING,
+        },
+        {
+            "scenario_id": "cdp_launch_hover_dropdown_1",
+            "interaction_filter_key": "hover_dropdown",
+            "category": "Hover",
+            "gap_code": GAP_MISSING_TRACKING,
+        },
+    ]
+    heal_context = {
+        "platform": "adobe_launch",
+        "scenario_ids": [row["scenario_id"] for row in heal_rows],
+        "heal_rows": heal_rows,
+    }
+    scoped = scope_project_data_for_heal({"goals": []}, heal_context)
+    assert scoped.get("goals"), "blueprint metrics should be merged into empty goals"
+    error = validate_heal_deploy_project_data(scoped, heal_context)
+    assert error is None, error

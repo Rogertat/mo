@@ -343,6 +343,7 @@ def _decisions_from_heal_rows(heal_rows: Optional[List[Dict[str, Any]]]) -> List
 
     from core.heal.launch.core.contract_bridge import (
         element_context_from_heal_row,
+        ensure_expected_contract_on_heal_row,
         ensure_heal_row_inject_prerequisites,
         read_expected_contract,
     )
@@ -352,10 +353,37 @@ def _decisions_from_heal_rows(heal_rows: Optional[List[Dict[str, Any]]]) -> List
     for row in heal_rows:
         if not isinstance(row, dict):
             continue
+        row = ensure_expected_contract_on_heal_row(row)
         row = ensure_heal_row_inject_prerequisites(row)
         contract = read_expected_contract(row)
         if contract is None:
-            continue
+            # Raw prescription may lack interaction_filter_key; still decide from
+            # a repaired TrackingContract-shaped payload when possible.
+            raw = row.get("expected_contract")
+            if isinstance(raw, dict) and str(raw.get("datalayer_event_name") or "").strip():
+                from core.contract.generator import TrackingContract
+                from core.contract.provenance import normalize_provenance
+
+                contract = TrackingContract(
+                    interaction_filter_key=str(
+                        row.get("interaction_filter_key")
+                        or raw.get("interaction_filter_key")
+                        or ""
+                    ).strip()
+                    or "button_click",
+                    platform=str(raw.get("platform") or "adobe_launch"),
+                    expected_datalayer_push=dict(raw.get("expected_datalayer_push") or {}),
+                    datalayer_event_name=str(raw.get("datalayer_event_name") or ""),
+                    datalayer_root=str(raw.get("datalayer_root") or ""),
+                    event_trigger_type=str(raw.get("event_trigger_type") or ""),
+                    beacon_type=raw.get("beacon_type"),
+                    dimension_mappings=list(raw.get("dimension_mappings") or []),
+                    required_field_paths=list(raw.get("required_field_paths") or []),
+                    scenario_id=raw.get("scenario_id") or row.get("scenario_id"),
+                    provenance=normalize_provenance(raw.get("provenance")),
+                )
+            else:
+                continue
         element = element_context_from_heal_row(row)
         decision = decide_trigger_mode(row, contract, element)
         mode = str(decision.get("trigger_mode") or "").strip().lower()

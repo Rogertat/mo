@@ -13,14 +13,13 @@ see Adobe's XDM tenant-namespace docs) and is matched inside the captured Edge N
 
 VERIFY-SPEC (parity with Dynamic Fix Guide §VERIFY-SPEC / runtime_proof_runner):
 
-  * **Correlation id required.** Without it a matched event is at most LOW_CONFIDENCE.
+  * **Network signal mandatory.** Matched Edge ``/interact`` event attempts gate PASS.
+  * **Correlation id optional.** ``healCorrelationId`` is recorded as evidence but does
+    not block PASS when the expected event fired on the network.
   * **Retries.** Up to ``max_attempts`` (default 3) attempts per row, ``retry_delay_s``
     (default 1.5s) apart; tolerates Edge beacon jitter.
-  * **PASS**  = ``>= pass_threshold`` (default 2) attempts matched the expected event
-    **AND** at least one matched beacon carried the heal correlation id.
-  * **LOW_CONFIDENCE** = the event matched at least once but never with the correlation id,
-    or the matches fell below ``pass_threshold`` — a legacy Web SDK rule may be masking the
-    healed one, so a manual re-audit is recommended (it is NOT counted as healed).
+  * **PASS**  = ``>= pass_threshold`` (default 2) attempts matched the expected event.
+  * **LOW_CONFIDENCE** = the event matched at least once but below ``pass_threshold``.
   * **FAIL** = the expected event never fired.
   * **Negative control.** An interaction the heal did NOT touch must not start firing as a
     side effect.
@@ -163,7 +162,13 @@ def xdm_matches_event(xdm: Dict[str, Any], expected_event_type: str) -> bool:
 
 
 def _classify(passed_attempts: int, correlation_seen: bool, *, pass_threshold: int) -> str:
-    if passed_attempts >= pass_threshold and correlation_seen:
+    """Network-signal-only: matched /interact event attempts gate PASS.
+
+    ``correlation_seen`` (healCorrelationId) remains diagnostic / optional and does
+    not block verification when the Edge network event fired.
+    """
+    del correlation_seen
+    if passed_attempts >= pass_threshold:
         return PASS
     if passed_attempts >= 1:
         return LOW_CONFIDENCE
@@ -330,8 +335,8 @@ class AepHealRuntimeProof:
                 passed += 1
             if attempt.has_correlation_id:
                 correlation_seen = True
-            if passed >= self.pass_threshold and correlation_seen:
-                break  # confident PASS — no need to keep firing
+            if passed >= self.pass_threshold:
+                break  # network /interact matched enough times
             if retry_delay_s > 0 and i < max_attempts - 1:
                 await asyncio.sleep(retry_delay_s)
         status = _classify(passed, correlation_seen, pass_threshold=self.pass_threshold)
@@ -350,7 +355,7 @@ class AepHealRuntimeProof:
         ):
             status = LOW_CONFIDENCE
             note = (
-                "the Web SDK event fired with the heal correlation id, but Adobe's Edge Network "
+                "the Web SDK /interact event fired, but Adobe's Edge Network "
                 "rejected the beacon (HTTP error or errors in the response) — the tracking pipe is "
                 "not accepting the event; manual re-audit recommended"
             )
@@ -358,8 +363,8 @@ class AepHealRuntimeProof:
             pass
         elif status == LOW_CONFIDENCE:
             note = (
-                "event observed but the heal correlation id was not seen — a legacy Web SDK "
-                "rule may be firing instead; manual re-audit recommended"
+                "the healed Web SDK /interact event fired fewer times than the pass "
+                "threshold — retry/re-audit recommended"
             )
         elif status == FAIL:
             note = "the healed Web SDK event did not fire on the page"

@@ -5082,17 +5082,60 @@ async def audit_page(
     db: Session = Depends(get_db),
     current_user: UserDB = Depends(get_current_user),
 ) -> AnalyticsPresenceAuditResponse:
+    """Enqueue a background page audit via Celery ``handle`` / ``handle_multiple_urls``.
+
+    Chrome runs headless in the audit-consumer worker (see ``AUDIT_NODRIVER_HEADLESS``).
+    Every enqueue / worker move is logged and mirrored on ``technical_details.run_audit_moves``.
+    """
     audit_session_id = f"audit_{uuid.uuid4()}"
+    platform = request.audit_types[0]
+    scope = list(request.interaction_scope or [])
+    use_multi = bool(request.scan_type == SCAN_TYPE_DEEP or request.urls)
+    logger.info(
+        "run_audit enqueue start user=%s project_id=%s url=%s scan_type=%s "
+        "audit_type=%s scope_count=%s urls_count=%s multi=%s session=%s",
+        getattr(current_user, "email", None),
+        request.project_id,
+        request.url,
+        request.scan_type,
+        platform,
+        len(scope),
+        len(request.urls or []),
+        use_multi,
+        audit_session_id,
+    )
     record = insert_running_presence_audit(
         db,
         request=request,
-        platform=request.audit_types[0],
+        platform=platform,
         audit_session_id=audit_session_id,
         primary_url=request.url,
         audit_group_id=None,
         audit_types_requested=None,
     )
     audit_id = int(record.id)
+    technical = dict(record.technical_details or {})
+    technical["run_audit_endpoint"] = "/api/run_audit"
+    technical["run_audit_pipeline"] = "celery_audit_consumer"
+    technical["run_audit_enqueue_mode"] = "handle_multiple_urls" if use_multi else "handle"
+    technical["run_audit_moves"] = [
+        {
+            "at": datetime.now(timezone.utc).isoformat(),
+            "move": "api_enqueue_accepted",
+            "endpoint": "/api/run_audit",
+            "scan_type": request.scan_type,
+            "audit_type": platform,
+            "scope_count": len(scope) if scope else None,
+            "multi": use_multi,
+            "actor": getattr(current_user, "email", None),
+        }
+    ]
+    technical["run_audit_last_move"] = technical["run_audit_moves"][0]
+    record.technical_details = technical
+    db.add(record)
+    db.commit()
+    db.refresh(record)
+
     task_payload = json.dumps(
         {
             "request": request.model_dump(mode="json"),
@@ -5100,16 +5143,48 @@ async def audit_page(
             "audit_session_id": audit_session_id,
         }
     )
-    if request.scan_type == SCAN_TYPE_DEEP or request.urls:
-        handle_multiple_urls.delay(task_payload)
+    if use_multi:
+        async_result = handle_multiple_urls.apply_async(
+            args=[task_payload],
+            queue=os.getenv("AUDIT_RUN_AUDIT_QUEUE", "run-audit").strip() or "run-audit",
+        )
+        task_name = "handle_multiple_urls"
     else:
-        handle.delay(task_payload)
+        async_result = handle.apply_async(
+            args=[task_payload],
+            queue=os.getenv("AUDIT_RUN_AUDIT_QUEUE", "run-audit").strip() or "run-audit",
+        )
+        task_name = "handle"
+    celery_task_id = getattr(async_result, "id", None)
+    technical = dict(record.technical_details or {})
+    technical["celery_task_id"] = celery_task_id
+    moves = list(technical.get("run_audit_moves") or [])
+    moves.append(
+        {
+            "at": datetime.now(timezone.utc).isoformat(),
+            "move": "celery_task_dispatched",
+            "task_name": task_name,
+            "celery_task_id": celery_task_id,
+        }
+    )
+    technical["run_audit_moves"] = moves
+    technical["run_audit_last_move"] = moves[-1]
+    record.technical_details = technical
+    db.add(record)
+    db.commit()
+    logger.info(
+        "run_audit enqueue done audit_id=%s session=%s task=%s celery_task_id=%s",
+        audit_id,
+        audit_session_id,
+        task_name,
+        celery_task_id,
+    )
     return AnalyticsPresenceAuditResponse(
         audit_session_id=audit_session_id,
         status="RUNNING",
         message="Audit started successfully",
         audit_id=audit_id,
-        task_id=None,
+        task_id=celery_task_id,
         supported_interaction_keys=None,
     )
 
@@ -5919,6 +5994,99 @@ def get_analytics_presence_audit_scenarios(audit_id: int, db: Session = Depends(
         enriched.append(AnalyticsPresenceScenario.model_validate(payload))
 
     return enriched
+
+
+@router.get(
+    "/api/analytics-presence-audit/{audit_id}/results-by-website-menu",
+    tags=["AnalyticsPresenceAudit"],
+    summary="Website menu labels + Diagnostic summary boxes",
+)
+def get_analytics_presence_results_by_website_menu(
+    audit_id: int,
+    db: Session = Depends(get_db_readonly),
+):
+    """Return website-menu labels plus the Diagnostic 9-box summary.
+
+    Boxes: diagnostic score, pages scanned, issues found, diagnosis date,
+    overview / accurate / mistracked / dark data / unutilized.
+    Per-label page URLs stay on ``GET .../results-by-website-menu/urls?label=...``.
+    """
+    audit = db.get(AnalyticsPresenceAuditDB, audit_id)
+    if audit is None:
+        raise HTTPException(status_code=404, detail=MSG_AUDIT_NOT_FOUND)
+
+    statement = (
+        select(AnalyticsPresenceScenarioDB)
+        .where(AnalyticsPresenceScenarioDB.audit_id == audit_id)
+        .order_by(AnalyticsPresenceScenarioDB.id)
+    )
+    scenarios = db.exec(statement).all()
+
+    from core.audit.website_menu_results import build_website_menu_labels
+
+    return build_website_menu_labels(
+        audit_id=int(audit.id),
+        audit_url=str(audit.url or ""),
+        scenarios=scenarios,
+        audit=audit,
+    )
+
+
+@router.get(
+    "/api/analytics-presence-audit/{audit_id}/results-by-website-menu/urls",
+    tags=["AnalyticsPresenceAudit"],
+    summary="URL list + per-URL scenario results for one website-menu label",
+)
+def get_analytics_presence_website_menu_label_urls(
+    audit_id: int,
+    label: str = Query(
+        ...,
+        min_length=1,
+        description=(
+            "Menu label key or display name, e.g. ``loans``, ``Loans``, "
+            "``loans/personal-loan``, or ``Personal Loan``."
+        ),
+    ),
+    max_pages: Optional[int] = Query(
+        None,
+        ge=1,
+        le=10000,
+        description="Optional cap on returned page URLs (full url count still reported).",
+    ),
+    db: Session = Depends(get_db_readonly),
+):
+    """Return sub-URLs for one website-menu label, with scenario rows per URL.
+
+    ``pages`` stays the URL string list; ``page_results`` nests Diagnostic table
+    fields (interaction type, tracking event, issue type, technical fix, etc.)
+    under each URL. Child labels get the same shape on ``children[].page_results``.
+    """
+    audit = db.get(AnalyticsPresenceAuditDB, audit_id)
+    if audit is None:
+        raise HTTPException(status_code=404, detail=MSG_AUDIT_NOT_FOUND)
+
+    statement = (
+        select(AnalyticsPresenceScenarioDB)
+        .where(AnalyticsPresenceScenarioDB.audit_id == audit_id)
+        .order_by(AnalyticsPresenceScenarioDB.id)
+    )
+    scenarios = db.exec(statement).all()
+
+    from core.audit.website_menu_results import build_website_menu_label_urls
+
+    result = build_website_menu_label_urls(
+        audit_id=int(audit.id),
+        audit_url=str(audit.url or ""),
+        scenarios=scenarios,
+        label=label,
+        max_pages=max_pages,
+    )
+    if result is None:
+        raise HTTPException(
+            status_code=404,
+            detail=f"No website-menu label matched '{label}' for audit {audit_id}.",
+        )
+    return result
 
 
 @router.get(

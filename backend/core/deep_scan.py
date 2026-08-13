@@ -33,10 +33,13 @@ def max_links_for_depth(audit_depth):
 async def resolve_url_list(req):
     if req.get("scan_type") == SCAN_TYPE_DEEP:
         seed = req.get("entry_url") or req["url"]
+        if 'http' not in seed:
+            seed = 'https://' + seed
         parsed = urlparse(seed)
         input_host = DEFAULT_URL_POLICY.normalize_host(parsed.hostname or "")
         max_links = max_links_for_depth(req.get("audit_depth"))
         discovered = await _discover_sitemap_urls(seed, input_host, max_links)
+        print(f"Discovered: {len(discovered)} URLs")
         urls = list(discovered)
         if seed not in urls:
             urls.insert(0, seed)

@@ -357,6 +357,23 @@ def test_legacy_publish_requires_confirmation_or_feature_flag_exception():
     assert accepted["publish_authorized"] is True
 
 
+def test_blueprint_structural_publish_requires_confirmation():
+    from core.contract.provenance import build_blueprint_structural_provenance
+
+    contract = {
+        "datalayer_event_name": "breadcrumbClick",
+        "provenance": build_blueprint_structural_provenance(
+            scenario_id="scenario_23",
+            interaction_filter_key="breadcrumb_navigation",
+        ),
+    }
+    assert not assess_contract_provenance(contract)["publish_authorized"]
+    accepted = assess_contract_provenance(contract, define_goals_confirmed=True)
+    assert accepted["publish_authorized"] is True
+    assert accepted["contract_source"] == "blueprint_structural"
+    assert accepted["authorization_basis"] == "define_goals_confirmed"
+
+
 def test_heal_row_validation_enriches_retained_capture_before_publish():
     payload = {"event": "ctaClick", "clickInteraction": {"label": "Buy"}}
     row = {

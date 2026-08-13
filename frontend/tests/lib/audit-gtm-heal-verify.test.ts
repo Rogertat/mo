@@ -1,4 +1,3 @@
-import { describe, expect, it } from "vitest"
 import {
   buildGtmHealVerificationResults,
   buildGtmVerificationBanner,
@@ -54,12 +53,35 @@ describe("audit-gtm-heal-verify", () => {
     expect(results[storageKey]?.afterStatus).toBe("FAIL")
   })
 
+  it("maps skipped proof-disabled responses to published_unverified", () => {
+    const results = buildGtmHealVerificationResults({
+      rowKeys: [storageKey],
+      beforeSnapshots: {
+        [storageKey]: {
+          scenarioId: "page_view",
+          status: "FAIL",
+          url: "https://example.com/",
+        },
+      },
+      proof: {
+        status: "skipped",
+        verification_status: "PUBLISHED_UNVERIFIED",
+        reason: "gtm_heal_proof_disabled",
+      },
+    })
+    expect(results[storageKey]?.verificationStatus).toBe("published_unverified")
+    expect(results[storageKey]?.proofErrors).toBeUndefined()
+  })
+
   it("builds passed / failed banners from statuses", () => {
     expect(
       buildGtmVerificationBanner({
         verificationStatuses: ["verified", "verified"],
-      })?.kind
-    ).toBe("passed")
+      })
+    ).toEqual({
+      kind: "passed",
+      message: "Verification passed for 2 interactions.",
+    })
     expect(
       buildGtmVerificationBanner({
         verificationStatuses: ["failed", "failed"],
