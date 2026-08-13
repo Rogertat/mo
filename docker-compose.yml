@@ -2,7 +2,9 @@ version: '3.9'
 
 services:
   backend:
-    image: registry.xerago.com/x-dr/x-dr-backend:dev
+    image: registry.xerago.com/x-dr/backend:${IMAGE_TAG:-test}
+    build:
+      context: ./backend/
     ports:
       - "8013:8000"
       - "5900:5900"
@@ -25,7 +27,7 @@ services:
           memory: 2G
 
   frontend:
-    image: registry.xerago.com/x-dr/x-dr-frontend:dev
+    image: registry.xerago.com/x-dr/frontend:${IMAGE_TAG:-test}
     build:
       context: ./frontend/
     ports:
