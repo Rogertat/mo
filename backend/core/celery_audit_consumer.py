@@ -263,6 +263,7 @@ async def visit_page(url, audit_id, scope, audit_type, scenario_offset):
         with get_db_session() as db:
             pending_commits = 0
             for key in scope:
+                print(f"Processing scope: {key}, time: {_utc_now_iso()}")
                 spec = specs.get(key)
                 if spec is None:
                     _append_move(
