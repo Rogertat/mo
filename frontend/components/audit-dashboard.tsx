@@ -6,22 +6,15 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Input } from "@/components/ui/input"
-import { Tag, AlertTriangle, TrendingUp, RefreshCw, FileDown, Search, CheckCircle, Clock, XCircle, ArrowUpDown, ArrowUp, ArrowDown, X, Eye, Filter, ArrowDownWideNarrow, FileSearch } from "lucide-react"
-import { formatRegionalDate, formatRegionalTime } from "@/lib/regional-time"
+import { Tag, AlertTriangle, TrendingUp, RefreshCw, FileDown, Search, CheckCircle, Clock, XCircle, ArrowUpDown, ArrowUp, ArrowDown, X, Eye, Filter, ChevronUp, ChevronDown, RotateCcw, Play } from "lucide-react"
 import { useRegionalTime } from "@/context/regional-time-context"
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
-  DropdownMenuLabel,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuSeparator,
-  DropdownMenuSub,
-  DropdownMenuSubTrigger,
-  DropdownMenuSubContent,
 } from "@/components/ui/dropdown-menu"
+import { Checkbox } from "@/components/ui/checkbox"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -158,12 +151,27 @@ function readPersistedAuditTypeBySession(): Record<string, string> {
   }
 }
 
-function resolveDashboardSort(healthSort: string, sortOrder: string): string {
-  if (healthSort === "asc") return "health_asc"
-  if (healthSort === "desc") return "health_desc"
-  if (sortOrder === "oldest") return "oldest"
+function resolveDashboardSort(
+  sortColumn: string | null,
+  sortDirection: "asc" | "desc"
+): string {
+  if (sortColumn === "score") {
+    return sortDirection === "asc" ? "health_asc" : "health_desc"
+  }
+  if (sortColumn === "audited") {
+    return sortDirection === "asc" ? "oldest" : "newest"
+  }
   return "newest"
 }
+
+type DashboardSortColumn =
+  | "website"
+  | "detected"
+  | "selected"
+  | "scan"
+  | "audited"
+  | "score"
+  | "status"
 
 function applyDashboardSummary(
   summary: Record<string, unknown>,
@@ -273,8 +281,9 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
   const [analyticsToolFilter, setAnalyticsToolFilter] = useState<string>("")
   const [statusFilter, setStatusFilter] = useState<string>("all-status")
   const [actionNeededFilter, setActionNeededFilter] = useState<boolean>(false)
-  const [healthSort, setHealthSort] = useState<"none" | "asc" | "desc">("none")
-  const [sortOrder, setSortOrder] = useState<"newest" | "oldest" | "">("")
+  const [sortColumn, setSortColumn] = useState<DashboardSortColumn | null>("audited")
+  const [sortDirection, setSortDirection] = useState<"asc" | "desc">("desc")
+  const [filtersOpen, setFiltersOpen] = useState(false)
   const [searchTerm, setSearchTerm] = useState<string>("")
   const [debouncedSearch, setDebouncedSearch] = useState<string>("")
   const [tableRows, setTableRows] = useState<AuditProjectItem[]>([])
@@ -329,25 +338,38 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
   // }
 
   const getHealthColor = (score: number) => {
-    if (score >= 80) return "text-green-600"
-    if (score >= 60) return "text-yellow-600"
-    return "text-red-600"
+    if (score >= 80) return "text-[#198754]"
+    if (score >= 60) return "text-[#D97706]"
+    return "text-[#DC3545]"
   }
 
-  const getHealthBadge = (score: number) => {
-    if (score >= 80) return "Good"
-    if (score >= 60) return "Moderate"
-    return "Poor"
+  const getHealthStrokeColor = (score: number) => {
+    if (score >= 80) return "#198754"
+    if (score >= 60) return "#D97706"
+    return "#DC3545"
+  }
+
+  const getScoreSpeedometerPath = (startAngle: number, endAngle: number) => {
+    const radius = 18
+    const centerX = 22
+    const centerY = 22
+    const startRad = (startAngle * Math.PI) / 180
+    const endRad = (endAngle * Math.PI) / 180
+    const startX = centerX + radius * Math.cos(startRad - Math.PI)
+    const startY = centerY + radius * Math.sin(startRad - Math.PI)
+    const endX = centerX + radius * Math.cos(endRad - Math.PI)
+    const endY = centerY + radius * Math.sin(endRad - Math.PI)
+    const largeArc = endAngle - startAngle > 180 ? 1 : 0
+    return `M ${startX} ${startY} A ${radius} ${radius} 0 ${largeArc} 1 ${endX} ${endY}`
   }
 
   const getStatusColor = (status: string) => {
-    // Handle all status values including In Progress
-    if (status === "Completed") return "bg-green-100 text-green-700 hover:!bg-green-100"
-    if (status === "In Progress") return "bg-blue-100 text-blue-700 hover:!bg-blue-100"
-    if (status === "Cancelled") return "bg-orange-100 text-orange-700 hover:!bg-orange-100"
-    if (status === "Failed") return "bg-red-100 text-red-700 hover:!bg-red-100"
-    if (status === "Yet to start") return "bg-gray-100 text-gray-700 hover:!bg-gray-100"
-    return "bg-gray-100 text-gray-700 hover:!bg-gray-100" // Default fallback
+    if (status === "Completed") return "rounded-full border-0 bg-[#198754] text-white hover:!bg-[#198754]"
+    if (status === "In Progress") return "rounded-full border-0 bg-[#1565C0] text-white hover:!bg-[#1565C0]"
+    if (status === "Cancelled") return "rounded-full border-0 bg-[#EF6C00] text-white hover:!bg-[#EF6C00]"
+    if (status === "Failed") return "rounded-full border-0 bg-[#C62828] text-white hover:!bg-[#C62828]"
+    if (status === "Yet to start") return "rounded-full border-0 bg-[#4B5563] text-white hover:!bg-[#4B5563]"
+    return "rounded-full border-0 bg-[#4B5563] text-white hover:!bg-[#4B5563]"
   }
 
   // Keep a single status resolver so cards, filters, and table rows never disagree.
@@ -401,7 +423,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
       return
     }
     setCurrentPage(1)
-  }, [debouncedSearch, platformFilter, analyticsToolFilter, statusFilter, actionNeededFilter, healthSort, sortOrder, pageSize])
+  }, [debouncedSearch, platformFilter, analyticsToolFilter, statusFilter, actionNeededFilter, sortColumn, sortDirection, pageSize])
 
   const normalizeAuditType = useCallback((value: unknown): AuditType | "" => {
     return normalizeAuditTypeValue(value) as AuditType | ""
@@ -413,7 +435,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
     setIsTableLoading(true)
     try {
       const persistedAuditTypeBySession = readPersistedAuditTypeBySession()
-      const sort = resolveDashboardSort(healthSort, sortOrder)
+      const sort = resolveDashboardSort(sortColumn, sortDirection)
 
       const requestKey = JSON.stringify({
         page: currentPage,
@@ -490,8 +512,8 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
     analyticsToolFilter,
     statusFilter,
     actionNeededFilter,
-    healthSort,
-    sortOrder,
+    sortColumn,
+    sortDirection,
     normalizeAuditType,
   ])
 
@@ -507,8 +529,101 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
   // Filter projects based on selected filters
   const getFilteredProjects = () => tableRows
 
-  // Get paginated projects (already server-paged)
-  const getPaginatedProjects = () => tableRows
+  const compareText = (a: string, b: string) =>
+    a.localeCompare(b, undefined, { sensitivity: "base", numeric: true })
+
+  const getSortValue = (project: AuditProjectItem, column: DashboardSortColumn): string | number => {
+    if (column === "website") {
+      return asString(project.title || project.project_name || "")
+    }
+    if (column === "detected") {
+      return resolveDetectedToolsBaseLabel(
+        project,
+        detectedAuditTypesByProject[String(project.id)]
+      )
+    }
+    if (column === "selected") {
+      return getSelectedToolLabel(project)
+    }
+    if (column === "scan") {
+      return asString(project.latest_scan_type_label || project.latest_scan_type || "")
+    }
+    if (column === "audited") {
+      return asString(project.latest_audited_on || project.updated_at || project.created_at || "")
+    }
+    if (column === "score") {
+      const score = Number(project.latest_health_score)
+      return Number.isFinite(score) ? score : -1
+    }
+    return asString(project.latest_status || "")
+  }
+
+  // Get paginated projects (already server-paged); apply client sort for non-API columns
+  const getPaginatedProjects = () => {
+    if (!sortColumn || sortColumn === "audited" || sortColumn === "score") {
+      return tableRows
+    }
+    const rows = [...tableRows]
+    rows.sort((a, b) => {
+      const av = getSortValue(a, sortColumn)
+      const bv = getSortValue(b, sortColumn)
+      const cmp =
+        typeof av === "number" && typeof bv === "number"
+          ? av - bv
+          : compareText(String(av), String(bv))
+      return sortDirection === "asc" ? cmp : -cmp
+    })
+    return rows
+  }
+
+  const toggleColumnSort = (column: DashboardSortColumn) => {
+    if (sortColumn === column) {
+      setSortDirection((prev) => (prev === "asc" ? "desc" : "asc"))
+      return
+    }
+    setSortColumn(column)
+    setSortDirection(column === "website" || column === "detected" || column === "selected" ? "asc" : "desc")
+  }
+
+  const clearDashboardFilters = () => {
+    setPlatformFilter("all")
+    setAnalyticsToolFilter("")
+    setStatusFilter("all-status")
+    setActionNeededFilter(false)
+  }
+
+  const hasActiveFilters =
+    platformFilter !== "all" ||
+    Boolean(analyticsToolFilter) ||
+    statusFilter !== "all-status" ||
+    actionNeededFilter
+
+  const renderSortableHead = (
+    label: string,
+    column: DashboardSortColumn,
+    className?: string
+  ) => {
+    const active = sortColumn === column
+    return (
+      <th className={cn(auditTableHeadClass, className)}>
+        <button
+          type="button"
+          className="inline-flex max-w-full items-center gap-1 overflow-hidden text-ellipsis text-[14px] font-bold text-black"
+          onClick={() => toggleColumnSort(column)}
+          title={`Sort by ${label}`}
+        >
+          {label}
+          {!active && <ArrowUpDown className="ml-1 h-3.5 w-3.5 shrink-0 text-gray-400" />}
+          {active && sortDirection === "asc" && (
+            <ArrowUp className="ml-1 h-3.5 w-3.5 shrink-0 text-black" />
+          )}
+          {active && sortDirection === "desc" && (
+            <ArrowDown className="ml-1 h-3.5 w-3.5 shrink-0 text-black" />
+          )}
+        </button>
+      </th>
+    )
+  }
 
   // Extract unique analytics tools for filter
   const FIXED_ANALYTICS_TOOL_FILTERS = [
@@ -534,27 +649,12 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
 
   const tableLoading = isLoading || isTableLoading
 
-  const auditActionButtonClass =
-    "border-primary/30 text-primary hover:bg-primary/5 hover:text-primary disabled:opacity-50"
-
   /** Shared cell chrome for the audit projects table (fits container, no horizontal scroll). */
   const auditTableHeadClass =
-    "dashboard-table-head overflow-hidden text-ellipsis whitespace-nowrap px-3 py-3.5 text-left align-middle font-semibold"
-  const auditTableCellClass = "overflow-hidden px-3 py-3.5 align-middle"
+    "overflow-hidden text-ellipsis whitespace-nowrap border-b border-[#E5E7EB] px-4 py-3.5 text-left align-middle text-[14px] font-bold text-black"
+  const auditTableCellClass =
+    "overflow-hidden border-b border-[#E5E7EB] px-4 py-3.5 align-middle text-[14px]"
   const auditTableEllipsisClass = "overflow-hidden text-ellipsis whitespace-nowrap"
-
-  // Reset health sort when general sort is applied and vice versa
-  useEffect(() => {
-    if (sortOrder && healthSort !== "none") {
-      setHealthSort("none")
-    }
-  }, [sortOrder])
-  
-  useEffect(() => {
-    if (healthSort !== "none" && sortOrder) {
-      setSortOrder("")
-    }
-  }, [healthSort])
 
   // Helper: check if a given project is currently in progress
   const isProjectInProgress = (project: any): boolean =>
@@ -886,16 +986,51 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
   // Helper function to render health score cell
   const renderHealthScoreCell = (project: any): React.ReactElement => {
     if (project.latest_health_score === undefined || project.latest_health_score === null) {
-      return (
-        <span className="font-semibold text-gray-500">--</span>
-      )
+      return <span className="font-semibold text-[#9AA0A6]">—</span>
     }
-    
-    const score = Number(project.latest_health_score ?? 0)
+
+    const score = Math.max(0, Math.min(100, Number(project.latest_health_score ?? 0)))
+    const scoreAngle = (score / 100) * 180
+    const needleAngle = scoreAngle - 180
+    const needleRad = (needleAngle * Math.PI) / 180
+    const needleLen = 12
+    const needleX = 22 + needleLen * Math.cos(needleRad)
+    const needleY = 22 + needleLen * Math.sin(needleRad)
+
     return (
-      <span className={`font-semibold ${getHealthColor(score)}`}>
-        {getHealthBadge(score)} ({score}%)
-      </span>
+      <div className="flex items-center gap-1.5" title={`${score}%`}>
+        <svg width="44" height="28" viewBox="0 0 44 28" className="shrink-0 overflow-visible" aria-hidden>
+          <path
+            d={getScoreSpeedometerPath(0, 180)}
+            fill="none"
+            stroke="#E5E7EB"
+            strokeWidth="4"
+            strokeLinecap="round"
+          />
+          {score > 0 ? (
+            <path
+              d={getScoreSpeedometerPath(0, scoreAngle)}
+              fill="none"
+              stroke={getHealthStrokeColor(score)}
+              strokeWidth="4"
+              strokeLinecap="round"
+            />
+          ) : null}
+          <line
+            x1="22"
+            y1="22"
+            x2={needleX}
+            y2={needleY}
+            stroke="#374151"
+            strokeWidth="1.5"
+            strokeLinecap="round"
+          />
+          <circle cx="22" cy="22" r="2" fill="#374151" />
+        </svg>
+        <span className={cn("text-[14px] font-semibold tabular-nums", getHealthColor(score))}>
+          {score}%
+        </span>
+      </div>
     )
   }
 
@@ -906,48 +1041,35 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
     const hasAudit =
       Boolean(project.latest_audit_session_id) ||
       (status !== "Yet to start" && Boolean(project.id))
-    
+
     if (!hasAudit) {
       return (
         <div className="flex justify-center">
-          <span className="text-sm text-muted-foreground">--</span>
+          <span className="text-sm text-[#9AA0A6]">—</span>
         </div>
       )
     }
 
-    if (project.latest_audit_session_id) {
-      return (
-        <div className="flex justify-center">
-          <Button 
-            variant="ghost" 
-            size="sm" 
-            className="text-primary h-8 w-8 p-0" 
-            title="View Latest Audit Result"
-            onClick={handleViewAuditWithSessionId(project)}
-          >
-            <Eye className="h-4 w-4" />
-          </Button>
-        </div>
-      )
-    }
+    const onClick = project.latest_audit_session_id
+      ? handleViewAuditWithSessionId(project)
+      : project.id
+        ? handleViewAuditByProject(project)
+        : undefined
 
-    if (project.id) {
-      return (
-        <div className="flex justify-center">
-          <Button 
-            variant="ghost" 
-            size="sm" 
-            className="text-primary h-8 w-8 p-0" 
-            title="View Latest Audit Result"
-            onClick={handleViewAuditByProject(project)}
-          >
-            <Eye className="h-4 w-4" />
-          </Button>
-        </div>
-      )
-    }
+    if (!onClick) return null
 
-    return null
+    return (
+      <div className="flex justify-center">
+        <button
+          type="button"
+          className="inline-flex h-8 w-8 items-center justify-center rounded-full text-[#198754] transition-colors hover:bg-[#E9F8EF]"
+          title="View Latest Audit Result"
+          onClick={onClick}
+        >
+          <Eye className="h-4 w-4" strokeWidth={1.75} />
+        </button>
+      </div>
+    )
   }
 
   // Helper function to render download dropdown menu
@@ -1018,9 +1140,9 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
     return (
       <tr
         key={`${project.id}-${urlType}`}
-        className={`group h-12 ${bgColor}`}
+        className={cn(`group h-12 border-b border-[#E5E7EB] ${bgColor}`)}
       >
-        <td className={cn(auditTableCellClass, "pl-8 font-medium")}>
+        <td className={cn(auditTableCellClass, "pl-8 font-medium text-[#202124]")}>
           <div className="flex min-w-0 items-center gap-1.5">
             <span className={`shrink-0 text-xs font-semibold ${labelColor}`}>{label}</span>
             <span className={cn("min-w-0 text-sm", auditTableEllipsisClass)} title={url}>
@@ -1037,21 +1159,24 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
         {/* Temporarily hidden: Platform column
         <td className={cn(auditTableCellClass, auditTableEllipsisClass)}>{project.project_platform ?? 'Web'}</td>
         */}
-        <td className={cn(auditTableCellClass, auditTableEllipsisClass)}>--</td>
-        <td className={cn(auditTableCellClass, auditTableEllipsisClass)}>--</td>
-        <td className={cn(auditTableCellClass, auditTableEllipsisClass)}>--</td>
+        <td className={cn(auditTableCellClass, auditTableEllipsisClass)}>—</td>
+        <td className={cn(auditTableCellClass, auditTableEllipsisClass)}>—</td>
+        <td className={cn(auditTableCellClass, auditTableEllipsisClass)}>—</td>
         <td className={cn(auditTableCellClass, auditTableEllipsisClass)}>
-          <Badge variant="secondary" className="bg-gray-100 text-gray-700">Yet to start</Badge>
+          <Badge className={cn("px-2.5 py-0.5 text-xs font-medium", getStatusColor("Yet to start"))} variant="secondary">
+            Yet to start
+          </Badge>
         </td>
         <td className={cn(auditTableCellClass, "text-center")}>
-          <span className="text-sm text-muted-foreground">--</span>
+          <span className="text-sm text-[#9AA0A6]">—</span>
         </td>
         <td className={cn(auditTableCellClass, "text-center")}>
-          <div className="flex justify-center gap-2">
-            <Button
-              size="sm"
-              variant="outline"
-              className="w-[95px] justify-center"
+          {isViewerUser ? (
+            <span className="text-[#9AA0A6]">—</span>
+          ) : (
+            <button
+              type="button"
+              className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-[#E5E7EB] text-[#9AA0A6] transition-colors hover:bg-[#D1D5DB] disabled:cursor-not-allowed disabled:opacity-50"
               onClick={(e) => {
                 e.stopPropagation()
                 onStartAudit(project.title ?? project.project_name, url, {
@@ -1066,10 +1191,9 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
                 `Start audit for ${label} URL`
               )}
             >
-              <RefreshCw className="mr-1 h-4 w-4" />
-              Audit
-            </Button>
-          </div>
+              <Play className="h-3.5 w-3.5 fill-current" />
+            </button>
+          )}
         </td>
       </tr>
     )
@@ -1083,63 +1207,115 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
   }): React.ReactElement => {
     const { noAnalytics, auditDisabled, showCancel } = options
     if (isViewerUser) {
-      return <span className="block text-center text-gray-400">—</span>
+      return <span className="block text-center text-[#9AA0A6]">—</span>
     }
-    return (
-      <div
-        className={cn(
-          "mx-auto inline-flex w-max max-w-full flex-nowrap items-center justify-center",
-          showCancel ? "gap-1" : "gap-1.5"
-        )}
-      >
-        <Button
-          size={showCancel ? "icon-sm" : "sm"}
-          variant="outline"
-          className={cn(
-            auditActionButtonClass,
-            !showCancel && "w-[95px] shrink-0 justify-center",
-            showCancel && "shrink-0 gap-0"
-          )}
-          onClick={(e) => {
-            e.stopPropagation()
-            onStartAudit(project.title ?? project.project_name, project.project_domain_url, {
-              preferredAuditType:
-                normalizeAuditTypeValue(project.latest_audit_type) ?? undefined,
-            })
-          }}
-          disabled={auditDisabled}
-          title={auditButtonTitle(
-            noAnalytics,
-            isProjectInProgress(project),
-            "Audit"
-          )}
-        >
-          <FileSearch className={cn("h-4 w-4", !showCancel && "mr-1")} aria-hidden />
-          {!showCancel ? "Audit" : <span className="sr-only">Audit</span>}
-        </Button>
-        {showCancel ? (
-          <Button
-            size="xsmall"
-            variant="destructive"
-            className="shrink-0 justify-center gap-1 whitespace-nowrap px-2.5"
-            onClick={(e) => handleCancelAuditClick(project, e)}
-            disabled={cancellingAudit === `project:${project.id}`}
+
+    const status = getResolvedProjectStatus(project)
+    const startAudit = (e: React.MouseEvent) => {
+      e.stopPropagation()
+      onStartAudit(project.title ?? project.project_name, project.project_domain_url, {
+        preferredAuditType:
+          normalizeAuditTypeValue(project.latest_audit_type) ?? undefined,
+      })
+    }
+
+    const circleBtn =
+      "inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-colors disabled:cursor-not-allowed disabled:opacity-50"
+
+    if (showCancel || status === "In Progress") {
+      return (
+        <div className="mx-auto inline-flex items-center justify-center gap-1.5">
+          <button
+            type="button"
+            className={cn(circleBtn, "bg-[#2196F3] text-white hover:bg-[#1E88E5]")}
+            title="In Progress"
+            disabled
+          >
+            <Play className="h-3.5 w-3.5 fill-current" />
+          </button>
+          <button
+            type="button"
+            className={cn(circleBtn, "bg-[#DC3545] text-white hover:bg-[#C82333]")}
             title="Cancel diagnosis"
+            disabled={cancellingAudit === `project:${project.id}`}
+            onClick={(e) => handleCancelAuditClick(project, e)}
           >
             {cancellingAudit === `project:${project.id}` ? (
-              <RefreshCw className="h-3.5 w-3.5 animate-spin" aria-hidden />
+              <RefreshCw className="h-3.5 w-3.5 animate-spin" />
             ) : (
-              <X className="h-3.5 w-3.5" aria-hidden />
+              <X className="h-3.5 w-3.5" strokeWidth={2.25} />
             )}
-            Cancel
-          </Button>
-        ) : null}
+          </button>
+        </div>
+      )
+    }
+
+    if (status === "Failed") {
+      return (
+        <div className="mx-auto inline-flex items-center justify-center">
+          <button
+            type="button"
+            className={cn(circleBtn, "bg-[#DC3545] text-white hover:bg-[#C82333]")}
+            title={auditButtonTitle(noAnalytics, false, "Re-audit")}
+            disabled={auditDisabled}
+            onClick={startAudit}
+          >
+            <RefreshCw className="h-3.5 w-3.5" strokeWidth={2.25} />
+          </button>
+        </div>
+      )
+    }
+
+    if (status === "Completed") {
+      return (
+        <div className="mx-auto inline-flex items-center justify-center">
+          <button
+            type="button"
+            className={cn(circleBtn, "bg-[#198754] text-white hover:bg-[#157347]")}
+            title={auditButtonTitle(noAnalytics, false, "Start Audit")}
+            disabled={auditDisabled}
+            onClick={startAudit}
+          >
+            <Play className="h-3.5 w-3.5 fill-current" />
+          </button>
+        </div>
+      )
+    }
+
+    // Yet to start / Cancelled / other — muted play (matches Website Audit Results mock)
+    if (status === "Cancelled" || status === "Yet to start") {
+      return (
+        <div className="mx-auto inline-flex items-center justify-center">
+          <button
+            type="button"
+            className={cn(circleBtn, "bg-[#E5E7EB] text-[#9AA0A6] hover:bg-[#D1D5DB]")}
+            title={auditButtonTitle(noAnalytics, false, "Not Started / Cancelled")}
+            disabled={auditDisabled}
+            onClick={startAudit}
+          >
+            <Play className="h-3.5 w-3.5 fill-current" />
+          </button>
+        </div>
+      )
+    }
+
+    return (
+      <div className="mx-auto inline-flex items-center justify-center">
+        <button
+          type="button"
+          className={cn(circleBtn, "bg-[#198754] text-white hover:bg-[#157347]")}
+          title={auditButtonTitle(noAnalytics, false, "Start Audit")}
+          disabled={auditDisabled}
+          onClick={startAudit}
+        >
+          <Play className="h-3.5 w-3.5 fill-current" />
+        </button>
       </div>
     )
   }
 
   // Helper function to render main project row
-  const renderProjectRow = (project: any): React.ReactElement => {
+  const renderProjectRow = (project: any, rowIndex = 0): React.ReactElement => {
     const noAnalytics = isNoAnalyticsProject(project)
     const auditDisabled = isProjectInProgress(project) || noAnalytics
     const projectStatus = getResolvedProjectStatus(project)
@@ -1149,43 +1325,43 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
     const detectedTools = getDetectedToolsLabel(project)
     const selectedTool = getSelectedToolLabel(project)
     const scanTypeLabel = project.latest_scan_type_label ?? "—"
+    const zebraBg = rowIndex % 2 === 1 ? "bg-[#F9FAFB]" : "bg-white"
     return (
       <tr
         key={project.audit_row_id ?? `${project.id ?? "project"}-${project.latest_audit_session_id || project.created_date || project.title}`}
-        className="group h-12 hover:bg-[#F8F9FA]"
+        className={cn("group h-12 transition-colors hover:bg-[#F3F4F6]", zebraBg)}
       >
-        <td
-          className={cn(auditTableCellClass, "font-medium text-[#202124]", auditTableEllipsisClass)}
+        <td className={cn(auditTableCellClass, "font-medium text-[#202124]", auditTableEllipsisClass)}
           title={websiteName}
         >
           {websiteName}
         </td>
         <td
-          className={cn(auditTableCellClass, "text-[13px] text-[#5F6368]", auditTableEllipsisClass)}
+          className={cn(auditTableCellClass, "text-[#5F6368]", auditTableEllipsisClass)}
           title={detectedTools}
         >
           {detectedTools}
         </td>
         <td
-          className={cn(auditTableCellClass, "text-[13px] text-[#5F6368]", auditTableEllipsisClass)}
+          className={cn(auditTableCellClass, "text-[#5F6368]", auditTableEllipsisClass)}
           title={selectedTool}
         >
           {selectedTool}
         </td>
         <td
-          className={cn(auditTableCellClass, "text-[13px] text-[#5F6368]", auditTableEllipsisClass)}
+          className={cn(auditTableCellClass, "text-[#5F6368]", auditTableEllipsisClass)}
           title={scanTypeLabel}
         >
           {scanTypeLabel}
         </td>
-        <td className={cn(auditTableCellClass, "text-[13px] text-[#5F6368]", auditTableEllipsisClass)}>
+        <td className={cn(auditTableCellClass, "text-[#5F6368]", auditTableEllipsisClass)}>
           {project.created_date ? formatDate(project.created_date) || "N/A" : "N/A"}
         </td>
         <td className={cn(auditTableCellClass, auditTableEllipsisClass)}>
           {renderHealthScoreCell(project)}
         </td>
         <td className={cn(auditTableCellClass, auditTableEllipsisClass)}>
-          <Badge className={`${getStatusColor(projectStatus)} whitespace-nowrap`} variant="secondary">
+          <Badge className={cn("px-2.5 py-0.5 text-xs font-medium", getStatusColor(projectStatus))} variant="secondary">
             {projectStatus}
           </Badge>
         </td>
@@ -1200,7 +1376,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
   }
 
   return (
-    <div className="flex-1 space-y-6 overflow-x-hidden p-4 pt-6 md:p-8 max-w-full">
+    <div className="min-h-full max-w-full flex-1 space-y-6 overflow-x-hidden bg-white p-4 pt-6 md:p-8">
       <h2 className="text-xl font-bold tracking-tight text-[#202124] md:text-2xl">
         Audit Dashboard
       </h2>
@@ -1210,8 +1386,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
         <button
           type="button"
           className={cn(
-            "flex h-[130px] flex-col rounded-xl border border-transparent p-5 text-left transition-all hover:shadow-md",
-            "bg-[#E9F8EF]",
+            "flex h-[130px] flex-col rounded-lg border border-[#E5E7EB] bg-white p-5 text-left transition-all hover:shadow-sm",
             statusFilter === "completed" && !actionNeededFilter && "ring-2 ring-[#198754]"
           )}
           onClick={() => {
@@ -1242,8 +1417,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
         <button
           type="button"
           className={cn(
-            "flex h-[130px] flex-col rounded-xl border border-transparent p-5 text-left transition-all hover:shadow-md",
-            "bg-[#EEF3FF]",
+            "flex h-[130px] flex-col rounded-lg border border-[#E5E7EB] bg-white p-5 text-left transition-all hover:shadow-sm",
             statusFilter === "yet-to-start" && !actionNeededFilter && "ring-2 ring-[#4F7FFF]"
           )}
           onClick={() => {
@@ -1270,8 +1444,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
         <button
           type="button"
           className={cn(
-            "flex h-[130px] flex-col rounded-xl border border-transparent p-5 text-left transition-all hover:shadow-md",
-            "bg-[#F3F4F4]",
+            "flex h-[130px] flex-col rounded-lg border border-[#E5E7EB] bg-white p-5 text-left transition-all hover:shadow-sm",
             statusFilter === "cancelled" && !actionNeededFilter && "ring-2 ring-orange-500"
           )}
           onClick={() => {
@@ -1302,7 +1475,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
         <button
           type="button"
           className={cn(
-            "flex h-[130px] flex-col rounded-xl border border-[#D1D5DB] bg-white p-5 text-left transition-all hover:shadow-md",
+            "flex h-[130px] flex-col rounded-lg border border-[#E5E7EB] bg-white p-5 text-left transition-all hover:shadow-sm",
             actionNeededFilter && "ring-2 ring-[#DC3545]"
           )}
           onClick={() => {
@@ -1419,134 +1592,167 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
       </div> */}
 
       {/* Projects Table */}
-      <div className="website-list-panel space-y-4">
-        <div className="flex flex-col items-start justify-between gap-3 sm:flex-row sm:items-center">
-          <h3 className="text-base font-semibold text-[#202124]">Website Audit Results</h3>
-          <div className="flex w-full items-center gap-2 sm:w-auto">
-            <div className="relative min-w-[200px] flex-1 sm:w-[240px] sm:flex-none">
-              <Search
-                className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#9AA0A6]"
-                strokeWidth={1.5}
-              />
-              <Input
-                type="search"
-                placeholder="Search projects..."
-                className="h-10 w-full rounded-lg border-[#E8ECEF] bg-white pl-9 text-[13px] shadow-none placeholder:text-[#9AA0A6] focus-visible:ring-1 focus-visible:ring-primary/20"
-                value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
-              />
-            </div>
+      <div className="space-y-4">
+        <div className="relative z-20">
+          <div className="flex flex-col items-start justify-between gap-3 sm:flex-row sm:items-center">
+            <h3 className="text-base font-semibold text-[#202124]">Website Audit Results</h3>
+            <div className="relative flex w-full items-center gap-2 sm:w-auto">
+              <div className="relative min-w-[200px] flex-1 sm:w-[280px] sm:flex-none">
+                <Search
+                  className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#9AA0A6]"
+                  strokeWidth={1.5}
+                />
+                <Input
+                  type="search"
+                  placeholder="Search projects..."
+                  className="h-10 w-full rounded-md border-[#E5E7EB] bg-white pl-9 text-[13px] shadow-none placeholder:text-[#9AA0A6] focus-visible:ring-1 focus-visible:ring-primary/20"
+                  value={searchTerm}
+                  onChange={(e) => setSearchTerm(e.target.value)}
+                />
+              </div>
 
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button
-                  variant="outline"
-                  size="icon"
-                  className="h-10 w-10 shrink-0 rounded-lg border-[#E8ECEF] bg-white shadow-none"
-                >
-                  <Filter className="h-4 w-4 text-[#5F6368]" strokeWidth={1.5} />
-                  <span className="sr-only">Filter projects</span>
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-[200px]">
-                <DropdownMenuLabel>Filter by</DropdownMenuLabel>
-                <DropdownMenuSeparator />
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setFiltersOpen((open) => !open)}
+                className={cn(
+                  "h-10 shrink-0 gap-2 rounded-md border-[#E5E7EB] bg-white px-3 text-sm font-medium text-[#374151] shadow-none hover:bg-[#F9FAFB]",
+                  filtersOpen && "border-[#198754]/40 bg-[#F7FBF9] text-[#198754]"
+                )}
+              >
+                <Filter className="h-4 w-4" strokeWidth={1.5} />
+                Filter
+                {hasActiveFilters ? (
+                  <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-md bg-[#198754] px-1.5 text-[10px] font-semibold text-white">
+                    !
+                  </span>
+                ) : null}
+                {filtersOpen ? (
+                  <ChevronUp className="h-4 w-4" strokeWidth={1.75} />
+                ) : (
+                  <ChevronDown className="h-4 w-4" strokeWidth={1.75} />
+                )}
+              </Button>
 
-                <DropdownMenuSub>
-                  <DropdownMenuSubTrigger>Platform</DropdownMenuSubTrigger>
-                  <DropdownMenuSubContent>
-                    <DropdownMenuRadioGroup value={platformFilter} onValueChange={setPlatformFilter}>
-                      <DropdownMenuRadioItem value="all">All</DropdownMenuRadioItem>
-                      <DropdownMenuRadioItem value="web">Web</DropdownMenuRadioItem>
-                      <DropdownMenuRadioItem value="mobile">Mobile</DropdownMenuRadioItem>
-                    </DropdownMenuRadioGroup>
-                  </DropdownMenuSubContent>
-                </DropdownMenuSub>
-                <DropdownMenuSeparator />
-
-                <DropdownMenuSub>
-                  <DropdownMenuSubTrigger>Analytics Tool</DropdownMenuSubTrigger>
-                  <DropdownMenuSubContent>
-                    <DropdownMenuRadioGroup value={analyticsToolFilter} onValueChange={setAnalyticsToolFilter}>
-                      <DropdownMenuRadioItem value="">All</DropdownMenuRadioItem>
-                      {analyticsToolOptions.map((tool) => (
-                        <DropdownMenuRadioItem key={tool} value={tool}>
-                          {displayAnalyticsToolLabel(tool)}
-                        </DropdownMenuRadioItem>
-                      ))}
-                    </DropdownMenuRadioGroup>
-                  </DropdownMenuSubContent>
-                </DropdownMenuSub>
-                <DropdownMenuSeparator />
-
-                <DropdownMenuSub>
-                  <DropdownMenuSubTrigger>Status</DropdownMenuSubTrigger>
-                  <DropdownMenuSubContent>
-                    <DropdownMenuRadioGroup 
-                      value={(() => {
-                        if (actionNeededFilter) return 'action-needed'
-                        return statusFilter
-                      })()}
-                      onValueChange={(value) => {
-                        if (value === 'action-needed') {
-                          setActionNeededFilter(true)
-                          setStatusFilter('all-status')
-                        } else {
-                          setActionNeededFilter(false)
-                          setStatusFilter(value)
-                        }
-                      }}
+              {filtersOpen ? (
+                <div className="absolute right-0 top-[calc(100%+8px)] z-30 w-[min(100vw-2rem,560px)] rounded-md border border-[#E5E7EB] bg-white p-4 shadow-lg">
+                  <div className="mb-4 flex items-center justify-between gap-3">
+                    <button
+                      type="button"
+                      onClick={clearDashboardFilters}
+                      disabled={!hasActiveFilters}
+                      className="inline-flex items-center gap-1.5 text-sm font-medium text-[#9AA0A6] transition-colors hover:text-[#5F6368] disabled:opacity-40"
                     >
-                      <DropdownMenuRadioItem value="all-status">All</DropdownMenuRadioItem>
-                      <DropdownMenuRadioItem value="completed">Completed</DropdownMenuRadioItem>
-                      <DropdownMenuRadioItem value="yet-to-start">Yet to start</DropdownMenuRadioItem>
-                      <DropdownMenuRadioItem value="cancelled">Cancelled</DropdownMenuRadioItem>
-                      <DropdownMenuRadioItem value="action-needed">Action needed</DropdownMenuRadioItem>
-                    </DropdownMenuRadioGroup>
-                  </DropdownMenuSubContent>
-                </DropdownMenuSub>
-              </DropdownMenuContent>
-            </DropdownMenu>
+                      <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.75} />
+                      Clear Filters
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setFiltersOpen(false)}
+                      className="rounded-md p-1 text-[#9AA0A6] hover:bg-[#F3F4F6] hover:text-[#5F6368]"
+                      aria-label="Collapse filters"
+                    >
+                      <ChevronUp className="h-4 w-4" strokeWidth={1.75} />
+                    </button>
+                  </div>
 
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button
-                  variant="outline"
-                  size="icon"
-                  className="h-10 w-10 shrink-0 rounded-lg border-[#E8ECEF] bg-white shadow-none"
-                >
-                  <ArrowDownWideNarrow className="h-4 w-4 text-[#5F6368]" strokeWidth={1.5} />
-                  <span className="sr-only">Sort projects</span>
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-[180px]">
-                <DropdownMenuLabel>Sort by</DropdownMenuLabel>
-                <DropdownMenuSeparator />
-                <DropdownMenuRadioGroup
-                  value={healthSort !== 'none' ? `health-${healthSort}` : sortOrder ?? ''}
-                  onValueChange={(value) => {
-                    if (value === 'newest' || value === 'oldest') {
-                      setSortOrder(value)
-                    } else if (value.startsWith('health-')) {
-                      const healthValue = value.replace('health-', '') as "asc" | "desc"
-                      setHealthSort(healthValue)
-                    } else {
-                      setSortOrder('')
-                      setHealthSort('none')
-                    }
-                  }}
-                >
-                  <DropdownMenuRadioItem value="">None</DropdownMenuRadioItem>
-                  <DropdownMenuRadioItem value="newest">Newest First</DropdownMenuRadioItem>
-                  <DropdownMenuRadioItem value="oldest">Oldest First</DropdownMenuRadioItem>
-                  <DropdownMenuRadioItem value="health-asc">Health Score: Low to High</DropdownMenuRadioItem>
-                  <DropdownMenuRadioItem value="health-desc">Health Score: High to Low</DropdownMenuRadioItem>
-                </DropdownMenuRadioGroup>
-              </DropdownMenuContent>
-            </DropdownMenu>
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-3 sm:gap-0">
+                    <div className="space-y-3 sm:border-r sm:border-[#E5E7EB] sm:pr-4">
+                      <p className="text-[11px] font-semibold uppercase tracking-wide text-[#6B7280]">
+                        Platform
+                      </p>
+                      {[
+                        { value: "all", label: "All" },
+                        { value: "web", label: "Web" },
+                        { value: "mobile", label: "Mobile" },
+                      ].map((option) => (
+                        <label
+                          key={option.value}
+                          className="flex cursor-pointer items-center gap-2.5 text-sm text-[#374151]"
+                        >
+                          <Checkbox
+                            checked={platformFilter === option.value}
+                            onCheckedChange={() => setPlatformFilter(option.value)}
+                            className="rounded-md"
+                          />
+                          {option.label}
+                        </label>
+                      ))}
+                    </div>
+
+                    <div className="space-y-3 sm:border-r sm:border-[#E5E7EB] sm:px-4">
+                      <p className="text-[11px] font-semibold uppercase tracking-wide text-[#6B7280]">
+                        Analytics Tool
+                      </p>
+                      <div className="max-h-40 space-y-3 overflow-y-auto pr-1">
+                        <label className="flex cursor-pointer items-center gap-2.5 text-sm text-[#374151]">
+                          <Checkbox
+                            checked={analyticsToolFilter === ""}
+                            onCheckedChange={() => setAnalyticsToolFilter("")}
+                            className="rounded-md"
+                          />
+                          All
+                        </label>
+                        {analyticsToolOptions.map((tool) => (
+                          <label
+                            key={tool}
+                            className="flex cursor-pointer items-center gap-2.5 text-sm text-[#374151]"
+                          >
+                            <Checkbox
+                              checked={analyticsToolFilter === tool}
+                              onCheckedChange={() => setAnalyticsToolFilter(tool)}
+                              className="rounded-md"
+                            />
+                            {displayAnalyticsToolLabel(tool)}
+                          </label>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="space-y-3 sm:pl-4">
+                      <p className="text-[11px] font-semibold uppercase tracking-wide text-[#6B7280]">
+                        Status
+                      </p>
+                      {[
+                        { value: "all-status", label: "All", actionNeeded: false },
+                        { value: "completed", label: "Completed", actionNeeded: false },
+                        { value: "yet-to-start", label: "Yet to start", actionNeeded: false },
+                        { value: "cancelled", label: "Cancelled", actionNeeded: false },
+                        { value: "action-needed", label: "Action needed", actionNeeded: true },
+                      ].map((option) => {
+                        const checked = option.actionNeeded
+                          ? actionNeededFilter
+                          : !actionNeededFilter && statusFilter === option.value
+                        return (
+                          <label
+                            key={option.value}
+                            className="flex cursor-pointer items-center gap-2.5 text-sm text-[#374151]"
+                          >
+                            <Checkbox
+                              checked={checked}
+                              onCheckedChange={() => {
+                                if (option.actionNeeded) {
+                                  setActionNeededFilter(true)
+                                  setStatusFilter("all-status")
+                                } else {
+                                  setActionNeededFilter(false)
+                                  setStatusFilter(option.value)
+                                }
+                              }}
+                              className="rounded-md"
+                            />
+                            {option.label}
+                          </label>
+                        )
+                      })}
+                    </div>
+                  </div>
+                </div>
+              ) : null}
+            </div>
           </div>
         </div>
-        <div className="w-full overflow-hidden rounded-lg border border-[#D1D5DB] bg-white">
+        <div className="relative z-0 w-full overflow-hidden rounded-lg border border-[#E5E7EB] bg-white">
           <table className="w-full table-fixed border-collapse">
             <colgroup>
               <col className="w-[13%]" />
@@ -1560,41 +1766,14 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
               <col className="w-[12%]" />
             </colgroup>
             <thead>
-              <tr className="bg-gray-50">
-                <th className={auditTableHeadClass}>Website Name</th>
-                <th className={auditTableHeadClass}>Detected Tools</th>
-                <th className={auditTableHeadClass}>Selected Tool</th>
-                {/* Temporarily hidden: Platform column
-                <th className={auditTableHeadClass}>Platform</th>
-                */}
-                <th className={auditTableHeadClass}>Scan Type</th>
-                <th className={auditTableHeadClass}>Audited On</th>
-                <th className={auditTableHeadClass}>
-                  <button
-                    type="button"
-                    className="inline-flex max-w-full items-center gap-1 overflow-hidden text-ellipsis"
-                    onClick={() =>
-                      setHealthSort((prev) => {
-                        if (prev === "none") return "desc"
-                        if (prev === "desc") return "asc"
-                        return "none"
-                      })
-                    }
-                    title="Sort by Overall Score"
-                  >
-                    Overall Score
-                    {healthSort === 'none' && (
-                      <ArrowUpDown className="ml-1 h-4 w-4 shrink-0 text-gray-400" />
-                    )}
-                    {healthSort === 'asc' && (
-                      <ArrowUp className="ml-1 h-4 w-4 shrink-0 text-gray-600" />
-                    )}
-                    {healthSort === 'desc' && (
-                      <ArrowDown className="ml-1 h-4 w-4 shrink-0 text-gray-600" />
-                    )}
-                  </button>
-                </th>
-                <th className={auditTableHeadClass}>Audit Status</th>
+              <tr className="bg-[#F3F4F6]">
+                {renderSortableHead("Website Name", "website")}
+                {renderSortableHead("Detected Tools", "detected")}
+                {renderSortableHead("Selected Tool", "selected")}
+                {renderSortableHead("Scan Type", "scan")}
+                {renderSortableHead("Audited On", "audited")}
+                {renderSortableHead("Overall Score", "score")}
+                {renderSortableHead("Audit Status", "status")}
                 <th className={cn(auditTableHeadClass, "text-center")}>Result</th>
                 <th className={cn(auditTableHeadClass, "text-center")}>Actions</th>
               </tr>
@@ -1605,8 +1784,11 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
                 const paginatedProjects = getPaginatedProjects()
                 if (tableLoading) {
                   return (
-                    <tr>
-                      <td colSpan={9} className="py-8 text-center align-middle text-muted-foreground">
+                    <tr className="bg-white">
+                      <td
+                        colSpan={9}
+                        className="border-b border-[#E5E7EB] py-8 text-center align-middle text-muted-foreground"
+                      >
                         Loading projects...
                       </td>
                     </tr>
@@ -1614,8 +1796,11 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
                 }
                 if (filteredProjects.length === 0) {
                   return (
-                    <tr>
-                      <td colSpan={9} className="py-8 text-center align-middle">
+                    <tr className="bg-white">
+                      <td
+                        colSpan={9}
+                        className="border-b border-[#E5E7EB] py-8 text-center align-middle"
+                      >
                         <div className="flex flex-col items-center gap-2">
                           <Search className="h-8 w-8 text-gray-400" />
                           <p className="text-gray-500">No projects found</p>
@@ -1624,8 +1809,8 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
                     </tr>
                   )
                 }
-                return paginatedProjects.flatMap((project: any) => {
-                    const rows = [renderProjectRow(project)]
+                return paginatedProjects.flatMap((project: any, index: number) => {
+                    const rows = [renderProjectRow(project, index)]
                     
                     if (expandedProjects.has(project.id)) {
                       const devRow = renderUrlRow(project, 'dev')
@@ -1641,6 +1826,34 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
             </tbody>
           </table>
         </div>
+
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-2 px-1 text-xs text-[#5F6368]">
+          <span className="inline-flex items-center gap-1.5">
+            <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-[#198754] text-white">
+              <Play className="h-2.5 w-2.5 fill-current" />
+            </span>
+            Start Audit
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-[#2196F3] text-white">
+              <Play className="h-2.5 w-2.5 fill-current" />
+            </span>
+            In Progress
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-[#DC3545] text-white">
+              <RefreshCw className="h-2.5 w-2.5" strokeWidth={2.5} />
+            </span>
+            Re-audit
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-[#E5E7EB] text-[#9AA0A6]">
+              <Play className="h-2.5 w-2.5 fill-current" />
+            </span>
+            Not Started / Cancelled
+          </span>
+        </div>
+
         {/* Pagination Controls */}
         {(() => {
           if (totalCount === 0) return null

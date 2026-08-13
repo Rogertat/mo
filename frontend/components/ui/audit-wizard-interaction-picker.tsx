@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useMemo, useState } from "react"
-import { ChevronLeft, ChevronRight, Minus, Search, X } from "lucide-react"
+import { AlertCircle, ChevronLeft, ChevronRight, Minus, Search, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Input } from "@/components/ui/input"
@@ -17,6 +17,7 @@ import {
   fetchDiagnosisCapabilities,
   type DiagnosisCapabilitiesResponse,
 } from "@/lib/diagnosis-capabilities"
+
 type AuditWizardInteractionPickerProps = {
   readonly value: string[]
   readonly onChange: (scope: string[]) => void
@@ -257,18 +258,18 @@ export function AuditWizardInteractionPicker({
   }
 
   if (filtersLoading) {
-    return <p className="text-sm text-gray-500">Loading interaction types…</p>
+    return <p className="text-sm text-[#6B7280]">Loading interaction types…</p>
   }
 
   const renderInteractionGrid = (group: InteractionTaxonomyGroup | null | undefined) => {
     if (!group) {
-      return <p className="text-sm text-gray-500">No interactions match your search.</p>
+      return <p className="text-sm text-[#6B7280]">No interactions match your search.</p>
     }
     return (
       <>
         <div className="mb-3 flex items-center gap-2">
-          <h4 className="text-sm font-semibold text-gray-900">{group.categoryLabel}</h4>
-          <span className="rounded-md bg-[#E8F5EE] px-1.5 py-0.5 text-xs font-semibold text-[#1B7A49]">
+          <h4 className="text-sm font-semibold text-[#202124]">{group.categoryLabel}</h4>
+          <span className="rounded-md bg-[#E9F8EF] px-1.5 py-0.5 text-xs font-semibold text-[#198754]">
             {group.interactions.filter((item) => isKeySupported(item.key)).length}
           </span>
         </div>
@@ -286,16 +287,16 @@ export function AuditWizardInteractionPicker({
                 key={option.key}
                 title={disabledTitle}
                 className={cn(
-                  "flex items-center gap-2.5 rounded-xl border px-3 py-2.5 transition-all",
+                  "flex items-center gap-2.5 rounded-md border px-3 py-2.5 transition-all",
                   supported ? "cursor-pointer" : "cursor-not-allowed opacity-60",
                   (() => {
                     if (selected) {
-                      return "border-[#249E5E] bg-[#F7FBF9] ring-1 ring-[#249E5E]/15"
+                      return "border-[#198754] bg-[#F7FBF9]"
                     }
                     if (supported) {
-                      return "border-gray-200 bg-white hover:border-gray-300"
+                      return "border-[#E5E7EB] bg-white hover:border-[#198754]/40"
                     }
-                    return "border-gray-200 bg-gray-50"
+                    return "border-[#E5E7EB] bg-[#F9FAFB]"
                   })()
                 )}
               >
@@ -303,9 +304,9 @@ export function AuditWizardInteractionPicker({
                   checked={selected}
                   disabled={!supported}
                   onCheckedChange={() => toggleInteraction(option.key)}
-                  className="border-gray-300 data-[state=checked]:border-[#249E5E] data-[state=checked]:bg-[#249E5E]"
+                  className="border-gray-300 data-[state=checked]:border-[#198754] data-[state=checked]:bg-[#198754]"
                 />
-                <span className="text-sm font-medium text-gray-800">{option.label}</span>
+                <span className="text-sm font-medium text-[#202124]">{option.label}</span>
               </label>
             )
           })}
@@ -315,31 +316,33 @@ export function AuditWizardInteractionPicker({
   }
 
   return (
-    <div className={cn("space-y-4", className)}>
+    <div className={cn("space-y-4 text-left", className)}>
       {!hideHeading ? (
         <div>
-          <h3 className="text-base font-semibold text-gray-900">Choose interactions to validate</h3>
-          <p className="mt-1 text-sm text-gray-500">
+          <h3 className="text-lg font-bold tracking-tight text-[#202124] sm:text-xl">
+            Choose interactions to validate
+          </h3>
+          <p className="mt-1 text-sm text-[#6B7280]">
             Select the user interactions you want included in this audit.
           </p>
         </div>
       ) : (
-        <p className="text-sm text-gray-500">
+        <p className="text-sm text-[#6B7280]">
           Select the user interactions you want included in this audit.
         </p>
       )}
 
       <div className="relative">
-        <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
+        <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#9CA3AF]" />
         <Input
           value={searchQuery}
           onChange={(e) => setSearchQuery(e.target.value)}
           placeholder="Search interaction"
-          className="h-10 rounded-xl border-gray-200 pl-9 text-sm"
+          className="h-10 rounded-md border-[#E5E7EB] pl-9 text-sm"
         />
       </div>
 
-      <div className="flex items-center justify-between rounded-xl border border-gray-200 bg-gray-50 px-4 py-2.5">
+      <div className="flex items-center justify-between rounded-md border border-[#E5E7EB] bg-[#F9FAFB] px-4 py-2.5">
         <label className="flex cursor-pointer items-center gap-2.5">
           <Checkbox
             checked={(() => {
@@ -348,17 +351,17 @@ export function AuditWizardInteractionPicker({
               return false
             })()}
             onCheckedChange={toggleSelectAll}
-            className="border-gray-300 data-[state=checked]:border-[#249E5E] data-[state=checked]:bg-[#249E5E]"
+            className="border-gray-300 data-[state=checked]:border-[#198754] data-[state=checked]:bg-[#198754]"
           />
-          <span className="text-sm font-medium text-gray-800">Select all interactions</span>
+          <span className="text-sm font-medium text-[#202124]">Select all interactions</span>
         </label>
-        <span className="text-sm font-medium text-[#9A6B3A]">
-          {value.length}/{supportedFilterOptions.length}
+        <span className="text-sm font-semibold text-[#9A6B3A]">
+          {value.length} / {supportedFilterOptions.length}
         </span>
       </div>
 
       {layout === "split" ? (
-        <div className="rounded-xl border border-gray-200 bg-white p-4 space-y-4">
+        <div className="space-y-4 rounded-md border border-[#E5E7EB] bg-white p-4">
           <div className="flex items-center justify-between gap-2">
             <Button
               type="button"
@@ -366,11 +369,12 @@ export function AuditWizardInteractionPicker({
               size="sm"
               onClick={goPrevCategory}
               disabled={!canGoPrevCategory}
+              className="rounded-md"
             >
               <ChevronLeft className="mr-1 h-4 w-4" />
               Previous
             </Button>
-            <p className="text-xs text-muted-foreground text-center">
+            <p className="text-center text-xs text-[#6B7280]">
               Category {filteredGroups.length ? activeCategoryIndex + 1 : 0} of{" "}
               {filteredGroups.length}
             </p>
@@ -380,14 +384,15 @@ export function AuditWizardInteractionPicker({
               size="sm"
               onClick={goNextCategory}
               disabled={!canGoNextCategory}
+              className="rounded-md"
             >
               Next
               <ChevronRight className="ml-1 h-4 w-4" />
             </Button>
           </div>
           {activeGroup ? (
-            <div className="flex items-center justify-between gap-2 rounded-lg border border-gray-100 bg-gray-50 px-3 py-2">
-              <span className="text-sm font-medium text-gray-900">{activeGroup.categoryLabel}</span>
+            <div className="flex items-center justify-between gap-2 rounded-md border border-[#E5E7EB] bg-[#F9FAFB] px-3 py-2">
+              <span className="text-sm font-medium text-[#202124]">{activeGroup.categoryLabel}</span>
               <label className="flex cursor-pointer items-center gap-2">
                 <Checkbox
                   checked={(() => {
@@ -403,18 +408,18 @@ export function AuditWizardInteractionPicker({
                     return false
                   })()}
                   onCheckedChange={() => toggleCategory(activeGroup)}
-                  className="border-gray-300 data-[state=checked]:border-[#249E5E] data-[state=checked]:bg-[#249E5E]"
+                  className="border-gray-300 data-[state=checked]:border-[#198754] data-[state=checked]:bg-[#198754]"
                 />
-                <span className="text-xs text-gray-600">Select category</span>
+                <span className="text-xs text-[#6B7280]">Select category</span>
               </label>
             </div>
           ) : null}
           {renderInteractionGrid(activeGroup)}
         </div>
       ) : (
-        <div className="overflow-hidden rounded-xl border border-gray-200">
+        <div className="overflow-hidden rounded-md border border-[#E5E7EB]">
           <div className="flex min-h-[320px] max-h-[360px]">
-            <div className="w-[220px] flex-shrink-0 overflow-y-auto border-r border-gray-200 bg-white">
+            <div className="w-[240px] flex-shrink-0 overflow-y-auto border-r border-[#E5E7EB] bg-white">
               {filteredGroups.map((group) => {
                 const supportedInteractions = group.interactions.filter((item) =>
                   isKeySupported(item.key)
@@ -434,8 +439,8 @@ export function AuditWizardInteractionPicker({
                     type="button"
                     onClick={() => setActiveCategoryKey(group.categoryKey)}
                     className={cn(
-                      "flex w-full items-center gap-2.5 border-b border-gray-100 px-3 py-3 text-left transition-colors",
-                      isActive ? "bg-[#EEF8F3]" : "hover:bg-gray-50"
+                      "flex w-full items-center gap-2.5 border-b border-[#F3F4F6] px-3 py-3 text-left transition-colors",
+                      isActive ? "bg-[#E9F8EF]" : "hover:bg-[#F9FAFB]"
                     )}
                   >
                     <span
@@ -448,14 +453,14 @@ export function AuditWizardInteractionPicker({
                       role="presentation"
                     >
                       {state === "partial" ? (
-                        <span className="flex h-4 w-4 items-center justify-center rounded border-2 border-[#249E5E] bg-[#249E5E] text-white">
+                        <span className="flex h-4 w-4 items-center justify-center rounded-md border-2 border-[#198754] bg-[#198754] text-white">
                           <Minus className="h-3 w-3" strokeWidth={3} />
                         </span>
                       ) : (
                         <Checkbox
                           checked={state === "all"}
                           onCheckedChange={() => toggleCategory(group)}
-                          className="border-gray-300 data-[state=checked]:border-[#249E5E] data-[state=checked]:bg-[#249E5E]"
+                          className="border-gray-300 data-[state=checked]:border-[#198754] data-[state=checked]:bg-[#198754]"
                           onClick={(e) => e.stopPropagation()}
                         />
                       )}
@@ -463,7 +468,7 @@ export function AuditWizardInteractionPicker({
                     <span
                       className={cn(
                         "min-w-0 flex-1 text-sm font-medium leading-tight",
-                        isActive ? "text-gray-900" : "text-gray-700"
+                        isActive ? "text-[#202124]" : "text-[#374151]"
                       )}
                     >
                       {group.categoryLabel}
@@ -471,7 +476,7 @@ export function AuditWizardInteractionPicker({
                     <span
                       className={cn(
                         "flex-shrink-0 text-xs font-semibold",
-                        state === "all" ? "text-[#1B7A49]" : "text-gray-400"
+                        state === "all" ? "text-[#198754]" : "text-[#9CA3AF]"
                       )}
                     >
                       {formatCategoryCount(
@@ -497,13 +502,13 @@ export function AuditWizardInteractionPicker({
           {value.map((key) => (
             <span
               key={key}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[#E8F5EE] px-2.5 py-1 text-xs font-medium text-[#1B7A49]"
+              className="inline-flex items-center gap-1.5 rounded-md bg-[#E9F8EF] px-2.5 py-1 text-xs font-medium text-[#198754]"
             >
               {getFilterKeyLabelSync(key)}
               <button
                 type="button"
                 onClick={() => toggleInteraction(key)}
-                className="rounded-sm text-[#1B7A49]/70 transition-colors hover:text-[#1B7A49]"
+                className="rounded-md text-[#198754]/70 transition-colors hover:text-[#198754]"
                 aria-label={`Remove ${getFilterKeyLabelSync(key)}`}
               >
                 <X className="h-3 w-3" />
@@ -512,7 +517,10 @@ export function AuditWizardInteractionPicker({
           ))}
         </div>
       ) : (
-        <p className="text-xs text-amber-700">Select at least one interaction type to continue.</p>
+        <div className="flex items-center gap-2 rounded-md border border-[#FDE68A] bg-[#FFFBEB] px-3.5 py-2.5 text-sm text-[#92400E]">
+          <AlertCircle className="h-4 w-4 shrink-0 text-[#D97706]" />
+          Select at least one interaction type to continue.
+        </div>
       )}
     </div>
   )

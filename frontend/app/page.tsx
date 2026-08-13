@@ -5,7 +5,13 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { asString } from "@/lib/as-string"
 // Import icons individually for better tree-shaking
-import { Trash2, Globe, Sparkles, Square } from "lucide-react";
+import {
+  Trash2,
+  Globe,
+  Sparkles,
+  Square,
+  Lock,
+} from "lucide-react";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Label } from "@/components/ui/label";
 import {
@@ -1582,115 +1588,141 @@ export default function Dashboard() {
   const userFirstName = getStoredUserFirstName();
 
   return (
-    <div className="flex-1 overflow-x-hidden bg-page-bg">
-      <div className="mx-auto max-w-[1280px] space-y-10 px-6 py-8 md:px-8">
-        {/* Diagnose hero banner */}
-        <header className="diagnose-hero-banner flex flex-col gap-5 md:flex-row md:items-center md:justify-between md:gap-8">
-          <div className="min-w-0 md:shrink-0">
+    <div className="flex h-full min-h-full flex-col overflow-x-hidden bg-white">
+      <div className="flex min-h-0 w-full flex-1 flex-col px-6 py-8 md:px-10 md:py-10">
+        {/* Centered diagnose content */}
+        <div className="flex flex-1 flex-col items-center justify-center text-center">
+          {!showAuditDepthDialog ? (
+            <div className="mb-8 flex w-full max-w-[420px] items-center justify-center">
+              <img
+                src="/welcome.png"
+                alt="Website diagnosis illustration"
+                className="h-auto w-full max-w-[340px] object-contain select-none sm:max-w-[380px]"
+                draggable={false}
+              />
+            </div>
+          ) : null}
+
+          <div className="w-full max-w-[640px] space-y-3">
             {isProjectsLoading ? (
               <>
-                <div className="h-4 w-32 animate-pulse rounded bg-gray-200/80" />
-                <div className="mt-2 h-10 w-72 max-w-full animate-pulse rounded bg-gray-200/80" />
+                <div className="h-4 w-40 rounded bg-gray-200/80 animate-pulse" />
+                <div className="h-12 w-full max-w-md rounded bg-gray-200/80 animate-pulse" />
+                <div className="h-4 w-full max-w-sm rounded bg-gray-200/80 animate-pulse" />
               </>
             ) : (
-              <div className="space-y-1">
-                <p className="text-xs font-medium text-primary">
-                  Welcome back, {userFirstName}
+              <>
+                <p className="text-sm font-medium text-[#5F6368] sm:text-base">
+                  Welcome back,{" "}
+                  <span className="font-semibold text-primary">{userFirstName}</span>
                 </p>
-                <h1 className="text-[26px] font-bold leading-snug tracking-tight text-[#202124] sm:text-[30px] lg:text-[34px] lg:whitespace-nowrap">
+                <h2 className="text-[34px] font-bold leading-[1.15] tracking-tight text-[#202124] sm:text-[40px] lg:text-[44px]">
                   {isViewerRole(userRole) ? (
                     <>Website diagnostics overview</>
                   ) : (
                     <>
                       What site should we{" "}
-                      <span className="text-primary">diagnose</span>?
+                      <span className="text-primary">diagnose?</span>
                     </>
                   )}
-                </h1>
-              </div>
+                </h2>
+                <p className="mx-auto max-w-[480px] text-center text-[15px] leading-relaxed text-[#6B7280] sm:text-base">
+                  Enter your website URL and we&apos;ll run a comprehensive health
+                  check to identify issues and opportunities.
+                </p>
+              </>
             )}
           </div>
 
-          {/* Viewers are read-only: no Diagnose bar (starting a scan mutates). */}
+          {/* URL diagnose bar — viewers are read-only */}
           {!isViewerRole(userRole) ? (
-          <div className="w-full md:min-w-[360px] md:max-w-[520px] md:flex-1 md:flex md:justify-end">
-            <div className="flex h-12 w-full items-center gap-2 rounded-full border border-[#E8ECEF] bg-white py-1 pl-4 pr-1 shadow-sm">
-              <Globe className="h-5 w-5 shrink-0 text-[#9AA0A6]" strokeWidth={1.5} />
-              <input
-                id="domainUrl"
-                name="domainUrl"
-                type="text"
-                placeholder="https://www.example.com"
-                autoComplete="off"
-                autoCapitalize="none"
-                spellCheck={false}
-                value={domainUrl}
-                onChange={(e) => setDomainUrl(e.target.value)}
-                disabled={isScanning || isCreatingProject}
-                className="min-w-0 flex-1 bg-transparent text-[15px] text-[#5F6368] placeholder:text-[#9AA0A6] focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && !isScanning && !isCreatingProject) {
-                    handleStartSmartScan();
-                  }
-                }}
-              />
-              {isScanning && <CircularProgress progress={scanProgress} size={32} />}
-              {isScanning || isStoppingScan || isCreatingProject ? (
-                <Button
-                  type="button"
-                  onClick={() => void handleStopQuickScan()}
-                  disabled={isStoppingScan}
-                  variant="destructive"
-                  className="h-10 shrink-0 gap-1.5 rounded-full px-5 text-sm font-medium shadow-none"
-                  title="Stop Quick Scan"
-                >
-                  <Square className="h-3.5 w-3.5 fill-current" strokeWidth={1.5} />
-                  {isStoppingScan ? "Stopping..." : "Stop"}
-                </Button>
-              ) : (
-              <Button
-                onClick={handleStartSmartScan}
-                disabled={!domainUrl.trim()}
-                className="h-10 shrink-0 gap-1.5 rounded-full bg-primary px-5 text-sm font-medium text-white shadow-none hover:bg-primary-600 disabled:opacity-50"
-              >
-                <Sparkles className="h-4 w-4" strokeWidth={1.5} />
-                Diagnose
-              </Button>
-              )}
+            <div className="mt-8 w-full max-w-[720px]">
+              <div className="flex h-14 w-full items-center gap-3 rounded-full border border-[#E8ECEF] bg-white py-1.5 pl-3 pr-1.5 text-left shadow-[0_8px_30px_rgba(25,135,84,0.12)] ring-1 ring-primary/10">
+                <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-primary-50 text-primary">
+                  <Globe className="h-4 w-4" strokeWidth={1.75} />
+                </span>
+                <input
+                  id="domainUrl"
+                  name="domainUrl"
+                  type="text"
+                  placeholder="https://www.example.com"
+                  autoComplete="off"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  value={domainUrl}
+                  onChange={(e) => setDomainUrl(e.target.value)}
+                  disabled={isScanning || isCreatingProject}
+                  className="min-w-0 flex-1 bg-transparent text-[15px] text-[#374151] placeholder:text-[#9AA0A6] focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !isScanning && !isCreatingProject) {
+                      handleStartSmartScan();
+                    }
+                  }}
+                />
+                {isScanning && <CircularProgress progress={scanProgress} size={32} />}
+                {isScanning || isStoppingScan || isCreatingProject ? (
+                  <Button
+                    type="button"
+                    onClick={() => void handleStopQuickScan()}
+                    disabled={isStoppingScan}
+                    variant="destructive"
+                    className="h-11 shrink-0 gap-1.5 rounded-full px-6 text-sm font-semibold shadow-none"
+                    title="Stop Quick Scan"
+                  >
+                    <Square className="h-3.5 w-3.5 fill-current" strokeWidth={1.5} />
+                    {isStoppingScan ? "Stopping..." : "Stop"}
+                  </Button>
+                ) : (
+                  <Button
+                    onClick={handleStartSmartScan}
+                    disabled={!domainUrl.trim()}
+                    className="h-11 shrink-0 gap-1.5 rounded-full bg-primary px-6 text-sm font-semibold text-white shadow-none hover:bg-primary-600 disabled:opacity-50"
+                  >
+                    <Sparkles className="h-4 w-4" strokeWidth={1.5} />
+                    Diagnose Site
+                  </Button>
+                )}
+              </div>
+              {isScanning && currentActivity ? (
+                <p className="mt-3 text-center text-xs text-[#5F6368]">
+                  {currentActivity}
+                </p>
+              ) : null}
             </div>
-            {isScanning && currentActivity ? (
-              <p className="mt-2 px-2 text-center text-xs text-[#5F6368] md:text-right">
-                {currentActivity}
-              </p>
-            ) : null}
-          </div>
           ) : null}
-        </header>
 
-        {showAuditDepthDialog && createdProject ? (
-          <AuditDepthDialog
-            variant="inline"
-            open={showAuditDepthDialog}
-            onClose={() => {
-              setShowAuditDepthDialog(false)
-              handleDepthDialogClose()
-            }}
-            onConfirm={handleAuditDepthConfirm}
-            projectName={createdProject?.name}
-            projectId={createdProject?.id}
-            defaultAuditType={detectedAuditType}
-            allowedAuditTypes={[...dashboardAuditDialogResolution.resolvedAllowedTypes]}
-            detectedToolsRaw={createdProject?.detectedTools}
-            projectAnalyticsTool={createdProject?.analyticsTool}
-            initialInteractionScope={diagnosisInteractionScope}
-            startStep={1}
-            skipReviewStep
-            baseUrl={createdProject?.url || domainUrl}
-            allowAnyDomain={canAuditAnySiteUser}
-            maxManualUrls={100}
-            preselectDetectedTools
-          />
-        ) : null}
+          {showAuditDepthDialog && createdProject ? (
+            <div className="mt-10 w-full text-left">
+              <AuditDepthDialog
+                variant="inline"
+                open={showAuditDepthDialog}
+                onClose={() => {
+                  setShowAuditDepthDialog(false)
+                  handleDepthDialogClose()
+                }}
+                onConfirm={handleAuditDepthConfirm}
+                projectName={createdProject?.name}
+                projectId={createdProject?.id}
+                defaultAuditType={detectedAuditType}
+                allowedAuditTypes={[...dashboardAuditDialogResolution.resolvedAllowedTypes]}
+                detectedToolsRaw={createdProject?.detectedTools}
+                projectAnalyticsTool={createdProject?.analyticsTool}
+                initialInteractionScope={diagnosisInteractionScope}
+                startStep={1}
+                skipReviewStep
+                baseUrl={createdProject?.url || domainUrl}
+                allowAnyDomain={canAuditAnySiteUser}
+                maxManualUrls={100}
+                preselectDetectedTools
+              />
+            </div>
+          ) : null}
+        </div>
+
+        <p className="mt-auto flex items-center justify-center gap-1.5 pb-2 pt-8 text-center text-xs text-[#9AA0A6]">
+          <Lock className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+          We respect your privacy. Your data is secure and never shared.
+        </p>
       </div>
 
       {/* Hidden Create Project Modal */}

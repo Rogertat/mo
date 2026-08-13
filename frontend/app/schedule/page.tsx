@@ -6,25 +6,27 @@ import {
   CalendarDays,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
+  ChevronDown,
   Eye,
+  Filter,
   Loader2,
+  Play,
   Plus,
+  RotateCcw,
   ScanSearch,
+  Search,
   StopCircle,
+  ArrowUpDown,
+  ArrowUp,
+  ArrowDown,
 } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Badge } from "@/components/ui/badge"
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table"
+import { Checkbox } from "@/components/ui/checkbox"
 import { useToast } from "@/components/ui/use-toast"
 import { ScanTypePicker } from "@/components/ui/scan-type-picker"
 import { AuditWizardInteractionPicker } from "@/components/ui/audit-wizard-interaction-picker"
@@ -70,6 +72,7 @@ import {
 import {
   SCHEDULE_PAGE_SCAN_MAX_URLS,
   isScheduleRunning,
+  schedulePlatformBadgeClass,
   scheduleStatusBadgeClass,
   scheduleStatusDetailText,
   scheduleStatusLabel,
@@ -132,6 +135,39 @@ function getCreateWizardSteps(scanType: ScanType): CreateWizardStep[] {
   return ["tool", "scan", "timing"]
 }
 
+type ScheduleSortColumn = "website" | "scan" | "timing" | "status"
+type ScheduleSortDirection = "asc" | "desc"
+
+function scheduleStatusFilterKey(schedule: AuditSchedule): string {
+  const label = scheduleStatusLabel(schedule).toLowerCase()
+  if (label === "running") return "running"
+  if (label === "completed") return "completed"
+  if (label === "failed") return "failed"
+  if (label === "cancelled") return "cancelled"
+  return "scheduled"
+}
+
+function schedulePlatformLabel(schedule: AuditSchedule): string {
+  const platform =
+    normalizeAuditTypeValue(schedule.audit_type) ?? backendTypeToFrontend(schedule.audit_type)
+  return AUDIT_PLATFORM_LABELS[platform] ?? schedule.audit_type
+}
+
+function scheduleSortValue(schedule: AuditSchedule, column: ScheduleSortColumn): string | number {
+  if (column === "website") {
+    return String(schedule.project_name ?? `Project ${schedule.project_id}`).toLowerCase()
+  }
+  if (column === "scan") {
+    return `${scanTypeLabel(schedule.scan_type ?? "page_scan")} ${schedulePlatformLabel(schedule)}`.toLowerCase()
+  }
+  if (column === "timing") {
+    const when = schedule.next_run_at || schedule.run_at || ""
+    const date = parseBackendDateTime(when)
+    return date ? date.getTime() : 0
+  }
+  return scheduleStatusLabel(schedule).toLowerCase()
+}
+
 export default function SchedulePage() {
   const navigate = useNavigate()
   const { toast } = useToast()
@@ -145,6 +181,13 @@ export default function SchedulePage() {
   const [stoppingScheduleId, setStoppingScheduleId] = useState<number | null>(null)
   const [runningNowScheduleId, setRunningNowScheduleId] = useState<number | null>(null)
   const [showCreate, setShowCreate] = useState(false)
+  const [searchTerm, setSearchTerm] = useState("")
+  const [filtersOpen, setFiltersOpen] = useState(false)
+  const [scanTypeFilter, setScanTypeFilter] = useState("all")
+  const [statusFilter, setStatusFilter] = useState("all-status")
+  const [scheduleTypeFilter, setScheduleTypeFilter] = useState("all")
+  const [sortColumn, setSortColumn] = useState<ScheduleSortColumn | null>("timing")
+  const [sortDirection, setSortDirection] = useState<ScheduleSortDirection>("desc")
 
   const [targetUrl, setTargetUrl] = useState("")
   const [scanType, setScanType] = useState<ScanType>(SCAN_TYPE_PAGE)
@@ -700,12 +743,111 @@ export default function SchedulePage() {
     )
   }
 
+  const clearScheduleFilters = () => {
+    setScanTypeFilter("all")
+    setStatusFilter("all-status")
+    setScheduleTypeFilter("all")
+  }
+
+  const hasActiveFilters =
+    scanTypeFilter !== "all" ||
+    statusFilter !== "all-status" ||
+    scheduleTypeFilter !== "all"
+
+  const toggleColumnSort = (column: ScheduleSortColumn) => {
+    if (sortColumn === column) {
+      setSortDirection((prev) => (prev === "asc" ? "desc" : "asc"))
+      return
+    }
+    setSortColumn(column)
+    setSortDirection(column === "website" || column === "scan" || column === "status" ? "asc" : "desc")
+  }
+
+  const filteredSchedules = useMemo(() => {
+    const query = searchTerm.trim().toLowerCase()
+    let rows = schedules.filter((schedule) => {
+      if (scanTypeFilter !== "all") {
+        const scan = String(schedule.scan_type ?? "page_scan")
+        if (scan !== scanTypeFilter) return false
+      }
+      if (statusFilter !== "all-status") {
+        if (scheduleStatusFilterKey(schedule) !== statusFilter) return false
+      }
+      if (scheduleTypeFilter !== "all") {
+        if (schedule.schedule_type !== scheduleTypeFilter) return false
+      }
+      if (!query) return true
+      const haystack = [
+        schedule.project_name,
+        `Project ${schedule.project_id}`,
+        schedule.target_url,
+        scanTypeLabel(schedule.scan_type ?? "page_scan"),
+        schedulePlatformLabel(schedule),
+        scheduleStatusLabel(schedule),
+      ]
+        .filter(Boolean)
+        .join(" ")
+        .toLowerCase()
+      return haystack.includes(query)
+    })
+
+    if (sortColumn) {
+      rows = [...rows].sort((a, b) => {
+        const av = scheduleSortValue(a, sortColumn)
+        const bv = scheduleSortValue(b, sortColumn)
+        if (typeof av === "number" && typeof bv === "number") {
+          return sortDirection === "asc" ? av - bv : bv - av
+        }
+        const cmp = String(av).localeCompare(String(bv), undefined, { sensitivity: "base" })
+        return sortDirection === "asc" ? cmp : -cmp
+      })
+    }
+    return rows
+  }, [
+    schedules,
+    searchTerm,
+    scanTypeFilter,
+    statusFilter,
+    scheduleTypeFilter,
+    sortColumn,
+    sortDirection,
+  ])
+
+  const scheduleTableHeadClass =
+    "overflow-hidden text-ellipsis whitespace-nowrap border-b border-[#E5E7EB] px-4 py-3.5 text-left align-middle text-[14px] font-bold text-black"
+  const scheduleTableCellClass =
+    "overflow-hidden border-b border-[#E5E7EB] px-4 py-3.5 align-middle text-[14px]"
+
+  const renderSortableHead = (label: string, column: ScheduleSortColumn, className?: string) => {
+    const active = sortColumn === column
+    return (
+      <th className={cn(scheduleTableHeadClass, className)}>
+        <button
+          type="button"
+          className="inline-flex max-w-full items-center gap-1 overflow-hidden text-ellipsis"
+          onClick={() => toggleColumnSort(column)}
+          title={`Sort by ${label}`}
+        >
+          {label}
+          {!active && <ArrowUpDown className="ml-1 h-3.5 w-3.5 shrink-0 text-gray-400" />}
+          {active && sortDirection === "asc" && (
+            <ArrowUp className="ml-1 h-3.5 w-3.5 shrink-0 text-gray-600" />
+          )}
+          {active && sortDirection === "desc" && (
+            <ArrowDown className="ml-1 h-3.5 w-3.5 shrink-0 text-gray-600" />
+          )}
+        </button>
+      </th>
+    )
+  }
+
   return (
-    <div className="flex-1 space-y-6 p-4 md:p-8 pt-6 overflow-x-hidden max-w-full">
+    <div className="flex min-h-full min-w-0 flex-1 flex-col bg-white">
+      <div className="max-w-full flex-1 space-y-6 overflow-x-hidden bg-white p-4 pt-6 md:p-8">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h2 className="text-xl md:text-2xl font-bold tracking-tight">Schedule</h2>
-          <p className="text-sm text-muted-foreground">
+          <h2 className="text-xl font-bold tracking-tight text-[#202124] md:text-2xl">Schedule</h2>
+          <p className="text-sm text-[#5F6368]">
             Diagnose a site, pick a platform, then create one-time or recurring audits. Completed runs
             appear on Audit.
           </p>
@@ -714,6 +856,7 @@ export default function SchedulePage() {
           showCreate ? (
             <Button
               variant="outline"
+              className="rounded-md border-[#E5E7EB] bg-white shadow-none hover:bg-[#F9FAFB]"
               onClick={() => {
                 setShowCreate(false)
                 resetCreateForm()
@@ -731,7 +874,7 @@ export default function SchedulePage() {
       </div>
 
       {showCreate && !isViewerUser && (
-        <Card>
+        <Card className="rounded-lg border border-[#E5E7EB] bg-white shadow-sm">
           <CardHeader>
             <CardTitle className="text-base">Create Schedule</CardTitle>
           </CardHeader>
@@ -889,7 +1032,7 @@ export default function SchedulePage() {
                                 Select pages (up to {PAGE_SCAN_MAX_URLS})
                               </div>
                               <p className="text-[11px] text-gray-500">
-                                Upload or paste specific URLs for this scheduled Page Scan
+                                Enter URLs to include for this scheduled Page Scan
                               </p>
                             </div>
                           </label>
@@ -907,8 +1050,7 @@ export default function SchedulePage() {
                             onUrlsChange={setManualUrls}
                             errorMessage={manualUrlError}
                             onErrorMessageChange={setManualUrlError}
-                            uploadInputId="schedule-page-scan-url-upload"
-                            uploadSectionRef={manualEntryUploadRef}
+                            panelRef={manualEntryUploadRef}
                           />
                         ) : null}
                       </div>
@@ -1185,107 +1327,269 @@ export default function SchedulePage() {
         </Card>
       )}
 
-      <Card>
-        <CardHeader className="flex flex-row items-center justify-between space-y-0">
-          <CardTitle className="text-base flex items-center gap-2">
-            <CalendarDays className="h-4 w-4" />
-            Scheduled audits
-          </CardTitle>
-          <Badge variant="outline">{schedules.length} total</Badge>
-        </CardHeader>
-        <CardContent>
-          {isLoading ? (
-            <p className="text-sm text-muted-foreground py-8 text-center">Loading schedules...</p>
-          ) : null}
-          {!isLoading && schedules.length === 0 ? (
-            <p className="text-sm text-muted-foreground py-8 text-center">
-              No schedules yet. Create one to run audits automatically.
-            </p>
-          ) : null}
-          {!isLoading && schedules.length > 0 && (
-            <div className="rounded-md border overflow-x-auto">
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Website / Project</TableHead>
-                    <TableHead>Scan</TableHead>
-                    <TableHead>Timing</TableHead>
-                    <TableHead>Status</TableHead>
-                    <TableHead className="text-right">Actions</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {schedules.map((schedule) => (
-                    <TableRow key={schedule.id}>
-                      <TableCell>
-                        <div className="font-medium truncate max-w-[280px]">
+      <div className="space-y-4 rounded-md bg-white shadow-sm">
+        <div className="relative z-20">
+          <div className="flex flex-col items-start justify-between gap-3 sm:flex-row sm:items-center">
+            <div className="flex items-center gap-2">
+              <h3 className="flex items-center gap-2 text-base font-semibold text-[#202124]">
+                <CalendarDays className="h-4 w-4" />
+                Scheduled audits
+              </h3>
+              <Badge variant="outline" className="rounded-md border-[#E5E7EB] text-[#5F6368]">
+                {filteredSchedules.length}
+                {filteredSchedules.length !== schedules.length
+                  ? ` of ${schedules.length}`
+                  : ""}{" "}
+                total
+              </Badge>
+            </div>
+            <div className="relative flex w-full items-center gap-2 sm:w-auto">
+              <div className="relative min-w-[200px] flex-1 sm:w-[280px] sm:flex-none">
+                <Search
+                  className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#9AA0A6]"
+                  strokeWidth={1.5}
+                />
+                <Input
+                  type="search"
+                  placeholder="Search schedules..."
+                  className="h-10 w-full rounded-md border-[#E5E7EB] bg-white pl-9 text-[13px] shadow-none placeholder:text-[#9AA0A6] focus-visible:ring-1 focus-visible:ring-primary/20"
+                  value={searchTerm}
+                  onChange={(e) => setSearchTerm(e.target.value)}
+                />
+              </div>
+
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setFiltersOpen((open) => !open)}
+                className={cn(
+                  "h-10 shrink-0 gap-2 rounded-md border-[#E5E7EB] bg-white px-3 text-sm font-medium text-[#374151] shadow-none hover:bg-[#F9FAFB]",
+                  filtersOpen && "border-[#198754]/40 bg-[#F7FBF9] text-[#198754]"
+                )}
+              >
+                <Filter className="h-4 w-4" strokeWidth={1.5} />
+                Filter
+                {hasActiveFilters ? (
+                  <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-md bg-[#198754] px-1.5 text-[10px] font-semibold text-white">
+                    !
+                  </span>
+                ) : null}
+                {filtersOpen ? (
+                  <ChevronUp className="h-4 w-4" strokeWidth={1.75} />
+                ) : (
+                  <ChevronDown className="h-4 w-4" strokeWidth={1.75} />
+                )}
+              </Button>
+
+              {filtersOpen ? (
+                <div className="absolute right-0 top-[calc(100%+8px)] z-30 w-[min(100vw-2rem,560px)] rounded-md border border-[#E5E7EB] bg-white p-4 shadow-lg">
+                  <div className="mb-4 flex items-center justify-between gap-3">
+                    <button
+                      type="button"
+                      onClick={clearScheduleFilters}
+                      disabled={!hasActiveFilters}
+                      className="inline-flex items-center gap-1.5 text-sm font-medium text-[#9AA0A6] transition-colors hover:text-[#5F6368] disabled:opacity-40"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.75} />
+                      Clear Filters
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setFiltersOpen(false)}
+                      className="rounded-md p-1 text-[#9AA0A6] hover:bg-[#F3F4F6] hover:text-[#5F6368]"
+                      aria-label="Collapse filters"
+                    >
+                      <ChevronUp className="h-4 w-4" strokeWidth={1.75} />
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-3 sm:gap-0">
+                    <div className="space-y-3 sm:border-r sm:border-[#E5E7EB] sm:pr-4">
+                      <p className="text-[11px] font-semibold uppercase tracking-wide text-[#6B7280]">
+                        Scan Type
+                      </p>
+                      {[
+                        { value: "all", label: "All" },
+                        { value: SCAN_TYPE_PAGE, label: scanTypeLabel(SCAN_TYPE_PAGE) },
+                        { value: SCAN_TYPE_TAG, label: scanTypeLabel(SCAN_TYPE_TAG) },
+                        { value: SCAN_TYPE_DEEP, label: scanTypeLabel(SCAN_TYPE_DEEP) },
+                      ].map((option) => (
+                        <label
+                          key={option.value}
+                          className="flex cursor-pointer items-center gap-2.5 text-sm text-[#374151]"
+                        >
+                          <Checkbox
+                            checked={scanTypeFilter === option.value}
+                            onCheckedChange={() => setScanTypeFilter(option.value)}
+                            className="rounded-md"
+                          />
+                          {option.label}
+                        </label>
+                      ))}
+                    </div>
+
+                    <div className="space-y-3 sm:border-r sm:border-[#E5E7EB] sm:px-4">
+                      <p className="text-[11px] font-semibold uppercase tracking-wide text-[#6B7280]">
+                        Timing
+                      </p>
+                      {[
+                        { value: "all", label: "All" },
+                        { value: "once", label: "One-time" },
+                        { value: "interval_days", label: "Recurring" },
+                      ].map((option) => (
+                        <label
+                          key={option.value}
+                          className="flex cursor-pointer items-center gap-2.5 text-sm text-[#374151]"
+                        >
+                          <Checkbox
+                            checked={scheduleTypeFilter === option.value}
+                            onCheckedChange={() => setScheduleTypeFilter(option.value)}
+                            className="rounded-md"
+                          />
+                          {option.label}
+                        </label>
+                      ))}
+                    </div>
+
+                    <div className="space-y-3 sm:pl-4">
+                      <p className="text-[11px] font-semibold uppercase tracking-wide text-[#6B7280]">
+                        Status
+                      </p>
+                      {[
+                        { value: "all-status", label: "All" },
+                        { value: "running", label: "Running" },
+                        { value: "completed", label: "Completed" },
+                        { value: "failed", label: "Failed" },
+                        { value: "cancelled", label: "Cancelled" },
+                        { value: "scheduled", label: "Scheduled" },
+                      ].map((option) => (
+                        <label
+                          key={option.value}
+                          className="flex cursor-pointer items-center gap-2.5 text-sm text-[#374151]"
+                        >
+                          <Checkbox
+                            checked={statusFilter === option.value}
+                            onCheckedChange={() => setStatusFilter(option.value)}
+                            className="rounded-md"
+                          />
+                          {option.label}
+                        </label>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              ) : null}
+            </div>
+          </div>
+        </div>
+
+        {isLoading ? (
+          <p className="py-8 text-center text-sm text-[#5F6368]">Loading schedules...</p>
+        ) : null}
+        {!isLoading && schedules.length === 0 ? (
+          <p className="py-8 text-center text-sm text-[#5F6368]">
+            No schedules yet. Create one to run audits automatically.
+          </p>
+        ) : null}
+        {!isLoading && schedules.length > 0 && filteredSchedules.length === 0 ? (
+          <p className="py-8 text-center text-sm text-[#5F6368]">
+            No schedules match your search or filters.
+          </p>
+        ) : null}
+        {!isLoading && filteredSchedules.length > 0 ? (
+          <div className="relative z-0 w-full overflow-x-auto rounded-lg border border-[#E5E7EB] bg-white">
+            <table className="w-full min-w-[720px] border-collapse">
+              <thead>
+                <tr className="bg-[#F3F4F6]">
+                  {renderSortableHead("Website / Project", "website")}
+                  {renderSortableHead("Scan", "scan")}
+                  {renderSortableHead("Timing", "timing")}
+                  {renderSortableHead("Status", "status")}
+                  <th className={cn(scheduleTableHeadClass, "text-right")}>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filteredSchedules.map((schedule, rowIndex) => {
+                  const zebraBg = rowIndex % 2 === 1 ? "bg-[#F9FAFB]" : "bg-white"
+                  const detail = scheduleStatusDetailText(schedule)
+                  return (
+                    <tr
+                      key={schedule.id}
+                      className={cn("group h-12 transition-colors hover:bg-[#F3F4F6]", zebraBg)}
+                    >
+                      <td className={scheduleTableCellClass}>
+                        <div className="max-w-[280px] truncate font-medium text-[#202124]">
                           {schedule.project_name ?? `Project ${schedule.project_id}`}
                         </div>
-                        <div className="text-xs text-muted-foreground truncate max-w-[280px]">
+                        <div className="max-w-[280px] truncate text-[14px] text-[#5F6368]">
                           {schedule.target_url}
                         </div>
-                      </TableCell>
-                      <TableCell>
-                        <div className="text-sm">
+                      </td>
+                      <td className={scheduleTableCellClass}>
+                        <div className="text-[14px] text-[#202124]">
                           {scanTypeLabel(schedule.scan_type ?? "page_scan")}
                         </div>
-                        <div className="text-xs text-muted-foreground">
-                          {(() => {
-                            const platform =
-                              normalizeAuditTypeValue(schedule.audit_type) ??
-                              backendTypeToFrontend(schedule.audit_type)
-                            return AUDIT_PLATFORM_LABELS[platform] ?? schedule.audit_type
-                          })()}
+                        <div className="mt-1">
+                          <Badge
+                            variant="secondary"
+                            className={cn(
+                              "px-2.5 py-0.5 text-xs font-medium",
+                              schedulePlatformBadgeClass(schedule.audit_type)
+                            )}
+                          >
+                            {schedulePlatformLabel(schedule)}
+                          </Badge>
                         </div>
-                      </TableCell>
-                      <TableCell>
+                      </td>
+                      <td className={scheduleTableCellClass}>
                         {schedule.schedule_type === "interval_days" ? (
-                          <div className="text-sm">
+                          <div className="text-[14px] text-[#202124]">
                             Every {schedule.interval_days ?? "—"} day(s)
-                            <div className="text-xs text-muted-foreground">
+                            <div className="text-[14px] text-[#5F6368]">
                               Next: {formatDateTime(schedule.next_run_at || schedule.run_at) || "—"}
                             </div>
                           </div>
                         ) : (
-                          <div className="text-sm">
+                          <div className="text-[14px] text-[#202124]">
                             One-time
-                            <div className="text-xs text-muted-foreground">
+                            <div className="text-[14px] text-[#5F6368]">
                               {formatDateTime(schedule.run_at || schedule.next_run_at) || "—"}
                             </div>
                           </div>
                         )}
-                      </TableCell>
-                      <TableCell>
-                        {(() => {
-                          const detail = scheduleStatusDetailText(schedule)
-                          return (
-                            <>
-                              <Badge
-                                variant="outline"
-                                className={cn(scheduleStatusBadgeClass(schedule))}
-                                title={detail ?? undefined}
-                              >
-                                {scheduleStatusLabel(schedule)}
-                              </Badge>
-                              {detail && (
-                                <div className="text-[11px] text-muted-foreground mt-1 max-w-[220px]">
-                                  {detail}
-                                </div>
-                              )}
-                              {schedule.last_run_at && (
-                                <div className="text-[11px] text-muted-foreground mt-1">
-                                  Last run: {formatDateTime(schedule.last_run_at) || "—"}
-                                </div>
-                              )}
-                            </>
-                          )
-                        })()}
-                      </TableCell>
-                      <TableCell className="text-right">
-                        <div className="inline-flex items-center gap-2">
-                          <Button
-                            size="sm"
-                            variant="outline"
+                      </td>
+                      <td className={cn(scheduleTableCellClass, "min-w-[280px]")}>
+                        <div className="flex min-w-0 items-center gap-2">
+                          <Badge
+                            variant="secondary"
+                            className={cn(
+                              "shrink-0 px-2.5 py-0.5 text-xs font-medium",
+                              scheduleStatusBadgeClass(schedule)
+                            )}
+                            title={detail ?? undefined}
+                          >
+                            {scheduleStatusLabel(schedule)}
+                          </Badge>
+                          {detail ? (
+                            <span
+                              className="whitespace-nowrap text-[14px] leading-none text-[#5F6368]"
+                              title={detail}
+                            >
+                              {detail}
+                            </span>
+                          ) : null}
+                        </div>
+                        {schedule.last_run_at ? (
+                          <div className="mt-1 text-[11px] text-[#5F6368]">
+                            Last run: {formatDateTime(schedule.last_run_at) || "—"}
+                          </div>
+                        ) : null}
+                      </td>
+                      <td className={cn(scheduleTableCellClass, "text-right")}>
+                        <div className="inline-flex items-center justify-end gap-1.5">
+                          <button
+                            type="button"
+                            className="inline-flex h-8 w-8 items-center justify-center rounded-full text-[#198754] transition-colors hover:bg-[#E9F8EF] disabled:cursor-not-allowed disabled:opacity-50"
                             disabled={!schedule.last_audit_session_id}
                             onClick={() => handleViewResult(schedule)}
                             title={
@@ -1293,57 +1597,68 @@ export default function SchedulePage() {
                                 ? "View audit result"
                                 : "Result available after the schedule runs"
                             }
+                            aria-label={
+                              schedule.last_audit_session_id
+                                ? "View audit result"
+                                : "Result available after the schedule runs"
+                            }
                           >
-                            <Eye className="h-4 w-4 mr-1" />
-                            Result
-                          </Button>
+                            <Eye className="h-4 w-4" strokeWidth={1.75} />
+                          </button>
                           {!isViewerUser &&
                             !isScheduleRunning(schedule) &&
                             schedule.is_active && (
-                              <Button
-                                size="sm"
-                                variant="outline"
+                              <button
+                                type="button"
+                                className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-[#E5E7EB] text-[#202124] transition-colors hover:bg-[#D1D5DB] disabled:cursor-not-allowed disabled:opacity-50"
                                 disabled={runningNowScheduleId === schedule.id}
                                 onClick={() => handleRunNow(schedule)}
                                 title="Run this schedule now"
+                                aria-label="Run this schedule now"
                               >
                                 {runningNowScheduleId === schedule.id ? (
-                                  <Loader2 className="h-4 w-4 mr-1 animate-spin" />
-                                ) : null}
-                                Run now
-                              </Button>
+                                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                ) : (
+                                  <Play className="h-3.5 w-3.5 fill-current" />
+                                )}
+                              </button>
                             )}
                           {!isViewerUser &&
                             (isScheduleRunning(schedule) || schedule.is_active) && (
-                            <Button
-                              size="sm"
-                              variant="destructive"
-                              disabled={stoppingScheduleId === schedule.id}
-                              onClick={() => handleStop(schedule)}
-                              title={
-                                isScheduleRunning(schedule)
-                                  ? "Stop the running scan"
-                                  : "Deactivate this schedule"
-                              }
-                            >
-                              {stoppingScheduleId === schedule.id ? (
-                                <Loader2 className="h-4 w-4 mr-1 animate-spin" />
-                              ) : (
-                                <StopCircle className="h-4 w-4 mr-1" />
-                              )}
-                              Stop
-                            </Button>
-                          )}
+                              <button
+                                type="button"
+                                className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-[#FEE2E2] text-[#C62828] transition-colors hover:bg-[#FECACA] disabled:cursor-not-allowed disabled:opacity-50"
+                                disabled={stoppingScheduleId === schedule.id}
+                                onClick={() => handleStop(schedule)}
+                                title={
+                                  isScheduleRunning(schedule)
+                                    ? "Stop the running scan"
+                                    : "Deactivate this schedule"
+                                }
+                                aria-label={
+                                  isScheduleRunning(schedule)
+                                    ? "Stop the running scan"
+                                    : "Deactivate this schedule"
+                                }
+                              >
+                                {stoppingScheduleId === schedule.id ? (
+                                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                ) : (
+                                  <StopCircle className="h-4 w-4" />
+                                )}
+                              </button>
+                            )}
                         </div>
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </div>
-          )}
-        </CardContent>
-      </Card>
+                      </td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
+        ) : null}
+      </div>
+      </div>
     </div>
   )
 }
