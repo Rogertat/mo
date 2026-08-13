@@ -9,8 +9,8 @@ frontend/.env.local
 frontend/dist
 venv
 docker-compose.yml
-frontend/Dockerfile
-nginx.conf
+# Root nginx only — frontend/nginx.conf must stay tracked for Docker builds
+/nginx.conf
 reference/*
 
 # Python cache files
