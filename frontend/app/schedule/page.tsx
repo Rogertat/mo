@@ -30,13 +30,6 @@ import { ScanTypePicker } from "@/components/ui/scan-type-picker"
 import { AuditWizardInteractionPicker } from "@/components/ui/audit-wizard-interaction-picker"
 import { ManualUrlEntryPanel, normalizeManualUrlList } from "@/components/manual-url-entry-panel"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select"
 import { SmartScanStep } from "@/components/smart-scan-step"
 import { AuditApiService, type AuditSchedule, type QuickScanResponse } from "@/lib/audit-api"
 import { ProjectsApi, type Project } from "@/lib/api/projects-api"
@@ -77,9 +70,11 @@ import {
 import { getStoredUserRole, isViewerRole } from "@/lib/user-roles"
 import { scheduleAuditTypeSelectOptions } from "@/lib/audit-reaudit-dialog-types"
 import {
-  fetchAuditInteractionScope,
+  flattenTierInteractionScope,
+  loadAuditInteractionCatalog,
   type AuditInteractionScopeMode,
 } from "@/lib/interaction-management"
+import { AuditMultiTierControls } from "@/components/ui/audit-multi-tier-controls"
 import { cn } from "@/lib/utils"
 import { useRegionalTime } from "@/context/regional-time-context"
 import {
@@ -108,16 +103,15 @@ function resolveAllInteractionKeys(): string[] {
 
 async function loadCatalogInteractionKeys(
   mode: AuditInteractionScopeMode,
-  selectedTier: string
-): Promise<{ keys: string[]; tiers: { key: string; name: string }[] }> {
-  const scope = await fetchAuditInteractionScope({
-    mode,
-    tierKey: mode === "tier" ? selectedTier : undefined,
-  })
-  return {
-    keys: Array.isArray(scope.interaction_keys) ? scope.interaction_keys : [],
-    tiers: Array.isArray(scope.tiers) && scope.tiers.length ? scope.tiers : [],
-  }
+  selectedTier: string[]
+) {
+  return loadAuditInteractionCatalog(mode, selectedTier)
+}
+
+function emptyTierScopeMap(tierKeys: string[]): Record<string, string[]> {
+  const out: Record<string, string[]> = {}
+  for (const key of tierKeys) out[key] = []
+  return out
 }
 
 function showsInteractionPicker(scanType: ScanType): boolean {
@@ -156,7 +150,10 @@ export default function SchedulePage() {
   const [toolOptions, setToolOptions] = useState<{ value: string; label: string }[]>([])
   const [interactionScope, setInteractionScope] = useState<string[]>([])
   const [scopeMode, setScopeMode] = useState<AuditInteractionScopeMode>("default")
-  const [tierKey, setTierKey] = useState("tier_1")
+  const [selectedTierKeys, setSelectedTierKeys] = useState<string[]>(["tier_1"])
+  const [activeTierKey, setActiveTierKey] = useState("tier_1")
+  const [tierCatalogByKey, setTierCatalogByKey] = useState<Record<string, string[]>>({})
+  const [tierScopeByKey, setTierScopeByKey] = useState<Record<string, string[]>>({})
   const [tierOptions, setTierOptions] = useState<{ key: string; name: string }[]>([
     { key: "tier_1", name: "Tier 1" },
     { key: "tier_2", name: "Tier 2" },
@@ -218,18 +215,44 @@ export default function SchedulePage() {
   const refreshCatalogScope = useCallback(
     async (
       mode: AuditInteractionScopeMode,
-      selectedTier: string,
+      selectedTier: string[],
       { autoSelect }: { autoSelect: boolean }
     ) => {
       setScopeLoading(true)
       try {
-        const { keys, tiers } = await loadCatalogInteractionKeys(mode, selectedTier)
+        const tiersToLoad =
+          mode === "tier" ? (selectedTier.length ? selectedTier : ["tier_1"]) : []
+        const { keys, tiers, byTier } = await loadCatalogInteractionKeys(
+          mode,
+          tiersToLoad.length ? tiersToLoad : ["tier_1"]
+        )
         if (tiers.length) setTierOptions(tiers)
         setCatalogKeys(keys)
-        if (autoSelect) {
-          setInteractionScope(keys)
+        if (mode === "tier") {
+          setTierCatalogByKey(byTier)
+          setTierScopeByKey((prev) => {
+            const next: Record<string, string[]> = {
+              ...emptyTierScopeMap(tiersToLoad),
+            }
+            for (const tier of tiersToLoad) {
+              const catalog = byTier[tier] || []
+              if (autoSelect) {
+                next[tier] = [...catalog]
+              } else {
+                next[tier] = (prev[tier] || []).filter((key) => catalog.includes(key))
+              }
+            }
+            setInteractionScope(flattenTierInteractionScope(tiersToLoad, next))
+            return next
+          })
         } else {
-          setInteractionScope((prev) => prev.filter((key) => keys.includes(key)))
+          setTierCatalogByKey({})
+          setTierScopeByKey({})
+          if (autoSelect) {
+            setInteractionScope(keys)
+          } else {
+            setInteractionScope((prev) => prev.filter((key) => keys.includes(key)))
+          }
         }
       } catch (error) {
         console.warn("Failed to load interaction catalog scope", error)
@@ -246,6 +269,30 @@ export default function SchedulePage() {
     []
   )
 
+  const updateActiveTierInteractionScope = useCallback(
+    (keys: string[]) => {
+      setTierScopeByKey((prev) => {
+        const next = { ...prev, [activeTierKey]: keys }
+        setInteractionScope(flattenTierInteractionScope(selectedTierKeys, next))
+        return next
+      })
+    },
+    [activeTierKey, selectedTierKeys]
+  )
+
+  const handleSelectedTiersChange = useCallback(
+    (nextTiers: string[]) => {
+      setSelectedTierKeys(nextTiers)
+      setActiveTierKey((prev) =>
+        nextTiers.includes(prev) ? prev : nextTiers[0] || "tier_1"
+      )
+      void refreshCatalogScope("tier", nextTiers, {
+        autoSelect: scanType === SCAN_TYPE_DEEP,
+      })
+    },
+    [refreshCatalogScope, scanType]
+  )
+
   const applyScanTypeChange = (next: ScanType) => {
     setScanType(next)
     if (next !== SCAN_TYPE_PAGE) {
@@ -258,11 +305,11 @@ export default function SchedulePage() {
       return
     }
     if (scanTypeAutoSelectsInteractions(next)) {
-      void refreshCatalogScope(scopeMode, tierKey, { autoSelect: true })
+      void refreshCatalogScope(scopeMode, selectedTierKeys, { autoSelect: true })
       return
     }
     setInteractionScope([])
-    void refreshCatalogScope(scopeMode, tierKey, { autoSelect: false })
+    void refreshCatalogScope(scopeMode, selectedTierKeys, { autoSelect: false })
   }
 
   const validateWizardStep = (step: CreateWizardStep): string | null => {
@@ -282,6 +329,13 @@ export default function SchedulePage() {
           return result.error
         }
         setManualUrlError("")
+      }
+      if (
+        scanType === SCAN_TYPE_DEEP &&
+        scopeMode === "tier" &&
+        interactionScope.length === 0
+      ) {
+        return "Select at least one tier interaction to continue."
       }
       return null
     }
@@ -307,7 +361,9 @@ export default function SchedulePage() {
       return
     }
     if (createStep === "scan" && scanTypeAutoSelectsInteractions(scanType)) {
-      await refreshCatalogScope(scopeMode, tierKey, { autoSelect: true })
+      if (scopeMode === "default" || interactionScope.length === 0) {
+        await refreshCatalogScope(scopeMode, selectedTierKeys, { autoSelect: true })
+      }
     }
     const idx = wizardSteps.indexOf(createStep)
     if (idx < 0 || idx >= wizardSteps.length - 1) return
@@ -317,12 +373,12 @@ export default function SchedulePage() {
   useEffect(() => {
     if (!canConfigureSchedule) return
     if (createStep === "interactions" && scanType === SCAN_TYPE_PAGE) {
-      void refreshCatalogScope(scopeMode, tierKey, { autoSelect: false })
+      void refreshCatalogScope(scopeMode, selectedTierKeys, { autoSelect: false })
     }
     if (createStep === "scan" && scanType === SCAN_TYPE_DEEP) {
-      void refreshCatalogScope(scopeMode, tierKey, { autoSelect: true })
+      void refreshCatalogScope(scopeMode, selectedTierKeys, { autoSelect: true })
     }
-  }, [canConfigureSchedule, createStep, scanType, scopeMode, tierKey, refreshCatalogScope])
+  }, [canConfigureSchedule, createStep, scanType, scopeMode, selectedTierKeys, refreshCatalogScope])
 
   const loadData = async () => {
     setIsLoading(true)
@@ -370,7 +426,10 @@ export default function SchedulePage() {
     setManualUrlError("")
     setInteractionScope([])
     setScopeMode("default")
-    setTierKey("tier_1")
+    setSelectedTierKeys(["tier_1"])
+    setActiveTierKey("tier_1")
+    setTierCatalogByKey({})
+    setTierScopeByKey({})
     setCatalogKeys(null)
     setScopeLoading(false)
     setIntervalDays(7)
@@ -531,6 +590,18 @@ export default function SchedulePage() {
       })
       return
     }
+    if (
+      scanType === SCAN_TYPE_DEEP &&
+      scopeMode === "tier" &&
+      interactionScope.length === 0
+    ) {
+      toast({
+        title: "Interactions required",
+        description: "Select at least one interaction across the chosen tiers.",
+        variant: "destructive",
+      })
+      return
+    }
     if (scheduleType === "once" && !runAt) {
       toast({
         title: "Date and time required",
@@ -553,9 +624,17 @@ export default function SchedulePage() {
       let scopeToSend: string[] | undefined
       if (scanType === SCAN_TYPE_TAG) {
         scopeToSend = undefined
+      } else if (scopeMode === "tier") {
+        const flat = flattenTierInteractionScope(selectedTierKeys, tierScopeByKey)
+        if (flat.length > 0) {
+          scopeToSend = flat
+        } else {
+          const { byTier } = await loadCatalogInteractionKeys("tier", selectedTierKeys)
+          scopeToSend = flattenTierInteractionScope(selectedTierKeys, byTier)
+        }
       } else if (scanTypeAutoSelectsInteractions(scanType)) {
         try {
-          const { keys } = await loadCatalogInteractionKeys(scopeMode, tierKey)
+          const { keys } = await loadCatalogInteractionKeys("default", ["tier_1"])
           scopeToSend = keys.length > 0 ? keys : interactionScope
         } catch {
           await ensureAuditInteractionFiltersLoaded()
@@ -926,7 +1005,7 @@ export default function SchedulePage() {
                             onValueChange={(value) => {
                               const mode = value as AuditInteractionScopeMode
                               setScopeMode(mode)
-                              void refreshCatalogScope(mode, tierKey, { autoSelect: true })
+                              void refreshCatalogScope(mode, selectedTierKeys, { autoSelect: true })
                             }}
                             className="space-y-1.5"
                           >
@@ -952,32 +1031,37 @@ export default function SchedulePage() {
                               <div>
                                 <div className="text-xs font-medium text-gray-900">Tier-based audit</div>
                                 <p className="text-[11px] text-gray-500">
-                                  Only interactions assigned to the selected tier.
+                                  Pick one or more tiers and the interactions in each.
                                 </p>
                               </div>
                             </label>
                           </RadioGroup>
                           {scopeMode === "tier" ? (
-                            <div className="space-y-1.5 pt-1">
-                              <p className="text-[11px] font-medium text-gray-700">Tier</p>
-                              <Select
-                                value={tierKey}
-                                onValueChange={(value) => {
-                                  setTierKey(value)
-                                  void refreshCatalogScope("tier", value, { autoSelect: true })
-                                }}
-                              >
-                                <SelectTrigger className="h-8 bg-white text-xs">
-                                  <SelectValue placeholder="Select tier" />
-                                </SelectTrigger>
-                                <SelectContent>
-                                  {tierOptions.map((tier) => (
-                                    <SelectItem key={tier.key} value={tier.key}>
-                                      {tier.name}
-                                    </SelectItem>
-                                  ))}
-                                </SelectContent>
-                              </Select>
+                            <div className="space-y-3 pt-1">
+                              <AuditMultiTierControls
+                                tiers={tierOptions}
+                                selectedTier={selectedTierKeys}
+                                activeTier={activeTierKey}
+                                onSelectedTiersChange={handleSelectedTiersChange}
+                                onActiveTierChange={setActiveTierKey}
+                                tierScopeCounts={Object.fromEntries(
+                                  selectedTierKeys.map((key) => [
+                                    key,
+                                    (tierScopeByKey[key] || []).length,
+                                  ])
+                                )}
+                                disabled={scopeLoading}
+                              />
+                              {scopeLoading ? (
+                                <p className="text-sm text-gray-500">Loading tier interactions…</p>
+                              ) : (
+                                <AuditWizardInteractionPicker
+                                  value={tierScopeByKey[activeTierKey] || []}
+                                  onChange={updateActiveTierInteractionScope}
+                                  auditType={auditType}
+                                  allowedKeys={tierCatalogByKey[activeTierKey] ?? []}
+                                />
+                              )}
                             </div>
                           ) : null}
                           <p className="text-[11px] text-gray-500">
@@ -1000,7 +1084,7 @@ export default function SchedulePage() {
                         onValueChange={(value) => {
                           const mode = value as AuditInteractionScopeMode
                           setScopeMode(mode)
-                          void refreshCatalogScope(mode, tierKey, { autoSelect: false })
+                          void refreshCatalogScope(mode, selectedTierKeys, { autoSelect: false })
                         }}
                         className="space-y-1.5"
                       >
@@ -1026,41 +1110,50 @@ export default function SchedulePage() {
                           <div>
                             <div className="text-xs font-medium text-gray-900">Tier-based audit</div>
                             <p className="text-[11px] text-gray-500">
-                              Only show interactions configured for the selected tier.
+                              Select multiple tiers and pick interactions in each.
                             </p>
                           </div>
                         </label>
                       </RadioGroup>
                       {scopeMode === "tier" ? (
-                        <div className="space-y-1.5 pt-1">
-                          <p className="text-[11px] font-medium text-gray-700">Tier</p>
-                          <Select
-                            value={tierKey}
-                            onValueChange={(value) => {
-                              setTierKey(value)
-                              void refreshCatalogScope("tier", value, { autoSelect: false })
-                            }}
-                          >
-                            <SelectTrigger className="h-8 bg-white text-xs">
-                              <SelectValue placeholder="Select tier" />
-                            </SelectTrigger>
-                            <SelectContent>
-                              {tierOptions.map((tier) => (
-                                <SelectItem key={tier.key} value={tier.key}>
-                                  {tier.name}
-                                </SelectItem>
-                              ))}
-                            </SelectContent>
-                          </Select>
-                        </div>
+                        <AuditMultiTierControls
+                          tiers={tierOptions}
+                          selectedTier={selectedTierKeys}
+                          activeTier={activeTierKey}
+                          onSelectedTiersChange={handleSelectedTiersChange}
+                          onActiveTierChange={setActiveTierKey}
+                          tierScopeCounts={Object.fromEntries(
+                            selectedTierKeys.map((key) => [
+                              key,
+                              (tierScopeByKey[key] || []).length,
+                            ])
+                          )}
+                          disabled={scopeLoading}
+                        />
                       ) : null}
                     </div>
-                    <AuditWizardInteractionPicker
-                      value={interactionScope}
-                      onChange={handleInteractionScopeChange}
-                      auditType={auditType}
-                      allowedKeys={catalogKeys ?? undefined}
-                    />
+                    {scopeLoading ? (
+                      <p className="text-sm text-gray-500">Loading interactions…</p>
+                    ) : (
+                      <AuditWizardInteractionPicker
+                        value={
+                          scopeMode === "tier"
+                            ? tierScopeByKey[activeTierKey] || []
+                            : interactionScope
+                        }
+                        onChange={
+                          scopeMode === "tier"
+                            ? updateActiveTierInteractionScope
+                            : handleInteractionScopeChange
+                        }
+                        auditType={auditType}
+                        allowedKeys={
+                          scopeMode === "tier"
+                            ? (tierCatalogByKey[activeTierKey] ?? [])
+                            : catalogKeys ?? undefined
+                        }
+                      />
+                    )}
                   </div>
                 ) : null}
 
@@ -1082,7 +1175,12 @@ export default function SchedulePage() {
                             <span className="font-medium text-gray-900">
                               {interactionScope.length}
                               {scopeMode === "tier"
-                                ? ` · ${tierOptions.find((t) => t.key === tierKey)?.name || tierKey}`
+                                ? ` · ${selectedTierKeys
+                                    .map(
+                                      (key) =>
+                                        tierOptions.find((t) => t.key === key)?.name || key
+                                    )
+                                    .join(", ")}`
                                 : " · Default"}
                             </span>
                           </>
@@ -1093,7 +1191,12 @@ export default function SchedulePage() {
                             <span className="font-medium text-gray-900">
                               Catalog ({interactionScope.length})
                               {scopeMode === "tier"
-                                ? ` · ${tierOptions.find((t) => t.key === tierKey)?.name || tierKey}`
+                                ? ` · ${selectedTierKeys
+                                    .map(
+                                      (key) =>
+                                        tierOptions.find((t) => t.key === key)?.name || key
+                                    )
+                                    .join(", ")}`
                                 : " · Default"}
                             </span>
                           </>

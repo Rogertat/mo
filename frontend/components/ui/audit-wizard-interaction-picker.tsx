@@ -136,27 +136,29 @@ export function AuditWizardInteractionPicker({
   }
 
   const supportedFilterOptions = useMemo(() => {
-    const allowed =
-      allowedKeys && allowedKeys.length > 0
-        ? new Set(allowedKeys.map((key) => key.trim().toLowerCase()).filter(Boolean))
-        : null
+    // undefined/null = no catalog restriction (legacy callers).
+    // [] = explicitly empty catalog (e.g. tier with no Settings entries).
+    const restrictToCatalog = allowedKeys != null
+    const allowed = restrictToCatalog
+      ? new Set(allowedKeys.map((key) => key.trim().toLowerCase()).filter(Boolean))
+      : null
     return filterOptions.filter((item) => {
       if (!isKeySupported(item.key)) return false
-      if (!allowed) return true
-      return allowed.has(item.key.trim().toLowerCase())
+      if (!restrictToCatalog) return true
+      return allowed!.has(item.key.trim().toLowerCase())
     })
   }, [filterOptions, capabilityByKey, allowedKeys])
 
   useEffect(() => {
-    if (!capabilities && !allowedKeys?.length) return
-    const allowed =
-      allowedKeys && allowedKeys.length > 0
-        ? new Set(allowedKeys.map((key) => key.trim().toLowerCase()).filter(Boolean))
-        : null
+    if (allowedKeys == null && !capabilities) return
+    const restrictToCatalog = allowedKeys != null
+    const allowed = restrictToCatalog
+      ? new Set(allowedKeys.map((key) => key.trim().toLowerCase()).filter(Boolean))
+      : null
     const filtered = value.filter((key) => {
       if (!isKeySupported(key)) return false
-      if (!allowed) return true
-      return allowed.has(key.trim().toLowerCase())
+      if (!restrictToCatalog) return true
+      return allowed!.has(key.trim().toLowerCase())
     })
     if (filtered.length !== value.length) {
       onChange(filtered)
@@ -258,6 +260,33 @@ export function AuditWizardInteractionPicker({
 
   if (filtersLoading) {
     return <p className="text-sm text-gray-500">Loading interaction types…</p>
+  }
+
+  if (
+    allowedKeys != null &&
+    allowedKeys.length === 0 &&
+    supportedFilterOptions.length === 0 &&
+    !normalizedSearch
+  ) {
+    return (
+      <p className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+        No interactions are configured for this tier in Settings → Interaction Management.
+      </p>
+    )
+  }
+
+  if (
+    allowedKeys != null &&
+    allowedKeys.length > 0 &&
+    supportedFilterOptions.length === 0 &&
+    !normalizedSearch
+  ) {
+    return (
+      <p className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+        This tier has {allowedKeys.length} interaction(s) in Settings, but none are available
+        for the selected platform.
+      </p>
+    )
   }
 
   const renderInteractionGrid = (group: InteractionTaxonomyGroup | null | undefined) => {

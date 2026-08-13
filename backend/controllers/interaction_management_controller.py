@@ -112,12 +112,18 @@ def read_interactions(
 def read_audit_scope(
     mode: str = Query(default="default", description="default | tier"),
     tier_key: Optional[str] = Query(default=None),
+    tier_keys: Optional[List[str]] = Query(
+        default=None,
+        description="One or more tier keys for multi-tier audits (tier_1,tier_2,…)",
+    ),
     db: Session = Depends(get_db),
     current_user: UserDB = Depends(get_current_user),
 ) -> Dict[str, Any]:
     """Active interaction keys for Default or Tier-based audits (any authenticated user)."""
     _ = current_user
-    return list_audit_interaction_scope(db, mode=mode, tier_key=tier_key)
+    return list_audit_interaction_scope(
+        db, mode=mode, tier_key=tier_key, tier_keys=tier_keys
+    )
 
 
 @router.post("/interactions", response_model=Dict[str, Any])

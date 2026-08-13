@@ -51,15 +51,10 @@ import {
   type ScanType,
 } from "@/lib/scan-types"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
+import { AuditMultiTierControls } from "@/components/ui/audit-multi-tier-controls"
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select"
-import {
-  fetchAuditInteractionScope,
+  flattenTierInteractionScope,
+  loadAuditInteractionCatalog,
   type AuditInteractionScopeMode,
 } from "@/lib/interaction-management"
 
@@ -148,16 +143,15 @@ function resolveAllInteractionKeys(): string[] {
 
 async function loadCatalogInteractionKeys(
   mode: AuditInteractionScopeMode,
-  selectedTier: string
-): Promise<{ keys: string[]; tiers: { key: string; name: string }[] }> {
-  const scope = await fetchAuditInteractionScope({
-    mode,
-    tierKey: mode === "tier" ? selectedTier : undefined,
-  })
-  return {
-    keys: Array.isArray(scope.interaction_keys) ? scope.interaction_keys : [],
-    tiers: Array.isArray(scope.tiers) && scope.tiers.length ? scope.tiers : [],
-  }
+  selectedTier: string[]
+) {
+  return loadAuditInteractionCatalog(mode, selectedTier)
+}
+
+function emptyTierScopeMap(tierKeys: string[]): Record<string, string[]> {
+  const out: Record<string, string[]> = {}
+  for (const key of tierKeys) out[key] = []
+  return out
 }
 
 export function AuditDepthDialog({
@@ -192,7 +186,10 @@ export function AuditDepthDialog({
   const [selectedToolIds, setSelectedToolIds] = useState<AuditWizardToolId[]>([])
   const [interactionScope, setInteractionScope] = useState<string[]>([])
   const [scopeMode, setScopeMode] = useState<AuditInteractionScopeMode>("default")
-  const [tierKey, setTierKey] = useState("tier_1")
+  const [selectedTierKeys, setSelectedTierKeys] = useState<string[]>(["tier_1"])
+  const [activeTierKey, setActiveTierKey] = useState("tier_1")
+  const [tierCatalogByKey, setTierCatalogByKey] = useState<Record<string, string[]>>({})
+  const [tierScopeByKey, setTierScopeByKey] = useState<Record<string, string[]>>({})
   const [tierOptions, setTierOptions] = useState<{ key: string; name: string }[]>([
     { key: "tier_1", name: "Tier 1" },
     { key: "tier_2", name: "Tier 2" },
@@ -204,6 +201,8 @@ export function AuditDepthDialog({
   const [manualUrls, setManualUrls] = useState<string[]>([""])
   const [manualUrlError, setManualUrlError] = useState("")
   const manualEntryUploadRef = useRef<HTMLDivElement>(null)
+  /** Bumps on each catalog request so stale default loads cannot wipe tier catalogs. */
+  const catalogRequestIdRef = useRef(0)
   const { handleConflict, dialog: duplicateProjectDialog } = useDuplicateProjectToolDialog()
 
   const resolvedAllowedAuditTypes = useMemo(
@@ -277,7 +276,10 @@ export function AuditDepthDialog({
 
     setStep(startStep)
     setScopeMode("default")
-    setTierKey("tier_1")
+    setSelectedTierKeys(["tier_1"])
+    setActiveTierKey("tier_1")
+    setTierCatalogByKey({})
+    setTierScopeByKey({})
     setCatalogKeys(null)
     setInteractionScope(initialInteractionScope?.length ? [...initialInteractionScope] : [])
     const seededUrls = (initialManualUrls ?? [])
@@ -300,10 +302,12 @@ export function AuditDepthDialog({
     }
     setManualUrlError("")
 
+    const requestId = ++catalogRequestIdRef.current
     void (async () => {
       await ensureAuditInteractionFiltersLoaded()
       try {
-        const { keys, tiers } = await loadCatalogInteractionKeys("default", "tier_1")
+        const { keys, tiers } = await loadCatalogInteractionKeys("default", ["tier_1"])
+        if (requestId !== catalogRequestIdRef.current) return
         if (tiers.length) setTierOptions(tiers)
         setCatalogKeys(keys)
         if (scanTypeAutoSelectsInteractions(scanType)) {
@@ -312,6 +316,7 @@ export function AuditDepthDialog({
           // Page scan starts empty until the user picks; keep catalog for picker filter.
         }
       } catch (error) {
+        if (requestId !== catalogRequestIdRef.current) return
         console.warn("Failed to load default interaction catalog", error)
         if (scanTypeAutoSelectsInteractions(scanType)) {
           setInteractionScope(resolveAllInteractionKeys())
@@ -372,30 +377,93 @@ export function AuditDepthDialog({
 
   const refreshCatalogScope = async (
     mode: AuditInteractionScopeMode,
-    selectedTier: string,
+    selectedTier: string[],
     { autoSelect }: { autoSelect: boolean }
   ) => {
+    const requestId = ++catalogRequestIdRef.current
     setScopeLoading(true)
     try {
-      const { keys, tiers } = await loadCatalogInteractionKeys(mode, selectedTier)
+      const tiersToLoad =
+        mode === "tier"
+          ? selectedTier.length
+            ? selectedTier
+            : ["tier_1"]
+          : []
+      const { keys, tiers, byTier } = await loadCatalogInteractionKeys(
+        mode,
+        tiersToLoad.length ? tiersToLoad : ["tier_1"]
+      )
+      if (requestId !== catalogRequestIdRef.current) return
       if (tiers.length) setTierOptions(tiers)
       setCatalogKeys(keys)
-      if (autoSelect) {
-        setInteractionScope(keys)
+      if (mode === "tier") {
+        setTierCatalogByKey(byTier)
+        setTierScopeByKey((prev) => {
+          const next: Record<string, string[]> = { ...emptyTierScopeMap(tiersToLoad) }
+          for (const tier of tiersToLoad) {
+            const catalog = byTier[tier] || []
+            if (autoSelect) {
+              next[tier] = [...catalog]
+            } else {
+              const prior = (prev[tier] || []).filter((key) => catalog.includes(key))
+              next[tier] = prior
+            }
+          }
+          const flat = flattenTierInteractionScope(tiersToLoad, next)
+          setInteractionScope(flat)
+          return next
+        })
+        if (!tiersToLoad.includes(activeTierKey)) {
+          setActiveTierKey(tiersToLoad[0] || "tier_1")
+        }
       } else {
-        setInteractionScope((prev) => prev.filter((key) => keys.includes(key)))
+        setTierCatalogByKey({})
+        setTierScopeByKey({})
+        if (autoSelect) {
+          setInteractionScope(keys)
+        } else {
+          setInteractionScope((prev) => prev.filter((key) => keys.includes(key)))
+        }
       }
     } catch (error) {
+      if (requestId !== catalogRequestIdRef.current) return
       console.warn("Failed to load interaction catalog scope", error)
       await ensureAuditInteractionFiltersLoaded()
       const fallback = resolveAllInteractionKeys()
       setCatalogKeys(mode === "default" ? fallback : [])
+      if (mode === "tier") {
+        setTierCatalogByKey(emptyTierScopeMap(selectedTier.length ? selectedTier : ["tier_1"]))
+      }
       if (autoSelect && mode === "default") {
         setInteractionScope(fallback)
       }
     } finally {
-      setScopeLoading(false)
+      if (requestId === catalogRequestIdRef.current) {
+        setScopeLoading(false)
+      }
     }
+  }
+
+  const updateActiveTierInteractionScope = (keys: string[]) => {
+    const tier = activeTierKey
+    setTierScopeByKey((prev) => {
+      const next = { ...prev, [tier]: keys }
+      setInteractionScope(flattenTierInteractionScope(selectedTierKeys, next))
+      return next
+    })
+  }
+
+  const handleSelectedTiersChange = (nextTiers: string[]) => {
+    setSelectedTierKeys(nextTiers)
+    if (!nextTiers.includes(activeTierKey)) {
+      setActiveTierKey(nextTiers[0] || "tier_1")
+    }
+    // Deep auto-fills each newly selected tier; Page keeps user picks within catalogs.
+    void refreshCatalogScope("tier", nextTiers, {
+      autoSelect:
+        scanTypeAutoSelectsInteractions(selectedScanType) &&
+        selectedScanType === SCAN_TYPE_DEEP,
+    })
   }
 
   const applyScanTypeChange = (scanType: ScanType) => {
@@ -407,7 +475,7 @@ export function AuditDepthDialog({
       return
     }
     if (scanTypeAutoSelectsInteractions(scanType)) {
-      void refreshCatalogScope(scopeMode, tierKey, { autoSelect: true })
+      void refreshCatalogScope(scopeMode, selectedTierKeys, { autoSelect: true })
       setPageScanMode("single")
       return
     }
@@ -415,7 +483,7 @@ export function AuditDepthDialog({
     if (!initialInteractionScope?.length) {
       setInteractionScope([])
     }
-    void refreshCatalogScope(scopeMode, tierKey, { autoSelect: false })
+    void refreshCatalogScope(scopeMode, selectedTierKeys, { autoSelect: false })
   }
 
   const canAdvanceFromStep = (currentStep: number): boolean => {
@@ -427,6 +495,13 @@ export function AuditDepthDialog({
         allowAnyDomain,
       })
       return "urls" in result
+    }
+    if (
+      currentStep === 2 &&
+      selectedScanType === SCAN_TYPE_DEEP &&
+      scopeMode === "tier"
+    ) {
+      return selectedTierKeys.length > 0 && interactionScope.length > 0
     }
     if (isInteractionStep) return interactionScope.length > 0
     return true
@@ -468,16 +543,28 @@ export function AuditDepthDialog({
     }
     // Ensure Deep Scan has catalog interactions before leaving scan step
     if (step === 2 && scanTypeAutoSelectsInteractions(selectedScanType)) {
-      await refreshCatalogScope(scopeMode, tierKey, { autoSelect: true })
+      if (scopeMode === "default" || interactionScope.length === 0) {
+        await refreshCatalogScope(scopeMode, selectedTierKeys, { autoSelect: true })
+      }
     }
     setStep((s) => Math.min(s + 1, totalSteps) as AuditWizardStep)
   }
 
   const resolveConfirmInteractionScope = async (): Promise<string[]> => {
     if (selectedScanType === SCAN_TYPE_TAG) return []
+    if (scopeMode === "tier") {
+      const flat = flattenTierInteractionScope(selectedTierKeys, tierScopeByKey)
+      if (flat.length > 0) return flat
+      try {
+        const { byTier } = await loadCatalogInteractionKeys("tier", selectedTierKeys)
+        return flattenTierInteractionScope(selectedTierKeys, byTier)
+      } catch {
+        return interactionScope
+      }
+    }
     if (scanTypeAutoSelectsInteractions(selectedScanType)) {
       try {
-        const { keys } = await loadCatalogInteractionKeys(scopeMode, tierKey)
+        const { keys } = await loadCatalogInteractionKeys("default", ["tier_1"])
         return keys.length > 0 ? keys : interactionScope
       } catch {
         await ensureAuditInteractionFiltersLoaded()
@@ -698,7 +785,9 @@ export function AuditDepthDialog({
                     onValueChange={(value) => {
                       const mode = value as AuditInteractionScopeMode
                       setScopeMode(mode)
-                      void refreshCatalogScope(mode, tierKey, { autoSelect: true })
+                      void refreshCatalogScope(mode, selectedTierKeys, {
+                        autoSelect: true,
+                      })
                     }}
                     className="space-y-1.5"
                   >
@@ -724,32 +813,37 @@ export function AuditDepthDialog({
                       <div>
                         <div className="text-xs font-medium text-gray-900">Tier-based audit</div>
                         <p className="text-[11px] text-gray-500">
-                          Only interactions assigned to the selected tier.
+                          Pick one or more tiers and the interactions in each.
                         </p>
                       </div>
                     </label>
                   </RadioGroup>
                   {scopeMode === "tier" ? (
-                    <div className="space-y-1.5 pt-1">
-                      <p className="text-[11px] font-medium text-gray-700">Tier</p>
-                      <Select
-                        value={tierKey}
-                        onValueChange={(value) => {
-                          setTierKey(value)
-                          void refreshCatalogScope("tier", value, { autoSelect: true })
-                        }}
-                      >
-                        <SelectTrigger className="h-8 bg-white text-xs">
-                          <SelectValue placeholder="Select tier" />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {tierOptions.map((tier) => (
-                            <SelectItem key={tier.key} value={tier.key}>
-                              {tier.name}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
+                    <div className="space-y-3 pt-1">
+                      <AuditMultiTierControls
+                        tiers={tierOptions}
+                        selectedTier={selectedTierKeys}
+                        activeTier={activeTierKey}
+                        onSelectedTiersChange={handleSelectedTiersChange}
+                        onActiveTierChange={setActiveTierKey}
+                        tierScopeCounts={Object.fromEntries(
+                          selectedTierKeys.map((key) => [
+                            key,
+                            (tierScopeByKey[key] || []).length,
+                          ])
+                        )}
+                        disabled={scopeLoading}
+                      />
+                      {scopeLoading ? (
+                        <p className="text-sm text-gray-500">Loading tier interactions…</p>
+                      ) : (
+                        <AuditWizardInteractionPicker
+                          value={tierScopeByKey[activeTierKey] || []}
+                          onChange={updateActiveTierInteractionScope}
+                          auditType={auditType}
+                          allowedKeys={tierCatalogByKey[activeTierKey] ?? []}
+                        />
+                      )}
                     </div>
                   ) : null}
                   <p className="text-[11px] text-gray-500">
@@ -772,7 +866,7 @@ export function AuditDepthDialog({
                 onValueChange={(value) => {
                   const mode = value as AuditInteractionScopeMode
                   setScopeMode(mode)
-                  void refreshCatalogScope(mode, tierKey, { autoSelect: false })
+                  void refreshCatalogScope(mode, selectedTierKeys, { autoSelect: false })
                 }}
                 className="space-y-1.5"
               >
@@ -798,41 +892,50 @@ export function AuditDepthDialog({
                   <div>
                     <div className="text-xs font-medium text-gray-900">Tier-based audit</div>
                     <p className="text-[11px] text-gray-500">
-                      Only show interactions configured for the selected tier.
+                      Select multiple tiers and pick interactions in each.
                     </p>
                   </div>
                 </label>
               </RadioGroup>
               {scopeMode === "tier" ? (
-                <div className="space-y-1.5 pt-1">
-                  <p className="text-[11px] font-medium text-gray-700">Tier</p>
-                  <Select
-                    value={tierKey}
-                    onValueChange={(value) => {
-                      setTierKey(value)
-                      void refreshCatalogScope("tier", value, { autoSelect: false })
-                    }}
-                  >
-                    <SelectTrigger className="h-8 bg-white text-xs">
-                      <SelectValue placeholder="Select tier" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {tierOptions.map((tier) => (
-                        <SelectItem key={tier.key} value={tier.key}>
-                          {tier.name}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
+                <AuditMultiTierControls
+                  tiers={tierOptions}
+                  selectedTier={selectedTierKeys}
+                  activeTier={activeTierKey}
+                  onSelectedTiersChange={handleSelectedTiersChange}
+                  onActiveTierChange={setActiveTierKey}
+                  tierScopeCounts={Object.fromEntries(
+                    selectedTierKeys.map((key) => [
+                      key,
+                      (tierScopeByKey[key] || []).length,
+                    ])
+                  )}
+                  disabled={scopeLoading}
+                />
               ) : null}
             </div>
-            <AuditWizardInteractionPicker
-              value={interactionScope}
-              onChange={setInteractionScope}
-              auditType={auditType}
-              allowedKeys={catalogKeys ?? undefined}
-            />
+            {scopeLoading ? (
+              <p className="text-sm text-gray-500">Loading interactions…</p>
+            ) : (
+              <AuditWizardInteractionPicker
+                value={
+                  scopeMode === "tier"
+                    ? tierScopeByKey[activeTierKey] || []
+                    : interactionScope
+                }
+                onChange={
+                  scopeMode === "tier"
+                    ? updateActiveTierInteractionScope
+                    : setInteractionScope
+                }
+                auditType={auditType}
+                allowedKeys={
+                  scopeMode === "tier"
+                    ? (tierCatalogByKey[activeTierKey] ?? [])
+                    : catalogKeys ?? undefined
+                }
+              />
+            )}
           </div>
         ) : null}
 
@@ -886,7 +989,16 @@ export function AuditDepthDialog({
                 <div className="flex-1">
                   <span className="font-medium text-gray-900">Interactions:</span>{" "}
                   {selectedScanType === SCAN_TYPE_DEEP
-                    ? `Catalog (${interactionScope.length})${scopeMode === "tier" ? ` · ${tierOptions.find((t) => t.key === tierKey)?.name || tierKey}` : " · Default"}`
+                    ? `Catalog (${interactionScope.length})${
+                        scopeMode === "tier"
+                          ? ` · ${selectedTierKeys
+                              .map(
+                                (key) =>
+                                  tierOptions.find((t) => t.key === key)?.name || key
+                              )
+                              .join(", ")}`
+                          : " · Default"
+                      }`
                     : scopeSummary}
                   {selectedScanType === SCAN_TYPE_PAGE ? (
                     <ul className="mt-1.5 list-disc space-y-1 pl-4 text-xs text-gray-600">
@@ -900,7 +1012,7 @@ export function AuditDepthDialog({
                   ) : (
                     <p className="mt-1 text-xs text-gray-600">
                       {scopeMode === "tier"
-                        ? "Interactions come from the selected tier catalog in Settings."
+                        ? "Deep Scan covers the full site inventory using the selected tier interactions."
                         : "Interactions come from the Default catalog in Settings."}
                     </p>
                   )}
