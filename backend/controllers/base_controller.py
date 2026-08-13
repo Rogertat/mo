@@ -5924,17 +5924,18 @@ def get_analytics_presence_audit_scenarios(audit_id: int, db: Session = Depends(
 @router.get(
     "/api/analytics-presence-audit/{audit_id}/results-by-website-menu",
     tags=["AnalyticsPresenceAudit"],
-    summary="Website menu labels + Diagnostic summary boxes",
+    summary="Website menu labels, counts, and Diagnostic summary boxes",
 )
 def get_analytics_presence_results_by_website_menu(
     audit_id: int,
     db: Session = Depends(get_db_readonly),
 ):
-    """Return website-menu labels plus the Diagnostic 9-box summary.
+    """Return website-menu labels with table counts plus Diagnostic boxes.
 
-    Boxes: diagnostic score, pages scanned, issues found, diagnosis date,
-    overview / accurate / mistracked / dark data / unutilized.
-    Per-label page URLs stay on ``GET .../results-by-website-menu/urls?label=...``.
+    Per label: urls / interactions / accurate / mistracked / dark_data /
+    unutilized / state_distribution (no page URL lists).
+    ``totals`` is the All-row aggregate. Page URLs stay on
+    ``GET .../results-by-website-menu/urls?label=...``.
     """
     audit = db.get(AnalyticsPresenceAuditDB, audit_id)
     if audit is None:
