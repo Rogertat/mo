@@ -690,8 +690,9 @@ async def run_gtm_runtime_proof_via_canonical(
         rollback_on_fail=False,
     )
     request.persist = persist
-    # Interactive UI verify — one attempt (deferred job keeps its own retry policy).
-    request.attempt_policy = AttemptPolicy(max_attempts=1, retry_delay_s=0.0)
+    # Interactive UI verify — a couple attempts with short delay so GTM CDN
+    # publish can catch up (AEP uses 1; GTM container lag is slower).
+    request.attempt_policy = AttemptPolicy(max_attempts=2, retry_delay_s=3.0)
     if not request.heal_url or request.heal_url == URL_ABOUT_BLANK:
         request.heal_url = URL_ABOUT_BLANK
     result = await run_proof(request, store=store)

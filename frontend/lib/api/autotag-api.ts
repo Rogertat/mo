@@ -284,6 +284,11 @@ export async function getImplementationStatus(
     );
 
     if (!response.ok) {
+      if (response.status === 404) {
+        const notFound = new Error("Implementation not found")
+        ;(notFound as Error & { status?: number }).status = 404
+        throw notFound
+      }
       throw new Error(
         `Failed to get implementation status: ${response.statusText}`
       );

@@ -8,6 +8,7 @@ import json
 import logging
 import os
 import threading
+import time
 from collections import defaultdict
 from datetime import datetime
 from typing import Any, Dict, List, Optional
@@ -395,6 +396,9 @@ class GtmDataLayerService:
                         from core.heal.proof_actions import drive_heal_proof_action
 
                         selector = str(gesture_selector or "").strip()
+                        baseline_ga4 = len(
+                            getattr(self, "_ga4_events_for_url", {}).get(url, []) or []
+                        )
                         for action in actions:
                             try:
                                 await drive_heal_proof_action(
@@ -412,7 +416,19 @@ class GtmDataLayerService:
                                     action,
                                     action_exc,
                                 )
-                        await asyncio.sleep(1.5)
+                        # AEP parity: poll for network signal after drive (hover/click
+                        # → GA4 g/collect often lands 1–5s later, not instantly).
+                        deadline = time.time() + 5.0
+                        while time.time() < deadline:
+                            current = len(
+                                getattr(self, "_ga4_events_for_url", {}).get(url, []) or []
+                            )
+                            if current > baseline_ga4:
+                                await asyncio.sleep(0.4)
+                                break
+                            await asyncio.sleep(0.25)
+                        else:
+                            await asyncio.sleep(0.5)
 
                     probe = await page.evaluate(GTM_PAGE_PROBE_JS)
                     if not isinstance(probe, dict):

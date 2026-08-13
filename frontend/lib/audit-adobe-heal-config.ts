@@ -1,5 +1,6 @@
 /**
  * Adobe Launch Auto Heal completes after deploy + library publish.
- * Post-heal full analytics re-audit is disabled by default (slow, duplicates runtime proof).
+ * Full post-heal analytics re-audit stays off by default (slow).
+ * Runtime /b/ss/ proof still runs after deploy (AEP-style closed loop).
  */
 export const ADOBE_HEAL_ENABLE_POST_DEPLOY_REAUDIT = false

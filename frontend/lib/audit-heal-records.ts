@@ -106,6 +106,7 @@ export type HealVerificationResult = {
     data_layer_runtime?: boolean
     network_beacon?: boolean
     payload_mapping?: boolean
+    data_layer_correlation?: boolean
   }
   proofErrors?: string[]
   afterDetails?: string
@@ -263,7 +264,8 @@ const VERIFICATION_STATUS_RANK: Record<string, number> = {
   failed: 3,
   inconclusive: 2,
   // Optimistic client "verifying" must lose to backend PUBLISHED_UNVERIFIED
-  // (proof skipped / not scheduled) so the UI does not spin forever.
+  // (proof skipped / not scheduled) so a refresh does not spin forever.
+  // Active post-heal proof re-stamps verifying after merge (see markHealRecordsVerifying).
   published_unverified: 1,
   verifying: 0,
   pending: 0,
@@ -652,9 +654,10 @@ export function saveHealRecordsForBatch(
   const existing = readHealRecords(projectId)
   const healedAt = new Date().toISOString()
   const actorFields = healActorEventFields()
+  // GTM / Launch / AEP all start as verifying while post-heal runtime proof runs.
   const initialVerificationStatus: HealVerificationStatus =
-    batch.platform === "adobe_launch" ||
     batch.platform === "aep_websdk" ||
+    batch.platform === "adobe_launch" ||
     batch.platform === "gtm"
       ? "verifying"
       : "published_unverified"
@@ -693,6 +696,24 @@ export function saveHealRecordsForBatch(
     }
   })
   writeHealRecords(projectId, existing)
+}
+
+/** Re-apply verifying after a backend merge that flattened to PUBLISHED_UNVERIFIED. */
+export function markHealRecordsVerifying(projectId: number, rowKeys: string[]): void {
+  if (!projectId || !rowKeys.length) return
+  const existing = readHealRecords(projectId)
+  let changed = false
+  for (const key of rowKeys) {
+    const record = existing[key]
+    if (!record || record.rolledBack) continue
+    if (record.verificationStatus === "verifying") continue
+    // Only lift publish-without-proof / empty — never clobber a finished proof.
+    const status = String(record.verificationStatus ?? "").toLowerCase()
+    if (status && status !== "published_unverified" && status !== "pending") continue
+    existing[key] = { ...record, verificationStatus: "verifying" }
+    changed = true
+  }
+  if (changed) writeHealRecords(projectId, existing)
 }
 
 export function updateHealRecordVerification(
@@ -762,6 +783,21 @@ export function updateHealRecordVerification(
 }
 
 /** Keep history but clear active heal so Auto Heal Now is shown again. */
+/** Rollback saves often bump completed_at seconds before manifest.rolled_back lands. */
+const ROLLBACK_BACKEND_SAVE_WINDOW_MS = 30_000
+
+function resolveRolledBackImplementationId(prior: AuditHealRecord): string {
+  const direct = asString(prior.implementationId)
+  if (direct) return direct
+  for (const event of sortedHealHistory(prior)) {
+    if (event.action === "rolled_back" || event.action === "healed") {
+      const implId = asString(event.implementationId)
+      if (implId) return implId
+    }
+  }
+  return ""
+}
+
 /**
  * Keep a just-applied local rollback when the backend still reports the same
  * heal as active (common until the next refetch). Clear it when backend heal
@@ -770,14 +806,36 @@ export function updateHealRecordVerification(
 export function shouldPreserveOptimisticRollback(
   prior: AuditHealRecord | undefined,
   backendRolledBack: boolean,
-  backendHealedAt?: string
+  backendHealedAt?: string,
+  backendImplId?: string
 ): boolean {
   if (backendRolledBack || !prior?.rolledBack) return false
+
+  const localImplId = resolveRolledBackImplementationId(prior)
+  const backendImpl = asString(backendImplId)
+  // Genuine re-heal: backend is tracking a different deploy for this row.
+  if (backendImpl && localImplId && backendImpl !== localImplId) {
+    return false
+  }
+
   const localRolledAt = Date.parse(asString(prior.rolledBackAt))
   if (!Number.isFinite(localRolledAt)) return true
   const backendAt = Date.parse(asString(backendHealedAt))
   if (!Number.isFinite(backendAt)) return true
-  return localRolledAt >= backendAt
+  if (backendAt <= localRolledAt) return true
+
+  // Same deploy with a slightly newer timestamp is usually the rollback save
+  // finishing (completed_at bump) before manifest.rolled_back is persisted.
+  if (
+    backendImpl &&
+    localImplId &&
+    backendImpl === localImplId &&
+    backendAt - localRolledAt <= ROLLBACK_BACKEND_SAVE_WINDOW_MS
+  ) {
+    return true
+  }
+
+  return false
 }
 
 export function recordHealRollback(
@@ -1291,7 +1349,12 @@ function buildHistoryMergedRecord(options: {
     : undefined
   const effectiveRolledBack =
     Boolean(rolledBack) ||
-    shouldPreserveOptimisticRollback(prior, Boolean(rolledBack), ctx.healedAt)
+    shouldPreserveOptimisticRollback(
+      prior,
+      Boolean(rolledBack),
+      ctx.healedAt,
+      ctx.implId
+    )
 
   let implementationId: string | undefined
   if (preserveLocalActiveHeal) implementationId = prior?.implementationId
@@ -1834,7 +1897,12 @@ function buildAepMergedRowRecord(options: {
   } = options
   const effectiveRolledBack =
     Boolean(isRolledBack) ||
-    shouldPreserveOptimisticRollback(prior, Boolean(isRolledBack), ctx.healedAt)
+    shouldPreserveOptimisticRollback(
+      prior,
+      Boolean(isRolledBack),
+      ctx.healedAt,
+      ctx.implId ?? undefined
+    )
 
   let record: AuditHealRecord = {
     rowKey: prior?.rowKey || rowKey,

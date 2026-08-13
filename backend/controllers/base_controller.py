@@ -5997,6 +5997,99 @@ def get_analytics_presence_audit_scenarios(audit_id: int, db: Session = Depends(
 
 
 @router.get(
+    "/api/analytics-presence-audit/{audit_id}/results-by-website-menu",
+    tags=["AnalyticsPresenceAudit"],
+    summary="Website menu labels + Diagnostic summary boxes",
+)
+def get_analytics_presence_results_by_website_menu(
+    audit_id: int,
+    db: Session = Depends(get_db_readonly),
+):
+    """Return website-menu labels plus the Diagnostic 9-box summary.
+
+    Boxes: diagnostic score, pages scanned, issues found, diagnosis date,
+    overview / accurate / mistracked / dark data / unutilized.
+    Per-label page URLs stay on ``GET .../results-by-website-menu/urls?label=...``.
+    """
+    audit = db.get(AnalyticsPresenceAuditDB, audit_id)
+    if audit is None:
+        raise HTTPException(status_code=404, detail=MSG_AUDIT_NOT_FOUND)
+
+    statement = (
+        select(AnalyticsPresenceScenarioDB)
+        .where(AnalyticsPresenceScenarioDB.audit_id == audit_id)
+        .order_by(AnalyticsPresenceScenarioDB.id)
+    )
+    scenarios = db.exec(statement).all()
+
+    from core.audit.website_menu_results import build_website_menu_labels
+
+    return build_website_menu_labels(
+        audit_id=int(audit.id),
+        audit_url=str(audit.url or ""),
+        scenarios=scenarios,
+        audit=audit,
+    )
+
+
+@router.get(
+    "/api/analytics-presence-audit/{audit_id}/results-by-website-menu/urls",
+    tags=["AnalyticsPresenceAudit"],
+    summary="URL list + per-URL scenario results for one website-menu label",
+)
+def get_analytics_presence_website_menu_label_urls(
+    audit_id: int,
+    label: str = Query(
+        ...,
+        min_length=1,
+        description=(
+            "Menu label key or display name, e.g. ``loans``, ``Loans``, "
+            "``loans/personal-loan``, or ``Personal Loan``."
+        ),
+    ),
+    max_pages: Optional[int] = Query(
+        None,
+        ge=1,
+        le=10000,
+        description="Optional cap on returned page URLs (full url count still reported).",
+    ),
+    db: Session = Depends(get_db_readonly),
+):
+    """Return sub-URLs for one website-menu label, with scenario rows per URL.
+
+    ``pages`` stays the URL string list; ``page_results`` nests Diagnostic table
+    fields (interaction type, tracking event, issue type, technical fix, etc.)
+    under each URL. Child labels get the same shape on ``children[].page_results``.
+    """
+    audit = db.get(AnalyticsPresenceAuditDB, audit_id)
+    if audit is None:
+        raise HTTPException(status_code=404, detail=MSG_AUDIT_NOT_FOUND)
+
+    statement = (
+        select(AnalyticsPresenceScenarioDB)
+        .where(AnalyticsPresenceScenarioDB.audit_id == audit_id)
+        .order_by(AnalyticsPresenceScenarioDB.id)
+    )
+    scenarios = db.exec(statement).all()
+
+    from core.audit.website_menu_results import build_website_menu_label_urls
+
+    result = build_website_menu_label_urls(
+        audit_id=int(audit.id),
+        audit_url=str(audit.url or ""),
+        scenarios=scenarios,
+        label=label,
+        max_pages=max_pages,
+    )
+    if result is None:
+        raise HTTPException(
+            status_code=404,
+            detail=f"No website-menu label matched '{label}' for audit {audit_id}.",
+        )
+    return result
+
+
+@router.get(
     "/api/analytics-presence-audit/by-session/{audit_session_id}/export/excel",
     response_class=Response,
     tags=["AnalyticsPresenceAudit"],

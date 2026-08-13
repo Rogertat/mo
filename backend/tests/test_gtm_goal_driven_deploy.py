@@ -724,6 +724,66 @@ def test_gtm_popup_family_inject_uses_family_selectors():
     assert any("overlay" in s.lower() for s in by_event["fullscreen_overlay"]["selectors"])
 
 
+def test_gtm_hover_family_inject_uses_hover_source_not_click():
+    from core.heal.launch.core.launch_rule_scope import resolve_element_selector_for_heal
+    from core.platform.gtm.heal_executor import (
+        _collect_gtm_click_inject_specs,
+        _collect_gtm_hover_inject_specs,
+        _ensure_gtm_click_link_parameters,
+        _gtm_hover_source_html,
+        _is_gtm_click_event_definition,
+        _is_gtm_hover_event_definition,
+    )
+
+    hover_selector = resolve_element_selector_for_heal("hover", {})
+    dropdown_selector = resolve_element_selector_for_heal("hover_dropdown", {})
+    assert '[data-hover]' in hover_selector or '[class*="hover"' in hover_selector
+    assert "dropdown" in dropdown_selector.lower()
+
+    assert _is_gtm_hover_event_definition({"event_name": "hover_dropdown", "parameters": {}})
+    assert _is_gtm_click_event_definition({"event_name": "hover_dropdown", "parameters": {}}) is False
+
+    heal_rows = [
+        {
+            "expected_contract": {
+                "platform": "gtm",
+                "datalayer_event_name": "hover_dropdown",
+                "interaction_filter_key": "hover_dropdown",
+            },
+            "element_metadata": {},
+        },
+        {
+            "expected_contract": {
+                "platform": "gtm",
+                "datalayer_event_name": "hover_tooltip",
+                "interaction_filter_key": "hover_tooltip",
+            },
+            "element_metadata": {},
+        },
+    ]
+    ensured = _ensure_gtm_click_link_parameters(
+        [{"event_name": r["expected_contract"]["datalayer_event_name"], "parameters": {}} for r in heal_rows]
+    )
+    assert _collect_gtm_click_inject_specs(heal_rows, ensured) == []
+
+    specs = _collect_gtm_hover_inject_specs(heal_rows, ensured)
+    by_event = {spec["event_name"]: spec for spec in specs}
+    assert "hover_dropdown" in by_event
+    assert "hover_tooltip" in by_event
+    assert any("dropdown" in s.lower() for s in by_event["hover_dropdown"]["selectors"])
+    assert any("tooltip" in s.lower() for s in by_event["hover_tooltip"]["selectors"])
+
+    html = _gtm_hover_source_html(
+        "hover_dropdown",
+        by_event["hover_dropdown"]["selectors"],
+    )
+    assert 'var eventName = "hover_dropdown"' in html
+    assert "document.addEventListener('mouseover'" in html
+    assert "relatedTarget" in html
+    assert "window.dataLayer.push(payload)" in html
+    assert "document.addEventListener('click'" not in html
+
+
 def test_gtm_media_family_inject_uses_family_selectors():
     from core.heal.launch.core.launch_rule_scope import resolve_element_selector_for_heal
     from core.platform.gtm.heal_executor import (
@@ -787,6 +847,30 @@ def test_gtm_toast_heal_row_keeps_toast_event_when_remapped_to_cta_click():
     names = {str(d.get("event_name") or "") for d in defs}
     assert "toast_notifications" in names
     assert "cta_click" not in names
+
+
+def test_build_gtm_event_definitions_from_heal_rows_hover_fallback_event_name():
+    from core.platform.gtm.deploy_catalog import build_gtm_event_definitions_from_heal_rows
+
+    heal_rows = [
+        {
+            "expected_contract": {
+                "platform": "gtm",
+                "datalayer_event_name": "cta_click",
+                "event_trigger_type": "mouseover",
+                "interaction_filter_key": "hover_dropdown",
+                "dimension_mappings": [
+                    {"name": "Hover Element", "data_layer_path": "hover.element"},
+                ],
+                "required_field_paths": ["hover.element"],
+            }
+        }
+    ]
+
+    defs = build_gtm_event_definitions_from_heal_rows(heal_rows)
+    assert len(defs) == 1
+    assert defs[0]["event_name"] == "hover_dropdown"
+    assert defs[0]["parameters"]["hoverElement"] == "hover.element"
 
 
 def test_gtm_feedback_family_inject_uses_family_selectors():

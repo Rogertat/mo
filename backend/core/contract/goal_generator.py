@@ -71,10 +71,15 @@ def _trigger_label(contract: TrackingContract) -> str:
         return "Page Load"
     if canonical == "scroll":
         return "Scroll"
+    if canonical == "hover":
+        return "Hover"
     if canonical in {"focus", "submit", "blur", "change"}:
         return canonical.capitalize()
     if canonical == "click":
         return "Click"
+    filter_key = str(contract.interaction_filter_key or "").strip().lower()
+    if "hover" in filter_key:
+        return "Hover"
     return "Click"
 
 

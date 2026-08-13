@@ -48,11 +48,13 @@ const ConditionalProviders = ({ children }: { children: React.ReactNode }) => {
     return getPlaceholder()
   }
 
-  // Login page: minimal providers + branding
+  // Login / signup / onboarding: minimal providers + branding
   if (isPublicAuthPage) {
     return (
       <WhiteLabelProvider>
-        <RegionalTimeProvider>{children}</RegionalTimeProvider>
+        <RegionalTimeProvider>
+          <div className="h-full min-h-0">{children}</div>
+        </RegionalTimeProvider>
       </WhiteLabelProvider>
     )
   }

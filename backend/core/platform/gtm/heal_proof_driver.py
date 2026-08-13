@@ -437,11 +437,11 @@ class GtmProofDriver:
         else:
             required_events = list(expected_events)
             skipped_interaction_events = []
+        # Network-signal-only: GA4 g/collect is mandatory; dataLayer is diagnostic only.
         missing_expected = [
             name
             for name in required_events
             if _normalize_event_name(name) not in ga4_lower
-            and _normalize_event_name(name) not in dl_events
         ]
 
         presence = _has_gtm_presence(cell if isinstance(cell, dict) else {})
@@ -456,7 +456,7 @@ class GtmProofDriver:
                 issues.append(
                     {
                         "url": target_url,
-                        "issue": f"Expected event '{name}' not seen in g/collect or dataLayer",
+                        "issue": f"Expected event '{name}' not seen in g/collect",
                     }
                 )
 

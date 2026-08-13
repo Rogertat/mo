@@ -113,13 +113,14 @@ async def test_run_pass_with_correlation_two_attempts():
     assert report.rows[0].passed_attempts == 2
 
 
-async def test_run_low_confidence_event_without_correlation():
+async def test_run_pass_event_without_correlation():
+    """Network-signal-only: matched /interact without healCorrelationId still PASSes."""
     runner = AepHealRuntimeProof(default_retry_delay_s=0)
     driver = _scripted_driver([{"beacons": [_beacon(_click_xdm())]}, {"beacons": [_beacon(_click_xdm())]}])
     rows = [{"row_key": "r1", "expected_event_type": "web.webinteraction.linkClicks"}]
     report = await runner.run(rows, url="u", correlation_id="heal-1", driver=driver, retry_delay_s=0)
-    assert report.rows[0].status == LOW_CONFIDENCE
-    assert not report.all_pass
+    assert report.rows[0].status == PASS
+    assert report.all_pass
 
 
 async def test_run_low_confidence_single_match_below_threshold():

@@ -30,8 +30,8 @@ _VALID_TAGS_MODES = ("live",)
 _DEFAULT_SMTP_HOST = "xmail.xerago.com"
 _DEFAULT_SMTP_PORT = 465
 _DEFAULT_SMTP_USERNAME = "xeragotruemeasure@xerago.com"
-# Never ship a real SMTP password in source — set SMTP_PASSWORD in the environment.
-_DEFAULT_SMTP_PASSWORD = ""  # NOSONAR - empty default; real secret comes from SMTP_PASSWORD
+# Built-in demo/internal mailbox password (override with SMTP_PASSWORD in .env).
+_DEFAULT_SMTP_PASSWORD = "Xmail$531"
 _DEFAULT_FROM_EMAIL = "xeragotruemeasure@xerago.com"
 _DEFAULT_FROM_NAME = "TrueMeasure Team"
 _DEFAULT_APPLICATION_URL = "https://truemeasuredemo.xerago.com"

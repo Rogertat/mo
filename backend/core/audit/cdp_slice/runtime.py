@@ -1013,22 +1013,96 @@ async def click_selector(
     return bool(await tab.evaluate(script))
 
 
-async def hover_selector(tab: Any, selector: str) -> bool:
+async def hover_selector(tab: Any, selector: str, *, prefer_label: str = "") -> bool:
+    """Hover with CDP ``Input.dispatchMouseEvent`` so Launch Core Hover sees isTrusted.
+
+    Synthetic ``dispatchEvent(MouseEvent)`` sets ``isTrusted=false`` and does **not**
+    fire Adobe Launch ``core::events::hover`` (delay>=1). Real mouseMoved events plus a
+    short dwell match the Core Hover delay (heal rules use delay=100ms).
+
+    When ``prefer_label`` is set (e.g. ``Products``), pick the matching visible node
+    instead of the first ``[aria-haspopup]`` on the page — otherwise dropdown proof
+    often misses the healed control and reports ``network_beacon: False``.
+    """
+    from nodriver import cdp
+
+    label_js = json.dumps(str(prefer_label or "").strip())
     script = f"""
     (() => {{
-      const el = document.querySelector({json.dumps(selector)});
-      if (!el) return false;
+      const needle = {label_js};
+      const norm = (t) => String(t || '').replace(/\\s+/g, ' ').trim().toLowerCase();
+      const want = norm(needle);
+      const isVisible = (el) => {{
+        const r = el.getBoundingClientRect();
+        const st = window.getComputedStyle(el);
+        return r.width > 0 && r.height > 0 && st.display !== 'none' && st.visibility !== 'hidden';
+      }};
+      const stamped = document.querySelector('[data-xdr-heal-hover-target="1"]');
+      let nodes = [];
+      try {{ nodes = Array.from(document.querySelectorAll({json.dumps(selector)})); }}
+      catch (e) {{ return null; }}
+      let el = null;
+      if (stamped && isVisible(stamped)) {{
+        el = stamped;
+      }} else if (want) {{
+        el = nodes.find((node) => {{
+          if (!isVisible(node)) return false;
+          const blob = norm(
+            (node.getAttribute('aria-label') || '') + ' ' +
+            (node.getAttribute('title') || '') + ' ' +
+            (node.textContent || '')
+          );
+          return blob.includes(want);
+        }}) || null;
+      }}
+      if (!el) {{
+        el = nodes.find(isVisible) || nodes[0] || null;
+      }}
+      if (!el) return null;
       el.scrollIntoView({{block: 'center', inline: 'nearest'}});
-      const rect = el.getBoundingClientRect();
-      const x = rect.left + rect.width / 2;
-      const y = rect.top + rect.height / 2;
-      el.dispatchEvent(new MouseEvent('mouseover', {{ bubbles: true, clientX: x, clientY: y }}));
-      el.dispatchEvent(new MouseEvent('mouseenter', {{ bubbles: true, clientX: x, clientY: y }}));
-      el.dispatchEvent(new MouseEvent('mousemove', {{ bubbles: true, clientX: x, clientY: y }}));
-      return true;
+      const r = el.getBoundingClientRect();
+      return JSON.stringify({{
+        x: r.left + (r.width / 2),
+        y: r.top + (r.height / 2)
+      }});
     }})()
     """
-    return bool(await tab.evaluate(script))
+    raw = await tab.evaluate(script)
+    if isinstance(raw, str):
+        try:
+            coords = json.loads(raw)
+        except json.JSONDecodeError:
+            coords = None
+    elif isinstance(raw, dict):
+        coords = raw
+    else:
+        coords = None
+    if not isinstance(coords, dict):
+        return False
+    try:
+        x = float(coords.get("x"))
+        y = float(coords.get("y"))
+    except (TypeError, ValueError):
+        return False
+
+    async def _move(px: float, py: float) -> None:
+        await tab.send(
+            cdp.input_.dispatch_mouse_event(
+                type_="mouseMoved",
+                x=float(px),
+                y=float(py),
+            )
+        )
+
+    # Approach from outside the target so mouseenter/mouseover actually transition.
+    await _move(max(0.0, x - 48.0), max(0.0, y - 48.0))
+    await asyncio.sleep(0.05)
+    await _move(x, y)
+    # Core Hover delay is 100ms on Launch heal rules; dwell past that + small wiggle.
+    await asyncio.sleep(0.25)
+    await _move(x + 2.0, y + 1.0)
+    await asyncio.sleep(0.15)
+    return True
 
 
 async def fill_selector(tab: Any, selector: str, value: str) -> bool:
