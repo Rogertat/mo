@@ -253,6 +253,7 @@ export interface WebsiteMenuBoxes {
   total_pages_scanned: number
   total_issues_found: number
   diagnosis_on?: string | null
+  diagnosis_duration_seconds?: number | null
   overview: number
   accurate: number
   mistracked: number

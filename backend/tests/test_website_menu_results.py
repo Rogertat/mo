@@ -242,6 +242,7 @@ def test_labels_endpoint_returns_names_and_diagnostic_boxes():
     assert boxes["overall_status"] == "COMPLETED"
     assert boxes["total_pages_scanned"] == 1
     assert boxes["diagnosis_on"] == "2026-08-13T03:02:47+00:00"
+    assert boxes["diagnosis_duration_seconds"] is None
     # sample scenarios: PASS=2, WARN=1, FAIL=2, ORPHAN=1
     assert boxes["accurate"] == 2
     assert boxes["mistracked"] == 1
@@ -249,6 +250,28 @@ def test_labels_endpoint_returns_names_and_diagnostic_boxes():
     assert boxes["unutilized"] == 1
     assert boxes["overview"] == 6
     assert boxes["total_issues_found"] == 4  # WARN + FAIL + ORPHAN
+
+
+def test_diagnostic_boxes_include_audit_duration():
+    from datetime import datetime, timezone
+
+    from core.audit.website_menu_results import build_diagnostic_boxes
+
+    audit = SimpleNamespace(
+        url="https://www.xerago.ai/",
+        health_score=22,
+        overall_status="COMPLETED",
+        created_date=datetime(2026, 8, 13, 8, 49, 5, tzinfo=timezone.utc),
+        evidence_summary={"total_pages_scanned": 1, "scanning_time": "1m 12s"},
+        technical_details={},
+        performance_metrics={
+            "audit": {"duration_seconds": 8},
+            "diagnosis": {"duration_seconds": 64},
+            "total": {"duration_seconds": 72},
+        },
+    )
+    boxes = build_diagnostic_boxes(audit=audit, scenarios=_sample_scenarios())
+    assert boxes["diagnosis_duration_seconds"] == 72
 
 
 def test_label_urls_for_section_and_child():
@@ -403,3 +426,41 @@ def test_serialize_preserves_and_falls_back_details():
     )
     assert not str(accurate["details"]).startswith("http")
     assert accurate["details"] == "Adobe Analytics beacon observed after 'Click Phone'."
+
+    adobe_stored_gtm = serialize_scenario_result(
+        SimpleNamespace(
+            id=5,
+            scenario_id="page_load",
+            scenario_title="Page Load",
+            status="FAIL",
+            details="No GTM/GA4 page view beacon observed after load.",
+            ui_details=None,
+            recommendation="",
+            evidence=[],
+            source_url="https://example.com/",
+            interaction_filter_key="page_load",
+            category=None,
+            element_metadata={"platform": "launch"},
+        )
+    )
+    assert adobe_stored_gtm["details"] == (
+        "No Adobe Analytics page view beacon observed after load."
+    )
+
+    aep_stored_gtm = serialize_scenario_result(
+        SimpleNamespace(
+            id=6,
+            scenario_id="button_click",
+            scenario_title="Button Click",
+            status="FAIL",
+            details="No GTM/GA4 beacon observed after this interaction.",
+            ui_details=None,
+            recommendation="",
+            evidence=[],
+            source_url="https://example.com/",
+            interaction_filter_key="button_click",
+            category=None,
+            element_metadata={"platform": "aep_websdk"},
+        )
+    )
+    assert aep_stored_gtm["details"] == "No AEP beacon observed after this interaction."

@@ -1023,16 +1023,45 @@ function resolveCtaTrackingNouns(platformOrScenarioId?: string): {
   }
 }
 
-/** Rewrite legacy GA4-flavored ui_details when the audit platform is Adobe/AEP. */
-function rewriteGa4DetailForPlatform(
-  text: string,
-  platform?: string
-): string {
+/** Beacon product name used in Detail copy (GTM/GA4, Adobe Analytics, AEP). */
+function resolveBeaconProductLabel(platform?: string): string | null {
+  const raw = asString(platform).trim().toLowerCase()
+  if (!raw) return null
+  if (raw.includes("aep") || raw.includes("websdk")) return "AEP"
+  if (
+    raw === "gtm" ||
+    raw.includes("gtm") ||
+    raw.startsWith("ga4_") ||
+    raw.includes("ga4")
+  ) {
+    return "GTM/GA4"
+  }
+  if (
+    raw === "adobe_launch" ||
+    raw === "launch" ||
+    raw === "adobe" ||
+    raw.startsWith("cta_interaction_") ||
+    raw.includes("adobe") ||
+    raw.includes("launch")
+  ) {
+    return "Adobe Analytics"
+  }
+  return null
+}
+
+/** Rewrite GTM/GA4/Adobe/AEP Detail copy so it matches the audit platform. */
+function rewriteDetailForPlatform(text: string, platform?: string): string {
   const trimmed = asString(text)
-  if (!trimmed || !/GA4/i.test(trimmed)) return trimmed
+  if (!trimmed) return trimmed
+  const beacon = resolveBeaconProductLabel(platform)
+  let out = trimmed
+  if (beacon) {
+    out = out.replace(/GTM\/GA4|Adobe Analytics|AEP Web SDK/gi, beacon)
+    out = out.replace(/AEP(?= (?:page view )?beacon)/gi, beacon)
+  }
   const nouns = resolveCtaTrackingNouns(platform)
-  if (nouns.calls === "GA4 calls") return trimmed
-  return trimmed
+  if (nouns.calls === "GA4 calls" || !/GA4/i.test(out)) return out
+  return out
     .replace(/no GA4 calls were observed/gi, `no ${nouns.calls} were observed`)
     .replace(/the wrong GA4 event fired/gi, `the wrong ${nouns.event} fired`)
     .replace(
@@ -1440,11 +1469,11 @@ export function getAuditDetailDisplay(
 
   const id = asString(scenarioId).toLowerCase()
   const platformHint = auditType ?? id
-  const ui = rewriteGa4DetailForPlatform(asString(uiDetails), platformHint)
-  const det = asString(details)
+  const ui = rewriteDetailForPlatform(asString(uiDetails), platformHint)
+  const det = rewriteDetailForPlatform(asString(details), platformHint)
 
   const live = renderLiveDetailForScenario(id, ui, det, gapDetails, observed)
-  if (live) return live
+  if (live) return rewriteDetailForPlatform(live, platformHint)
   if (ui) return ui
 
   const simplified = simplifyPrescriptiveCtaDetail(
@@ -1467,7 +1496,7 @@ export function getAuditDetailDisplay(
     evidence,
     auditType
   )
-  if (plain) return plain
+  if (plain) return rewriteDetailForPlatform(plain, platformHint)
 
   const fallback = AUDIT_DETAIL_FALLBACK_BY_SCENARIO[id]
   if (fallback) return fallback
@@ -2343,10 +2372,30 @@ function buildDefaultTechnicalFixDataLayerObject(
   return pageLoad || { event: isGtm ? "page_view" : "pageLoad" }
 }
 
+function technicalFixCodeForPlatform(
+  dataLayerObj: Record<string, unknown>,
+  platform: AuditDeployPlatform
+): string {
+  const jsonString = JSON.stringify(dataLayerObj, null, 2)
+  if (platform === "aep_websdk") {
+    return `alloy("sendEvent", ${JSON.stringify({ xdm: dataLayerObj }, null, 2)});`
+  }
+  const pushFn = platform === "gtm" ? "dataLayer.push" : "adobeDataLayer.push"
+  return `${pushFn}(${jsonString});`
+}
+
+function resolveFallbackTechnicalFixPlatform(
+  isGtm: boolean,
+  platform?: AuditDeployPlatform
+): AuditDeployPlatform {
+  return platform ?? (isGtm ? "gtm" : "adobe_launch")
+}
+
 function buildFilterKeyFallbackTechnicalFix(
   filterKey: string,
   options: {
     isGtm: boolean
+    platform?: AuditDeployPlatform
     interactionLabel: string
     scenarioId?: string
     pageUrl?: string
@@ -2355,7 +2404,7 @@ function buildFilterKeyFallbackTechnicalFix(
     evidence?: string[]
   }
 ): { snippet: string; available: boolean } | null {
-  const pushFn = options.isGtm ? "dataLayer.push" : "adobeDataLayer.push"
+  const platform = resolveFallbackTechnicalFixPlatform(options.isGtm, options.platform)
   const href =
     parseHrefFromText(
       options.details ?? "",
@@ -2364,17 +2413,18 @@ function buildFilterKeyFallbackTechnicalFix(
     ) ?? "<Click URL>"
   const label =
     options.interactionLabel !== "—" ? options.interactionLabel : "<Interaction Label>"
-  const dataLayerObj = buildFallbackDataLayerFromFilterKey(filterKey, options.isGtm, {
+  const dataLayerObj = buildFallbackDataLayerFromFilterKey(filterKey, platform === "gtm", {
     label,
     href,
     scenarioId: options.scenarioId,
     pageUrl: options.pageUrl,
   })
   if (!dataLayerObj) return null
-  const jsonString = JSON.stringify(dataLayerObj, null, 2)
-  const code = `${pushFn}(${jsonString});`
   return {
-    snippet: formatTechnicalFixWithDeploymentGuidance(code, options.isGtm),
+    snippet: formatTechnicalFixWithDeploymentGuidance(
+      technicalFixCodeForPlatform(dataLayerObj, platform),
+      platform
+    ),
     available: true,
   }
 }
@@ -2635,6 +2685,7 @@ function resolveEnrichTechnicalFix(
   const platform = resolveAuditDeployPlatform(auditType)
   const fallback = buildFilterKeyFallbackTechnicalFix(filterKey, {
     isGtm: platform === "gtm",
+    platform,
     interactionLabel: interaction,
     scenarioId: row.scenario_id,
     pageUrl,

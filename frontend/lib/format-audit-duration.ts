@@ -1,13 +1,8 @@
-/** Format a count with singular/plural unit labels. */
-function formatUnit(count: number, one: string, many: string): string {
-  return count === 1 ? one : `${count} ${many}`
-}
-
-/** Format audit elapsed time for Diagnosis On (e.g. 30s, 2 mins 20 seconds, 2 hr 2 minutes 35 seconds). */
+/** Format audit elapsed time for Diagnosis On (e.g. 15 sec, 1 min 12 sec). */
 export function formatAuditElapsedLabel(totalSeconds: number): string {
   const secondsTotal = Math.max(0, Math.round(Number(totalSeconds)))
   if (secondsTotal < 60) {
-    return `${secondsTotal}s`
+    return `${secondsTotal} sec`
   }
 
   const hours = Math.floor(secondsTotal / 3600)
@@ -17,18 +12,15 @@ export function formatAuditElapsedLabel(totalSeconds: number): string {
 
   if (hours > 0) {
     parts.push(`${hours} hr`)
-    if (minutes > 0) {
-      parts.push(formatUnit(minutes, "1 minute", "minutes"))
-    }
-    if (seconds > 0) {
-      parts.push(formatUnit(seconds, "1 second", "seconds"))
-    }
-    return parts.join(" ")
   }
-
-  parts.push(formatUnit(minutes, "1 min", "mins"))
+  if (minutes > 0) {
+    parts.push(`${minutes} min`)
+  }
   if (seconds > 0) {
-    parts.push(formatUnit(seconds, "1 second", "seconds"))
+    parts.push(`${seconds} sec`)
+  }
+  if (parts.length === 0) {
+    return "0 sec"
   }
   return parts.join(" ")
 }
@@ -58,6 +50,7 @@ function secondsFromStage(stage?: {
 type AuditElapsedSource = {
   created_date?: string | null
   updated_date?: string | null
+  last_progress_at?: string | null
   evidence_summary?: {
     scanning_time?: string | null
     duration_seconds?: number | null
@@ -93,7 +86,7 @@ function resolveFromPerformanceTotal(audit: AuditElapsedSource): number | null {
 
 function resolveFromWallClock(audit: AuditElapsedSource): number | null {
   const start = parseIsoDate(audit.created_date)
-  const end = parseIsoDate(audit.updated_date)
+  const end = parseIsoDate(audit.updated_date ?? audit.last_progress_at)
   if (start && end && end.getTime() >= start.getTime()) {
     return (end.getTime() - start.getTime()) / 1000
   }
