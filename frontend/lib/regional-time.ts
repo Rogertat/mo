@@ -72,9 +72,11 @@ export function regionalTimezoneOption(
 
 export function setActiveRegionalTimezone(id: RegionalTimezoneId): void {
   const opt = regionalTimezoneOption(id)
+  const changed =
+    activeTimezoneId !== opt.id || activeIanaTimeZone !== opt.iana
   activeTimezoneId = opt.id
   activeIanaTimeZone = opt.iana
-  if (typeof window !== "undefined") {
+  if (changed && typeof window !== "undefined") {
     window.dispatchEvent(
       new CustomEvent(REGIONAL_TIMEZONE_CHANGED_EVENT, {
         detail: { id: opt.id, iana: opt.iana },

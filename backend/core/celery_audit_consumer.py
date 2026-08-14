@@ -711,6 +711,48 @@ async def pick(tab, selector):
     return None
 
 
+def _is_page_level_spec(spec) -> bool:
+    action = str(getattr(spec, "action", "") or "")
+    selector = str(getattr(spec, "selector", "") or "").strip().lower()
+    if action in {"page_load", "scroll"}:
+        return True
+    return selector in {"body", "html", ""}
+
+
+async def _snapshot_shared_tag_controls(tab, selector: str) -> List[Dict[str, Any]]:
+    from core.audit.shared_tag import parse_snapshot, snapshot_visible_js
+
+    try:
+        raw = await tab.evaluate(snapshot_visible_js(selector))
+    except Exception:
+        return []
+    return parse_snapshot(raw)
+
+
+def _spec_with_selector(spec, selector: str):
+    sel = str(selector or "").strip()
+    if not sel:
+        return spec
+    try:
+        from dataclasses import replace
+
+        return replace(spec, selector=sel)
+    except TypeError:
+        return spec
+
+
+def _plan_shared_tag_probes(spec, sibling_controls: List[Dict[str, Any]]) -> List[Optional[Dict[str, Any]]]:
+    """One representative per component family (all discrete interaction types)."""
+    if _is_page_level_spec(spec) or not sibling_controls:
+        return [None]
+    from core.audit.shared_tag import choose_probe_control, probe_family_cap
+
+    probes = choose_probe_control(sibling_controls, probe_cap=probe_family_cap())
+    if not probes:
+        return [None]
+    return [dict(probe) for probe in probes if isinstance(probe, dict)]
+
+
 async def act(tab, spec) -> Dict[str, Any]:
     """Exercise one catalog control. Returns exercised/reason for SKIP vs FAIL."""
     from core.audit.cdp_slice import runtime as cdp_runtime
@@ -1109,6 +1151,8 @@ async def visit_page(
                 exercised = True
                 skip_reason = ""
                 hits: List[Dict[str, Any]] = []
+                sibling_controls: List[Dict[str, Any]] = []
+                probe_runs: List[Dict[str, Any]] = []
                 try:
                     if page_blocked and key != "page_load":
                         exercised = False
@@ -1126,22 +1170,63 @@ async def visit_page(
                         if not hits:
                             hits = page_load_hits or []
                     else:
-                        act_result = await act(tab, spec)
-                        exercised = bool(act_result.get("exercised"))
-                        skip_reason = str(act_result.get("reason") or "")
-                        await _drain_js_beacons(tab, bucket)
-                        await _fill_missing_post_data(tab, bucket)
-                        if exercised:
-                            hits = await _wait_for_tracking(
-                                platform,
-                                platform_id,
-                                bucket,
-                                window_since,
-                                prefer=prefer,
-                                tab=tab,
+                        if not _is_page_level_spec(spec):
+                            sibling_controls = await _snapshot_shared_tag_controls(
+                                tab, str(getattr(spec, "selector", "") or "")
                             )
-                        await _drain_js_beacons(tab, bucket)
-                        await _restore_url(tab, url)
+                        for probe_control in _plan_shared_tag_probes(
+                            spec, sibling_controls
+                        ):
+                            act_spec = spec
+                            if isinstance(probe_control, dict):
+                                act_spec = _spec_with_selector(
+                                    spec,
+                                    str(probe_control.get("selector") or ""),
+                                )
+                            run_since = len(bucket)
+                            run_t0 = time.monotonic()
+                            run_hits: List[Dict[str, Any]] = []
+                            run_exercised = True
+                            run_skip = ""
+                            try:
+                                act_result = await act(tab, act_spec)
+                                run_exercised = bool(act_result.get("exercised"))
+                                run_skip = str(act_result.get("reason") or "")
+                                await _drain_js_beacons(tab, bucket)
+                                await _fill_missing_post_data(tab, bucket)
+                                if run_exercised:
+                                    run_hits = await _wait_for_tracking(
+                                        platform,
+                                        platform_id,
+                                        bucket,
+                                        run_since,
+                                        prefer=prefer,
+                                        tab=tab,
+                                    )
+                                await _drain_js_beacons(tab, bucket)
+                                await _restore_url(tab, url)
+                            except Exception as probe_exc:
+                                logger.warning(
+                                    "interaction probe failed key=%s url=%s err=%s",
+                                    key,
+                                    url,
+                                    probe_exc,
+                                )
+                                run_exercised = False
+                                run_skip = str(probe_exc)[:200]
+                            probe_runs.append(
+                                {
+                                    "probe_control": probe_control
+                                    if isinstance(probe_control, dict)
+                                    else None,
+                                    "hits": run_hits,
+                                    "exercised": run_exercised,
+                                    "skip_reason": run_skip,
+                                    "window_since": run_since,
+                                    "duration_s": time.monotonic() - run_t0,
+                                    "act_spec": act_spec,
+                                }
+                            )
                 except Exception as exc:
                     logger.warning(
                         "interaction loop failed key=%s url=%s err=%s",
@@ -1156,68 +1241,240 @@ async def visit_page(
                         key=key,
                         error=str(exc)[:300],
                     )
-                duration_s = (
-                    page_load_duration_s if key == "page_load" else time.monotonic() - t0
-                )
-                window_hits = _window_tracking_hits(platform, bucket, window_since)
-                window_log = _format_window_hits(platform_id, window_hits)
-                evidence_urls = _hit_urls(hits)
-                kinds = [_classify_hit(platform_id, h) for h in hits[:5]]
-                n += 1
-                status = _scenario_status(exercised=exercised, hits=hits)
-                if status == "PASS":
-                    passed += 1
-                scenario_id = f"scenario_{scenario_offset + n}"
-                db.add(
-                    AnalyticsPresenceScenarioDB(
-                        audit_id=audit_id,
-                        scenario_id=scenario_id,
-                        scenario_title=spec.label,
-                        status=status,
-                        source_url=url,
-                        interaction_filter_key=key,
-                        evidence=evidence_urls[:3],
-                    )
-                )
-                page_scenarios.append(
+                runs_to_emit = probe_runs or [
                     {
-                        "scenario_id": scenario_id,
-                        "scenario_title": spec.label,
-                        "status": status,
-                        "interaction_filter_key": key,
-                        "source_url": url,
-                        "evidence": evidence_urls[:5],
+                        "probe_control": None,
+                        "hits": hits,
+                        "exercised": exercised,
+                        "skip_reason": skip_reason,
                         "window_since": window_since,
-                        "prefer_kind": prefer,
-                        "hit_ids": [_hit_id(h) for h in hits],
-                        "element_metadata": {
-                            "selector": getattr(spec, "selector", None),
-                            "control_label": spec.label,
-                            "prefer_kind": prefer,
-                            "observed_kinds": kinds,
-                            "exercised": exercised,
-                            "skip_reason": skip_reason,
-                            "window_hits": window_log,
-                        },
+                        "duration_s": (
+                            page_load_duration_s
+                            if key == "page_load"
+                            else time.monotonic() - t0
+                        ),
+                        "act_spec": spec,
                     }
+                ]
+                last_status = "INFO"
+                probed_families = set()
+                from core.audit.shared_tag import (
+                    inherited_info_details,
+                    inherited_metadata,
+                    inherited_pass_details,
+                    share_family,
+                    siblings_in_family,
+                    unprobed_details,
                 )
-                _log_interaction_result(
-                    audit_session_id,
-                    url=url,
-                    key=key,
-                    action=str(getattr(spec, "action", "") or "observe"),
-                    label=str(spec.label or key),
-                    index=n,
-                    status=status,
-                    hits=evidence_urls,
-                    selector=str(getattr(spec, "selector", "") or "") or None,
-                    duration_s=duration_s,
-                    note=(
-                        f"prefer={prefer}; kinds={','.join(kinds) or 'none'}"
-                        + (f"; {skip_reason}" if skip_reason else "")
-                    ),
-                    window=window_log,
-                )
+
+                for run in runs_to_emit:
+                    run_hits = list(run.get("hits") or [])
+                    run_exercised = bool(run.get("exercised"))
+                    run_skip = str(run.get("skip_reason") or "")
+                    run_since = int(run.get("window_since") or window_since)
+                    duration_s = float(run.get("duration_s") or 0.0)
+                    probe_control = (
+                        run.get("probe_control")
+                        if isinstance(run.get("probe_control"), dict)
+                        else None
+                    )
+                    act_spec = run.get("act_spec") or spec
+                    window_hits = _window_tracking_hits(platform, bucket, run_since)
+                    window_log = _format_window_hits(platform_id, window_hits)
+                    evidence_urls = _hit_urls(run_hits)
+                    kinds = [_classify_hit(platform_id, h) for h in run_hits[:5]]
+                    n += 1
+                    status = _scenario_status(exercised=run_exercised, hits=run_hits)
+                    last_status = status
+                    if status == "PASS":
+                        passed += 1
+                    scenario_id = f"scenario_{scenario_offset + n}"
+                    probe_label = str(
+                        (probe_control or {}).get("text") or spec.label or key
+                    )
+                    db.add(
+                        AnalyticsPresenceScenarioDB(
+                            audit_id=audit_id,
+                            scenario_id=scenario_id,
+                            scenario_title=spec.label
+                            if probe_control is None
+                            else f"{spec.label} - {probe_label}",
+                            status=status,
+                            source_url=url,
+                            interaction_filter_key=key,
+                            evidence=evidence_urls[:3],
+                        )
+                    )
+                    page_scenarios.append(
+                        {
+                            "scenario_id": scenario_id,
+                            "scenario_title": spec.label
+                            if probe_control is None
+                            else f"{spec.label} - {probe_label}",
+                            "status": status,
+                            "interaction_filter_key": key,
+                            "source_url": url,
+                            "evidence": evidence_urls[:5],
+                            "window_since": run_since,
+                            "prefer_kind": prefer,
+                            "hit_ids": [_hit_id(h) for h in run_hits],
+                            "element_metadata": {
+                                "selector": getattr(act_spec, "selector", None),
+                                "control_label": probe_label,
+                                "prefer_kind": prefer,
+                                "observed_kinds": kinds,
+                                "exercised": run_exercised,
+                                "skip_reason": run_skip,
+                                "window_hits": window_log,
+                            },
+                        }
+                    )
+                    _log_interaction_result(
+                        audit_session_id,
+                        url=url,
+                        key=key,
+                        action=str(getattr(spec, "action", "") or "observe"),
+                        label=probe_label,
+                        index=n,
+                        status=status,
+                        hits=evidence_urls,
+                        selector=str(getattr(act_spec, "selector", "") or "") or None,
+                        duration_s=duration_s,
+                        note=(
+                            f"prefer={prefer}; kinds={','.join(kinds) or 'none'}"
+                            + (f"; {run_skip}" if run_skip else "")
+                        ),
+                        window=window_log,
+                    )
+                    if probe_control and sibling_controls:
+                        family = share_family(probe_control)
+                        probed_families.add(family)
+                        sibs = siblings_in_family(
+                            sibling_controls,
+                            family=family,
+                            probed_selector=str(probe_control.get("selector") or ""),
+                        )
+                        inherit_status = "PASS" if status == "PASS" else "INFO"
+                        for sib in sibs:
+                            n += 1
+                            if inherit_status == "PASS":
+                                passed += 1
+                                sib_details = inherited_pass_details(
+                                    key_label=str(spec.label or key),
+                                    probed_label=probe_label,
+                                    family=family,
+                                    count=len(sibs) + 1,
+                                )
+                            else:
+                                sib_details = inherited_info_details(
+                                    probed_label=probe_label,
+                                    family=family,
+                                    probe_status=status,
+                                )
+                            sib_id = f"scenario_{scenario_offset + n}"
+                            sib_label = str(sib.get("text") or spec.label)
+                            sib_meta = inherited_metadata(
+                                {
+                                    "selector": sib.get("selector"),
+                                    "control_label": sib_label,
+                                    "tag": sib.get("tag"),
+                                    "class_name": sib.get("class_name"),
+                                    "prefer_kind": prefer,
+                                },
+                                family=family,
+                                probed_label=probe_label,
+                                sibling_labels=[
+                                    str(item.get("text") or "") for item in sibs
+                                ],
+                                sibling_count=len(sibs) + 1,
+                            )
+                            db.add(
+                                AnalyticsPresenceScenarioDB(
+                                    audit_id=audit_id,
+                                    scenario_id=sib_id,
+                                    scenario_title=f"{spec.label} - {sib_label}",
+                                    status=inherit_status,
+                                    source_url=url,
+                                    interaction_filter_key=key,
+                                    evidence=evidence_urls[:3]
+                                    if inherit_status == "PASS"
+                                    else [],
+                                    details=sib_details,
+                                    element_metadata=sib_meta,
+                                )
+                            )
+                            page_scenarios.append(
+                                {
+                                    "scenario_id": sib_id,
+                                    "scenario_title": f"{spec.label} - {sib_label}",
+                                    "status": inherit_status,
+                                    "interaction_filter_key": key,
+                                    "source_url": url,
+                                    "evidence": evidence_urls[:5]
+                                    if inherit_status == "PASS"
+                                    else [],
+                                    "window_since": run_since,
+                                    "prefer_kind": prefer,
+                                    "hit_ids": [_hit_id(h) for h in run_hits]
+                                    if inherit_status == "PASS"
+                                    else [],
+                                    "element_metadata": sib_meta,
+                                }
+                            )
+                if sibling_controls and probed_families:
+                    seen_unprobed: set = set()
+                    for ctrl in sibling_controls:
+                        family = share_family(ctrl)
+                        if family in probed_families:
+                            continue
+                        token = str(ctrl.get("selector") or ctrl.get("text") or "")
+                        if not token or token in seen_unprobed:
+                            continue
+                        seen_unprobed.add(token)
+                        n += 1
+                        ctrl_label = str(ctrl.get("text") or spec.label)
+                        sib_meta = inherited_metadata(
+                            {
+                                "selector": ctrl.get("selector"),
+                                "control_label": ctrl_label,
+                                "tag": ctrl.get("tag"),
+                                "class_name": ctrl.get("class_name"),
+                                "prefer_kind": prefer,
+                            },
+                            family=family,
+                            probed_label="",
+                            sibling_labels=[ctrl_label],
+                            sibling_count=1,
+                        )
+                        sib_meta["shared_tag_inherited"] = False
+                        sib_id = f"scenario_{scenario_offset + n}"
+                        db.add(
+                            AnalyticsPresenceScenarioDB(
+                                audit_id=audit_id,
+                                scenario_id=sib_id,
+                                scenario_title=f"{spec.label} - {ctrl_label}",
+                                status="INFO",
+                                source_url=url,
+                                interaction_filter_key=key,
+                                evidence=[],
+                                details=unprobed_details(family=family),
+                                element_metadata=sib_meta,
+                            )
+                        )
+                        page_scenarios.append(
+                            {
+                                "scenario_id": sib_id,
+                                "scenario_title": f"{spec.label} - {ctrl_label}",
+                                "status": "INFO",
+                                "interaction_filter_key": key,
+                                "source_url": url,
+                                "evidence": [],
+                                "prefer_kind": prefer,
+                                "hit_ids": [],
+                                "element_metadata": sib_meta,
+                            }
+                        )
+                status = last_status
                 pending_commits += 1
                 if pending_commits >= commit_every or status == "PASS":
                     db.commit()
