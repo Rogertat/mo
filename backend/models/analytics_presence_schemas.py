@@ -93,6 +93,7 @@ class AnalyticsPresenceAuditUpdate(BaseModel):
 class AnalyticsPresenceAudit(AnalyticsPresenceAuditBase):
     id: int
     created_date: datetime
+    last_progress_at: Optional[datetime] = None
     scenario_results: Optional[List[AnalyticsPresenceScenario]] = None
 
     class Config:

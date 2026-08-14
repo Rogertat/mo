@@ -416,6 +416,11 @@ def finalize_audit(audit_id, total_n, total_passed):
             technical["run_audit_finished_at"] = _utc_now_iso()
             technical["run_audit_pipeline"] = "celery_audit_consumer"
             audit.technical_details = technical
+            from models.base import utc_now
+            from core.audit.website_menu_results import stamp_audit_duration
+
+            audit.last_progress_at = utc_now()
+            stamp_audit_duration(audit)
             db.add(audit)
         db.commit()
     _append_move(

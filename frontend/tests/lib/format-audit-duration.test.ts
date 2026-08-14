@@ -82,4 +82,15 @@ describe("resolveAuditElapsedSeconds", () => {
       })
     ).toBe(72)
   })
+
+  it("falls back to celery finish timestamp for Adobe/GTM/AEP", () => {
+    expect(
+      resolveAuditElapsedSeconds({
+        created_date: "2026-08-14T00:18:05.000Z",
+        technical_details: {
+          run_audit_finished_at: "2026-08-14T00:19:17.000Z",
+        },
+      })
+    ).toBe(72)
+  })
 })

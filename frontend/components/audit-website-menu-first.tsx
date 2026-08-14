@@ -181,17 +181,16 @@ function menuDeployProgressUi(opts: {
 const AUTO_HEAL_BUTTON_CLASS =
   "h-7 max-w-full border-green-600 px-2 text-[11px] font-medium text-green-600 hover:bg-green-50 hover:text-green-700 disabled:opacity-50"
 
+const PAGE_TOOLBAR_ROW_CLASS = "relative flex h-9 w-full items-stretch gap-2 sm:w-auto"
+
+const PAGE_TOOLBAR_CONTROL_CLASS =
+  "box-border h-full min-h-0 max-h-full py-0 text-[13px] leading-none rounded-md"
+
 const BULK_HEAL_BUTTON_CLASS =
   "h-8 border-green-600 px-3 text-xs font-semibold text-green-700 hover:bg-green-50 hover:text-green-800 disabled:opacity-50"
 
-const BULK_HEAL_ALL_BUTTON_CLASS =
-  "h-8 bg-[#198754] px-3 text-xs font-semibold text-white hover:bg-[#157347] disabled:opacity-50"
-
 const BULK_ROLLBACK_BUTTON_CLASS =
   "h-8 border-amber-600 px-3 text-xs font-semibold text-amber-800 hover:bg-amber-50 hover:text-amber-900 disabled:opacity-50"
-
-const BULK_ROLLBACK_ALL_BUTTON_CLASS =
-  "h-8 bg-amber-600 px-3 text-xs font-semibold text-white hover:bg-amber-700 disabled:opacity-50"
 
 const MENU_TABLE_HEAD_CLASS =
   "overflow-hidden px-2.5 py-2 text-left text-[13px] font-bold text-black text-ellipsis whitespace-nowrap"
@@ -1202,11 +1201,6 @@ function MenuPageScenarioTable({
     scenarioEntries,
   ])
 
-  const allSelectableSelected =
-    selectableKeys.length > 0 && selectableKeys.every((key) => selectedKeys.has(key))
-  const someSelectableSelected =
-    selectableKeys.some((key) => selectedKeys.has(key)) && !allSelectableSelected
-
   const healableEntries = useMemo(
     () =>
       scenarioEntries.filter(({ scenario, rowKey }) => {
@@ -1316,22 +1310,7 @@ function MenuPageScenarioTable({
   const showBulkRollbackSelected = selectedRollbackEntries.length >= 1
   const showBulkRollbackAll = rollbackReadyEntries.length >= 1
   const showBulkActions =
-    !isViewerUser &&
-    (showBulkHealSelected || showBulkRollbackSelected || showBulkRollbackAll)
-
-  const toggleSelectAll = () => {
-    setSelectedKeys((prev) => {
-      if (selectableKeys.length === 0) return prev
-      if (selectableKeys.every((key) => prev.has(key))) {
-        const next = new Set(prev)
-        for (const key of selectableKeys) next.delete(key)
-        return next
-      }
-      const next = new Set(prev)
-      for (const key of selectableKeys) next.add(key)
-      return next
-    })
-  }
+    !isViewerUser && (showBulkHealSelected || showBulkRollbackSelected)
 
   const toggleScenarioSort = (column: string) => {
     const next = column as ScenarioSortColumn
@@ -1358,44 +1337,47 @@ function MenuPageScenarioTable({
                 : ""}{" "}
               result{(page.scenarios?.length ?? 0) === 1 ? "" : "s"}
             </p>
-            <div className="relative flex w-full items-center gap-2 sm:w-auto">
-              <div className="relative min-w-[200px] flex-1 sm:w-[240px] sm:flex-none">
+            <div className={PAGE_TOOLBAR_ROW_CLASS}>
+              <div className="relative h-full min-w-[200px] flex-1 sm:w-[240px] sm:flex-none">
                 <Search
-                  className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#9AA0A6]"
+                  className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#9AA0A6]"
                   strokeWidth={1.5}
                 />
                 <Input
                   type="search"
                   placeholder="Search scenarios..."
-                  className="h-10 w-full rounded-md border-[#E5E7EB] bg-white pl-9 text-[13px] shadow-none placeholder:text-[#9AA0A6] focus-visible:ring-1 focus-visible:ring-primary/20"
+                  className={cn(
+                    PAGE_TOOLBAR_CONTROL_CLASS,
+                    "w-full border-[#E5E7EB] bg-white pl-9 pr-3 font-normal text-[#202124] shadow-none placeholder:text-[#9AA0A6] focus-visible:ring-1 focus-visible:ring-primary/20"
+                  )}
                   value={scenarioSearch}
                   onChange={(event) => setScenarioSearch(event.target.value)}
                 />
               </div>
 
-              <div className="relative shrink-0">
-                <Button
+              <div className="relative h-full shrink-0">
+                <button
                   type="button"
-                  variant="outline"
                   onClick={() => setScenarioFiltersOpen((open) => !open)}
                   className={cn(
-                    "h-10 shrink-0 gap-2 rounded-md border-[#E5E7EB] bg-white px-3 text-sm font-medium text-[#374151] shadow-none hover:bg-[#F9FAFB]",
+                    PAGE_TOOLBAR_CONTROL_CLASS,
+                    "inline-flex shrink-0 items-center justify-center gap-1.5 border border-[#E5E7EB] bg-white px-3 font-medium text-[#374151] hover:bg-[#F9FAFB]",
                     scenarioFiltersOpen && "border-[#198754]/40 bg-[#F7FBF9] text-[#198754]"
                   )}
                 >
-                  <Filter className="h-4 w-4" strokeWidth={1.5} />
+                  <Filter className="h-3.5 w-3.5" strokeWidth={1.5} />
                   Filter
                   {activeFilterCount > 0 ? (
-                    <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-md bg-[#198754] px-1.5 text-[10px] font-semibold text-white">
+                    <span className="inline-flex h-4 min-w-4 items-center justify-center rounded bg-[#198754] px-1 text-[10px] font-semibold leading-none text-white">
                       {activeFilterCount}
                     </span>
                   ) : null}
                   {scenarioFiltersOpen ? (
-                    <ChevronUp className="h-4 w-4" strokeWidth={1.75} />
+                    <ChevronUp className="h-3.5 w-3.5" strokeWidth={1.75} />
                   ) : (
-                    <ChevronDown className="h-4 w-4" strokeWidth={1.75} />
+                    <ChevronDown className="h-3.5 w-3.5" strokeWidth={1.75} />
                   )}
-                </Button>
+                </button>
 
                 {scenarioFiltersOpen ? (
                   <div className="absolute right-0 top-[calc(100%+8px)] z-30 w-[min(100vw-2rem,560px)] rounded-md border border-[#E5E7EB] bg-white p-4 shadow-lg">
@@ -1513,21 +1495,47 @@ function MenuPageScenarioTable({
                 ) : null}
               </div>
 
-              {!isViewerUser && showBulkHealAll ? (
-                <Button
-                  type="button"
-                  className={cn(BULK_HEAL_ALL_BUTTON_CLASS, "h-10 shrink-0 px-4 text-sm")}
-                  disabled={Boolean(healActionBlockedTitle)}
-                  title={
-                    healActionBlockedTitle ||
-                    (isEditorUser
-                      ? "Request a heal for every healable issue on this page"
-                      : "Heal every healable issue on this page")
-                  }
-                  onClick={() => requestHealForEntries(healableEntries)}
-                >
-                  {isEditorUser ? "Request Heal All" : "Heal All"}
-                </Button>
+              {!isViewerUser && (showBulkHealAll || showBulkRollbackAll) ? (
+                <>
+                  {showBulkHealAll ? (
+                    <button
+                      type="button"
+                      className={cn(
+                        PAGE_TOOLBAR_CONTROL_CLASS,
+                        "inline-flex shrink-0 items-center justify-center bg-[#198754] px-3 font-medium text-white hover:bg-[#157347] disabled:cursor-not-allowed disabled:opacity-50"
+                      )}
+                      disabled={Boolean(healActionBlockedTitle)}
+                      title={
+                        healActionBlockedTitle ||
+                        (isEditorUser
+                          ? "Request a heal for every healable issue on this page"
+                          : "Heal every healable issue on this page")
+                      }
+                      onClick={() => requestHealForEntries(healableEntries)}
+                    >
+                      {isEditorUser ? "Request Heal All" : "Heal All"}
+                    </button>
+                  ) : null}
+                  {showBulkRollbackAll ? (
+                    <button
+                      type="button"
+                      className={cn(
+                        PAGE_TOOLBAR_CONTROL_CLASS,
+                        "inline-flex shrink-0 items-center justify-center bg-amber-600 px-3 font-medium text-white hover:bg-amber-700 disabled:cursor-not-allowed disabled:opacity-50"
+                      )}
+                      disabled={Boolean(rollbackActionBlockedTitle)}
+                      title={
+                        rollbackActionBlockedTitle ||
+                        (isEditorUser
+                          ? "Request rollback for every auto-healed issue on this page"
+                          : "Roll back every auto-healed issue on this page")
+                      }
+                      onClick={() => requestRollbackForEntries(rollbackReadyEntries)}
+                    >
+                      {isEditorUser ? "Request Rollback All" : "Roll Back All"}
+                    </button>
+                  ) : null}
+                </>
               ) : null}
             </div>
           </div>
@@ -1581,23 +1589,6 @@ function MenuPageScenarioTable({
                 {selectedRollbackEntries.length})
               </Button>
             ) : null}
-            {showBulkRollbackAll ? (
-              <Button
-                type="button"
-                size="sm"
-                className={BULK_ROLLBACK_ALL_BUTTON_CLASS}
-                disabled={Boolean(rollbackActionBlockedTitle)}
-                title={
-                  rollbackActionBlockedTitle ||
-                  (isEditorUser
-                    ? "Request rollback for every auto-healed issue on this page"
-                    : "Roll back every auto-healed issue on this page")
-                }
-                onClick={() => requestRollbackForEntries(rollbackReadyEntries)}
-              >
-                {isEditorUser ? "Request Rollback All" : "Roll Back All"}
-              </Button>
-            ) : null}
           </div>
         ) : null}
 
@@ -1616,28 +1607,7 @@ function MenuPageScenarioTable({
           <thead>
             <tr className="border-b border-[#E5E7EB] bg-[#F9FAFB]">
               <th className={cn(MENU_TABLE_HEAD_CLASS, "whitespace-nowrap")}>
-                <div className="inline-flex items-center gap-1.5">
-                  <span>Select</span>
-                  <input
-                    type="checkbox"
-                    className="h-4 w-4 cursor-pointer rounded border-gray-300 text-green-600 focus:ring-green-500 disabled:cursor-not-allowed disabled:opacity-40"
-                    aria-label={allSelectableSelected ? "Deselect all issues" : "Select all issues"}
-                    title={
-                      selectableKeys.length === 0
-                        ? "No healable issues to select"
-                        : allSelectableSelected
-                          ? "Deselect all"
-                          : "Select all"
-                    }
-                    disabled={selectableKeys.length === 0}
-                    checked={allSelectableSelected}
-                    ref={(el) => {
-                      if (el) el.indeterminate = someSelectableSelected
-                    }}
-                    onChange={toggleSelectAll}
-                    onClick={(event) => event.stopPropagation()}
-                  />
-                </div>
+                Select
               </th>
               <SortableTh
                 label="Interaction Type"

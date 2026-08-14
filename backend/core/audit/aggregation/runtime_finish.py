@@ -333,6 +333,12 @@ def apply_terminal_audit_fields(
     evidence["validation_layers"] = technical["validation_layers"]
     audit.evidence_summary = evidence
 
+    from models.base import utc_now
+    from core.audit.website_menu_results import stamp_audit_duration
+
+    setattr(audit, "last_progress_at", utc_now())
+    stamp_audit_duration(audit, scenarios=scenario_list)
+
     return {
         "overall_status": overall_status,
         "health_score": health_score,

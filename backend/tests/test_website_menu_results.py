@@ -274,6 +274,70 @@ def test_diagnostic_boxes_include_audit_duration():
     assert boxes["diagnosis_duration_seconds"] == 72
 
 
+def test_diagnostic_boxes_duration_from_last_progress_without_metrics():
+    from datetime import datetime, timezone
+
+    from core.audit.website_menu_results import build_diagnostic_boxes
+
+    audit = SimpleNamespace(
+        url="https://www.xerago.ai/",
+        health_score=100,
+        overall_status="COMPLETED",
+        created_date=datetime(2026, 8, 14, 0, 19, 13, tzinfo=timezone.utc),
+        last_progress_at=datetime(2026, 8, 14, 0, 19, 28, tzinfo=timezone.utc),
+        evidence_summary={"total_pages_scanned": 1},
+        technical_details={},
+        performance_metrics=None,
+    )
+    boxes = build_diagnostic_boxes(audit=audit, scenarios=_sample_scenarios())
+    assert boxes["diagnosis_duration_seconds"] == 15
+
+
+def test_diagnostic_boxes_duration_from_celery_finish_timestamp():
+    from datetime import datetime, timezone
+
+    from core.audit.website_menu_results import build_diagnostic_boxes
+
+    audit = SimpleNamespace(
+        url="https://www.xerago.ai/",
+        health_score=100,
+        overall_status="PASS",
+        created_date=datetime(2026, 8, 14, 0, 18, 5, tzinfo=timezone.utc),
+        last_progress_at=None,
+        evidence_summary={},
+        technical_details={
+            "run_audit_finished_at": "2026-08-14T00:19:17+00:00",
+            "audit_type": "gtm",
+        },
+        performance_metrics={},
+    )
+    boxes = build_diagnostic_boxes(audit=audit, scenarios=_sample_scenarios())
+    assert boxes["diagnosis_duration_seconds"] == 72
+
+
+def test_diagnostic_boxes_duration_from_scenario_created_date():
+    from datetime import datetime, timezone
+
+    from core.audit.website_menu_results import build_diagnostic_boxes
+
+    start = datetime(2026, 8, 14, 0, 18, 0, tzinfo=timezone.utc)
+    audit = SimpleNamespace(
+        url="https://www.xerago.ai/",
+        health_score=100,
+        overall_status="COMPLETED",
+        created_date=start,
+        last_progress_at=None,
+        evidence_summary={},
+        technical_details={"audit_type": "aep_websdk"},
+        performance_metrics=None,
+    )
+    scenarios = _sample_scenarios()
+    scenarios[0].created_date = start
+    scenarios[-1].created_date = datetime(2026, 8, 14, 0, 18, 41, tzinfo=timezone.utc)
+    boxes = build_diagnostic_boxes(audit=audit, scenarios=scenarios)
+    assert boxes["diagnosis_duration_seconds"] == 41
+
+
 def test_label_urls_for_section_and_child():
     section = build_website_menu_label_urls(
         audit_id=99,

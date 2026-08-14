@@ -162,10 +162,12 @@ export interface AnalyticsPresenceAudit {
   warning_scenarios: number
   info_scenarios?: number
   created_date: string
+  last_progress_at?: string | null
   recommendations: string[]
   evidence_summary?: {
     total_pages_scanned: number
     scanning_time: string
+    duration_seconds?: number | null
     total_issues_found: number
     tags_detected: number
     active_tags: number
@@ -179,6 +181,9 @@ export interface AnalyticsPresenceAudit {
   }
   technical_details?: {
     audit_type?: string  // "launch" | "aep_websdk"
+    run_audit_started_at?: string
+    run_audit_finished_at?: string
+    run_audit_last_progress_at?: string
     audit_group_id?: string
     interaction_scope?: string[]
     ran_engines?: string[]
