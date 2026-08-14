@@ -36,8 +36,9 @@ COPY nginx.conf /etc/nginx/conf.d/default.conf
 # Copy build output (includes public/env.js, public/env.template.js from Vite build)
 COPY --from=build /app/dist /usr/share/nginx/html
 
-# Copy frontend .env for runtime env.js generation in nginx container
-COPY .env /usr/share/nginx/html/.env
+# Do not COPY .env here — it is gitignored and missing in CI.
+# Runtime config comes from compose/Swarm env (API_URL, VITE_*, etc.);
+# docker-entrypoint.sh loads a baked .env only if you mount/inject one.
 
 # Copy and set entrypoint to generate env.js at container start
 COPY docker-entrypoint.sh /docker-entrypoint.sh

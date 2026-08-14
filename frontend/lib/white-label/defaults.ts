@@ -98,7 +98,7 @@ export const DEFAULT_WHITE_LABEL_CONFIG: WhiteLabelConfig = {
     fontWeight: "400",
   },
   layout: {
-    sidebarWidthPx: 268,
+    sidebarWidthPx: 224,
     chatWidthPx: 381,
     contentWidth: "full",
     headerHeightPx: 56,

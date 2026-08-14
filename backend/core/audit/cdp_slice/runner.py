@@ -21,6 +21,15 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 from core.audit.cdp_slice import runtime as cdp_runtime
+from core.audit.shared_tag import (
+    assign_probe_roles,
+    inherited_info_details,
+    inherited_metadata,
+    inherited_pass_details,
+    probe_family_cap,
+    share_family,
+    unprobed_details,
+)
 from core.audit.cdp_slice.aep_catalog import (
     aep_slice_keys,
     aep_specs_for_keys,
@@ -1040,6 +1049,9 @@ def _default_cdp_heal_gap_code(
     status_u = str(status or "").strip().upper()
     if status_u not in {"FAIL", "WARN"}:
         return None
+    meta = row.get("element_metadata") if isinstance(row.get("element_metadata"), dict) else {}
+    if meta.get("shared_tag_inherited") is True or meta.get("heal_eligible") is False:
+        return None
     key = str(filter_key or "").strip().lower()
     if key == "exit_link":
         return "exit_link"
@@ -1080,6 +1092,9 @@ def _attach_expected_contract(
     """
     status_u = str(status or "").strip().upper()
     if status_u not in {"FAIL", "WARN"}:
+        return
+    meta = metadata if isinstance(metadata, dict) else {}
+    if meta.get("shared_tag_inherited") is True or meta.get("heal_eligible") is False:
         return
     key = str(filter_key or "").strip().lower()
     if not key:
@@ -2135,6 +2150,171 @@ async def _exercise_mapped_control_once(
     return rows
 
 
+def _inherited_scenarios_from_probe(
+    entry: Dict[str, Any],
+    probe_rows: List[Dict[str, Any]],
+    *,
+    platform: str,
+    page_url: str,
+    specs_by_key: Dict[str, Any],
+    inventory_sink: Optional[List[Dict[str, Any]]],
+    inventory_seen: Optional[Set[str]],
+) -> List[Dict[str, Any]]:
+    """Emit reporting rows for siblings that share the probed control's tag.
+
+    PASS/INFO only — never FAIL/WARN — so Auto Heal does not attach contracts.
+    """
+    control = dict(entry.get("control") or {})
+    mapped_keys = {
+        str(k or "").strip().lower()
+        for k in (entry.get("mapped_keys") or set())
+        if str(k or "").strip()
+    }
+    family = str(entry.get("shared_tag_family") or share_family(control))
+    name = str(control.get("text") or control.get("aria_label") or "Control")
+    heading = str(control.get("heading") or "")
+    probe_by_key = {
+        str(row.get("interaction_filter_key") or "").strip().lower(): row
+        for row in probe_rows
+        if str(row.get("interaction_filter_key") or "").strip()
+    }
+    probe_label = ""
+    for row in probe_rows:
+        meta = (
+            row.get("element_metadata")
+            if isinstance(row.get("element_metadata"), dict)
+            else {}
+        )
+        probe_label = str(meta.get("control_label") or meta.get("text") or probe_label)
+        if probe_label:
+            break
+    sibling_labels = [name]
+    rows: List[Dict[str, Any]] = []
+    for map_key in sorted(mapped_keys):
+        spec = specs_by_key.get(map_key)
+        if spec is None:
+            continue
+        src = probe_by_key.get(map_key)
+        src_status = str((src or {}).get("status") or "").upper()
+        if src_status == "PASS":
+            status = "PASS"
+            details = inherited_pass_details(
+                key_label=str(spec.label or map_key),
+                probed_label=probe_label or "representative control",
+                family=family,
+                count=max(2, len(sibling_labels) + 1),
+            )
+            evidence = list(src.get("evidence") or []) if isinstance(src, dict) else []
+        else:
+            status = "INFO"
+            details = inherited_info_details(
+                probed_label=probe_label or "representative control",
+                family=family,
+                probe_status=src_status or "not probed for this key",
+            )
+            evidence = []
+        base_meta = _cdp_control_metadata(control, name=name, heading=heading)
+        meta = inherited_metadata(
+            base_meta,
+            family=family,
+            probed_label=probe_label or name,
+            sibling_labels=sibling_labels,
+            sibling_count=max(2, len(sibling_labels) + 1),
+        )
+        _append_inventory_item(
+            inventory_sink,
+            inventory_seen,
+            page_url=page_url,
+            filter_key=map_key,
+            category=str(spec.category or ""),
+            action=str(spec.action or ""),
+            discovery_source="cdp_catalog_shared_tag",
+            control=control,
+            metadata=meta,
+            title=str(spec.label or map_key),
+            platform_id=platform,
+        )
+        rows.append(
+            _build_scenario(
+                platform_id=platform,
+                page_url=page_url,
+                filter_key=map_key,
+                title=f"{spec.label} - {name}",
+                category=spec.category,
+                status=status,
+                details=details,
+                evidence=evidence,
+                metadata=meta,
+                index=int(control.get("index") or 0),
+                gap_code="discovered_not_audited" if status == "INFO" else None,
+            )
+        )
+    return rows
+
+
+def _unprobed_family_scenarios(
+    entry: Dict[str, Any],
+    *,
+    platform: str,
+    page_url: str,
+    specs_by_key: Dict[str, Any],
+    inventory_sink: Optional[List[Dict[str, Any]]],
+    inventory_seen: Optional[Set[str]],
+) -> List[Dict[str, Any]]:
+    control = dict(entry.get("control") or {})
+    mapped_keys = {
+        str(k or "").strip().lower()
+        for k in (entry.get("mapped_keys") or set())
+        if str(k or "").strip()
+    }
+    family = str(entry.get("shared_tag_family") or share_family(control))
+    name = str(control.get("text") or control.get("aria_label") or "Control")
+    heading = str(control.get("heading") or "")
+    rows: List[Dict[str, Any]] = []
+    for map_key in sorted(mapped_keys):
+        spec = specs_by_key.get(map_key)
+        if spec is None:
+            continue
+        base_meta = _cdp_control_metadata(control, name=name, heading=heading)
+        meta = inherited_metadata(
+            base_meta,
+            family=family,
+            probed_label="",
+            sibling_labels=[name],
+            sibling_count=1,
+        )
+        meta["shared_tag_inherited"] = False
+        _append_inventory_item(
+            inventory_sink,
+            inventory_seen,
+            page_url=page_url,
+            filter_key=map_key,
+            category=str(spec.category or ""),
+            action=str(spec.action or ""),
+            discovery_source="cdp_catalog_shared_tag_unprobed",
+            control=control,
+            metadata=meta,
+            title=str(spec.label or map_key),
+            platform_id=platform,
+        )
+        rows.append(
+            _build_scenario(
+                platform_id=platform,
+                page_url=page_url,
+                filter_key=map_key,
+                title=f"{spec.label} - {name}",
+                category=spec.category,
+                status="INFO",
+                details=unprobed_details(family=family),
+                evidence=[],
+                metadata=meta,
+                index=int(control.get("index") or 0),
+                gap_code="discovered_not_audited",
+            )
+        )
+    return rows
+
+
 async def _run_catalog_slice(
     tab: Any,
     bucket: List[Dict[str, Any]],
@@ -2307,7 +2487,7 @@ async def _run_catalog_slice(
             tab,
             css_selector=spec.selector,
             prefix=spec.key,
-            max_items=_discover_cap(),
+            max_items=0,
             require_visible=True,
         )
         if (
@@ -2319,7 +2499,7 @@ async def _run_catalog_slice(
                 tab,
                 css_selector=spec.selector,
                 prefix=spec.key,
-                max_items=_discover_cap(),
+                max_items=0,
                 require_visible=False,
             )
         controls = _dedupe_controls(controls)
@@ -2334,8 +2514,17 @@ async def _run_catalog_slice(
                 scoped_keys=keys,
             )
 
-    # Execute each physical control once; fan-out scored rows to all mapped keys.
+    # Inventory every match; exercise one representative per component family.
+    # Siblings inherit PASS when the representative proves the shared tag.
+    assign_probe_roles(
+        list(mapped_registry.values()),
+        ordered_keys=[str(spec.key) for spec in specs if spec.key != "page_load"],
+        probe_cap=probe_family_cap(),
+    )
+    probe_rows_by_identity: Dict[str, List[Dict[str, Any]]] = {}
     for entry in list(mapped_registry.values()):
+        if str(entry.get("shared_tag_role") or "") != "probe":
+            continue
         rows = await _exercise_mapped_control_once(
             tab,
             bucket,
@@ -2349,8 +2538,39 @@ async def _run_catalog_slice(
             audit_logger=audit_logger,
         )
         scenarios.extend(rows)
+        probe_rows_by_identity[str(entry.get("identity") or "")] = rows
         for map_key in entry.get("mapped_keys") or set():
             covered_keys.add(str(map_key or "").strip().lower())
+
+    for entry in list(mapped_registry.values()):
+        role = str(entry.get("shared_tag_role") or "")
+        if role == "inherit":
+            rows = _inherited_scenarios_from_probe(
+                entry,
+                probe_rows_by_identity.get(str(entry.get("shared_tag_probe_identity") or ""))
+                or [],
+                platform=platform,
+                page_url=url,
+                specs_by_key=specs_by_key,
+                inventory_sink=inventory_sink,
+                inventory_seen=inventory_seen,
+            )
+            scenarios.extend(rows)
+            for map_key in entry.get("mapped_keys") or set():
+                covered_keys.add(str(map_key or "").strip().lower())
+            continue
+        if role == "unprobed":
+            rows = _unprobed_family_scenarios(
+                entry,
+                platform=platform,
+                page_url=url,
+                specs_by_key=specs_by_key,
+                inventory_sink=inventory_sink,
+                inventory_seen=inventory_seen,
+            )
+            scenarios.extend(rows)
+            for map_key in entry.get("mapped_keys") or set():
+                covered_keys.add(str(map_key or "").strip().lower())
 
     # Catalog keys with no discovered control → coverage INFO (not present).
     for spec in specs:
@@ -2431,10 +2651,36 @@ async def _run_base_slice(
 
     if "button_click" in keys:
         buttons = await cdp_runtime.discover_buttons(tab)
-        cap = _discover_cap()
-        if cap > 0:
-            buttons = buttons[:cap]
-        for button in buttons:
+        from types import SimpleNamespace
+
+        button_spec = SimpleNamespace(
+            key="button_click",
+            label="Button Click",
+            category=LABEL_CLICK_INTERACTIONS,
+            action="click",
+        )
+        specs_by_key = {"button_click": button_spec}
+        mapped_entries: List[Dict[str, Any]] = []
+        for idx, button in enumerate(buttons):
+            identity = str(button.get("audit_uid") or button.get("selector") or idx)
+            mapped_entries.append(
+                {
+                    "identity": identity,
+                    "control": dict(button),
+                    "mapped_keys": {"button_click"},
+                }
+            )
+        assign_probe_roles(
+            mapped_entries,
+            ordered_keys=["button_click"],
+            probe_cap=probe_family_cap(),
+        )
+        probe_rows_by_identity: Dict[str, List[Dict[str, Any]]] = {}
+        for entry in mapped_entries:
+            button = dict(entry.get("control") or {})
+            role = str(entry.get("shared_tag_role") or "")
+            if role != "probe":
+                continue
             name = str(button.get("text") or "Button")
             heading = str(button.get("heading") or "")
             metadata = _cdp_control_metadata(button, name=name, heading=heading)
@@ -2457,30 +2703,30 @@ async def _run_base_slice(
                 title="Button Click",
                 platform_id=platform,
             )
-            if not safety.allowed:
-                scenarios.append(
-                    _build_scenario(
-                        platform_id=platform,
-                        page_url=url,
-                        filter_key="button_click",
-                        title=f"Button Click - {name}",
-                        category=LABEL_CLICK_INTERACTIONS,
-                        status="INFO",
-                        details=f"Skipped by CDP safety policy: {safety.reason}.",
-                        evidence=[],
-                        metadata=metadata,
-                        evidence_window=build_evidence_window(
-                            bucket,
-                            platform_id=platform,
-                            since=before,
-                            prefer="click",
-                            control_label=name,
-                        ),
-                        index=int(button.get("index") or 0),
-                    )
-                )
-                continue
             before = len(bucket)
+            if not safety.allowed:
+                row = _build_scenario(
+                    platform_id=platform,
+                    page_url=url,
+                    filter_key="button_click",
+                    title=f"Button Click - {name}",
+                    category=LABEL_CLICK_INTERACTIONS,
+                    status="INFO",
+                    details=f"Skipped by CDP safety policy: {safety.reason}.",
+                    evidence=[],
+                    metadata=metadata,
+                    evidence_window=build_evidence_window(
+                        bucket,
+                        platform_id=platform,
+                        since=before,
+                        prefer="click",
+                        control_label=name,
+                    ),
+                    index=int(button.get("index") or 0),
+                )
+                scenarios.append(row)
+                probe_rows_by_identity[str(entry.get("identity") or "")] = [row]
+                continue
             selector = str(button.get("selector") or "")
             clicked = await cdp_runtime.click_selector(tab, selector)
             name = str(button.get("text") or selector)
@@ -2502,39 +2748,67 @@ async def _run_base_slice(
                 beacon = pick_evidence_beacon(bucket[before:], platform, prefer="click")
             status = "PASS" if beacon else "FAIL"
             kinds = summarize_observed_kinds(bucket[before:], platform)
-            scenarios.append(
-                _build_scenario(
-                    platform_id=platform,
-                    page_url=url,
-                    filter_key="button_click",
-                    title=f"Button Click - {name}",
-                    category=LABEL_CLICK_INTERACTIONS,
-                    status=status,
-                    details=(
-                        f"{label} beacon observed after clicking '{name}'."
-                        if beacon
+            row = _build_scenario(
+                platform_id=platform,
+                page_url=url,
+                filter_key="button_click",
+                title=f"Button Click - {name}",
+                category=LABEL_CLICK_INTERACTIONS,
+                status=status,
+                details=(
+                    f"{label} beacon observed after clicking '{name}'."
+                    if beacon
+                    else (
+                        f"Could not click '{name}'."
+                        if not clicked
                         else (
-                            f"Could not click '{name}'."
-                            if not clicked
-                            else (
-                                f"No {label} click beacon after clicking '{name}'"
-                                f"; other kinds seen: {kinds}."
-                            )
+                            f"No {label} click beacon after clicking '{name}'"
+                            f"; other kinds seen: {kinds}."
                         )
-                    ),
-                    evidence=_payload_evidence(beacon),
-                    metadata=metadata,
-                    evidence_window=build_evidence_window(
-                        bucket,
-                        platform_id=platform,
-                        since=before,
-                        prefer="click",
-                        control_label=name,
-                    ),
-                    index=int(button.get("index") or 0),
-                )
+                    )
+                ),
+                evidence=_payload_evidence(beacon),
+                metadata=metadata,
+                evidence_window=build_evidence_window(
+                    bucket,
+                    platform_id=platform,
+                    since=before,
+                    prefer="click",
+                    control_label=name,
+                ),
+                index=int(button.get("index") or 0),
             )
+            scenarios.append(row)
+            probe_rows_by_identity[str(entry.get("identity") or "")] = [row]
             await cdp_runtime.restore_url_if_needed(tab, url)
+        for entry in mapped_entries:
+            role = str(entry.get("shared_tag_role") or "")
+            if role == "inherit":
+                scenarios.extend(
+                    _inherited_scenarios_from_probe(
+                        entry,
+                        probe_rows_by_identity.get(
+                            str(entry.get("shared_tag_probe_identity") or "")
+                        )
+                        or [],
+                        platform=platform,
+                        page_url=url,
+                        specs_by_key=specs_by_key,
+                        inventory_sink=inventory_sink,
+                        inventory_seen=inventory_seen,
+                    )
+                )
+            elif role == "unprobed":
+                scenarios.extend(
+                    _unprobed_family_scenarios(
+                        entry,
+                        platform=platform,
+                        page_url=url,
+                        specs_by_key=specs_by_key,
+                        inventory_sink=inventory_sink,
+                        inventory_seen=inventory_seen,
+                    )
+                )
 
     if "scroll" in keys:
         _append_inventory_item(

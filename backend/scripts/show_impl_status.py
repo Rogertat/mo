@@ -9,10 +9,13 @@ except Exception:
     pass
 base = os.getenv("API_BASE_URL", "http://127.0.0.1:8000")
 impl = sys.argv[1]
+password = (os.getenv("DEFAULT_ADMIN_PASSWORD") or "").strip()
+if not password:
+    raise SystemExit("DEFAULT_ADMIN_PASSWORD is required")
 login = json.loads(subprocess.check_output(
     ["curl.exe", "-sS", "-X", "POST", f"{base}/api/login", "-H", "Content-Type: application/json",
      "-d", json.dumps({"email": os.getenv("DEFAULT_ADMIN_EMAIL", "tkadmin@xerago.com"),
-                       "password": os.getenv("DEFAULT_ADMIN_PASSWORD", "Xera@123")})],
+                       "password": password})],
     text=True, encoding="utf-8"))
 token = login["access_token"]
 out = subprocess.check_output(

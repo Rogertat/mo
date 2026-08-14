@@ -176,6 +176,7 @@ class MemoryPageLedger:
         self._by_id: Dict[str, PageLedgerEntry] = {}
         self._order: List[str] = []
         self.aggregate_dispatched: bool = False
+        self.discovery_open: bool = False
 
     def enqueue_urls(self, urls: Sequence[str]) -> int:
         added = 0
@@ -351,6 +352,15 @@ class MemoryPageLedger:
     def is_aggregate_dispatched(self) -> bool:
         with self._lock:
             return bool(self.aggregate_dispatched)
+
+    def set_discovery_open(self, open_: bool = True) -> None:
+        """When True, aggregate must wait (progressive discovery still running)."""
+        with self._lock:
+            self.discovery_open = bool(open_)
+
+    def is_discovery_open(self) -> bool:
+        with self._lock:
+            return bool(self.discovery_open)
 
     def reconcile_stale_leases(self) -> int:
         with self._lock:
@@ -636,6 +646,18 @@ class RedisPageLedger:
 
     def is_aggregate_dispatched(self) -> bool:
         raw = self._client.hget(self._key("meta"), "aggregate_dispatched")
+        return str(raw or "") in {"1", "true", "True"}
+
+    def set_discovery_open(self, open_: bool = True) -> None:
+        """When True, aggregate must wait (progressive discovery still running)."""
+        if open_:
+            self._client.hset(self._key("meta"), "discovery_open", "1")
+        else:
+            self._client.hset(self._key("meta"), "discovery_open", "0")
+        self._touch()
+
+    def is_discovery_open(self) -> bool:
+        raw = self._client.hget(self._key("meta"), "discovery_open")
         return str(raw or "") in {"1", "true", "True"}
 
     def reconcile_stale_leases(self) -> int:

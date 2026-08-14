@@ -918,8 +918,11 @@ if not routers_available:
     @app.post("/api/login", tags=["Users"])
     async def fallback_login(payload: _FallbackLoginRequest):
         # NOTE: demo-only fallback, no DB. Do not log passwords.
-        if payload.email == os.getenv("DEFAULT_ADMIN_EMAIL", "tkadmin@xerago.com") and payload.password == os.getenv(
-            "DEFAULT_ADMIN_PASSWORD", "Xera@123"
+        expected_password = (os.getenv("DEFAULT_ADMIN_PASSWORD") or "").strip()
+        if (
+            expected_password
+            and payload.email == os.getenv("DEFAULT_ADMIN_EMAIL", "tkadmin@xerago.com")
+            and payload.password == expected_password
         ):
             return {"id": 1, "name": "Admin User", "email": payload.email, "role": "admin"}
         raise HTTPException(status_code=401, detail="Invalid email or password")
@@ -969,11 +972,13 @@ ALLOWED_ORIGINS = [
     "http://127.0.0.1:3000",
     "http://127.0.0.1:3001",
     "https://truemeasuredev.xerago.com",
+    "https://truemeasure.xerago.com",
     "https://tagkpidev-api.xerago.com",
     "https://tagkpitest-api.xerago.com",
     "https://xelera-api.xerago.com",
     "https://truemeasuretest.xerago.com",
     "https://truemeasuredemo.xerago.com",
+    "http://truemeasuredemo.xerago.com",
     "https://autoanalyticskotak.xerago.com",
     "https://autoanalytics.xerago.com",
 ]

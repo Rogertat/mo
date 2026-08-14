@@ -6,7 +6,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Input } from "@/components/ui/input"
-import { Tag, AlertTriangle, TrendingUp, RefreshCw, FileDown, Search, CheckCircle, Clock, XCircle, ArrowUpDown, ArrowUp, ArrowDown, X, Eye, Filter, ChevronUp, ChevronDown, RotateCcw, Play } from "lucide-react"
+import { Tag, AlertTriangle, TrendingUp, RefreshCw, FileDown, Search, CheckCircle, Clock, XCircle, ArrowUpDown, ArrowUp, ArrowDown, X, Eye, Filter, ChevronUp, ChevronDown, RotateCcw, Play, CircleHelp } from "lucide-react"
 import { useRegionalTime } from "@/context/regional-time-context"
 import {
   DropdownMenu,
@@ -15,6 +15,12 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { Checkbox } from "@/components/ui/checkbox"
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from "@/components/ui/tooltip"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -1372,7 +1378,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
   }
 
   return (
-    <div className="min-h-full max-w-full flex-1 space-y-6 overflow-x-hidden bg-white p-4 pt-6 md:p-8">
+    <div className="max-w-full flex-1 space-y-6 bg-white p-4 pt-6 md:p-8">
       <h2 className="text-xl font-bold tracking-tight text-[#202124] md:text-2xl">
         Audit Dashboard
       </h2>
@@ -1748,8 +1754,8 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
             </div>
           </div>
         </div>
-        <div className="relative z-0 w-full overflow-x-auto rounded-lg border border-[#E5E7EB] bg-white">
-          <table className="w-full min-w-[1280px] table-fixed border-collapse">
+        <div className="relative z-0 w-full overflow-hidden rounded-lg border border-[#E5E7EB] bg-white">
+          <table className="w-full table-fixed border-collapse">
             <colgroup>
               <col className="w-[15%]" />
               <col className="w-[16%]" />
@@ -1771,7 +1777,54 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
                 {renderSortableHead("Overall Score", "score")}
                 {renderSortableHead("Audit Status", "status")}
                 <th className={cn(auditTableHeadClass, "text-center")}>Result</th>
-                <th className={cn(auditTableHeadClass, "text-center")}>Actions</th>
+                <th className={cn(auditTableHeadClass, "text-center")}>
+                  <span className="inline-flex items-center justify-center gap-1">
+                    Actions
+                    <TooltipProvider delayDuration={200}>
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <button
+                            type="button"
+                            className="inline-flex h-4 w-4 items-center justify-center rounded-full text-[#9AA0A6] hover:text-[#5F6368] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/20"
+                            aria-label="Action button meanings"
+                          >
+                            <CircleHelp className="h-3.5 w-3.5" strokeWidth={2} />
+                          </button>
+                        </TooltipTrigger>
+                        <TooltipContent
+                          side="top"
+                          align="end"
+                          className="max-w-none space-y-1.5 px-3 py-2.5"
+                        >
+                          <div className="flex items-center gap-2 text-xs">
+                            <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-[#198754] text-white">
+                              <Play className="h-2.5 w-2.5 fill-current" />
+                            </span>
+                            Start Audit
+                          </div>
+                          <div className="flex items-center gap-2 text-xs">
+                            <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-[#2196F3] text-white">
+                              <Play className="h-2.5 w-2.5 fill-current" />
+                            </span>
+                            In Progress
+                          </div>
+                          <div className="flex items-center gap-2 text-xs">
+                            <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-[#DC3545] text-white">
+                              <RefreshCw className="h-2.5 w-2.5" strokeWidth={2.5} />
+                            </span>
+                            Re-audit
+                          </div>
+                          <div className="flex items-center gap-2 text-xs">
+                            <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-[#E5E7EB] text-[#9AA0A6]">
+                              <Play className="h-2.5 w-2.5 fill-current" />
+                            </span>
+                            Not Started / Cancelled
+                          </div>
+                        </TooltipContent>
+                      </Tooltip>
+                    </TooltipProvider>
+                  </span>
+                </th>
               </tr>
             </thead>
             <tbody>
@@ -1821,33 +1874,6 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
               })()}
             </tbody>
           </table>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-x-5 gap-y-2 px-1 text-xs text-[#5F6368]">
-          <span className="inline-flex items-center gap-1.5">
-            <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-[#198754] text-white">
-              <Play className="h-2.5 w-2.5 fill-current" />
-            </span>
-            Start Audit
-          </span>
-          <span className="inline-flex items-center gap-1.5">
-            <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-[#2196F3] text-white">
-              <Play className="h-2.5 w-2.5 fill-current" />
-            </span>
-            In Progress
-          </span>
-          <span className="inline-flex items-center gap-1.5">
-            <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-[#DC3545] text-white">
-              <RefreshCw className="h-2.5 w-2.5" strokeWidth={2.5} />
-            </span>
-            Re-audit
-          </span>
-          <span className="inline-flex items-center gap-1.5">
-            <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-[#E5E7EB] text-[#9AA0A6]">
-              <Play className="h-2.5 w-2.5 fill-current" />
-            </span>
-            Not Started / Cancelled
-          </span>
         </div>
 
         {/* Pagination Controls */}
