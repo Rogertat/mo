@@ -125,6 +125,9 @@ export async function startAnalyticsPresenceAudit(input: {
   auditTypes: AuditType[]
   auditDepth: string
   interactionScope?: string[]
+  interactionScopeMode?: string
+  interactionScopeTierKeys?: string[]
+  interactionScopeByTier?: Record<string, string[]>
   showInfrastructureIssues?: boolean
   discoveryMode?: DiscoveryMode
   scanType?: string
@@ -149,6 +152,14 @@ export async function startAnalyticsPresenceAudit(input: {
       input.interactionScope && input.interactionScope.length > 0
         ? input.interactionScope
         : undefined,
+    interaction_scope_mode:
+      input.interactionScopeMode === "tier" ? "tier" : "default",
+    ...(input.interactionScopeMode === "tier"
+      ? {
+          interaction_scope_tier_keys: input.interactionScopeTierKeys,
+          interaction_scope_by_tier: input.interactionScopeByTier,
+        }
+      : {}),
     show_infrastructure_issues: input.showInfrastructureIssues ?? false,
     discovery_mode: resolveDiscoveryModeForApi(input.discoveryMode),
     ...(input.scanType ? { scan_type: input.scanType } : {}),

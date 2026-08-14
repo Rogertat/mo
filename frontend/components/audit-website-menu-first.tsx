@@ -39,7 +39,6 @@ import {
   type WebsiteMenuLabelUrls,
   type WebsiteMenuPageResult,
   type WebsiteMenuResults,
-  type WebsiteMenuStateDistribution,
   type WebsiteMenuUrlScenario,
 } from "@/lib/audit-api"
 import {
@@ -64,6 +63,21 @@ import {
   formatAuditElapsedLabel,
   resolveAuditElapsedSeconds,
 } from "@/lib/format-audit-duration"
+import {
+  AUDIT_TIER_MARKER_KEYS,
+  AUDIT_TIER_MARKERS,
+  displayInteractionTypeName,
+  getInteractionScopeMode,
+  interactionKeyForTierLookup,
+  isTierBasedAudit,
+  resolveInteractionTierMarker,
+  withDisplayTierScope,
+  type AuditTierMarkerKey,
+} from "@/lib/audit-tier-marker"
+import { InteractionTierMarker } from "@/components/interaction-tier-marker"
+import { loadAuditInteractionCatalog } from "@/lib/interaction-management"
+import { ensureAuditInteractionFiltersLoaded } from "@/lib/audit-interaction-filter-config"
+import { getFilterKeyLabelSync } from "@/lib/audit-interaction-filter-taxonomy"
 
 type PagesPanelState =
   | { status: "loading" }
@@ -203,7 +217,6 @@ type MenuSortColumn =
   | "mistracked"
   | "dark_data"
   | "unutilized"
-  | "state_distribution"
 
 type ScenarioSortColumn =
   | "interaction_type"
@@ -240,14 +253,7 @@ function menuNodeSortValue(
   if (column === "accurate") return Number(node.accurate) || 0
   if (column === "mistracked") return Number(node.mistracked) || 0
   if (column === "dark_data") return Number(node.dark_data) || 0
-  if (column === "unutilized") return Number(node.unutilized) || 0
-  const dist = node.state_distribution
-  const accurate = Number(dist?.accurate ?? node.accurate) || 0
-  const mistracked = Number(dist?.mistracked ?? node.mistracked) || 0
-  const darkData = Number(dist?.dark_data ?? node.dark_data) || 0
-  const unutilized = Number(dist?.unutilized ?? node.unutilized) || 0
-  const total = accurate + mistracked + darkData + unutilized
-  return total > 0 ? accurate / total : 0
+  return Number(node.unutilized) || 0
 }
 
 function sortMenuNodes(
@@ -355,12 +361,21 @@ function collectExpandableKeys(nodes: WebsiteMenuLabelNode[]): string[] {
   return keys
 }
 
+function scenarioTypeLabel(scenario: WebsiteMenuUrlScenario): string {
+  const key = interactionKeyForTierLookup(scenario)
+  if (key) {
+    const catalog = getFilterKeyLabelSync(key)
+    if (catalog && catalog !== key) return catalog
+  }
+  return displayInteractionTypeName(scenario)
+}
+
 function scenarioSortValue(
   scenario: WebsiteMenuUrlScenario,
   column: ScenarioSortColumn,
   display?: { metadata: string; detail: string; technicalFix: string }
 ): string {
-  if (column === "interaction_type") return String(scenario.interaction_type ?? "")
+  if (column === "interaction_type") return scenarioTypeLabel(scenario)
   if (column === "issue_type") return String(scenario.issue_type ?? "")
   if (column === "technical_fix") {
     return display?.technicalFix || String(scenario.technical_fix || scenario.recommendation || "")
@@ -395,7 +410,7 @@ function SortableTh({
         type="button"
         className={cn(
           "inline-flex max-w-full items-center gap-1 overflow-hidden text-ellipsis text-[13px] font-bold text-black",
-          align === "center" && "justify-center"
+          align === "center" && "w-full justify-center"
         )}
         onClick={() => onSort(column)}
         title={`Sort by ${label}`}
@@ -422,7 +437,8 @@ function scenarioRowKey(scenario: WebsiteMenuUrlScenario, index: number): string
 function scenarioCategory(scenario: WebsiteMenuUrlScenario): string {
   return (
     String(scenario.interaction_filter_key ?? "").trim() ||
-    String(scenario.interaction_type ?? "").trim() ||
+    interactionKeyForTierLookup(scenario) ||
+    scenarioTypeLabel(scenario) ||
     String(scenario.issue_type ?? "").trim() ||
     "issue"
   )
@@ -430,7 +446,7 @@ function scenarioCategory(scenario: WebsiteMenuUrlScenario): string {
 
 function scenarioInteractionLabel(scenario: WebsiteMenuUrlScenario): string {
   return (
-    String(scenario.interaction_type ?? "").trim() ||
+    scenarioTypeLabel(scenario) ||
     String(scenario.scenario_title ?? "").trim() ||
     String(scenario.tracking_event ?? "").trim()
   )
@@ -443,7 +459,7 @@ function healRowFromScenario(scenario: WebsiteMenuUrlScenario, pageUrl: string) 
     category,
     scenario_id: scenario.scenario_id,
     scenario_title: interactionLabel || scenario.tracking_event,
-    interaction_type: String(scenario.interaction_type ?? "").trim() || undefined,
+    interaction_type: scenarioTypeLabel(scenario) || undefined,
     details:
       scenario.detail ||
       scenario.details ||
@@ -506,138 +522,8 @@ function formatCount(value: number | null | undefined): string {
   return n.toLocaleString("en-US")
 }
 
-function formatPercent(value: number): string {
-  if (!Number.isFinite(value)) return "0%"
-  const rounded = Math.round(value * 10) / 10
-  return Number.isInteger(rounded) ? `${rounded}%` : `${rounded.toFixed(1)}%`
-}
-
-function StateDistributionBar({
-  distribution,
-}: Readonly<{ distribution?: WebsiteMenuStateDistribution | null }>) {
-  const accurate = Math.max(0, Number(distribution?.accurate ?? 0))
-  const mistracked = Math.max(0, Number(distribution?.mistracked ?? 0))
-  const darkData = Math.max(0, Number(distribution?.dark_data ?? 0))
-  const unutilized = Math.max(0, Number(distribution?.unutilized ?? 0))
-  const total = accurate + mistracked + darkData + unutilized
-
-  const allSegments = [
-    { key: "accurate", value: accurate, color: "#22C55E", label: "Accurate" },
-    { key: "mistracked", value: mistracked, color: "#F97316", label: "Mistracked" },
-    { key: "dark_data", value: darkData, color: "#475569", label: "Dark Data" },
-    { key: "unutilized", value: unutilized, color: "#3B82F6", label: "Unutilized" },
-  ]
-  const activeSegments = allSegments.filter((s) => s.value > 0)
-
-  const bar = (
-    <div className="w-full min-w-[120px]">
-      {total <= 0 ? (
-        <>
-          <div className="h-2 w-full rounded-full bg-[#E8EDF2]" />
-          <div className="mt-1 text-[11px] tabular-nums text-[#94A3B8]">0%</div>
-        </>
-      ) : (
-        <>
-          <div
-            className="flex h-2 w-full overflow-hidden rounded-full bg-[#E8EDF2]"
-            role="img"
-            aria-label={`Accurate ${accurate}%, Mistracked ${mistracked}%, Dark Data ${darkData}%, Unutilized ${unutilized}%`}
-          >
-            {activeSegments.map((segment) => (
-              <div
-                key={segment.key}
-                className="h-full min-w-0"
-                style={{
-                  flexGrow: segment.value,
-                  flexShrink: 0,
-                  flexBasis: 0,
-                  backgroundColor: segment.color,
-                }}
-              />
-            ))}
-          </div>
-          <div className="mt-1 flex flex-wrap gap-x-2 gap-y-0.5 text-[11px] leading-tight tabular-nums">
-            {activeSegments.map((segment) => (
-              <span key={segment.key} className="inline-flex items-center gap-1 text-[#5F6368]">
-                <span
-                  className="inline-block h-1.5 w-1.5 shrink-0 rounded-sm"
-                  style={{ backgroundColor: segment.color }}
-                  aria-hidden
-                />
-                {formatPercent(segment.value)}
-              </span>
-            ))}
-          </div>
-        </>
-      )}
-    </div>
-  )
-
-  return (
-    <TooltipProvider delayDuration={200}>
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <div
-            className="w-full cursor-help"
-            onClick={(event) => event.stopPropagation()}
-            onKeyDown={(event) => event.stopPropagation()}
-          >
-            {bar}
-          </div>
-        </TooltipTrigger>
-        <TooltipContent
-          side="top"
-          collisionPadding={16}
-          className="z-[80] w-[220px] border border-[#E5E7EB] bg-white p-3 text-[#202124] shadow-lg"
-        >
-          <p className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-[#5F6368]">
-            State distribution
-          </p>
-          {total > 0 ? (
-            <div className="mb-2.5 flex h-2.5 w-full overflow-hidden rounded-full bg-[#E8EDF2]">
-              {activeSegments.map((segment) => (
-                <div
-                  key={`tip-bar-${segment.key}`}
-                  className="h-full min-w-0"
-                  style={{
-                    flexGrow: segment.value,
-                    flexShrink: 0,
-                    flexBasis: 0,
-                    backgroundColor: segment.color,
-                  }}
-                />
-              ))}
-            </div>
-          ) : (
-            <div className="mb-2.5 h-2.5 w-full rounded-full bg-[#E8EDF2]" />
-          )}
-          <ul className="space-y-1.5">
-            {allSegments.map((segment) => (
-              <li
-                key={`tip-${segment.key}`}
-                className="flex items-center justify-between gap-3 text-[12px]"
-              >
-                <span className="inline-flex items-center gap-1.5 text-[#202124]">
-                  <span
-                    className="inline-block h-2.5 w-2.5 shrink-0 rounded-sm"
-                    style={{ backgroundColor: segment.color }}
-                    aria-hidden
-                  />
-                  {segment.label}
-                </span>
-                <span className="tabular-nums font-medium text-[#202124]">
-                  {formatPercent(segment.value)}
-                </span>
-              </li>
-            ))}
-          </ul>
-        </TooltipContent>
-      </Tooltip>
-    </TooltipProvider>
-  )
-}
-
 const TREE_COL_PX = 20
+
 const TREE_LINE_COLOR = "#CBD5E1"
 
 const TREE_DOTTED_VERTICAL = `repeating-linear-gradient(
@@ -735,25 +621,6 @@ function pagePathFromUrl(url: string): string {
     return parsed.pathname || "/"
   } catch {
     return url
-  }
-}
-
-function distributionFromPageCounts(
-  page: WebsiteMenuPageResult
-): WebsiteMenuStateDistribution {
-  const accurate = Math.max(0, Number(page.accurate ?? 0))
-  const mistracked = Math.max(0, Number(page.mistracked ?? 0))
-  const darkData = Math.max(0, Number(page.dark_data ?? 0))
-  const unutilized = Math.max(0, Number(page.unutilized ?? 0))
-  const total = accurate + mistracked + darkData + unutilized
-  if (total <= 0) {
-    return { accurate: 0, mistracked: 0, dark_data: 0, unutilized: 0 }
-  }
-  return {
-    accurate: Math.round((accurate / total) * 1000) / 10,
-    mistracked: Math.round((mistracked / total) * 1000) / 10,
-    dark_data: Math.round((darkData / total) * 1000) / 10,
-    unutilized: Math.round((unutilized / total) * 1000) / 10,
   }
 }
 
@@ -977,7 +844,7 @@ function ClampedCell({
     <TooltipProvider delayDuration={200}>
       <Tooltip>
         <TooltipTrigger asChild>
-          <div className="line-clamp-4 min-w-0 w-full cursor-help whitespace-pre-wrap break-words text-[#374151]">
+          <div className="line-clamp-4 min-w-0 w-full cursor-help whitespace-pre-wrap break-words text-center text-[#374151]">
             {text}
           </div>
         </TooltipTrigger>
@@ -1005,10 +872,12 @@ function MenuPageScenarioTable({
   page,
   heal,
   auditType = "",
+  audit = null,
 }: Readonly<{
   page: WebsiteMenuPageResult
   heal?: WebsiteMenuHealActions | null
   auditType?: string
+  audit?: AnalyticsPresenceAudit | null
 }>) {
   const [selectedKeys, setSelectedKeys] = useState<Set<string>>(() => new Set())
   const [sortColumn, setSortColumn] = useState<ScenarioSortColumn | null>(null)
@@ -1018,6 +887,59 @@ function MenuPageScenarioTable({
   const [issueTypeFilters, setIssueTypeFilters] = useState<string[]>([])
   const [statusFilters, setStatusFilters] = useState<string[]>([])
   const [interactionTypeFilters, setInteractionTypeFilters] = useState<string[]>([])
+  const [tierFilters, setTierFilters] = useState<AuditTierMarkerKey[]>([])
+  const [liveByTier, setLiveByTier] = useState<Record<string, string[]> | null>(null)
+  const [filterLabelsReady, setFilterLabelsReady] = useState(false)
+
+  useEffect(() => {
+    void ensureAuditInteractionFiltersLoaded()
+      .then(() => setFilterLabelsReady(true))
+      .catch(() => {})
+  }, [])
+
+  useEffect(() => {
+    if (getInteractionScopeMode(audit) === "default") {
+      setLiveByTier(null)
+      return
+    }
+    const technical = audit?.technical_details
+    const stored =
+      technical && typeof technical === "object"
+        ? technical.interaction_scope_by_tier
+        : null
+    const hasStored =
+      Boolean(stored) && typeof stored === "object" && Object.keys(stored).length > 0
+    if (hasStored) {
+      setLiveByTier(null)
+      return
+    }
+    const selected = (
+      technical &&
+      typeof technical === "object" &&
+      Array.isArray(technical.interaction_scope_tier_keys) &&
+      technical.interaction_scope_tier_keys.length > 0
+        ? technical.interaction_scope_tier_keys
+        : [...AUDIT_TIER_MARKER_KEYS]
+    ).map((key) => String(key || "").trim()).filter(Boolean)
+    let cancelled = false
+    void loadAuditInteractionCatalog("tier", selected)
+      .then((loaded) => {
+        if (!cancelled) setLiveByTier(loaded.byTier)
+      })
+      .catch(() => {
+        if (!cancelled) setLiveByTier(null)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [audit])
+
+  const mergedAudit = useMemo(
+    () => withDisplayTierScope(audit, liveByTier),
+    [audit, liveByTier]
+  )
+  const showTierMarkers =
+    isTierBasedAudit(mergedAudit) || getInteractionScopeMode(audit) === "tier"
   const healRecords = heal?.healRecords ?? {}
   const deployConfigured = Boolean(heal?.deployConfigured)
   const isEditorUser = Boolean(heal?.isEditorUser)
@@ -1048,7 +970,7 @@ function MenuPageScenarioTable({
     for (const scenario of page.scenarios ?? []) {
       const issueType = String(scenario.issue_type ?? "").trim()
       const status = String(scenario.status ?? "").trim()
-      const interactionType = String(scenario.interaction_type ?? "").trim()
+      const interactionType = scenarioTypeLabel(scenario)
       if (issueType) issueTypes.add(issueType)
       if (status) statuses.add(status)
       if (interactionType) interactionTypes.add(interactionType)
@@ -1058,19 +980,21 @@ function MenuPageScenarioTable({
       statuses: [...statuses].sort((a, b) => compareText(a, b)),
       interactionTypes: [...interactionTypes].sort((a, b) => compareText(a, b)),
     }
-  }, [page.scenarios])
+  }, [page.scenarios, filterLabelsReady])
 
   const hasActiveScenarioFilters =
     scenarioSearch.trim().length > 0 ||
     issueTypeFilters.length > 0 ||
     statusFilters.length > 0 ||
-    interactionTypeFilters.length > 0
+    interactionTypeFilters.length > 0 ||
+    tierFilters.length > 0
 
   const clearScenarioFilters = () => {
     setScenarioSearch("")
     setIssueTypeFilters([])
     setStatusFilters([])
     setInteractionTypeFilters([])
+    setTierFilters([])
   }
 
   const toggleFilterValue = (
@@ -1103,8 +1027,15 @@ function MenuPageScenarioTable({
           if (!statusFilters.includes(status)) return false
         }
         if (interactionTypeFilters.length > 0) {
-          const interactionType = String(scenario.interaction_type ?? "").trim()
+          const interactionType = scenarioTypeLabel(scenario)
           if (!interactionTypeFilters.includes(interactionType)) return false
+        }
+        if (showTierMarkers && tierFilters.length > 0) {
+          const marker = resolveInteractionTierMarker(
+            mergedAudit,
+            interactionKeyForTierLookup(scenario)
+          )
+          if (!marker || !tierFilters.includes(marker.key)) return false
         }
         if (!query) return true
         const display = scenarioDisplayFields(
@@ -1113,6 +1044,7 @@ function MenuPageScenarioTable({
           auditType || heal?.deployPlatform || ""
         )
         const haystack = [
+          scenarioTypeLabel(scenario),
           scenario.interaction_type,
           scenario.tracking_event,
           scenario.scenario_title,
@@ -1159,6 +1091,10 @@ function MenuPageScenarioTable({
     sortColumn,
     sortDirection,
     statusFilters,
+    showTierMarkers,
+    tierFilters,
+    mergedAudit,
+    filterLabelsReady,
   ])
 
   const isStorageKeyHealBusy = useCallback(
@@ -1323,7 +1259,10 @@ function MenuPageScenarioTable({
   }
 
   const activeFilterCount =
-    issueTypeFilters.length + statusFilters.length + interactionTypeFilters.length
+    issueTypeFilters.length +
+    statusFilters.length +
+    interactionTypeFilters.length +
+    tierFilters.length
 
   return (
     <AuditHealHistoryProvider>
@@ -1380,7 +1319,12 @@ function MenuPageScenarioTable({
                 </button>
 
                 {scenarioFiltersOpen ? (
-                  <div className="absolute right-0 top-[calc(100%+8px)] z-30 w-[min(100vw-2rem,560px)] rounded-md border border-[#E5E7EB] bg-white p-4 shadow-lg">
+                  <div className={cn(
+                    "absolute right-0 top-[calc(100%+8px)] z-30 rounded-md border border-[#E5E7EB] bg-white p-4 shadow-lg",
+                    showTierMarkers
+                      ? "w-[min(100vw-2rem,720px)]"
+                      : "w-[min(100vw-2rem,560px)]"
+                  )}>
                     <div className="mb-4 flex items-center justify-between gap-3">
                       <button
                         type="button"
@@ -1401,7 +1345,12 @@ function MenuPageScenarioTable({
                       </button>
                     </div>
 
-                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-3 sm:gap-0">
+                    <div
+                      className={cn(
+                        "grid grid-cols-1 gap-4 sm:gap-0",
+                        showTierMarkers ? "sm:grid-cols-2 lg:grid-cols-4" : "sm:grid-cols-3"
+                      )}
+                    >
                       <div className="space-y-3 sm:border-r sm:border-[#E5E7EB] sm:pr-4">
                         <p className="text-[11px] font-semibold uppercase tracking-wide text-[#6B7280]">
                           Interaction Type
@@ -1464,7 +1413,12 @@ function MenuPageScenarioTable({
                         </div>
                       </div>
 
-                      <div className="space-y-3 sm:pl-4">
+                      <div
+                        className={cn(
+                          "space-y-3 sm:pl-4",
+                          showTierMarkers && "sm:border-r sm:border-[#E5E7EB] sm:pr-4"
+                        )}
+                      >
                         <p className="text-[11px] font-semibold uppercase tracking-wide text-[#6B7280]">
                           Status
                         </p>
@@ -1490,6 +1444,40 @@ function MenuPageScenarioTable({
                           )}
                         </div>
                       </div>
+
+                      {showTierMarkers ? (
+                        <div className="space-y-3 sm:pl-4">
+                          <p className="text-[11px] font-semibold uppercase tracking-wide text-[#6B7280]">
+                            Tier
+                          </p>
+                          <div className="max-h-40 space-y-3 overflow-y-auto pr-1">
+                            {AUDIT_TIER_MARKERS.map((marker) => (
+                              <label
+                                key={marker.key}
+                                className="flex cursor-pointer items-center gap-2.5 text-sm text-[#374151]"
+                              >
+                                <Checkbox
+                                  checked={tierFilters.includes(marker.key)}
+                                  onCheckedChange={() =>
+                                    setTierFilters((prev) =>
+                                      prev.includes(marker.key)
+                                        ? prev.filter((item) => item !== marker.key)
+                                        : [...prev, marker.key]
+                                    )
+                                  }
+                                  className="rounded-md"
+                                />
+                                <InteractionTierMarker marker={marker} />
+                                <span>
+                                  {marker.key === "not_applicable"
+                                    ? "Non relevant"
+                                    : marker.label}
+                                </span>
+                              </label>
+                            ))}
+                          </div>
+                        </div>
+                      ) : null}
                     </div>
                   </div>
                 ) : null}
@@ -1606,7 +1594,7 @@ function MenuPageScenarioTable({
           </colgroup>
           <thead>
             <tr className="border-b border-[#E5E7EB] bg-[#F9FAFB]">
-              <th className={cn(MENU_TABLE_HEAD_CLASS, "whitespace-nowrap")}>
+              <th className={cn(MENU_TABLE_HEAD_CLASS, "whitespace-nowrap text-center")}>
                 Select
               </th>
               <SortableTh
@@ -1615,6 +1603,7 @@ function MenuPageScenarioTable({
                 activeColumn={sortColumn}
                 direction={sortDirection}
                 onSort={toggleScenarioSort}
+                align="center"
               />
               <SortableTh
                 label="Metadata"
@@ -1622,6 +1611,7 @@ function MenuPageScenarioTable({
                 activeColumn={sortColumn}
                 direction={sortDirection}
                 onSort={toggleScenarioSort}
+                align="center"
               />
               <SortableTh
                 label="Issue Type"
@@ -1629,6 +1619,7 @@ function MenuPageScenarioTable({
                 activeColumn={sortColumn}
                 direction={sortDirection}
                 onSort={toggleScenarioSort}
+                align="center"
               />
               <SortableTh
                 label="Detail"
@@ -1636,6 +1627,7 @@ function MenuPageScenarioTable({
                 activeColumn={sortColumn}
                 direction={sortDirection}
                 onSort={toggleScenarioSort}
+                align="center"
               />
               <SortableTh
                 label="Technical Fix"
@@ -1643,9 +1635,10 @@ function MenuPageScenarioTable({
                 activeColumn={sortColumn}
                 direction={sortDirection}
                 onSort={toggleScenarioSort}
+                align="center"
               />
-              <th className={MENU_TABLE_HEAD_CLASS}>Auto Heal</th>
-              <th className={MENU_TABLE_HEAD_CLASS}>Heal Status</th>
+              <th className={cn(MENU_TABLE_HEAD_CLASS, "text-center")}>Auto Heal</th>
+              <th className={cn(MENU_TABLE_HEAD_CLASS, "text-center")}>Heal Status</th>
             </tr>
           </thead>
           <tbody>
@@ -1689,11 +1682,11 @@ function MenuPageScenarioTable({
                     key={scenario.id ?? scenario.scenario_id ?? `${page.url}-${index}`}
                     className="border-b border-[#E5E7EB] bg-white last:border-b-0 hover:bg-[#F9FAFB]"
                   >
-                    <td className="min-w-0 px-2.5 py-1.5 text-left">
+                    <td className="min-w-0 px-2.5 py-1.5 text-center">
                       {showHeal || showRollback ? (
                         <input
                           type="checkbox"
-                          className="h-4 w-4 cursor-pointer rounded border-gray-300 text-green-600 focus:ring-green-500 disabled:cursor-not-allowed disabled:opacity-40"
+                          className="mx-auto h-4 w-4 cursor-pointer rounded border-gray-300 text-green-600 focus:ring-green-500 disabled:cursor-not-allowed disabled:opacity-40"
                           aria-label="Select issue"
                           checked={isSelected}
                           disabled={rowHealBusy || rowRollbackBusy}
@@ -1719,19 +1712,34 @@ function MenuPageScenarioTable({
                         <span className="text-[#9AA0A6]">—</span>
                       )}
                     </td>
-                    <td className="min-w-0 px-2.5 py-1.5 text-left text-[13px] break-words text-[#202124]">
-                      {scenario.interaction_type || "—"}
+                    <td className="min-w-0 px-2.5 py-1.5 text-center text-[13px] break-words text-[#202124]">
+                      <span className="inline-flex w-full max-w-full items-center justify-center gap-1.5">
+                        <span className="min-w-0 break-words">
+                          {scenarioTypeLabel(scenario) || "—"}
+                        </span>
+                        {showTierMarkers
+                          ? (() => {
+                              const marker = resolveInteractionTierMarker(
+                                mergedAudit,
+                                interactionKeyForTierLookup(scenario)
+                              )
+                              return marker ? (
+                                <InteractionTierMarker marker={marker} />
+                              ) : null
+                            })()
+                          : null}
+                      </span>
                     </td>
-                    <td className="min-w-0 px-2.5 py-1.5 text-left text-[13px]">
+                    <td className="min-w-0 px-2.5 py-1.5 text-center text-[13px]">
                       <ClampedCell value={display.metadata} />
                     </td>
                     <td
                       className={cn(
-                        "min-w-0 px-2.5 py-1.5 text-left text-[13px] font-medium break-words",
+                        "min-w-0 px-2.5 py-1.5 text-center text-[13px] font-medium break-words",
                         issueTypeTextClass(scenario.issue_type)
                       )}
                     >
-                      <div className="flex flex-col gap-0.5">
+                      <div className="flex flex-col items-center gap-0.5">
                         <span>{scenario.issue_type || "—"}</span>
                         {scenario.status ? (
                           <span className="text-[11px] font-medium opacity-80">
@@ -1740,10 +1748,10 @@ function MenuPageScenarioTable({
                         ) : null}
                       </div>
                     </td>
-                    <td className="min-w-0 px-2.5 py-1.5 text-left text-[13px]">
+                    <td className="min-w-0 px-2.5 py-1.5 text-center text-[13px]">
                       <ClampedCell value={display.detail} />
                     </td>
-                    <td className="min-w-0 px-2.5 py-1.5 text-left text-[13px]">
+                    <td className="min-w-0 px-2.5 py-1.5 text-center text-[13px]">
                       {shouldShowScenarioTechnicalFix(scenario) &&
                       display.technicalFixAvailable &&
                       display.technicalFix ? (
@@ -1752,7 +1760,7 @@ function MenuPageScenarioTable({
                         <span className="text-[#9AA0A6]">—</span>
                       )}
                     </td>
-                    <td className="min-w-0 px-2.5 py-1.5 text-left">
+                    <td className="min-w-0 px-2.5 py-1.5 text-center">
                       {isRowRollbackInProgress && !rollbackSnapshot?.done ? (
                         (() => {
                           const progress = Math.round(rollbackSnapshot?.progress ?? 0)
@@ -1769,7 +1777,7 @@ function MenuPageScenarioTable({
                               onClick={() => heal?.onOpenRollbackProgress?.()}
                               title="Click to view rollback details"
                               className={cn(
-                                "relative h-7 w-full max-w-[7.75rem] overflow-hidden rounded-md border text-xs font-medium tabular-nums transition-colors",
+                                "relative mx-auto h-7 w-full max-w-[7.75rem] overflow-hidden rounded-md border text-xs font-medium tabular-nums transition-colors",
                                 borderClass
                               )}
                             >
@@ -1802,7 +1810,7 @@ function MenuPageScenarioTable({
                           variant="outline"
                           className={cn(
                             ROLLBACK_BUTTON_CLASS,
-                            "whitespace-nowrap",
+                            "mx-auto whitespace-nowrap",
                             rollbackRunning ||
                               (!deployConfigured && !isEditorUser) ||
                               !isSelected
@@ -1857,7 +1865,7 @@ function MenuPageScenarioTable({
                           variant="outline"
                           className={cn(
                             AUTO_HEAL_BUTTON_CLASS,
-                            "whitespace-nowrap",
+                            "mx-auto whitespace-nowrap",
                             healRunning ||
                               rowHealBusy ||
                               (!deployConfigured && !isEditorUser) ||
@@ -1898,7 +1906,7 @@ function MenuPageScenarioTable({
                         <span className="text-[#9AA0A6]">—</span>
                       )}
                     </td>
-                    <td className="min-w-0 overflow-hidden px-2.5 py-1.5 text-left">
+                    <td className="min-w-0 overflow-hidden px-2.5 py-1.5 text-center">
                       {isRowHealInProgress ? (
                         (() => {
                           const progress = Math.round(deploySnapshot?.progress ?? 0)
@@ -1917,7 +1925,7 @@ function MenuPageScenarioTable({
                               onClick={() => heal?.onOpenDeployProgress?.()}
                               title="Click to view deployment details"
                               className={cn(
-                                "relative h-7 w-full max-w-[7.75rem] overflow-hidden rounded-md border text-xs font-medium tabular-nums transition-colors",
+                                "relative mx-auto h-7 w-full max-w-[7.75rem] overflow-hidden rounded-md border text-xs font-medium tabular-nums transition-colors",
                                 borderClass
                               )}
                             >
@@ -2019,16 +2027,12 @@ function MenuPageResultsPanel({
             <th className="overflow-hidden px-2.5 py-2 text-left text-[13px] font-bold text-black text-ellipsis whitespace-nowrap">
               Unutilized
             </th>
-            <th className="overflow-hidden px-2.5 py-2 text-left text-[13px] font-bold text-black text-ellipsis whitespace-nowrap">
-              State distribution
-            </th>
           </tr>
         </thead>
         <tbody>
           {pages.map((page) => {
             const title = pageTitleFromUrl(page.url)
             const path = pagePathFromUrl(page.url)
-            const distribution = distributionFromPageCounts(page)
             return (
               <tr
                 key={page.url}
@@ -2066,9 +2070,6 @@ function MenuPageResultsPanel({
                 </td>
                 <td className="px-2.5 py-1.5 text-left text-[13px] tabular-nums text-[#202124]">
                   {formatCount(page.unutilized)}
-                </td>
-                <td className="min-w-[120px] px-2.5 py-1.5">
-                  <StateDistributionBar distribution={distribution} />
                 </td>
               </tr>
             )
@@ -2114,14 +2115,12 @@ function InlinePageLinksPanel({
             <th className="px-2.5 py-1.5 text-left text-[12px] font-bold text-black">Mistracked</th>
             <th className="px-2.5 py-1.5 text-left text-[12px] font-bold text-black">Dark Data</th>
             <th className="px-2.5 py-1.5 text-left text-[12px] font-bold text-black">Unutilized</th>
-            <th className="px-2.5 py-1.5 text-left text-[12px] font-bold text-black">State distribution</th>
           </tr>
         </thead>
         <tbody>
           {pages.map((page) => {
             const path = pagePathFromUrl(page.url)
             const title = pageTitleFromUrl(page.url)
-            const distribution = distributionFromPageCounts(page)
             return (
               <tr
                 key={page.url}
@@ -2148,9 +2147,6 @@ function InlinePageLinksPanel({
                 </td>
                 <td className="px-2.5 py-1.5 text-left text-[13px] tabular-nums text-[#202124]">
                   {formatCount(page.unutilized)}
-                </td>
-                <td className="min-w-[100px] px-2.5 py-1.5">
-                  <StateDistributionBar distribution={distribution} />
                 </td>
               </tr>
             )
@@ -2299,13 +2295,10 @@ function MenuMetricsRow({
         <td className="px-2.5 py-1.5 text-left text-[13px] tabular-nums text-[#202124]">
           {formatCount(row.unutilized)}
         </td>
-        <td className="min-w-[140px] px-2.5 py-1.5">
-          <StateDistributionBar distribution={row.state_distribution} />
-        </td>
       </tr>
       {inlinePanel ? (
         <tr className="border-b border-[#E5E7EB] bg-[#FAFBFC]">
-          <td colSpan={8} className="px-2.5 py-2">
+          <td colSpan={7} className="px-2.5 py-2">
             <div style={{ paddingLeft: Math.max(depth, 0) * TREE_COL_PX + (depth > 0 ? 20 : 0) }}>
               <InlinePageLinksPanel
                 state={inlinePanel}
@@ -2379,6 +2372,34 @@ export function AuditWebsiteMenuFirst({
         : resolveAuditElapsedSeconds(audit)
     return seconds == null || seconds <= 0 ? null : formatAuditElapsedLabel(seconds)
   }, [audit, boxes.diagnosis_duration_seconds])
+
+  const auditForTiers = useMemo(() => {
+    const existing =
+      audit?.technical_details && typeof audit.technical_details === "object"
+        ? audit.technical_details
+        : {}
+    const storedByTier = existing.interaction_scope_by_tier
+    const hasStoredByTier =
+      Boolean(storedByTier) &&
+      typeof storedByTier === "object" &&
+      Object.keys(storedByTier).length > 0
+    return {
+      ...(audit ?? {}),
+      technical_details: {
+        ...existing,
+        interaction_scope_mode:
+          existing.interaction_scope_mode || results.interaction_scope_mode || undefined,
+        interaction_scope_tier_keys:
+          Array.isArray(existing.interaction_scope_tier_keys) &&
+          existing.interaction_scope_tier_keys.length > 0
+            ? existing.interaction_scope_tier_keys
+            : results.interaction_scope_tier_keys || undefined,
+        interaction_scope_by_tier: hasStoredByTier
+          ? storedByTier
+          : results.interaction_scope_by_tier || undefined,
+      },
+    } as AnalyticsPresenceAudit
+  }, [audit, results])
 
   const tableRows = useMemo(() => {
     const rows: WebsiteMenuLabelNode[] = []
@@ -2605,7 +2626,12 @@ export function AuditWebsiteMenuFirst({
           </p>
         </div>
 
-        <MenuPageScenarioTable page={selectedPage} heal={heal} auditType={auditType} />
+        <MenuPageScenarioTable
+          page={selectedPage}
+          heal={heal}
+          auditType={auditType}
+          audit={auditForTiers}
+        />
       </div>
     )
   }
@@ -2934,19 +2960,12 @@ export function AuditWebsiteMenuFirst({
                   direction={menuSortDirection}
                   onSort={toggleMenuSort}
                 />
-                <SortableTh
-                  label="State distribution"
-                  column="state_distribution"
-                  activeColumn={menuSortColumn}
-                  direction={menuSortDirection}
-                  onSort={toggleMenuSort}
-                />
               </tr>
             </thead>
             <tbody>
               {sortedTableRows.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="px-2.5 py-6 text-center text-[13px] text-[#5F6368]">
+                  <td colSpan={7} className="px-2.5 py-6 text-center text-[13px] text-[#5F6368]">
                     {hasActiveMenuFilters
                       ? "No menu items match your filters."
                       : "No website menu sections available."}

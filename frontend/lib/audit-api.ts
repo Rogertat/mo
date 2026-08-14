@@ -36,6 +36,9 @@ export interface AuditRequest {
   audit_type?: string
   audit_types?: string[]
   interaction_scope?: string[]
+  interaction_scope_mode?: string
+  interaction_scope_tier_keys?: string[]
+  interaction_scope_by_tier?: Record<string, string[]>
   show_infrastructure_issues?: boolean
   discovery_mode?: DiscoveryMode
   /** Explicit scan type: page_scan | tag_scan | deep_scan */
@@ -186,6 +189,9 @@ export interface AnalyticsPresenceAudit {
     run_audit_last_progress_at?: string
     audit_group_id?: string
     interaction_scope?: string[]
+    interaction_scope_mode?: string
+    interaction_scope_tier_keys?: string[]
+    interaction_scope_by_tier?: Record<string, string[]>
     ran_engines?: string[]
     skipped_engines?: string[]
     show_infrastructure_issues?: boolean
@@ -298,6 +304,9 @@ export interface WebsiteMenuResults {
   boxes: WebsiteMenuBoxes
   totals?: WebsiteMenuLabelNode
   labels: WebsiteMenuLabelNode[]
+  interaction_scope_mode?: string | null
+  interaction_scope_tier_keys?: string[] | null
+  interaction_scope_by_tier?: Record<string, string[]> | null
 }
 
 /** Scenario row nested under a page in results-by-website-menu/urls */

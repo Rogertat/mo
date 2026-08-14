@@ -134,6 +134,23 @@ def build_presence_audit_technical_details(
         "show_infrastructure_issues": request.show_infrastructure_issues,
         "discovery_mode": request.discovery_mode,
     }
+    mode = str(getattr(request, "interaction_scope_mode", None) or "").strip().lower()
+    if mode:
+        details["interaction_scope_mode"] = mode
+    tier_keys = getattr(request, "interaction_scope_tier_keys", None)
+    if isinstance(tier_keys, list) and tier_keys:
+        details["interaction_scope_tier_keys"] = [
+            str(key).strip() for key in tier_keys if str(key).strip()
+        ]
+    by_tier = getattr(request, "interaction_scope_by_tier", None)
+    if isinstance(by_tier, dict) and by_tier:
+        details["interaction_scope_by_tier"] = {
+            str(tier).strip(): [
+                str(key).strip() for key in (keys or []) if str(key).strip()
+            ]
+            for tier, keys in by_tier.items()
+            if str(tier).strip()
+        }
     scan_type_value = resolve_scan_type(request)
     if scan_type_value:
         details["scan_type"] = scan_type_value

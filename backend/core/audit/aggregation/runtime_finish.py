@@ -1264,6 +1264,15 @@ async def finish_runtime_verification(
     evidence_out.pop("live_partial", None)
     technical_out.pop("live_partial", None)
 
+    for key in (
+        "interaction_scope_mode",
+        "interaction_scope_tier_keys",
+        "interaction_scope_by_tier",
+        "interaction_scope",
+    ):
+        if technical_out.get(key) is None and prior_technical.get(key) is not None:
+            technical_out[key] = prior_technical[key]
+
     scenario_rows = list(data.get("scenario_results") or [])
 
     # --- Phase C: persist terminal fields + scenario rows on a fresh session ---

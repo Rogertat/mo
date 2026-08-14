@@ -197,7 +197,11 @@ def test_labels_endpoint_returns_names_and_diagnostic_boxes():
         "boxes",
         "totals",
         "labels",
+        "interaction_scope_mode",
+        "interaction_scope_tier_keys",
+        "interaction_scope_by_tier",
     }
+    assert result["interaction_scope_mode"] is None
     assert result["totals"]["key"] == "all"
     assert result["totals"]["label"] == "All"
     assert result["totals"]["urls"] == 5
@@ -528,3 +532,75 @@ def test_serialize_preserves_and_falls_back_details():
         )
     )
     assert aep_stored_gtm["details"] == "No AEP beacon observed after this interaction."
+
+
+def test_interaction_type_uses_taxonomy_name_not_page_url():
+    stored = serialize_scenario_result(
+        SimpleNamespace(
+            id=10,
+            scenario_id="cdp_adobe_page_load",
+            scenario_title="Adobe Analytics Page Load",
+            status="FAIL",
+            details="No Adobe Analytics page view beacon observed after load.",
+            ui_details=None,
+            recommendation="",
+            evidence=[],
+            source_url="https://xerago.ai/",
+            interaction_filter_key="page_load",
+            category=None,
+            element_metadata={
+                "control_label": "https://xerago.ai/",
+                "label": "https://xerago.ai/",
+            },
+        )
+    )
+    assert stored["interaction_type"] == "Page Load"
+    assert stored["interaction_filter_key"] == "page_load"
+    assert stored["interaction_type"] != "https://xerago.ai/"
+
+
+def test_interaction_type_infers_page_load_when_filter_key_missing():
+    stored = serialize_scenario_result(
+        SimpleNamespace(
+            id=11,
+            scenario_id="cdp_adobe_page_load",
+            scenario_title="Adobe Analytics Page Load",
+            status="FAIL",
+            details="No Adobe Analytics page view beacon observed after load.",
+            ui_details=None,
+            recommendation="",
+            evidence=[],
+            source_url="https://xerago.ai/",
+            interaction_filter_key=None,
+            category=None,
+            element_metadata={"control_label": "https://xerago.ai/"},
+        )
+    )
+    assert stored["interaction_type"] == "Page Load"
+    assert stored["interaction_filter_key"] == "page_load"
+
+
+def test_website_menu_labels_include_tier_scope_snapshot():
+    from datetime import datetime, timezone
+
+    audit = SimpleNamespace(
+        url="https://www.xerago.ai/",
+        health_score=7,
+        overall_status="COMPLETED",
+        created_date=datetime(2026, 8, 13, 3, 2, 47, tzinfo=timezone.utc),
+        evidence_summary={"total_pages_scanned": 1},
+        technical_details={
+            "interaction_scope_mode": "tier",
+            "interaction_scope_tier_keys": ["tier_1"],
+            "interaction_scope_by_tier": {"tier_1": ["page_load"]},
+        },
+    )
+    result = build_website_menu_labels(
+        audit_id=99,
+        audit_url="https://www.xerago.ai/",
+        scenarios=_sample_scenarios(),
+        audit=audit,
+    )
+    assert result["interaction_scope_mode"] == "tier"
+    assert result["interaction_scope_tier_keys"] == ["tier_1"]
+    assert result["interaction_scope_by_tier"] == {"tier_1": ["page_load"]}

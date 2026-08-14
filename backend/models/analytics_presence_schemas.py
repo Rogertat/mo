@@ -135,6 +135,18 @@ class AnalyticsPresenceAuditRequest(BaseModel):
         None,
         description="Subset of interaction_filter_key values; omit to run all interaction checks",
     )
+    interaction_scope_mode: Optional[str] = Field(
+        None,
+        description="default | tier — how the interaction catalog was chosen at audit start",
+    )
+    interaction_scope_tier_keys: Optional[List[str]] = Field(
+        None,
+        description="Selected tier keys when interaction_scope_mode is tier",
+    )
+    interaction_scope_by_tier: Optional[Dict[str, List[str]]] = Field(
+        None,
+        description="Per-tier interaction_filter_key lists for T1/T2/T3/NR markers",
+    )
     show_infrastructure_issues: bool = Field(
         False,
         description="When false, infrastructure/Page Load rows are hidden in results UI",
