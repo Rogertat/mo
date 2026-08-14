@@ -8,7 +8,6 @@ import {
   parseInteractionLabel,
   toPlainDisplayLabel,
   buildClickMetadataSummary,
-  buildAepMetadataSummary,
   buildScopedInteractionMetadataSummary,
   resolveExpectedEventNameForRow,
   buildStructuredElementMetadata,

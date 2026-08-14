@@ -883,14 +883,15 @@ export function isAlreadyRolledBackMessage(message: string): boolean {
 }
 
 export function isImplementationNotFoundMessage(message: string): boolean {
-  return /implementation[\s'"]+[^'"]*[\s'"]+was not found/i.test(message) ||
-    /implementation not found/i.test(message)
+  const lower = message.toLowerCase()
+  if (lower.includes("implementation not found")) return true
+  return /implementation[\s'"]{1,10}[^'"]{0,200}[\s'"]{1,10}was not found/i.test(message)
 }
 
 function isBackendHealDeployRollbackReady(item: Record<string, unknown>): boolean {
   const manifest =
-    (item.deploy_manifest as Record<string, unknown> | undefined) ||
-    (item.heal_manifest as Record<string, unknown> | undefined) ||
+    (item.deploy_manifest as Record<string, unknown> | undefined) ??
+    (item.heal_manifest as Record<string, unknown> | undefined) ??
     {}
   const deployStatus = asString(manifest.deploy_status).toLowerCase()
   const completedAt = asString(item.completed_at)
@@ -1358,11 +1359,11 @@ function buildHistoryMergedRecord(options: {
 
   let implementationId: string | undefined
   if (preserveLocalActiveHeal) implementationId = prior?.implementationId
-  else if (!effectiveRolledBack) implementationId = ctx.implId || prior?.implementationId
+  else if (!effectiveRolledBack) implementationId = ctx.implId ?? prior?.implementationId
 
   return {
-    rowKey: prior?.rowKey || rowKey,
-    url: prior?.url || url,
+    rowKey: prior?.rowKey ?? rowKey,
+    url: prior?.url ?? url,
     issueTypes: preferList(prior?.issueTypes, ctx.issueTypes),
     categories: preferList(prior?.categories, ctx.categories),
     scenarioIds: preferList(prior?.scenarioIds, ctx.scenarioIds),
@@ -1905,8 +1906,8 @@ function buildAepMergedRowRecord(options: {
     )
 
   let record: AuditHealRecord = {
-    rowKey: prior?.rowKey || rowKey,
-    url: prior?.url || url,
+    rowKey: prior?.rowKey ?? rowKey,
+    url: prior?.url ?? url,
     issueTypes: preferList(prior?.issueTypes, ctx.issueTypes),
     categories: preferList(prior?.categories, ctx.categories),
     scenarioIds: scenarioSegment ? [scenarioSegment] : prior?.scenarioIds ?? [],
@@ -1923,7 +1924,7 @@ function buildAepMergedRowRecord(options: {
     afterCategoryScore: prior?.afterCategoryScore,
     categoryScoreDelta: prior?.categoryScoreDelta,
     verificationAuditId: prior?.verificationAuditId,
-    implementationId: effectiveRolledBack ? undefined : ctx.implId || prior?.implementationId,
+    implementationId: effectiveRolledBack ? undefined : ctx.implId ?? prior?.implementationId,
     rolledBack: effectiveRolledBack,
     rolledBackAt: rolledBackAtValue(
       effectiveRolledBack,

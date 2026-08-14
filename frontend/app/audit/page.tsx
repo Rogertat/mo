@@ -95,7 +95,7 @@ export default function AuditPage() {
   const [view, setView] = useState<"dashboard" | "checking" | "loading" | "results">(
     initialView
   )
-  const [isCheckingAuditStatus, setIsCheckingAuditStatus] = useState(false)
+  const [, setIsCheckingAuditStatus] = useState(false)
   // True when the user opened the Results page via "Live Result" while the audit is still running.
   const [isLiveResults, setIsLiveResults] = useState(false)
   const [selectedProject, setSelectedProject] = useState<any>(null)
@@ -610,7 +610,6 @@ export default function AuditPage() {
               setWizardInitialManualUrls(requestedUrls.slice(0, 100))
               setWizardInitialDepth("manual_entry")
             }
-            syncedAuditTypesFromPriorSession = true
             setShowDepthDialog(true)
             return
           } else if (priorAuditTypes.length > 0) {

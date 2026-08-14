@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react"
 import { Plus } from "lucide-react"
+import { stripWrappingUnderscores } from "@/lib/safe-string"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import {
@@ -60,11 +61,9 @@ function emptyForm(): AddInteractionFilterInput {
 }
 
 function slugify(value: string): string {
-  return value
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "_")
-    .replace(/(?:^_+|_+$)/g, "")
+  return stripWrappingUnderscores(
+    value.trim().toLowerCase().replace(/[^a-z0-9]{1,50}/g, "_")
+  )
 }
 
 export function AddInteractionFilterDialog({

@@ -21,7 +21,7 @@ export function duplicateDomainToolConflictMessage(error: unknown): string {
 /** Extract project_id from backend duplicate detail when present. */
 export function duplicateDomainToolExistingProjectId(error: unknown): number | null {
   if (!(error instanceof ApiError)) return null
-  const match = String(error.message || "").match(/project_id=(\d+)/i)
+  const match = /project_id=(\d+)/i.exec(String(error.message || ""))
   if (!match) return null
   const id = Number(match[1])
   return Number.isFinite(id) && id > 0 ? id : null

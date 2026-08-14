@@ -89,7 +89,7 @@ export default function AuditControllerPage() {
   const analyticsTool = searchParams.get("analyticsTool") ?? ""
   const noAnalytics = isNoAnalyticsTool(analyticsTool)
 
-  const [targetUrl, setTargetUrl] = useState<string>(initialTargetUrl)
+  const [targetUrl] = useState<string>(initialTargetUrl)
   const [scheduleType, setScheduleType] = useState<"once" | "interval_days">("once")
   const [runAt, setRunAt] = useState<string>("")
   const [intervalDays, setIntervalDays] = useState<number>(7)

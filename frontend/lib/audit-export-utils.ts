@@ -562,12 +562,13 @@ export function transformAuditData(
 }
 
 function extractUrlFromEvidenceItem(item: string): string | null {
-  if (!item.includes('__METADATA_SOURCE_URL__:')) return null;
-  const match = item.match(/__METADATA_SOURCE_URL__:(.+?)__/);
-  if (match?.[1]) return match[1];
-  const altMatch = item.match(/__METADATA_SOURCE_URL__:(.+)/);
-  if (altMatch?.[1]) return altMatch[1].replace(/__$/, '');
-  return null;
+  const marker = "__METADATA_SOURCE_URL__:";
+  const start = item.indexOf(marker);
+  if (start < 0) return null;
+  const rest = item.slice(start + marker.length);
+  const end = rest.indexOf("__");
+  if (end >= 0) return rest.slice(0, end);
+  return rest.endsWith("__") ? rest.slice(0, -2) : rest;
 }
 
 function extractSourceUrlFromEvidence(

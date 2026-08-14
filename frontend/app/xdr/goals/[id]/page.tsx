@@ -18,7 +18,6 @@ import {
   Edit,
   Loader2,
 } from "lucide-react";
-import { Link } from "react-router-dom";
 import { useState, useEffect, useMemo, useRef } from "react";
 import { Input } from "@/components/ui/input";
 import {
@@ -35,7 +34,7 @@ import {
   IdentityNamespaceSelector,
   type IdentityNamespaceSelection,
 } from "@/components/identity-namespace-selector";
-import { useParams, useSearchParams, useNavigate } from "react-router-dom";
+import { Link, useParams, useSearchParams, useNavigate } from "react-router-dom";
 import { useRegionalTime } from "@/context/regional-time-context";
 import {
   getProjectById,
@@ -1296,6 +1295,25 @@ function eventNameFromDbEvents(metric: any, events: any[]): string {
   return String(dbEvent?.datalayer_event_name ?? "").trim()
 }
 
+function dimensionNameToLower(d: { dimension_name?: unknown } | null | undefined): string {
+  return String(d?.dimension_name ?? "").toLowerCase()
+}
+
+function resolveGtmContextWrapperFallback(
+  metric: { metric_name?: unknown },
+  dimensions: ReadonlyArray<{ dimension_name?: unknown }> | undefined,
+  contextWrapper: string
+): string {
+  const metricName = String(metric.metric_name ?? "").toLowerCase()
+  const dimNames = (dimensions ?? []).map(dimensionNameToLower).join(" ")
+  if (metricName.includes("form") || dimNames.includes("form")) return "form"
+  if (metricName.includes("internal campaign") || dimNames.includes("internal campaign")) {
+    return "internalCampaign"
+  }
+  if (metricName.includes("search") || dimNames.includes("search")) return "search"
+  return contextWrapper || "data"
+}
+
 function gtmKeyForDimensionName(
   dimensionName: string,
   isInternalCampaign: boolean
@@ -1443,11 +1461,6 @@ export default function GoalDefinition() {
     const raw = typeof project?.analyticsTool === "string" ? project.analyticsTool : "";
     setEffectiveAnalyticsTool(raw);
   }, [project?.analyticsTool]);
-
-  const isNoAnalyticsProject = useMemo(() => {
-    const tool = String(effectiveAnalyticsTool ?? "").trim().toLowerCase();
-    return tool === "" || tool === "no analytics" || tool === "no analytics implementation";
-  }, [effectiveAnalyticsTool]);
 
   const handleAnalyticsToolForGoalsChange = async (toolValue: string) => {
     if (!project) return;
@@ -4968,16 +4981,7 @@ const generateDatalayerDoc = async (
 
       const resolvedContextWrapper =
         isGtm && (!contextWrapper || contextWrapper === "data")
-          ? (() => {
-              const metricName = String(metric.metric_name ?? "").toLowerCase();
-              const dimNames = (kpiData.dimensions ?? [])
-                .map((d: any) => String(d?.dimension_name ?? "").toLowerCase())
-                .join(" ");
-              if (metricName.includes("form") || dimNames.includes("form")) return "form";
-              if (metricName.includes("internal campaign") || dimNames.includes("internal campaign")) return "internalCampaign";
-              if (metricName.includes("search") || dimNames.includes("search")) return "search";
-              return "data";
-            })()
+          ? resolveGtmContextWrapperFallback(metric, kpiData.dimensions, contextWrapper)
           : contextWrapper;
 
       // Build the datalayer object dynamically

@@ -8,7 +8,7 @@ import { useWhiteLabel } from "@/components/white-label/provider"
 
 function imgUrl(mod: string | { default?: string; src?: string }): string {
   if (typeof mod === "string") return mod
-  return mod.default || mod.src || ""
+  return mod.default ?? mod.src ?? ""
 }
 
 /**

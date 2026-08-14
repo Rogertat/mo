@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import { getEnvironmentInfo, API_CONFIG, normalizeApiBaseUrl, normalizePythonApiRoot } from '@/lib/api-config';
+import { API_CONFIG, normalizeApiBaseUrl, normalizePythonApiRoot } from '@/lib/api-config';
 
 interface ApiConfig {
   baseUrl: string;

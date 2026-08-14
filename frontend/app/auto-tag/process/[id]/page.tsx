@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useRegionalTime } from "@/context/regional-time-context";
-import { useParams, useSearchParams, useNavigate } from "react-router-dom";
+import { Link, useParams, useSearchParams, useNavigate } from "react-router-dom";
 import {
   Card,
   CardContent,
@@ -34,7 +34,6 @@ import {
 } from "@/lib/api/autotag-api";
 import { isStepMocked, MOCK_BADGE_LABEL } from "@/lib/deploy-step-view";
 import { deployBannerState } from "@/lib/aep-preflight-banner";
-import { Link } from "react-router-dom";
 import { Label } from "@/components/ui/label";
 import {
   Dialog,

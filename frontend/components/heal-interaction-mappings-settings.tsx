@@ -43,6 +43,73 @@ function joinCsv(values: readonly string[] | undefined): string {
   return (values || []).join(", ")
 }
 
+function normalizeScenarioIdLines(value: string): string[] {
+  return value
+    .split("\n")
+    .map((line) => line.trim().toLowerCase())
+    .filter(Boolean)
+}
+
+function renameStringMapKey(
+  map: Record<string, string> | undefined,
+  oldKey: string,
+  newKey: string,
+  value: string
+): Record<string, string> {
+  const next = { ...(map || {}) }
+  delete next[oldKey]
+  if (newKey.trim()) next[newKey.trim()] = value
+  return next
+}
+
+function setStringMapValue(
+  map: Record<string, string> | undefined,
+  key: string,
+  value: string
+): Record<string, string> {
+  return { ...(map || {}), [key]: value }
+}
+
+function deleteStringMapKey(
+  map: Record<string, string> | undefined,
+  key: string
+): Record<string, string> {
+  const next = { ...(map || {}) }
+  delete next[key]
+  return next
+}
+
+function renameStringListMapKey(
+  map: Record<string, readonly string[]> | undefined,
+  oldKey: string,
+  newKey: string,
+  value: readonly string[],
+  normalizeKey: (key: string) => string = (key) => key.trim()
+): Record<string, string[]> {
+  const next: Record<string, string[]> = { ...(map || {}) } as Record<string, string[]>
+  delete next[oldKey]
+  const normalized = normalizeKey(newKey)
+  if (normalized) next[normalized] = [...value]
+  return next
+}
+
+function setStringListMapValue(
+  map: Record<string, readonly string[]> | undefined,
+  key: string,
+  value: readonly string[]
+): Record<string, string[]> {
+  return { ...((map || {}) as Record<string, string[]>), [key]: [...value] }
+}
+
+function deleteStringListMapKey(
+  map: Record<string, readonly string[]> | undefined,
+  key: string
+): Record<string, string[]> {
+  const next: Record<string, string[]> = { ...(map || {}) } as Record<string, string[]>
+  delete next[key]
+  return next
+}
+
 function emptyPayload(): HealInteractionMappingsApiPayload {
   return {
     interaction_trigger_types: {},
@@ -146,6 +213,146 @@ export function HealInteractionMappingsSettings() {
     })
   }
 
+  const renameIssueTypeKey = (issueType: string, newKey: string, interaction: string) => {
+    setPayload((current) => ({
+      ...current,
+      issue_type_to_interaction: renameStringMapKey(
+        current.issue_type_to_interaction,
+        issueType,
+        newKey,
+        interaction
+      ),
+    }))
+  }
+
+  const setIssueTypeInteraction = (issueType: string, interaction: string) => {
+    setPayload((current) => ({
+      ...current,
+      issue_type_to_interaction: setStringMapValue(
+        current.issue_type_to_interaction,
+        issueType,
+        interaction
+      ),
+    }))
+  }
+
+  const removeIssueTypeRow = (issueType: string) => {
+    setPayload((current) => ({
+      ...current,
+      issue_type_to_interaction: deleteStringMapKey(
+        current.issue_type_to_interaction,
+        issueType
+      ),
+    }))
+  }
+
+  const renameFormPhaseKey = (phase: string, newKey: string, triggers: readonly string[]) => {
+    setPayload((current) => ({
+      ...current,
+      form_phase_trigger_types: renameStringListMapKey(
+        current.form_phase_trigger_types,
+        phase,
+        newKey,
+        triggers
+      ),
+    }))
+  }
+
+  const setFormPhaseTriggers = (phase: string, triggersCsv: string) => {
+    setPayload((current) => ({
+      ...current,
+      form_phase_trigger_types: setStringListMapValue(
+        current.form_phase_trigger_types,
+        phase,
+        splitCsv(triggersCsv)
+      ),
+    }))
+  }
+
+  const removeFormPhaseRow = (phase: string) => {
+    setPayload((current) => ({
+      ...current,
+      form_phase_trigger_types: deleteStringListMapKey(
+        current.form_phase_trigger_types,
+        phase
+      ),
+    }))
+  }
+
+  const renamePathRootKey = (interaction: string, newKey: string, roots: readonly string[]) => {
+    setPayload((current) => ({
+      ...current,
+      path_roots_by_interaction: renameStringListMapKey(
+        current.path_roots_by_interaction,
+        interaction,
+        newKey,
+        roots
+      ),
+    }))
+  }
+
+  const setPathRootValues = (interaction: string, rootsCsv: string) => {
+    setPayload((current) => ({
+      ...current,
+      path_roots_by_interaction: setStringListMapValue(
+        current.path_roots_by_interaction,
+        interaction,
+        splitCsv(rootsCsv)
+      ),
+    }))
+  }
+
+  const removePathRootRow = (interaction: string) => {
+    setPayload((current) => ({
+      ...current,
+      path_roots_by_interaction: deleteStringListMapKey(
+        current.path_roots_by_interaction,
+        interaction
+      ),
+    }))
+  }
+
+  const renameScenarioKey = (scenarioId: string, newKey: string, issueTypes: readonly string[]) => {
+    setPayload((current) => ({
+      ...current,
+      scenario_issue_types: renameStringListMapKey(
+        current.scenario_issue_types,
+        scenarioId,
+        newKey,
+        issueTypes,
+        (key) => key.trim().toLowerCase()
+      ),
+    }))
+  }
+
+  const setScenarioIssueTypes = (scenarioId: string, issueTypesCsv: string) => {
+    setPayload((current) => ({
+      ...current,
+      scenario_issue_types: setStringListMapValue(
+        current.scenario_issue_types,
+        scenarioId,
+        splitCsv(issueTypesCsv)
+      ),
+    }))
+  }
+
+  const removeScenarioRow = (scenarioId: string) => {
+    setPayload((current) => ({
+      ...current,
+      scenario_issue_types: deleteStringListMapKey(
+        current.scenario_issue_types,
+        scenarioId
+      ),
+    }))
+  }
+
+  const setLaunchInfrastructureScenarioIds = (value: string) => {
+    setPayload((current) => ({
+      ...current,
+      launch_infrastructure_scenario_ids: normalizeScenarioIdLines(value),
+    }))
+  }
+
   const renderInteractionTriggers = () => {
     const rows = Object.entries(payload.interaction_trigger_types || {})
     return (
@@ -228,30 +435,14 @@ export function HealInteractionMappingsSettings() {
                 <TableCell>
                   <Input
                     value={issueType}
-                    onChange={(e) => {
-                      const newKey = e.target.value
-                      setPayload((current) => {
-                        const next = { ...(current.issue_type_to_interaction || {}) }
-                        delete next[issueType]
-                        if (newKey.trim()) next[newKey.trim()] = interaction
-                        return { ...current, issue_type_to_interaction: next }
-                      })
-                    }}
+                    onChange={(e) => renameIssueTypeKey(issueType, e.target.value, interaction)}
                   />
                 </TableCell>
                 <TableCell>
                   <Input
                     list="heal-interaction-options"
                     value={interaction}
-                    onChange={(e) =>
-                      setPayload((current) => ({
-                        ...current,
-                        issue_type_to_interaction: {
-                          ...(current.issue_type_to_interaction || {}),
-                          [issueType]: e.target.value,
-                        },
-                      }))
-                    }
+                    onChange={(e) => setIssueTypeInteraction(issueType, e.target.value)}
                   />
                 </TableCell>
                 <TableCell>
@@ -259,13 +450,7 @@ export function HealInteractionMappingsSettings() {
                     type="button"
                     variant="ghost"
                     size="icon"
-                    onClick={() =>
-                      setPayload((current) => {
-                        const next = { ...(current.issue_type_to_interaction || {}) }
-                        delete next[issueType]
-                        return { ...current, issue_type_to_interaction: next }
-                      })
-                    }
+                    onClick={() => removeIssueTypeRow(issueType)}
                   >
                     <Trash2 className="h-4 w-4 text-destructive" />
                   </Button>
@@ -321,29 +506,13 @@ export function HealInteractionMappingsSettings() {
                 <TableCell>
                   <Input
                     value={phase}
-                    onChange={(e) => {
-                      const newKey = e.target.value
-                      setPayload((current) => {
-                        const next = { ...(current.form_phase_trigger_types || {}) }
-                        delete next[phase]
-                        if (newKey.trim()) next[newKey.trim()] = triggers
-                        return { ...current, form_phase_trigger_types: next }
-                      })
-                    }}
+                    onChange={(e) => renameFormPhaseKey(phase, e.target.value, triggers)}
                   />
                 </TableCell>
                 <TableCell>
                   <Input
                     value={joinCsv(triggers)}
-                    onChange={(e) =>
-                      setPayload((current) => ({
-                        ...current,
-                        form_phase_trigger_types: {
-                          ...(current.form_phase_trigger_types || {}),
-                          [phase]: splitCsv(e.target.value),
-                        },
-                      }))
-                    }
+                    onChange={(e) => setFormPhaseTriggers(phase, e.target.value)}
                   />
                 </TableCell>
                 <TableCell>
@@ -351,13 +520,7 @@ export function HealInteractionMappingsSettings() {
                     type="button"
                     variant="ghost"
                     size="icon"
-                    onClick={() =>
-                      setPayload((current) => {
-                        const next = { ...(current.form_phase_trigger_types || {}) }
-                        delete next[phase]
-                        return { ...current, form_phase_trigger_types: next }
-                      })
-                    }
+                    onClick={() => removeFormPhaseRow(phase)}
                   >
                     <Trash2 className="h-4 w-4 text-destructive" />
                   </Button>
@@ -408,29 +571,13 @@ export function HealInteractionMappingsSettings() {
                 <TableCell>
                   <Input
                     value={interaction}
-                    onChange={(e) => {
-                      const newKey = e.target.value
-                      setPayload((current) => {
-                        const next = { ...(current.path_roots_by_interaction || {}) }
-                        delete next[interaction]
-                        if (newKey.trim()) next[newKey.trim()] = roots
-                        return { ...current, path_roots_by_interaction: next }
-                      })
-                    }}
+                    onChange={(e) => renamePathRootKey(interaction, e.target.value, roots)}
                   />
                 </TableCell>
                 <TableCell>
                   <Input
                     value={joinCsv(roots)}
-                    onChange={(e) =>
-                      setPayload((current) => ({
-                        ...current,
-                        path_roots_by_interaction: {
-                          ...(current.path_roots_by_interaction || {}),
-                          [interaction]: splitCsv(e.target.value),
-                        },
-                      }))
-                    }
+                    onChange={(e) => setPathRootValues(interaction, e.target.value)}
                     placeholder="form, formfield"
                   />
                 </TableCell>
@@ -439,13 +586,7 @@ export function HealInteractionMappingsSettings() {
                     type="button"
                     variant="ghost"
                     size="icon"
-                    onClick={() =>
-                      setPayload((current) => {
-                        const next = { ...(current.path_roots_by_interaction || {}) }
-                        delete next[interaction]
-                        return { ...current, path_roots_by_interaction: next }
-                      })
-                    }
+                    onClick={() => removePathRootRow(interaction)}
                   >
                     <Trash2 className="h-4 w-4 text-destructive" />
                   </Button>
@@ -496,29 +637,13 @@ export function HealInteractionMappingsSettings() {
                 <TableCell>
                   <Input
                     value={scenarioId}
-                    onChange={(e) => {
-                      const newKey = e.target.value.trim().toLowerCase()
-                      setPayload((current) => {
-                        const next = { ...(current.scenario_issue_types || {}) }
-                        delete next[scenarioId]
-                        if (newKey) next[newKey] = issueTypes
-                        return { ...current, scenario_issue_types: next }
-                      })
-                    }}
+                    onChange={(e) => renameScenarioKey(scenarioId, e.target.value, issueTypes)}
                   />
                 </TableCell>
                 <TableCell>
                   <Input
                     value={joinCsv(issueTypes)}
-                    onChange={(e) =>
-                      setPayload((current) => ({
-                        ...current,
-                        scenario_issue_types: {
-                          ...(current.scenario_issue_types || {}),
-                          [scenarioId]: splitCsv(e.target.value),
-                        },
-                      }))
-                    }
+                    onChange={(e) => setScenarioIssueTypes(scenarioId, e.target.value)}
                     placeholder="Button / CTA"
                   />
                 </TableCell>
@@ -527,13 +652,7 @@ export function HealInteractionMappingsSettings() {
                     type="button"
                     variant="ghost"
                     size="icon"
-                    onClick={() =>
-                      setPayload((current) => {
-                        const next = { ...(current.scenario_issue_types || {}) }
-                        delete next[scenarioId]
-                        return { ...current, scenario_issue_types: next }
-                      })
-                    }
+                    onClick={() => removeScenarioRow(scenarioId)}
                   >
                     <Trash2 className="h-4 w-4 text-destructive" />
                   </Button>
@@ -574,15 +693,7 @@ export function HealInteractionMappingsSettings() {
           id="infra-scenarios"
           rows={8}
           value={(payload.launch_infrastructure_scenario_ids || []).join("\n")}
-          onChange={(e) =>
-            setPayload((current) => ({
-              ...current,
-              launch_infrastructure_scenario_ids: e.target.value
-                .split("\n")
-                .map((line) => line.trim().toLowerCase())
-                .filter(Boolean),
-            }))
-          }
+          onChange={(e) => setLaunchInfrastructureScenarioIds(e.target.value)}
         />
       </div>
       <Separator />

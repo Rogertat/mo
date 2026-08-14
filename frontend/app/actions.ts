@@ -1191,34 +1191,8 @@ export async function getAutotagStats() {
 }
 
 // Add the missing updateProjectTagConfig function
-export async function updateProjectTagConfig(projectId: number, formData: FormData) {
+export async function updateProjectTagConfig(_projectId: number, _formData: FormData) {
   try {
-    // Extract form data
-    const bearerToken = formData.get('bearerToken') as string;
-    const organizationId = formData.get('organizationId') as string;
-    const companyId = formData.get('companyId') as string;
-    const secretKey = formData.get('secretKey') as string;
-    const propertyName = formData.get('propertyName') as string;
-    const reportSuiteName1 = formData.get('reportSuiteName1') as string;
-    const reportSuiteName2 = formData.get('reportSuiteName2') as string;
-    const dataLayerName = formData.get('dataLayerName') as string;
-
-    // Create the update data object
-    const updateData = {
-      analyticsToolCredentials: {
-        bearerToken,
-        organizationId,
-        companyId,
-        secretKey,
-      },
-      tagConfig: {
-        propertyName,
-        reportSuiteName1,
-        reportSuiteName2,
-        dataLayerName,
-      },
-    };
-
     return {
       success: true,
       message: "Project tag configuration updated successfully!",

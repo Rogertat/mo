@@ -96,8 +96,8 @@ export function categoryIdentity(entry: Pick<InteractionManagementEntry, "catego
   key: string
   label: string
 } {
-  const label = (entry.category || "").trim() || UNCATEGORIZED_LABEL
-  let key = (entry.category_key || "").trim()
+  const label = (entry.category ?? "").trim() || UNCATEGORIZED_LABEL
+  let key = (entry.category_key ?? "").trim()
   if (!key) {
     key =
       label === UNCATEGORIZED_LABEL

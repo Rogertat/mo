@@ -172,12 +172,13 @@ export function autoSelectDatastreamId(datastreams: AepDatastreamOption[]): stri
 }
 
 function normalizeMatchName(value: string): string {
-  return value
-    .toLowerCase()
-    .trim()
-    .replace(/\s+/g, " ")
-    .replace(/\s*-\s*datastream$/i, "")
-    .replace(/\s*datastream$/i, "")
+  let next = value.toLowerCase().trim()
+  next = next.replace(/\s{1,50}/g, " ")
+  const lower = next
+  if (lower.endsWith(" - datastream")) return next.slice(0, -" - datastream".length).trim()
+  if (lower.endsWith("- datastream")) return next.slice(0, -"- datastream".length).trim()
+  if (lower.endsWith(" datastream")) return next.slice(0, -" datastream".length).trim()
+  return next
 }
 
 /** Tokens from Launch property names such as `01|example.com|web`. */
