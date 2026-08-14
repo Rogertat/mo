@@ -141,20 +141,5 @@ export function matchScenarioUrlToRequestedBucket(
     if (auditUrlsEquivalent(candidate, normalized)) return candidate
   }
 
-  try {
-    const scenarioHost = new URL(normalized).hostname.replace(/^www\./, "").toLowerCase()
-    for (const raw of requestedUrls) {
-      const candidate = normalizeAuditUrl(raw)
-      const host = new URL(candidate).hostname.replace(/^www\./, "").toLowerCase()
-      if (host === scenarioHost) return candidate
-    }
-  } catch {
-    // ignore parse errors
-  }
-
-  if (requestedUrls.length === 1) {
-    return normalizeAuditUrl(requestedUrls[0])
-  }
-
   return null
 }
