@@ -17,18 +17,19 @@ export function AuditConfigWizardStepper({
   className,
 }: AuditConfigWizardStepperProps) {
   return (
-    <div className={cn("flex items-center justify-center gap-0", className)}>
+    <div className={cn("flex items-start justify-end", className)}>
       {STEPS.map((label, index) => {
         const stepNumber = (index + 1) as AuditConfigWizardPhase
         const isComplete = stepNumber < activePhase
         const isActive = stepNumber === activePhase
+        const isLast = index === STEPS.length - 1
 
         return (
-          <div key={label} className="flex items-center">
-            <div className="flex items-center gap-2">
+          <div key={label} className="flex items-start">
+            <div className="flex min-w-[4.5rem] flex-col items-center gap-1.5 sm:min-w-[5.75rem]">
               <div
                 className={cn(
-                  "flex h-7 w-7 items-center justify-center rounded-full text-xs font-semibold transition-colors",
+                  "flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-semibold transition-colors",
                   isComplete && "bg-[#249E5E] text-white",
                   isActive && "bg-[#1B7A49] text-white",
                   !isComplete && !isActive && "bg-gray-200 text-gray-500"
@@ -38,17 +39,17 @@ export function AuditConfigWizardStepper({
               </div>
               <span
                 className={cn(
-                  "text-sm font-medium whitespace-nowrap",
+                  "whitespace-nowrap px-0.5 text-center text-xs font-medium leading-tight sm:text-sm",
                   isActive || isComplete ? "text-gray-900" : "text-gray-400"
                 )}
               >
                 {label}
               </span>
             </div>
-            {index < STEPS.length - 1 ? (
+            {!isLast ? (
               <div
                 className={cn(
-                  "mx-3 h-px w-10 sm:w-14",
+                  "mt-3.5 h-px w-5 shrink-0 sm:w-8",
                   stepNumber < activePhase ? "bg-[#249E5E]" : "bg-gray-200"
                 )}
               />
