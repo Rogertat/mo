@@ -860,9 +860,18 @@ function ClampedCell({
   )
 }
 
+function isNotPresentScenario(
+  scenario: Pick<WebsiteMenuUrlScenario, "status" | "issue_type">
+): boolean {
+  const status = String(scenario.status ?? "").trim().toUpperCase()
+  const issueType = String(scenario.issue_type ?? "").trim().toLowerCase()
+  return status === "INFO" || issueType === "not present"
+}
+
 function shouldShowScenarioTechnicalFix(scenario: WebsiteMenuUrlScenario): boolean {
   const status = String(scenario.status ?? "").toUpperCase()
   if (status === "PASS" || status === "PASSED" || status === "SUCCESS") return false
+  if (isNotPresentScenario(scenario)) return false
   const issue = String(scenario.issue_type ?? "").toLowerCase()
   if (issue.includes("accurate")) return false
   return true
@@ -908,7 +917,7 @@ function MenuPageScenarioTable({
         ? technical.interaction_scope_by_tier
         : null
     const hasStored =
-      Boolean(stored) && typeof stored === "object" && Object.keys(stored).length > 0
+      stored != null && Object.keys(stored).length > 0
     if (hasStored) {
       setLiveByTier(null)
       return
@@ -963,11 +972,16 @@ function MenuPageScenarioTable({
     heal?.connectDisabledTitle ||
     "Connect your analytics platform in Configuration → App Integrations to use Auto Heal."
 
+  const presentScenarios = useMemo(
+    () => (page.scenarios ?? []).filter((scenario) => !isNotPresentScenario(scenario)),
+    [page.scenarios]
+  )
+
   const filterOptions = useMemo(() => {
     const issueTypes = new Set<string>()
     const statuses = new Set<string>()
     const interactionTypes = new Set<string>()
-    for (const scenario of page.scenarios ?? []) {
+    for (const scenario of presentScenarios) {
       const issueType = String(scenario.issue_type ?? "").trim()
       const status = String(scenario.status ?? "").trim()
       const interactionType = scenarioTypeLabel(scenario)
@@ -980,7 +994,7 @@ function MenuPageScenarioTable({
       statuses: [...statuses].sort((a, b) => compareText(a, b)),
       interactionTypes: [...interactionTypes].sort((a, b) => compareText(a, b)),
     }
-  }, [page.scenarios, filterLabelsReady])
+  }, [presentScenarios, filterLabelsReady])
 
   const hasActiveScenarioFilters =
     scenarioSearch.trim().length > 0 ||
@@ -1011,13 +1025,14 @@ function MenuPageScenarioTable({
 
   const scenarioEntries = useMemo(() => {
     const query = scenarioSearch.trim().toLowerCase()
-    const entries = (page.scenarios ?? [])
+    const entries = presentScenarios
       .map((scenario, index) => ({
         scenario,
         index,
         rowKey: scenarioRowKey(scenario, index),
       }))
       .filter(({ scenario }) => {
+        if (isNotPresentScenario(scenario)) return false
         if (issueTypeFilters.length > 0) {
           const issueType = String(scenario.issue_type ?? "").trim()
           if (!issueTypeFilters.includes(issueType)) return false
@@ -1085,7 +1100,7 @@ function MenuPageScenarioTable({
     heal?.deployPlatform,
     interactionTypeFilters,
     issueTypeFilters,
-    page.scenarios,
+    presentScenarios,
     page.url,
     scenarioSearch,
     sortColumn,
@@ -1271,10 +1286,10 @@ function MenuPageScenarioTable({
           <div className="flex flex-col items-start justify-between gap-3 sm:flex-row sm:items-center">
             <p className="text-sm text-[#5F6368]">
               {scenarioEntries.length}
-              {(page.scenarios?.length ?? 0) !== scenarioEntries.length
-                ? ` of ${page.scenarios?.length ?? 0}`
+              {presentScenarios.length !== scenarioEntries.length
+                ? ` of ${presentScenarios.length}`
                 : ""}{" "}
-              result{(page.scenarios?.length ?? 0) === 1 ? "" : "s"}
+              result{presentScenarios.length === 1 ? "" : "s"}
             </p>
             <div className={PAGE_TOOLBAR_ROW_CLASS}>
               <div className="relative h-full min-w-[200px] flex-1 sm:w-[240px] sm:flex-none">
@@ -1741,7 +1756,8 @@ function MenuPageScenarioTable({
                     >
                       <div className="flex flex-col items-center gap-0.5">
                         <span>{scenario.issue_type || "—"}</span>
-                        {scenario.status ? (
+                        {scenario.status &&
+                        String(scenario.status).toUpperCase() !== "INFO" ? (
                           <span className="text-[11px] font-medium opacity-80">
                             {toTitleCaseStatus(scenario.status)}
                           </span>

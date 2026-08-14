@@ -131,6 +131,76 @@ def _event_has_post_data(request: Any) -> bool:
     return False
 
 
+def _post_data_from_cdp_result(result: Any) -> str:
+    if isinstance(result, dict):
+        return str(result.get("postData") or result.get("post_data") or "")
+    return str(
+        getattr(result, "post_data", None)
+        or getattr(result, "postData", None)
+        or ""
+    )
+
+
+async def fetch_request_post_data(
+    tab: Any,
+    request_id: str,
+    timeout_s: float = 2.0,
+) -> str:
+    """Return Network.getRequestPostData body for a CDP request id, or empty."""
+    rid = str(request_id or "").strip()
+    if not rid:
+        return ""
+    try:
+        from nodriver import cdp
+
+        result = await asyncio.wait_for(
+            tab.send(cdp.network.get_request_post_data(request_id=rid)),
+            timeout=timeout_s,
+        )
+    except Exception:
+        try:
+            result = await asyncio.wait_for(
+                tab.send(
+                    {
+                        "method": "Network.getRequestPostData",
+                        "params": {"requestId": rid},
+                    }
+                ),
+                timeout=timeout_s,
+            )
+        except Exception:
+            return ""
+    return _post_data_from_cdp_result(result)
+
+
+async def fill_missing_post_data(
+    tab: Any,
+    entries: List[Dict[str, Any]],
+    timeout_s: float = 2.0,
+) -> int:
+    """Fill empty POST bodies via Network.getRequestPostData (bounded).
+
+    Uses ``cdp_request_id`` (CDP Network requestId), not Adobe Edge ``requestId``.
+    """
+    filled = 0
+    for entry in entries:
+        if str(entry.get("body") or "").strip():
+            continue
+        cdp_rid = str(entry.get("cdp_request_id") or "")
+        if not cdp_rid:
+            continue
+        post_data = await fetch_request_post_data(tab, cdp_rid, timeout_s=timeout_s)
+        if not post_data.strip():
+            continue
+        redacted = redact_body(post_data)
+        entry["body"] = redacted
+        if "post_data" in entry:
+            entry["post_data"] = redacted
+        entry["body_unavailable"] = False
+        filled += 1
+    return filled
+
+
 class CdpNetworkCollector:
     """Captures Network.requestWillBeSent + in-page beacon/fetch hooks."""
 
@@ -236,32 +306,7 @@ class CdpNetworkCollector:
             if not request_id:
                 entry["body_unavailable"] = True
                 continue
-            try:
-                from nodriver import cdp
-
-                result = await asyncio.wait_for(
-                    tab.send(cdp.network.get_request_post_data(request_id=request_id)),
-                    timeout=timeout_s,
-                )
-            except Exception:
-                try:
-                    # Fallback for mocks / alternate CDP bindings
-                    result = await asyncio.wait_for(
-                        tab.send({"method": "Network.getRequestPostData", "params": {"requestId": request_id}}),
-                        timeout=timeout_s,
-                    )
-                except Exception:
-                    entry["body_unavailable"] = True
-                    continue
-            post_data = ""
-            if isinstance(result, dict):
-                post_data = str(result.get("postData") or result.get("post_data") or "")
-            else:
-                post_data = str(
-                    getattr(result, "post_data", None)
-                    or getattr(result, "postData", None)
-                    or ""
-                )
+            post_data = await fetch_request_post_data(tab, request_id, timeout_s=timeout_s)
             if not post_data.strip():
                 entry["body_unavailable"] = True
                 continue

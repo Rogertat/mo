@@ -10,8 +10,8 @@ import React, {
 } from "react"
 import { useWhiteLabel } from "@/components/white-label/provider"
 import {
-  REGIONAL_TIMEZONE_CHANGED_EVENT,
   REGIONAL_TIMEZONE_OPTIONS,
+  USER_TIMEZONE_STORAGE_KEY,
   clearStoredRegionalTimezoneId,
   formatRegionalDate,
   formatRegionalDateTime,
@@ -59,7 +59,6 @@ export function RegionalTimeProvider({
   const { config } = useWhiteLabel()
   const orgDefaultId = normalizeRegionalTimezoneId(config.locale.timezone)
   const [userOverride, setUserOverride] = useState<RegionalTimezoneId | null>(null)
-  const [tick, setTick] = useState(0)
 
   useEffect(() => {
     setUserOverride(readStoredRegionalTimezoneId())
@@ -70,15 +69,16 @@ export function RegionalTimeProvider({
 
   useEffect(() => {
     setActiveRegionalTimezone(timezoneId)
-  }, [timezoneId, tick])
+  }, [timezoneId])
 
   useEffect(() => {
-    const onChange = () => setTick((n) => n + 1)
-    window.addEventListener(REGIONAL_TIMEZONE_CHANGED_EVENT, onChange)
-    window.addEventListener("storage", onChange)
+    const onStorage = (event: StorageEvent) => {
+      if (event.key != null && event.key !== USER_TIMEZONE_STORAGE_KEY) return
+      setUserOverride(readStoredRegionalTimezoneId())
+    }
+    window.addEventListener("storage", onStorage)
     return () => {
-      window.removeEventListener(REGIONAL_TIMEZONE_CHANGED_EVENT, onChange)
-      window.removeEventListener("storage", onChange)
+      window.removeEventListener("storage", onStorage)
     }
   }, [])
 
@@ -86,14 +86,12 @@ export function RegionalTimeProvider({
     writeStoredRegionalTimezoneId(id)
     setUserOverride(id)
     setActiveRegionalTimezone(id)
-    setTick((n) => n + 1)
   }, [])
 
   const resetToOrgDefault = useCallback(() => {
     clearStoredRegionalTimezoneId()
     setUserOverride(null)
     setActiveRegionalTimezone(orgDefaultId)
-    setTick((n) => n + 1)
   }, [orgDefaultId])
 
   const value = useMemo<RegionalTimeContextValue>(

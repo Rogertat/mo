@@ -969,11 +969,13 @@ ALLOWED_ORIGINS = [
     "http://127.0.0.1:3000",
     "http://127.0.0.1:3001",
     "https://truemeasuredev.xerago.com",
+    "https://truemeasure.xerago.com",
     "https://tagkpidev-api.xerago.com",
     "https://tagkpitest-api.xerago.com",
     "https://xelera-api.xerago.com",
     "https://truemeasuretest.xerago.com",
     "https://truemeasuredemo.xerago.com",
+    "http://truemeasuredemo.xerago.com",
     "https://autoanalyticskotak.xerago.com",
     "https://autoanalytics.xerago.com",
 ]

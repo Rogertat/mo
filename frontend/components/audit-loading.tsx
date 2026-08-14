@@ -1648,7 +1648,7 @@ export function AuditLoading({
           
           {/* Stop Audit + Live Result actions */}
           {!isCancelled && auditSessionId && (
-            <div className="mt-1 flex flex-wrap items-center gap-2">
+            <div className="mt-1 flex flex-wrap items-center justify-center gap-2">
               <Button
                 onClick={handleCancelClick}
                 disabled={isCancelling || isRetryingPages}

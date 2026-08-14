@@ -150,7 +150,7 @@ export function AppSidebar() {
             to="/"
             className="flex min-w-0 flex-1 items-center hover:opacity-80 transition-opacity cursor-pointer"
           >
-            <TrueMeasureBrandLockup variant="sidebar-expanded" className="max-w-[220px]" />
+            <TrueMeasureBrandLockup variant="sidebar-expanded" className="max-w-full" />
           </Link>
         </div>
       </SidebarHeader>

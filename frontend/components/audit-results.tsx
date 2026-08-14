@@ -880,12 +880,17 @@ export function AuditResults({ onBack, auditId, projectId }: AuditResultsProps) 
               </div>
             </div>
             
-            {/* Real-time scenario updates */}
-            {realtimeScenarios.size > 0 && (
+            {/* Real-time scenario updates — Not Present (INFO) stays out of the live UI. */}
+            {(() => {
+              const recentVisible = Array.from(realtimeScenarios.values())
+                .filter((scenario) => String(scenario.status ?? "").toUpperCase() !== "INFO")
+                .slice(-3)
+              if (recentVisible.length === 0) return null
+              return (
               <div className="mt-3 pt-3 border-t border-blue-200">
                 <div className="text-xs text-blue-600 mb-2">Recent Updates:</div>
                 <div className="space-y-1 max-h-20 overflow-y-auto">
-                  {Array.from(realtimeScenarios.values()).slice(-3).map((scenario) => {
+                  {recentVisible.map((scenario) => {
                     let statusColor: string;
                     if (scenario.status === 'PASS') {
                       statusColor = 'bg-green-500';
@@ -903,7 +908,8 @@ export function AuditResults({ onBack, auditId, projectId }: AuditResultsProps) 
                   })}
                 </div>
               </div>
-            )}
+              )
+            })()}
           </CardContent>
         </Card>
       )}

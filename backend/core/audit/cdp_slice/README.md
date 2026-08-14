@@ -21,9 +21,9 @@ AUDIT_BROWSER_ENGINE=nodriver
 Optional:
 
 ```env
-# Leave unset (default) to report every matching control per interaction.
-# Set only when intentionally capping discovery for debugging.
-# AUDIT_CDP_MAX_PER_KEY=0
+# Cap families exercised per interaction key (0/unset = every family).
+# Inventory still lists every matching control; siblings inherit a proven tag.
+# AUDIT_CDP_MAX_PER_KEY=1
 AUDIT_CDP_BEACON_WAIT_SECONDS=4
 # Early exit when an interaction produces no platform traffic (0 = off).
 # AUDIT_CDP_BEACON_MISS_SECONDS=0.6
@@ -36,8 +36,6 @@ AUDIT_CDP_BEACON_WAIT_SECONDS=4
 # AUDIT_CONSENT_DISMISS_TIMEOUT_S=3
 # Deep Scan BFS: SPA readiness before link extraction (enqueues real routes).
 # AUDIT_DISCOVERY_READINESS_MAX_S=5
-# Cap discovered controls per interaction key (0/unset = unlimited).
-# AUDIT_CDP_MAX_PER_KEY=1
 # Hard page deadline (seconds); partial results on exceed.
 # AUDIT_PAGE_TOTAL_BUDGET_S=55
 #
