@@ -254,3 +254,164 @@ async def test_wait_for_tracking_click_ignores_destination_page_view():
         miss_s=0.15,
     )
     assert hits == []
+
+
+_AEP_SCROLL_BODY = (
+    '{"events":[{"xdm":{"eventType":"web.webinteraction.scroll",'
+    '"web":{"webInteraction":{"name":"50%","type":"other"}}}}]}'
+)
+_AEP_HOVER_BODY = (
+    '{"events":[{"xdm":{"eventType":"web.webinteraction.hover",'
+    '"web":{"webInteraction":{"name":"Products","type":"other"}}}}]}'
+)
+
+
+def test_prefer_kind_matches_action_family():
+    from core.celery_audit_consumer import _prefer_kind_for_key
+
+    assert _prefer_kind_for_key("hover", "hover") == "interaction"
+    assert _prefer_kind_for_key("hover_tooltip", "hover") == "interaction"
+    assert _prefer_kind_for_key("form", "form") == "form"
+    assert _prefer_kind_for_key("search", "fill_submit") == "form"
+    assert _prefer_kind_for_key("video_play_pause", "video") == "interaction"
+    assert _prefer_kind_for_key("loading_indicators", "observe") == "any"
+
+
+def test_empty_body_aep_with_hook_pageview_passes_page_load_not_click():
+    """Case 16: empty CDP body + hook-filled pageViews → page_load PASS, click FAIL."""
+    from core.celery_audit_consumer import (
+        _beacon_record,
+        _filter_hits_for_prefer,
+        _merge_beacon,
+    )
+    from core.platform.ids import PLATFORM_AEP_WEBSDK
+
+    empty = _beacon_record(_AEP_PV_URL + "&requestId=pv-1", "")
+    assert not _filter_hits_for_prefer(PLATFORM_AEP_WEBSDK, [empty], "click")
+    # Last-resort page_load presence: empty Edge URL is `other`, not identity.
+    assert _filter_hits_for_prefer(PLATFORM_AEP_WEBSDK, [empty], "page_view")
+
+    bucket = [empty]
+    _merge_beacon(bucket, _beacon_record(_AEP_PV_URL + "&requestId=pv-1", _AEP_PV_BODY))
+    assert len(bucket) == 1
+    assert _filter_hits_for_prefer(PLATFORM_AEP_WEBSDK, bucket, "page_view")
+    assert not _filter_hits_for_prefer(PLATFORM_AEP_WEBSDK, bucket, "click")
+
+
+def test_scroll_xdm_passes_scroll_not_button_click():
+    """Case 17: web.webinteraction.scroll → scroll PASS, button_click FAIL."""
+    from core.celery_audit_consumer import _beacon_record, _filter_hits_for_prefer
+    from core.platform.ids import PLATFORM_AEP_WEBSDK
+
+    hit = _beacon_record(_AEP_PV_URL, _AEP_SCROLL_BODY)
+    assert _filter_hits_for_prefer(PLATFORM_AEP_WEBSDK, [hit], "scroll")
+    assert not _filter_hits_for_prefer(PLATFORM_AEP_WEBSDK, [hit], "click")
+
+
+def test_linkclicks_sendbeacon_passes_button_click():
+    """Case 18: linkClicks sendBeacon after click → button_click PASS."""
+    from core.celery_audit_consumer import _beacon_record, _filter_hits_for_prefer
+    from core.platform.ids import PLATFORM_AEP_WEBSDK
+
+    hit = _beacon_record(_AEP_PV_URL, _AEP_CLICK_BODY)
+    assert _filter_hits_for_prefer(PLATFORM_AEP_WEBSDK, [hit], "click")
+    assert not _filter_hits_for_prefer(PLATFORM_AEP_WEBSDK, [hit], "page_view")
+    assert not _filter_hits_for_prefer(PLATFORM_AEP_WEBSDK, [hit], "scroll")
+
+
+def test_navigating_fetch_keepalive_click_body_is_click():
+    """Case 19: navigating fetch(keepalive) Blob click classifies as click."""
+    from core.audit.sendbeacon_hook import FETCH_HOOK
+    from core.celery_audit_consumer import _beacon_record, _filter_hits_for_prefer
+    from core.platform.ids import PLATFORM_AEP_WEBSDK
+
+    assert "keepalive" in FETCH_HOOK
+    assert "__aepFillBody" in FETCH_HOOK
+    assert "data.text" in FETCH_HOOK
+    hit = _beacon_record(_AEP_PV_URL, _AEP_CLICK_BODY)
+    hit["source"] = "fetch_keepalive"
+    assert _filter_hits_for_prefer(PLATFORM_AEP_WEBSDK, [hit], "click")
+
+
+def test_hover_xdm_passes_hover_keys():
+    """Case 20: hover XDM (non-linkClicks interaction) → hover keys PASS."""
+    from core.celery_audit_consumer import (
+        _beacon_record,
+        _filter_hits_for_prefer,
+        _prefer_kind_for_key,
+    )
+    from core.platform.ids import PLATFORM_AEP_WEBSDK
+
+    prefer = _prefer_kind_for_key("hover", "hover")
+    hit = _beacon_record(_AEP_PV_URL, _AEP_HOVER_BODY)
+    assert prefer == "interaction"
+    assert _filter_hits_for_prefer(PLATFORM_AEP_WEBSDK, [hit], prefer)
+    assert not _filter_hits_for_prefer(PLATFORM_AEP_WEBSDK, [hit], "click")
+
+
+def test_no_control_is_info_not_fail():
+    """Case 21: no matching selector → SKIP/INFO, not FAIL."""
+    from core.celery_audit_consumer import _scenario_status
+
+    assert _scenario_status(exercised=False, hits=[]) == "INFO"
+    assert _scenario_status(exercised=True, hits=[]) == "FAIL"
+    assert _scenario_status(exercised=True, hits=[{"url": "https://x"}]) == "PASS"
+
+
+def test_gtm_launch_empty_body_still_classifies_for_consumer():
+    """Case 22: GTM en= and Launch pe=/pageName classify with empty POST body."""
+    from core.celery_audit_consumer import _beacon_record, _filter_hits_for_prefer
+    from core.platform.ids import PLATFORM_GTM, PLATFORM_LAUNCH
+
+    gtm_pv = _beacon_record(
+        "https://www.google-analytics.com/g/collect?v=2&tid=G-ABC&en=page_view", ""
+    )
+    gtm_click = _beacon_record(
+        "https://www.google-analytics.com/g/collect?v=2&tid=G-ABC&en=click", ""
+    )
+    launch_pv = _beacon_record("https://example.com/b/ss/rsid/1?pageName=home", "")
+    launch_click = _beacon_record(
+        "https://example.com/b/ss/rsid/1?pe=lnk_o&pev2=CTA", ""
+    )
+    assert _filter_hits_for_prefer(PLATFORM_GTM, [gtm_pv], "page_view")
+    assert _filter_hits_for_prefer(PLATFORM_GTM, [gtm_click], "click")
+    assert not _filter_hits_for_prefer(PLATFORM_GTM, [gtm_pv], "click")
+    assert _filter_hits_for_prefer(PLATFORM_LAUNCH, [launch_pv], "page_view")
+    assert _filter_hits_for_prefer(PLATFORM_LAUNCH, [launch_click], "click")
+
+
+def test_format_window_hits_includes_kind_and_body_len():
+    from core.celery_audit_consumer import _beacon_record, _format_window_hits
+    from core.platform.ids import PLATFORM_AEP_WEBSDK
+
+    hits = [
+        _beacon_record(_AEP_PV_URL, ""),
+        _beacon_record(_AEP_PV_URL + "&requestId=click", _AEP_CLICK_BODY),
+    ]
+    text = _format_window_hits(PLATFORM_AEP_WEBSDK, hits)
+    assert "kind=other" in text
+    assert "kind=click" in text
+    assert "body_len=0" in text
+    assert "body_len=" in text
+
+
+@pytest.mark.asyncio
+async def test_fill_missing_post_data_uses_cdp_request_id():
+    from core.browser.cdp_network_collector import fill_missing_post_data
+
+    class _Tab:
+        async def send(self, payload):
+            return {"postData": '{"events":[{"xdm":{"eventType":"web.webpagedetails.pageViews"}}]}'}
+
+    entries = [
+        {
+            "url": _AEP_PV_URL,
+            "body": "",
+            "cdp_request_id": "cdp-1",
+            "body_unavailable": True,
+        }
+    ]
+    filled = await fill_missing_post_data(_Tab(), entries, timeout_s=0.5)
+    assert filled == 1
+    assert "pageViews" in entries[0]["body"]
+    assert entries[0]["body_unavailable"] is False

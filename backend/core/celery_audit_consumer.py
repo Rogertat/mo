@@ -18,7 +18,7 @@ import platform
 import sys
 import time
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional
 
 import nodriver as uc
 from celery import Celery
@@ -143,7 +143,13 @@ def _query_param(url: str, key: str) -> str:
         return ""
 
 
-def _beacon_record(url: str, body: str = "") -> Dict[str, Any]:
+def _beacon_record(
+    url: str,
+    body: str = "",
+    *,
+    cdp_request_id: str = "",
+    has_post_data: bool = False,
+) -> Dict[str, Any]:
     """Normalize a captured network hit for later classification."""
     url_text = str(url or "")
     body_text = str(body or "")
@@ -153,6 +159,9 @@ def _beacon_record(url: str, body: str = "") -> Dict[str, Any]:
         "t": time.monotonic(),
         "request_id": _query_param(url_text, "requestId"),
         "config_id": _query_param(url_text, "configId"),
+        "cdp_request_id": str(cdp_request_id or ""),
+        "has_post_data": bool(has_post_data),
+        "body_unavailable": bool(has_post_data and not body_text.strip()),
     }
 
 
@@ -178,9 +187,20 @@ def _prefer_kind_for_key(key: str, action: str) -> str:
         return "page_view"
     if "scroll" in key_l or action_l in {"scroll", "scroll_h"}:
         return "scroll"
-    if action_l in {"observe"}:
+    if action_l == "observe":
         return "any"
-    # Clicks / forms / nav: require interaction evidence, not destination page_view alone.
+    if action_l == "hover" or key_l.startswith("hover") or key_l == "tooltip":
+        return "interaction"
+    if action_l == "video" or key_l == "video_play_pause":
+        return "interaction"
+    if action_l in {"form", "fill_submit"} or key_l in {
+        "form",
+        "search",
+        "login",
+        "signup",
+    }:
+        return "form"
+    # Clicks / nav / fill: require interaction evidence, not destination page_view alone.
     return "click"
 
 
@@ -190,10 +210,17 @@ def _filter_hits_for_prefer(
     prefer: str,
 ) -> List[Dict[str, Any]]:
     """Select hits that satisfy the preferred beacon kind for an interaction."""
+    from core.audit.cdp_slice.beacon import (
+        is_form_or_search_beacon,
+        is_interaction_beacon,
+    )
+
     if prefer == "any":
         return list(hits)
     matched: List[Dict[str, Any]] = []
     for hit in hits:
+        url = str(hit.get("url") or "")
+        body = str(hit.get("body") or "")
         kind = _classify_hit(platform_id, hit)
         if prefer == "page_view" and kind == "page_view":
             matched.append(hit)
@@ -202,10 +229,15 @@ def _filter_hits_for_prefer(
         elif prefer == "click" and kind == "click":
             # Destination page_view alone must not PASS a click/CTA row.
             matched.append(hit)
+        elif prefer == "interaction" and is_interaction_beacon(platform_id, url, body):
+            matched.append(hit)
+        elif prefer == "form" and is_form_or_search_beacon(platform_id, url, body):
+            matched.append(hit)
     if matched:
         return matched
     # Fallback for page_view when POST body was empty (URL-only CDP capture):
     # accept platform tracking that is not clearly click/scroll/identity.
+    # Click/scroll/interaction must still require a real kind (no URL-only PASS).
     if prefer == "page_view":
         return [
             h
@@ -234,14 +266,85 @@ def _merge_beacon(bucket: List[Dict[str, Any]], rec: Dict[str, Any]) -> None:
     url = str(rec.get("url") or "")
     body = str(rec.get("body") or "")
     rid = str(rec.get("request_id") or "")
+    cdp_rid = str(rec.get("cdp_request_id") or "")
     for existing in bucket:
         if rid and str(existing.get("request_id") or "") == rid:
             if body and not str(existing.get("body") or ""):
                 existing["body"] = body
+            if cdp_rid and not str(existing.get("cdp_request_id") or ""):
+                existing["cdp_request_id"] = cdp_rid
             return
-        if str(existing.get("url") or "") == url and str(existing.get("body") or "") == body:
+        if cdp_rid and str(existing.get("cdp_request_id") or "") == cdp_rid:
+            if body and not str(existing.get("body") or ""):
+                existing["body"] = body
             return
+        if str(existing.get("url") or "") == url:
+            existing_body = str(existing.get("body") or "")
+            if existing_body == body:
+                return
+            existing_rid = str(existing.get("request_id") or "")
+            # CDP empty-body + hook-filled twin for the same Edge URL.
+            if (body and not existing_body) or (not body and existing_body):
+                if not rid or not existing_rid or rid == existing_rid:
+                    if body and not existing_body:
+                        existing["body"] = body
+                    if cdp_rid and not str(existing.get("cdp_request_id") or ""):
+                        existing["cdp_request_id"] = cdp_rid
+                    return
     bucket.append(rec)
+
+
+async def _fill_missing_post_data(tab: Any, bucket: List[Dict[str, Any]]) -> int:
+    """Recover CDP POST bodies Chrome omitted from RequestWillBeSent."""
+    try:
+        from core.browser.cdp_network_collector import fill_missing_post_data
+
+        return int(await fill_missing_post_data(tab, bucket, timeout_s=2.0) or 0)
+    except Exception:
+        return 0
+
+
+def _hit_id(hit: Dict[str, Any]) -> str:
+    rid = str(hit.get("request_id") or "").strip()
+    if rid:
+        return f"rid:{rid}"
+    cdp_rid = str(hit.get("cdp_request_id") or "").strip()
+    if cdp_rid:
+        return f"cdp:{cdp_rid}"
+    url = str(hit.get("url") or "")
+    body = str(hit.get("body") or "")
+    return f"url:{url}|blen:{len(body)}"
+
+
+def _scenario_status(*, exercised: bool, hits: List[Dict[str, Any]]) -> str:
+    if not exercised:
+        return "INFO"
+    return "PASS" if hits else "FAIL"
+
+
+def _window_tracking_hits(
+    platform: Any,
+    bucket: List[Dict[str, Any]],
+    since: int,
+) -> List[Dict[str, Any]]:
+    return [
+        h
+        for h in bucket[since:]
+        if platform.is_tracking(str(h.get("url") or ""))
+    ]
+
+
+def _format_window_hits(platform_id: str, hits: List[Dict[str, Any]]) -> str:
+    if not hits:
+        return "NONE"
+    parts: List[str] = []
+    for hit in hits[:8]:
+        url = str(hit.get("url") or "")
+        kind = _classify_hit(platform_id, hit)
+        body_len = len(str(hit.get("body") or ""))
+        parts.append(f"{url[:140]} kind={kind} body_len={body_len}")
+    extra = f" (+{len(hits) - 8} more)" if len(hits) > 8 else ""
+    return " || ".join(parts) + extra
 
 
 async def _drain_js_beacons(tab: Any, bucket: List[Dict[str, Any]]) -> int:
@@ -469,12 +572,21 @@ def _log_interaction_result(
     selector: Optional[str] = None,
     duration_s: Optional[float] = None,
     note: Optional[str] = None,
+    window: Optional[str] = None,
 ) -> None:
     """Write one ATTEMPT line + beacon URLs into the platform crawl detail file."""
     run = _crawl_run(audit_session_id)
     if run is None:
         return
     try:
+        outcome = "ok"
+        status_u = str(status).upper()
+        if status_u == "PASS":
+            outcome = "ok"
+        elif status_u == "INFO":
+            outcome = "skip"
+        else:
+            outcome = "miss"
         tracking = "NONE"
         if hits:
             # Keep a few beacon URLs so Page View / click diagnosis is visible in the log.
@@ -485,7 +597,7 @@ def _log_interaction_result(
             action=action or "observe",
             label=label or key,
             index=index,
-            outcome="ok" if str(status).upper() == "PASS" else "miss",
+            outcome=outcome,
             duration_s=duration_s,
             selector=selector,
             tracking=tracking,
@@ -497,6 +609,8 @@ def _log_interaction_result(
                 f"BEACONS [{key}] count={len(hits)} "
                 + " || ".join(str(h)[:220] for h in hits[:5])
             )
+        if window:
+            run.detail_line(f"WINDOW [{key}] {str(window)[:1200]}")
     except Exception:
         pass
 
@@ -537,7 +651,11 @@ async def _wait_for_tracking(
     miss_s: Optional[float] = None,
     tab: Any = None,
 ) -> List[Dict[str, Any]]:
-    """Poll captured hits; exit early on preferred tracking kind or miss budget."""
+    """Poll captured hits; exit early only when no platform traffic appears.
+
+    If any Edge/GA/``/b/ss/`` hit is seen, wait the full beacon window so Alloy
+    (and GTM/Launch after CMP) can deliver the preferred kind.
+    """
     wait = _beacon_wait_s() if wait_s is None else float(wait_s)
     miss = _beacon_miss_s() if miss_s is None else float(miss_s)
     wait = max(0.05, wait)
@@ -545,32 +663,28 @@ async def _wait_for_tracking(
     loop = asyncio.get_running_loop()
     start = loop.time()
 
-    async def _window() -> List[Dict[str, Any]]:
-        if tab is not None:
-            await _drain_js_beacons(tab, bucket)
+    async def _drain() -> None:
+        if tab is None:
+            return
+        await _drain_js_beacons(tab, bucket)
+        await _fill_missing_post_data(tab, bucket)
+
+    async def _preferred() -> List[Dict[str, Any]]:
+        await _drain()
         return _select_preferred_hits(platform, platform_id, bucket, before, prefer)
 
     while True:
-        hits = await _window()
+        hits = await _preferred()
         if hits:
             await asyncio.sleep(min(0.12, wait))
-            return await _window()
+            return await _preferred()
         elapsed = loop.time() - start
-        if elapsed >= miss or elapsed >= wait:
+        saw_platform = bool(_window_tracking_hits(platform, bucket, before))
+        if elapsed >= wait:
+            return []
+        if elapsed >= miss and not saw_platform:
             return []
         await asyncio.sleep(0.05)
-
-
-_NON_MULTI_ACTIONS = (
-    "page_load",
-    "observe",
-    "scroll",
-    "scroll_h",
-    "hover",
-    "fill",
-    "fill_submit",
-    "form",
-)
 
 
 async def _is_visible(tab, el) -> bool:
@@ -597,32 +711,126 @@ async def pick(tab, selector):
     return None
 
 
-async def act(tab, spec):
+async def act(tab, spec) -> Dict[str, Any]:
+    """Exercise one catalog control. Returns exercised/reason for SKIP vs FAIL."""
+    from core.audit.cdp_slice import runtime as cdp_runtime
+
+    action = str(getattr(spec, "action", "") or "")
+    selector = str(getattr(spec, "selector", "") or "")
+    key = str(getattr(spec, "key", "") or "")
     try:
-        if spec.action in ("page_load", "observe"):
-            return
-        if spec.action in ("scroll", "scroll_h"):
+        if action == "page_load":
+            return {"exercised": True, "reason": "page_load"}
+        if action == "observe":
+            if not selector or await pick(tab, selector) is None:
+                return {"exercised": False, "reason": "no_control"}
+            await cdp_runtime.observe_selector(tab, selector)
+            return {"exercised": True, "reason": "observe"}
+        if action == "scroll":
             await tab.scroll_down()
-            return
-        el = await pick(tab, spec.selector)
+            return {"exercised": True, "reason": "scroll"}
+        if action == "scroll_h":
+            await cdp_runtime.horizontal_scroll(tab, selector)
+            return {"exercised": True, "reason": "scroll"}
+        if action.startswith("gesture_"):
+            if not selector or await pick(tab, selector) is None:
+                return {"exercised": False, "reason": "no_control"}
+            ok = await cdp_runtime.run_gesture(tab, action, selector)
+            return {"exercised": bool(ok), "reason": "ok" if ok else "no_control"}
+        if action == "video":
+            if not selector or await pick(tab, selector) is None:
+                return {"exercised": False, "reason": "no_control"}
+            ok = await cdp_runtime.video_play(tab, selector)
+            return {"exercised": bool(ok), "reason": "ok" if ok else "no_control"}
+        if action == "file":
+            if not selector or await pick(tab, selector) is None:
+                return {"exercised": False, "reason": "no_control"}
+            import tempfile
+
+            with tempfile.NamedTemporaryFile(
+                suffix=".txt", delete=False, mode="w", encoding="utf-8"
+            ) as handle:
+                handle.write("audit-file-upload")
+                temp_path = handle.name
+            ok = await cdp_runtime.set_file_input(tab, selector, temp_path)
+            try:
+                os.unlink(temp_path)
+            except OSError:
+                pass
+            if not ok:
+                return {"exercised": False, "reason": "skipped_action"}
+            return {"exercised": True, "reason": "file"}
+        if action == "fill_submit":
+            if not selector or await pick(tab, selector) is None:
+                return {"exercised": False, "reason": "no_control"}
+            ok = await cdp_runtime.fill_and_submit(tab, selector, "test")
+            return {"exercised": bool(ok), "reason": "ok" if ok else "no_control"}
+        if action == "form" or key in {"login", "signup"}:
+            if not selector or await pick(tab, selector) is None:
+                return {"exercised": False, "reason": "no_control"}
+            ok = await cdp_runtime.form_engage(tab, selector)
+            return {"exercised": bool(ok), "reason": "ok" if ok else "no_control"}
+        el = await pick(tab, selector)
         if el is None:
-            return
-        if spec.action == "hover":
-            await el.mouse_move()
-            return
-        if spec.action in ("fill", "fill_submit", "form"):
+            return {"exercised": False, "reason": "no_control"}
+        if action == "hover":
+            try:
+                await cdp_runtime.hover_selector(tab, selector)
+            except Exception:
+                await el.mouse_move()
+            return {"exercised": True, "reason": "hover"}
+        if action in ("fill",):
             await el.send_keys("test")
-            return
-        # click_to_top and other click-like actions
+            return {"exercised": True, "reason": "fill"}
         await el.click()
+        return {"exercised": True, "reason": "click"}
     except Exception as exc:
         # Keep the page scan moving when a single selector/action fails.
         logger.warning(
             "interaction act failed key=%s action=%s err=%s",
-            getattr(spec, "key", None),
-            getattr(spec, "action", None),
+            key,
+            action,
             exc,
         )
+        return {"exercised": False, "reason": "act_error"}
+
+
+async def _detect_block_from_tab(tab: Any) -> Any:
+    from core.interaction.block_detection import BlockResult, classify_block
+
+    title = ""
+    body_text = ""
+    try:
+        raw_title = await tab.evaluate("document.title || ''")
+        title = str(raw_title or "")
+    except Exception:
+        title = ""
+    try:
+        raw_body = await tab.evaluate(
+            "(document.body ? document.body.innerText : '').slice(0, 4000)"
+        )
+        body_text = str(raw_body or "")
+    except Exception:
+        body_text = ""
+    try:
+        return classify_block(title=title, body_text=body_text)
+    except Exception:
+        return BlockResult(False)
+
+
+async def _restore_url(tab: Any, url: str) -> None:
+    try:
+        from core.audit.cdp_slice.runtime import restore_url_if_needed
+
+        await restore_url_if_needed(tab, url)
+    except Exception:
+        try:
+            current = await tab.evaluate("location.href")
+            if isinstance(current, str) and current.rstrip("/") != str(url).rstrip("/"):
+                await tab.get(url)
+                await asyncio.sleep(0.8)
+        except Exception:
+            pass
 
 
 async def _start_chromium(headless: bool) -> Any:
@@ -660,8 +868,31 @@ async def visit_page(
     def on_request(event):
         request = getattr(event, "request", None)
         req_url = str(getattr(request, "url", "") or "")
-        body = str(getattr(request, "post_data", "") or "")
-        bucket.append(_beacon_record(req_url, body))
+        body = str(
+            getattr(request, "post_data", None)
+            or getattr(request, "postData", None)
+            or ""
+        )
+        cdp_rid = str(
+            getattr(event, "request_id", "")
+            or getattr(event, "requestId", "")
+            or ""
+        )
+        has_post = False
+        if request is not None:
+            has_post = bool(
+                getattr(request, "has_post_data", False)
+                or getattr(request, "hasPostData", False)
+            )
+        _merge_beacon(
+            bucket,
+            _beacon_record(
+                req_url,
+                body,
+                cdp_request_id=cdp_rid,
+                has_post_data=has_post,
+            ),
+        )
 
     platform_id = _resolve_audit_type(audit_type)
     platform = platform_slice(platform_id)
@@ -741,6 +972,75 @@ async def visit_page(
         t_nav = time.monotonic()
         await tab.get(url)
         _append_move(audit_id, "page_navigate_ok", url=url)
+        from core.audit.cdp_slice import runtime as cdp_runtime
+
+        try:
+            readiness = await cdp_runtime.wait_for_page_readiness(tab)
+            _append_move(
+                audit_id,
+                "page_readiness",
+                persist=False,
+                url=url,
+                ready=bool(readiness.get("ready")),
+                elapsed_s=round(float(readiness.get("elapsed_s") or 0), 3),
+                alloy=bool(readiness.get("alloy")),
+                satellite=bool(readiness.get("satellite")),
+                dataLayer=bool(readiness.get("dataLayer")),
+            )
+        except Exception as exc:
+            logger.debug("page readiness skipped: %s", exc)
+        page_blocked = False
+        try:
+            block = await _detect_block_from_tab(tab)
+            if getattr(block, "blocked", False):
+                page_blocked = True
+                _append_move(
+                    audit_id,
+                    "page_blocked",
+                    url=url,
+                    reason=str(getattr(block, "reason", "") or "")[:300],
+                    vendor=str(getattr(block, "vendor", "") or ""),
+                )
+        except Exception as exc:
+            logger.debug("block detection skipped: %s", exc)
+        try:
+            consent_state = await cdp_runtime.apply_consent(tab)
+            _append_move(
+                audit_id,
+                "consent_applied",
+                url=url,
+                cmp_detected=bool(consent_state.get("cmp_detected")),
+                accepted=bool(consent_state.get("accepted")),
+                vendor=str(consent_state.get("vendor") or ""),
+            )
+            if consent_state.get("accepted"):
+                try:
+                    await cdp_runtime.wait_for_page_readiness(tab, fallback_sleep_s=1.0)
+                except Exception:
+                    pass
+                await _drain_js_beacons(tab, bucket)
+                await _fill_missing_post_data(tab, bucket)
+                if not _window_tracking_hits(platform, bucket, navigate_before):
+                    try:
+                        await tab.reload()
+                        await cdp_runtime.wait_for_page_readiness(
+                            tab, fallback_sleep_s=1.0
+                        )
+                        _append_move(
+                            audit_id,
+                            "consent_reload",
+                            persist=False,
+                            url=url,
+                        )
+                    except Exception:
+                        pass
+        except Exception as exc:
+            logger.debug("apply_consent skipped: %s", exc)
+        try:
+            await _drain_js_beacons(tab, bucket)
+            await _fill_missing_post_data(tab, bucket)
+        except Exception:
+            pass
         # Capture load-time Page View immediately — do not defer until late in scope.
         if "page_load" in specs:
             load_wait = _page_load_wait_s()
@@ -787,7 +1087,7 @@ async def visit_page(
                         action="skip",
                         label=key,
                         index=n + 1,
-                        status="FAIL",
+                        status="INFO",
                         hits=[],
                         note="no_spec",
                     )
@@ -805,10 +1105,17 @@ async def visit_page(
                 )
                 prefer = _prefer_kind_for_key(key, str(getattr(spec, "action", "") or ""))
                 t0 = time.monotonic()
-                hit_batches: List[Tuple[List[Dict[str, Any]], float]] = []
+                window_since = navigate_before if key == "page_load" else len(bucket)
+                exercised = True
+                skip_reason = ""
+                hits: List[Dict[str, Any]] = []
                 try:
-                    if key == "page_load":
+                    if page_blocked and key != "page_load":
+                        exercised = False
+                        skip_reason = "page_blocked"
+                    elif key == "page_load":
                         await _drain_js_beacons(tab, bucket)
+                        await _fill_missing_post_data(tab, bucket)
                         hits = _select_preferred_hits(
                             platform,
                             platform_id,
@@ -818,68 +1125,23 @@ async def visit_page(
                         )
                         if not hits:
                             hits = page_load_hits or []
-                        hit_batches.append((hits, page_load_duration_s))
-                    elif spec.action in _NON_MULTI_ACTIONS:
-                        before = len(bucket)
-                        await act(tab, spec)
-                        hits = await _wait_for_tracking(
-                            platform,
-                            platform_id,
-                            bucket,
-                            before,
-                            prefer=prefer,
-                            tab=tab,
-                        )
-                        hit_batches.append((hits, time.monotonic() - t0))
                     else:
-                        i = 0
-                        while True:
-                            try:
-                                nodes = await tab.query_selector_all(spec.selector)
-                            except Exception:
-                                nodes = []
-                            els = []
-                            for el in nodes or []:
-                                if await _is_visible(tab, el):
-                                    els.append(el)
-                            if i >= len(els):
-                                if i == 0:
-                                    hit_batches.append(([], time.monotonic() - t0))
-                                break
-                            before = len(bucket)
-                            try:
-                                page_url = await tab.evaluate("location.href")
-                            except Exception:
-                                page_url = url
-                            try:
-                                await els[i].click()
-                            except Exception as click_exc:
-                                logger.warning(
-                                    "multi-click failed key=%s index=%s err=%s",
-                                    key,
-                                    i,
-                                    click_exc,
-                                )
-                                hit_batches.append(([], time.monotonic() - t0))
-                                i += 1
-                                continue
+                        act_result = await act(tab, spec)
+                        exercised = bool(act_result.get("exercised"))
+                        skip_reason = str(act_result.get("reason") or "")
+                        await _drain_js_beacons(tab, bucket)
+                        await _fill_missing_post_data(tab, bucket)
+                        if exercised:
                             hits = await _wait_for_tracking(
                                 platform,
                                 platform_id,
                                 bucket,
-                                before,
+                                window_since,
                                 prefer=prefer,
                                 tab=tab,
                             )
-                            hit_batches.append((hits, time.monotonic() - t0))
-                            i += 1
-                            try:
-                                current_url = await tab.evaluate("location.href")
-                            except Exception:
-                                current_url = page_url
-                            if current_url != page_url:
-                                await tab.get(url)
-                                await asyncio.sleep(1.0)
+                        await _drain_js_beacons(tab, bucket)
+                        await _restore_url(tab, url)
                 except Exception as exc:
                     logger.warning(
                         "interaction loop failed key=%s url=%s err=%s",
@@ -887,8 +1149,6 @@ async def visit_page(
                         url,
                         exc,
                     )
-                    if not hit_batches:
-                        hit_batches.append(([], time.monotonic() - t0))
                     _append_move(
                         audit_id,
                         "interaction_error",
@@ -896,144 +1156,179 @@ async def visit_page(
                         key=key,
                         error=str(exc)[:300],
                     )
-                last_key = key == ordered_keys[-1] if ordered_keys else True
-                for batch_idx, (hits, duration_s) in enumerate(hit_batches):
-                    evidence_urls = _hit_urls(hits)
-                    kinds = [_classify_hit(platform_id, h) for h in hits[:5]]
-                    n += 1
-                    if evidence_urls:
-                        passed += 1
-                    status = "PASS" if evidence_urls else "FAIL"
-                    scenario_id = f"scenario_{scenario_offset + n}"
-                    db.add(
-                        AnalyticsPresenceScenarioDB(
-                            audit_id=audit_id,
-                            scenario_id=scenario_id,
-                            scenario_title=spec.label,
-                            status=status,
-                            source_url=url,
-                            interaction_filter_key=key,
-                            evidence=evidence_urls[:3],
-                        )
-                    )
-                    page_scenarios.append(
-                        {
-                            "scenario_id": scenario_id,
-                            "scenario_title": spec.label,
-                            "status": status,
-                            "interaction_filter_key": key,
-                            "source_url": url,
-                            "evidence": evidence_urls[:5],
-                            "element_metadata": {
-                                "selector": getattr(spec, "selector", None),
-                                "control_label": spec.label,
-                                "prefer_kind": prefer,
-                                "observed_kinds": kinds,
-                            },
-                        }
-                    )
-                    _log_interaction_result(
-                        audit_session_id,
-                        url=url,
-                        key=key,
-                        action=str(getattr(spec, "action", "") or "observe"),
-                        label=str(spec.label or key),
-                        index=n,
+                duration_s = (
+                    page_load_duration_s if key == "page_load" else time.monotonic() - t0
+                )
+                window_hits = _window_tracking_hits(platform, bucket, window_since)
+                window_log = _format_window_hits(platform_id, window_hits)
+                evidence_urls = _hit_urls(hits)
+                kinds = [_classify_hit(platform_id, h) for h in hits[:5]]
+                n += 1
+                status = _scenario_status(exercised=exercised, hits=hits)
+                if status == "PASS":
+                    passed += 1
+                scenario_id = f"scenario_{scenario_offset + n}"
+                db.add(
+                    AnalyticsPresenceScenarioDB(
+                        audit_id=audit_id,
+                        scenario_id=scenario_id,
+                        scenario_title=spec.label,
                         status=status,
-                        hits=evidence_urls,
-                        selector=str(getattr(spec, "selector", "") or "") or None,
-                        duration_s=duration_s,
-                        note=f"prefer={prefer}; kinds={','.join(kinds) or 'none'}",
+                        source_url=url,
+                        interaction_filter_key=key,
+                        evidence=evidence_urls[:3],
                     )
-                    pending_commits += 1
-                    if pending_commits >= commit_every or status == "PASS":
-                        db.commit()
-                        pending_commits = 0
-                    should_persist = (
-                        status == "PASS"
-                        or n == 1
-                        or n % progress_every == 0
-                        or (last_key and batch_idx == len(hit_batches) - 1)
-                    )
-                    _append_move(
-                        audit_id,
-                        "interaction_done",
-                        persist=should_persist,
-                        url=url,
-                        key=key,
-                        status=status,
-                        hit_count=len(evidence_urls),
-                        prefer_kind=prefer,
-                        observed_kinds=kinds,
-                        total_n=scenario_offset + n,
-                        passed=passed,
-                    )
-            if pending_commits:
-                db.commit()
-        # Alloy Page View often arrives after the initial wait (consent / Launch).
-        # Re-bind any page_view XDM from this navigation onto the page_load row.
-        if "page_load" in specs:
-            try:
-                await _drain_js_beacons(tab, bucket)
-            except Exception:
-                pass
-            late_hits = _select_preferred_hits(
-                platform, platform_id, bucket, navigate_before, "page_view"
-            )
-            for row in page_scenarios:
-                if str(row.get("interaction_filter_key") or "") != "page_load":
-                    continue
-                if str(row.get("status") or "").upper() == "PASS":
-                    break
-                if not late_hits:
-                    break
-                evidence_urls = _hit_urls(late_hits)
-                kinds = [_classify_hit(platform_id, h) for h in late_hits[:5]]
-                row["status"] = "PASS"
-                row["evidence"] = evidence_urls[:5]
-                meta = dict(row.get("element_metadata") or {})
-                meta["observed_kinds"] = kinds
-                meta["late_bind"] = True
-                row["element_metadata"] = meta
-                passed += 1
-                try:
-                    with get_db_session() as db:
-                        q = db.query(AnalyticsPresenceScenarioDB).filter(
-                            AnalyticsPresenceScenarioDB.audit_id == audit_id,
-                            AnalyticsPresenceScenarioDB.interaction_filter_key
-                            == "page_load",
-                            AnalyticsPresenceScenarioDB.source_url == url,
-                        )
-                        scen = q.order_by(AnalyticsPresenceScenarioDB.id.desc()).first()
-                        if scen is not None:
-                            scen.status = "PASS"
-                            scen.evidence = evidence_urls[:3]
-                            db.add(scen)
-                            db.commit()
-                except Exception as exc:
-                    logger.debug("page_load late-bind db update skipped: %s", exc)
+                )
+                page_scenarios.append(
+                    {
+                        "scenario_id": scenario_id,
+                        "scenario_title": spec.label,
+                        "status": status,
+                        "interaction_filter_key": key,
+                        "source_url": url,
+                        "evidence": evidence_urls[:5],
+                        "window_since": window_since,
+                        "prefer_kind": prefer,
+                        "hit_ids": [_hit_id(h) for h in hits],
+                        "element_metadata": {
+                            "selector": getattr(spec, "selector", None),
+                            "control_label": spec.label,
+                            "prefer_kind": prefer,
+                            "observed_kinds": kinds,
+                            "exercised": exercised,
+                            "skip_reason": skip_reason,
+                            "window_hits": window_log,
+                        },
+                    }
+                )
                 _log_interaction_result(
                     audit_session_id,
                     url=url,
-                    key="page_load",
-                    action="page_load",
-                    label="Page load",
-                    index=1,
-                    status="PASS",
+                    key=key,
+                    action=str(getattr(spec, "action", "") or "observe"),
+                    label=str(spec.label or key),
+                    index=n,
+                    status=status,
                     hits=evidence_urls,
-                    selector="body",
-                    duration_s=page_load_duration_s,
-                    note=f"late_bind prefer=page_view; kinds={','.join(kinds) or 'none'}",
+                    selector=str(getattr(spec, "selector", "") or "") or None,
+                    duration_s=duration_s,
+                    note=(
+                        f"prefer={prefer}; kinds={','.join(kinds) or 'none'}"
+                        + (f"; {skip_reason}" if skip_reason else "")
+                    ),
+                    window=window_log,
+                )
+                pending_commits += 1
+                if pending_commits >= commit_every or status == "PASS":
+                    db.commit()
+                    pending_commits = 0
+                last_key = key == ordered_keys[-1] if ordered_keys else True
+                should_persist = (
+                    status == "PASS"
+                    or n == 1
+                    or n % progress_every == 0
+                    or last_key
                 )
                 _append_move(
                     audit_id,
-                    "page_load_late_bind",
+                    "interaction_done",
+                    persist=should_persist,
                     url=url,
+                    key=key,
+                    status=status,
                     hit_count=len(evidence_urls),
+                    prefer_kind=prefer,
                     observed_kinds=kinds,
+                    total_n=scenario_offset + n,
                     passed=passed,
                 )
-                break
+            if pending_commits:
+                db.commit()
+        # Re-score FAILs whose window later received the preferred kind (not page_load-only).
+        # One beacon is never assigned to two keys.
+        try:
+            await _drain_js_beacons(tab, bucket)
+            await _fill_missing_post_data(tab, bucket)
+        except Exception:
+            pass
+        used_ids = set()
+        for row in page_scenarios:
+            if str(row.get("status") or "").upper() == "PASS":
+                used_ids.update(str(i) for i in (row.get("hit_ids") or []) if i)
+        late_bound = 0
+        for row in page_scenarios:
+            status_u = str(row.get("status") or "").upper()
+            if status_u != "FAIL":
+                continue
+            key = str(row.get("interaction_filter_key") or "")
+            prefer = str(row.get("prefer_kind") or "click")
+            since = int(row.get("window_since") or navigate_before)
+            late_hits = [
+                h
+                for h in _select_preferred_hits(
+                    platform, platform_id, bucket, since, prefer
+                )
+                if _hit_id(h) not in used_ids
+            ]
+            if not late_hits:
+                continue
+            evidence_urls = _hit_urls(late_hits)
+            kinds = [_classify_hit(platform_id, h) for h in late_hits[:5]]
+            row["status"] = "PASS"
+            row["evidence"] = evidence_urls[:5]
+            row["hit_ids"] = [_hit_id(h) for h in late_hits]
+            meta = dict(row.get("element_metadata") or {})
+            meta["observed_kinds"] = kinds
+            meta["late_bind"] = True
+            row["element_metadata"] = meta
+            used_ids.update(_hit_id(h) for h in late_hits)
+            passed += 1
+            late_bound += 1
+            try:
+                with get_db_session() as db:
+                    q = db.query(AnalyticsPresenceScenarioDB).filter(
+                        AnalyticsPresenceScenarioDB.audit_id == audit_id,
+                        AnalyticsPresenceScenarioDB.interaction_filter_key == key,
+                        AnalyticsPresenceScenarioDB.source_url == url,
+                    )
+                    scen = q.order_by(AnalyticsPresenceScenarioDB.id.desc()).first()
+                    if scen is not None:
+                        scen.status = "PASS"
+                        scen.evidence = evidence_urls[:3]
+                        db.add(scen)
+                        db.commit()
+            except Exception as exc:
+                logger.debug("late-bind db update skipped key=%s: %s", key, exc)
+            _log_interaction_result(
+                audit_session_id,
+                url=url,
+                key=key,
+                action=str(meta.get("skip_reason") or prefer),
+                label=str(row.get("scenario_title") or key),
+                index=1,
+                status="PASS",
+                hits=evidence_urls,
+                selector=str(meta.get("selector") or "") or None,
+                duration_s=page_load_duration_s if key == "page_load" else None,
+                note=f"late_bind prefer={prefer}; kinds={','.join(kinds) or 'none'}",
+            )
+            _append_move(
+                audit_id,
+                "interaction_late_bind",
+                url=url,
+                key=key,
+                hit_count=len(evidence_urls),
+                observed_kinds=kinds,
+                passed=passed,
+            )
+        if late_bound:
+            _append_move(
+                audit_id,
+                "late_bind_done",
+                url=url,
+                bound=late_bound,
+                passed=passed,
+            )
     finally:
         if browser is not None:
             _append_move(audit_id, "chromium_close_start", url=url, headless=headless)
@@ -1065,17 +1360,32 @@ def finalize_audit(
     *,
     audit_session_id: Optional[str] = None,
 ):
-    failed = max(0, int(total_n) - int(total_passed))
-    if total_n <= 0:
-        overall = "FAIL"
-    elif failed == 0:
-        overall = "PASS"
-    elif total_passed == 0:
-        overall = "FAIL"
-    else:
-        overall = "WARN"
-    health = int(100 * total_passed / total_n) if total_n else 0
+    info_n = 0
     with get_db_session() as db:
+        try:
+            info_n = (
+                db.query(AnalyticsPresenceScenarioDB)
+                .filter(
+                    AnalyticsPresenceScenarioDB.audit_id == audit_id,
+                    AnalyticsPresenceScenarioDB.status == "INFO",
+                )
+                .count()
+            )
+        except Exception:
+            info_n = 0
+        failed = max(0, int(total_n) - int(total_passed) - int(info_n))
+        scored = int(total_passed) + failed
+        if total_n <= 0:
+            overall = "FAIL"
+        elif scored == 0:
+            overall = "WARN"
+        elif failed == 0:
+            overall = "PASS"
+        elif total_passed == 0:
+            overall = "FAIL"
+        else:
+            overall = "WARN"
+        health = int(100 * total_passed / scored) if scored else 0
         audit = db.get(AnalyticsPresenceAuditDB, audit_id)
         if audit is not None:
             audit.overall_status = overall
@@ -1086,6 +1396,7 @@ def finalize_audit(
             technical = dict(audit.technical_details or {})
             technical["run_audit_finished_at"] = _utc_now_iso()
             technical["run_audit_pipeline"] = "celery_audit_consumer"
+            technical["run_audit_info_scenarios"] = int(info_n)
             audit.technical_details = technical
             db.add(audit)
         db.commit()
