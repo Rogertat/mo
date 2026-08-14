@@ -121,13 +121,14 @@ function isValidCompletedStatus(
 
 function normalizeDeployErrorText(raw: string): string {
   const text = raw.trim()
-  const httpPrefix = text.match(/^\d{3}:\s*(.+)$/)
+  const httpPrefix = /^\d{3}:\s{0,10}(.{1,500})$/.exec(text)
   return httpPrefix?.[1]?.trim() ?? text
 }
 
 function formatDeployErrorForDisplay(raw: string): string {
   const text = normalizeDeployErrorText(raw)
-  const launchBuildPrefix = /^Launch build [^\s]+ failed with status '[^']+'\.\s*/i
+  const launchBuildPrefix =
+    /^Launch build [^\s]{1,80} failed with status '[^']{1,80}'\.\s{0,20}/i
   const withoutPrefix = text.replace(launchBuildPrefix, "").trim()
   const detailSource = withoutPrefix || text
   const parts = detailSource

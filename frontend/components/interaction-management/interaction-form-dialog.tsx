@@ -1,6 +1,7 @@
 "use client"
 
 import { useEffect, useMemo, useState } from "react"
+import { stripWrappingUnderscores } from "@/lib/safe-string"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import {
@@ -34,11 +35,9 @@ type InteractionFormDialogProps = Readonly<{
 }>
 
 function slugify(value: string): string {
-  return value
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "_")
-    .replace(/(?:^_+|_+$)/g, "")
+  return stripWrappingUnderscores(
+    value.trim().toLowerCase().replace(/[^a-z0-9]{1,50}/g, "_")
+  )
 }
 
 type FormState = {
@@ -53,7 +52,7 @@ function emptyForm(defaultCategory?: string | null): FormState {
   return {
     interaction_key: "",
     name: "",
-    category: defaultCategory?.trim() || "",
+    category: defaultCategory?.trim() ?? "",
     description: "",
     is_active: true,
   }

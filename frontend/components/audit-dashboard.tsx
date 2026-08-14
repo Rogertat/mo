@@ -2,11 +2,10 @@
 
 import { useState, useEffect, useMemo, useCallback, useRef } from "react"
 import { useNavigate } from "react-router-dom"
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Input } from "@/components/ui/input"
-import { Tag, AlertTriangle, TrendingUp, RefreshCw, FileDown, Search, CheckCircle, Clock, XCircle, ArrowUpDown, ArrowUp, ArrowDown, X, Eye, Filter, ChevronUp, ChevronDown, RotateCcw, Play, CircleHelp } from "lucide-react"
+import { AlertTriangle, RefreshCw, FileDown, Search, CheckCircle, Clock, XCircle, ArrowUpDown, ArrowUp, ArrowDown, X, Eye, Filter, ChevronUp, ChevronDown, RotateCcw, Play, CircleHelp } from "lucide-react"
 import { useRegionalTime } from "@/context/regional-time-context"
 import {
   DropdownMenu,
@@ -315,7 +314,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
   const [projectToCancel, setProjectToCancel] = useState<AuditProjectItem | null>(null)
   const [showDevTestUrlsDialog, setShowDevTestUrlsDialog] = useState<boolean>(false)
   const [projectForUrls, setProjectForUrls] = useState<AuditProjectItem | null>(null)
-  const [expandedProjects, setExpandedProjects] = useState<Set<number>>(new Set())
+  const [expandedProjects] = useState<Set<number>>(new Set())
   const initialPagination = useRef(readStoredPagination()).current
   const [currentPage, setCurrentPage] = useState<number>(initialPagination.page)
   const [pageSize, setPageSize] = useState<number>(initialPagination.pageSize)
@@ -540,7 +539,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
 
   const getSortValue = (project: AuditProjectItem, column: DashboardSortColumn): string | number => {
     if (column === "website") {
-      return asString(project.title || project.project_name || "")
+      return asString(project.title ? project.title : project.project_name ?? "")
     }
     if (column === "detected") {
       return resolveDetectedToolsBaseLabel(
@@ -561,7 +560,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
       const score = Number(project.latest_health_score)
       return Number.isFinite(score) ? score : -1
     }
-    return asString(project.latest_status || "")
+    return asString(project.latest_status ?? "")
   }
 
   // Get paginated projects (already server-paged); apply client sort for non-API columns
@@ -692,12 +691,6 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
     )
   }
 
-  const handleOpenTrends = (project: any) => (e: React.MouseEvent) => {
-    e.stopPropagation()
-    if (!project?.id) return
-    navigate(`/audit-trends/${project.id}`)
-  }
-
   // Handle cancel audit click - show dialog
   // Helper function to handle viewing audit with session ID
   const handleViewAuditWithSessionId = (project: any) => async (e: React.MouseEvent) => {
@@ -810,31 +803,12 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
     setShowCancelDialog(true)
   }
 
-  // Handle add/edit dev/test URLs click
-  const handleAddDevTestUrlsClick = (project: any, e: React.MouseEvent) => {
-    e.stopPropagation()
-    setProjectForUrls(project)
-    setShowDevTestUrlsDialog(true)
-  }
 
   // Handle dev/test URLs dialog success
   const handleDevTestUrlsSuccess = () => {
     refreshDashboard()
   }
 
-  // Toggle project expansion
-  const toggleProjectExpansion = (projectId: number, e: React.MouseEvent) => {
-    e.stopPropagation()
-    setExpandedProjects(prev => {
-      const newSet = new Set(prev)
-      if (newSet.has(projectId)) {
-        newSet.delete(projectId)
-      } else {
-        newSet.add(projectId)
-      }
-      return newSet
-    })
-  }
 
   // Handle cancel dialog close
   const handleCancelDialogClose = () => {
@@ -1085,58 +1059,6 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
     )
   }
 
-  // Helper function to render download dropdown menu
-  const renderDownloadDropdown = (project: any, isDisabled: boolean = false): React.ReactElement => {
-    const noAnalytics = isNoAnalyticsProject(project)
-    const disabled = isDisabled || noAnalytics
-    const disabledTitle = noAnalytics
-      ? 'No analytics implementation detected for this site'
-      : 'No audit data available to download'
-
-    return (
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <Button 
-            size="sm" 
-            variant="outline"
-            className={`h-[32px] w-[40px] p-0 justify-center ${
-              disabled 
-                ? 'opacity-50 cursor-not-allowed' 
-                : 'hover:bg-gray-50'
-            }`}
-            disabled={disabled}
-            title={disabled ? disabledTitle : 'Download'}
-          >
-            <FileDown className="h-4 w-4" />
-            <span className="sr-only">Download</span>
-          </Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="end">
-          <DropdownMenuItem 
-            onClick={() => handleDownloadProjectReport(project, 'csv')}
-            disabled={disabled}
-          >
-            <FileDown className="mr-2 h-4 w-4" />
-            Download as CSV
-          </DropdownMenuItem>
-          <DropdownMenuItem 
-            onClick={() => handleDownloadProjectReport(project, 'xlsx')}
-            disabled={disabled}
-          >
-            <FileDown className="mr-2 h-4 w-4" />
-            Download as Excel
-          </DropdownMenuItem>
-          <DropdownMenuItem 
-            onClick={() => handleDownloadProjectReport(project, 'pdf')}
-            disabled={disabled}
-          >
-            <FileDown className="mr-2 h-4 w-4" />
-            Download as PDF
-          </DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>
-    )
-  }
 
   // Helper function to render dev/test URL row
   const renderUrlRow = (project: any, urlType: 'dev' | 'test'): React.ReactElement | null => {

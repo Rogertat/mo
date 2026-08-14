@@ -693,7 +693,6 @@ export function buildTagScanTableRows(
   ug: { url?: string; allCategories?: unknown[] },
   johariFilter: JohariFilter
 ): AuditTableRow[] {
-  const url = asString(ug?.url)
   const rows: AuditTableRow[] = []
 
   ;((ug.allCategories ?? []) as Array<{ category?: string; iterations?: unknown[] }>).forEach(

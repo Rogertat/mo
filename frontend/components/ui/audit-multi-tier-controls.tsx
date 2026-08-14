@@ -88,7 +88,7 @@ export function AuditMultiTierControls({
         <div className="flex flex-wrap gap-1 pt-1">
           {selectedTier.map((tierKey) => {
             const label =
-              tiers.find((tier) => tier.key === tierKey)?.name || tierKey
+              tiers.find((tier) => tier.key === tierKey)?.name ?? tierKey
             const isActive = activeTier === tierKey
             const count = tierScopeCounts?.[tierKey]
             return (

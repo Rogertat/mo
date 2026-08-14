@@ -405,7 +405,6 @@ export default function SettingsPage() {
     return formatDateTime(candidate) || "—"
   }
 
-  const filteredUsers = users
   const paginatedUsers = users
 
   const allVisibleSelected =

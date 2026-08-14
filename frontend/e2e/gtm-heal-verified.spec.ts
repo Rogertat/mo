@@ -1,6 +1,21 @@
 import { test, expect } from "./fixtures/auth"
 import { installE2eApiMocks } from "./fixtures/vendor-api"
 
+/** Serialized into the browser by page.evaluate — keep self-contained. */
+function readHealVerifiedFlagFromStorage(): boolean | null {
+  const raw = localStorage.getItem("audit_heal_records_1")
+  if (!raw) return null
+  const parsed = JSON.parse(raw) as Record<
+    string,
+    { verificationStatus?: string; history?: Array<{ verificationStatus?: string }> }
+  >
+  const record = Object.values(parsed)[0]
+  const healed = record?.history?.find(
+    (e) => e.verificationStatus === "verified"
+  )
+  return record?.verificationStatus === "verified" || Boolean(healed)
+}
+
 /**
  * Release 5C E2E — GTM heal verified status persisted via backend merge (mocked).
  */
@@ -93,17 +108,7 @@ test.describe("Release 5 GTM heal proof", () => {
 
     await expect
       .poll(async () => {
-        return page.evaluate(() => {
-          const raw = localStorage.getItem("audit_heal_records_1")
-          if (!raw) return null
-          const parsed = JSON.parse(raw) as Record<
-            string,
-            { verificationStatus?: string; history?: Array<{ verificationStatus?: string }> }
-          >
-          const record = Object.values(parsed)[0]
-          const healed = record?.history?.find((e) => e.verificationStatus === "verified")
-          return record?.verificationStatus === "verified" || Boolean(healed)
-        })
+        return page.evaluate(readHealVerifiedFlagFromStorage)
       }, { timeout: 20_000 })
       .toBe(true)
   })

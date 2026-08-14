@@ -565,8 +565,9 @@ export function InteractionManagementPage() {
       toast({
         title: "Family tier updated",
         description:
-          result.message ||
-          `Moved ${result.moved} interaction(s) in ${category.category} to ${nextLabel}.`,
+          result.message
+            ? result.message
+            : `Moved ${result.moved} interaction(s) in ${category.category} to ${nextLabel}.`,
       })
       await loadCatalog()
     } catch (error) {

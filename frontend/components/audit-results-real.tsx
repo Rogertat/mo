@@ -16,13 +16,10 @@ import {
   AlertCircle,
   XCircle,
   ArrowLeft,
-  ScrollText,
   Code2,
   FormInput,
   MousePointer,
-  TrendingUp,
   Tag,
-  ChevronUp,
   ChevronDown,
   ChevronRight,
   Settings,
@@ -49,7 +46,6 @@ import {
   AuditApiService, 
   AnalyticsPresenceAudit, 
   AnalyticsPresenceScenario,
-  formatAuditDate,
   type WebsiteMenuResults,
 } from "@/lib/audit-api"
 import { AuditWebsiteMenuFirst } from "@/components/audit-website-menu-first"
@@ -81,7 +77,6 @@ import { isPageScanAuditData } from "@/lib/page-scan-results"
 import {
   enrichAuditRow,
   getMistrackedDetailDisplay,
-  readGapDetails,
   type GoalMetricSpec,
 } from "@/lib/audit-interaction-utils"
 import {
@@ -122,11 +117,6 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { useToast } from "@/components/ui/use-toast"
 import { resolveShowInfrastructureIssues } from "@/lib/audit-validation-scope"
-import {
-  getGtmAuditImpact,
-  getGtmAuditRecommendation,
-  isGtmAuditType,
-} from "@/lib/gtm-audit-playbook"
 // CMS Auto Heal gate (replaced by GTM configuration)
 // import {
 //   clearCmsConnection,
@@ -962,11 +952,15 @@ function collectHealInteractionLabels(rows: HealConfirmRow[] | undefined): strin
   const labels: string[] = []
   for (const row of rows ?? []) {
     const label = String(
-      row.interaction_type ||
-        row.scenario_title ||
-        row.details ||
-        row.category ||
-        ""
+      row.interaction_type
+        ? row.interaction_type
+        : row.scenario_title
+          ? row.scenario_title
+          : row.details
+            ? row.details
+            : row.category
+              ? row.category
+              : ""
     ).trim()
     if (!label) continue
     const key = label.toLowerCase()
@@ -1016,6 +1010,144 @@ function HealSelectedInteractionsSummary({
       ) : null}
     </>
   )
+}
+
+
+function isScenarioIssueIteration(it: { status?: string } | null | undefined): boolean {
+  const status = String(it?.status ?? "").toUpperCase()
+  return status === "FAIL" || status === "WARN" || status === "ORPHAN"
+}
+
+function isHealedHistoryEvent(event: { action?: string }): boolean {
+  return event.action === "healed"
+}
+
+function collectExpectedSignalsFromGoals(goals: unknown[]): {
+  expectedContexts: Set<string>
+  expectedEventNames: Set<string>
+} {
+  const expectedContexts = new Set<string>()
+  const expectedEventNames = new Set<string>()
+
+  for (const goal of goals) {
+    const goalRecord = goal as Record<string, unknown>
+    const categories = Array.isArray(goalRecord?.kpi_categories) ? goalRecord.kpi_categories : []
+    for (const category of categories) {
+      const categoryRecord = category as Record<string, unknown>
+      const kpis = Array.isArray(categoryRecord?.kpis) ? categoryRecord.kpis : []
+      for (const kpi of kpis) {
+        const kpiRecord = kpi as Record<string, unknown>
+        const metrics = Array.isArray(kpiRecord?.metrics) ? kpiRecord.metrics : []
+        for (const metric of metrics) {
+          const metricRecord = metric as Record<string, unknown>
+          const events = Array.isArray(metricRecord?.events) ? metricRecord.events : []
+          const eventName = readDataLayerEventName(metricRecord, ...events)
+          if (eventName) expectedEventNames.add(eventName)
+
+          for (const event of events) {
+            for (const pathValue of readDataLayerPaths(event)) {
+              const context = pathValue.includes(".") ? pathValue.split(".")[0]?.trim() : ""
+              if (context) expectedContexts.add(context)
+            }
+          }
+        }
+
+        const dimensions = Array.isArray(kpiRecord?.dimensions) ? kpiRecord.dimensions : []
+        for (const dimension of dimensions) {
+          const dimensionRecord = dimension as Record<string, unknown>
+          const evars = Array.isArray(dimensionRecord?.evars) ? dimensionRecord.evars : []
+          for (const evar of evars) {
+            for (const pathValue of readDataLayerPaths(evar)) {
+              const context = pathValue.includes(".") ? pathValue.split(".")[0]?.trim() : ""
+              if (context) expectedContexts.add(context)
+            }
+          }
+        }
+      }
+    }
+  }
+
+  return { expectedContexts, expectedEventNames }
+}
+
+function mapCategoryIterationToExportIssue(
+  cat: { category?: string },
+  ug: { url?: string },
+  it: {
+    scenario_title?: string
+    details?: string
+    status?: string
+    evidence?: unknown
+    recommendation?: unknown
+    scenario_id?: unknown
+  }
+) {
+  return {
+    tag: cat.category,
+    issue: it.scenario_title ?? it.details ?? "",
+    status: it.status,
+    page: ug.url ?? "/",
+    evidence: it.evidence,
+    recommendation: it.recommendation,
+    scenarioId: it.scenario_id,
+  }
+}
+
+function withScenarioPageForUrl(
+  prev: Record<string, number>,
+  url: string,
+  page: number
+): Record<string, number> {
+  return { ...prev, [url]: page }
+}
+
+function updateSelectedIssuesForUrl<T extends { key: string }>(
+  prev: Record<string, Record<string, T>>,
+  url: string,
+  rowKey: string,
+  checked: boolean,
+  rowData: T | null
+): Record<string, Record<string, T>> {
+  const perUrl = { ...(prev[url] ?? {}) }
+  if (!checked) {
+    delete perUrl[rowKey]
+  } else if (rowData) {
+    perUrl[rowKey] = rowData
+  }
+  return { ...prev, [url]: perUrl }
+}
+
+function makeIssueSelectChangeHandler(args: {
+  deployConfigured: boolean
+  url: string
+  rowKey: string
+  rowData: { key: string; [key: string]: unknown }
+  setSelectedIssuesByUrl: React.Dispatch<React.SetStateAction<Record<string, Record<string, any>>>>
+}) {
+  return (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (!args.deployConfigured) return
+    const checked = e.target.checked
+    if (!args.url) return
+    args.setSelectedIssuesByUrl((prev) =>
+      updateSelectedIssuesForUrl(
+        prev,
+        args.url,
+        args.rowKey,
+        checked,
+        checked ? args.rowData : null
+      )
+    )
+  }
+}
+
+function makeScenarioPageClickHandler(
+  setScenarioPageByUrl: React.Dispatch<React.SetStateAction<Record<string, number>>>,
+  url: string,
+  nextPage: number
+) {
+  return () => {
+    setScenarioPageByUrl((prev) => withScenarioPageForUrl(prev, url, nextPage))
+  }
 }
 
 function isRowReadyForRollback(
@@ -1247,8 +1379,8 @@ export function AuditResults({
     expectedEventNames: new Set(),
   })
   const [goalMetrics, setGoalMetrics] = useState<GoalMetricSpec[]>([])
-  const [healMappingsReady, setHealMappingsReady] = useState(true)
-  const [healMappingsError, setHealMappingsError] = useState<string | null>(null)
+  const [, setHealMappingsReady] = useState(true)
+  const [, setHealMappingsError] = useState<string | null>(null)
 
   // Real API state
   const [auditData, setAuditData] = useState<AnalyticsPresenceAudit | null>(null)
@@ -1527,44 +1659,6 @@ export function AuditResults({
     }
   }, [deployPlatform, effectiveProjectId, searchParams, setSearchParams])
 
-  const getIssueTypesFromRows = React.useCallback((rows: Array<{ category?: string; scenario_title?: string; details?: string }>) => {
-    const types = new Set<string>()
-    rows.forEach((r) => {
-      const cat = String(r.category ?? "")
-      const title = String(r.scenario_title ?? "").toLowerCase()
-      const details = String(r.details ?? "").toLowerCase()
-      const text = `${title} ${details}`
-
-      if (cat === "Interaction Tracking Audit" || text.includes("button") || text.includes("cta") || text.includes("click")) {
-        types.add("Button / CTA")
-      }
-      if (cat === "Form & Engagement Tracking Audit" || text.includes("form")) {
-        types.add("Form")
-      }
-      if (cat === "Form & Engagement Tracking Audit" || text.includes("scroll")) {
-        types.add("Scroll depth")
-      }
-      if (cat === "Internal Search Audit" || text.includes("search")) {
-        types.add("Internal search")
-      }
-      if (cat === "Error Detection" || text.includes("404") || text.includes("error")) {
-        types.add("Error page")
-      }
-      if (cat === "Tag Presence Audit") {
-        types.add("Tag presence")
-      }
-      if (cat === "Library Validation") {
-        types.add("Library validation")
-      }
-      if (cat === "Tracking Stability Audit") {
-        types.add("Tracking stability")
-      }
-      if (cat === "Tag Firing Behavior") {
-        types.add("Tag firing behavior")
-      }
-    })
-    return Array.from(types)
-  }, [])
 
   const getHealExplanationBullets = React.useCallback((issueTypes: string[]) => {
     const bullets: string[] = []
@@ -1728,46 +1822,7 @@ export function AuditResults({
       try {
         const res = await ProjectsApi.getProjectCompleteDetails(effectiveProjectId)
         const { goals } = resolveProjectGoalsPayload(res)
-        const expectedContexts = new Set<string>()
-        const expectedEventNames = new Set<string>()
-
-        goals.forEach((goal) => {
-          const goalRecord = goal as Record<string, unknown>
-          const categories = Array.isArray(goalRecord?.kpi_categories) ? goalRecord.kpi_categories : []
-          categories.forEach((category) => {
-            const categoryRecord = category as Record<string, unknown>
-            const kpis = Array.isArray(categoryRecord?.kpis) ? categoryRecord.kpis : []
-            kpis.forEach((kpi) => {
-              const kpiRecord = kpi as Record<string, unknown>
-              const metrics = Array.isArray(kpiRecord?.metrics) ? kpiRecord.metrics : []
-              metrics.forEach((metric) => {
-                const metricRecord = metric as Record<string, unknown>
-                const events = Array.isArray(metricRecord?.events) ? metricRecord.events : []
-                const eventName = readDataLayerEventName(metricRecord, ...events)
-                if (eventName) expectedEventNames.add(eventName)
-
-                events.forEach((event) => {
-                  readDataLayerPaths(event).forEach((path) => {
-                    const context = path.includes(".") ? path.split(".")[0]?.trim() : ""
-                    if (context) expectedContexts.add(context)
-                  })
-                })
-              })
-
-              const dimensions = Array.isArray(kpiRecord?.dimensions) ? kpiRecord.dimensions : []
-              dimensions.forEach((dimension) => {
-                const dimensionRecord = dimension as Record<string, unknown>
-                const evars = Array.isArray(dimensionRecord?.evars) ? dimensionRecord.evars : []
-                evars.forEach((evar) => {
-                  readDataLayerPaths(evar).forEach((path) => {
-                    const context = path.includes(".") ? path.split(".")[0]?.trim() : ""
-                    if (context) expectedContexts.add(context)
-                  })
-                })
-              })
-            })
-          })
-        })
+        const { expectedContexts, expectedEventNames } = collectExpectedSignalsFromGoals(goals)
 
         if (!cancelled) {
           setDefinedSignals({
@@ -1798,152 +1853,9 @@ export function AuditResults({
     }
   }, [effectiveProjectId])
 
-  const isExpectedScenario = React.useCallback(
-    (row: { scenario_id?: string; scenario_title?: string; details?: string }) => {
-      const id = String(row.scenario_id ?? "").toLowerCase()
-      const title = String(row.scenario_title ?? "").toLowerCase()
-      const details = String(row.details ?? "").toLowerCase()
 
-      // If we have explicit event names from Define Goals, match those first.
-      for (const ev of definedSignals.expectedEventNames) {
-        const needle = ev.toLowerCase()
-        if (needle && (title.includes(needle) || details.includes(needle))) return true
-      }
 
-      // Otherwise match by expected context (form/search/internalCampaign/etc.)
-      for (const ctx of definedSignals.expectedContexts) {
-        const needle = ctx.toLowerCase()
-        if (!needle) continue
-        if (title.includes(needle) || details.includes(needle)) return true
-      }
 
-      // Conservative fallback: if nothing loaded, treat as "unknown to you"
-      if (!definedSignals.loaded) return false
-
-      // If nothing defined, treat as not expected.
-      return false
-    },
-    [definedSignals]
-  )
-
-  const johariQuadrantForRow = React.useCallback(
-    (row: { scenario_id?: string; scenario_title?: string; status?: string; details?: string }) => {
-      const expected = isExpectedScenario(row)
-      const status = String(row.status ?? "").toUpperCase()
-      const observedPass = status === "PASS"
-      const observedNonPass =
-        status === "FAIL" || status === "WARN" || status === "ORPHAN" || status === "INFO" || status === "UNKNOWN"
-
-      // Johari mapping (first-pass heuristic)
-      if (expected && observedPass) return "open"
-      if (expected && observedNonPass) return "hidden"
-      if (!expected && observedNonPass) return "blind"
-      return "unknown"
-    },
-    [isExpectedScenario]
-  )
-
-  const getScenarioImpact = (
-    category: string,
-    scenarioId: string | undefined,
-    status: string,
-    recommendation?: string,
-    details?: string,
-    scenarioTitle?: string,
-  ): string => {
-    const id = String(scenarioId ?? '').trim()
-    const s = String(status ?? '').toUpperCase()
-    if (isGtmAuditType(resolvedAuditType)) {
-      const gtmImpact = getGtmAuditImpact(id, s, scenarioTitle)
-      if (gtmImpact) return gtmImpact
-    }
-    if (s === 'PASS') return PASS_IMPACT
-    const sidLower = id.toLowerCase()
-    const recLower = String(recommendation ?? '').toLowerCase()
-    const detLower = String(details ?? '').toLowerCase()
-    const dupHint =
-      recLower.includes('duplicate') ||
-      detLower.includes('duplicate') ||
-      recLower.includes('duplicates') ||
-      detLower.includes('duplicates')
-    if (
-      s === 'WARN' &&
-      dupHint &&
-      category === 'Interaction Tracking Audit' &&
-      sidLower.startsWith('aep_cta')
-    ) {
-      return INTERACTION_AEP_CTA_DUPLICATE_IMPACT
-    }
-    if (id && SCENARIO_BUSINESS_IMPACT[id]) return SCENARIO_BUSINESS_IMPACT[id]
-    const fallback = CATEGORY_IMPACT[category]
-    return fallback || DEFAULT_IMPACT
-  }
-
-  // Transform recommendation text based on audit type
-  const transformRecommendationForAuditType = (rec: string, auditType?: string): string => {
-    if (auditType !== "aep_websdk") {
-      // For Adobe Analytics audits, return as-is
-      return rec;
-    }
-    
-    // Transform for AEP audits
-    let transformed = rec;
-    
-    // Replace "Adobe Analytics" with "AEP"
-    transformed = transformed.replace(/Adobe Analytics/gi, "AEP");
-    transformed = transformed.replace(/adobe analytics/gi, "AEP");
-    
-    // Replace pageType='errorPage' instructions with AEP instructions
-    if (transformed.includes("pageType='errorPage'") || transformed.includes('pageType="errorPage"')) {
-      transformed = transformed.replace(
-        /pageType=['"]errorPage['"]/g,
-        "error page context in XDM data"
-      );
-      transformed = transformed.replace(
-        /with pageType=['"]errorPage['"]/g,
-        "with error page context in XDM data"
-      );
-      transformed = transformed.replace(
-        /pageType parameter/g,
-        "error page context"
-      );
-      transformed = transformed.replace(
-        /Add pageType=['"]errorPage['"] to Adobe Analytics tracking/g,
-        "Add error page context to XDM data in AEP sendEvent"
-      );
-      transformed = transformed.replace(
-        /implement proper Adobe Analytics tracking with pageType=['"]errorPage['"]/g,
-        "implement AEP tracking with error page context in XDM data"
-      );
-      transformed = transformed.replace(
-        /implement Adobe Analytics tracking with pageType=['"]errorPage['"]/g,
-        "implement AEP tracking with error page context in XDM data"
-      );
-    }
-    
-    // Replace other Adobe Analytics specific terms
-    transformed = transformed.replace(/Adobe Analytics tracking/gi, "AEP tracking");
-    transformed = transformed.replace(/Adobe Analytics beacons/gi, "AEP events");
-    
-    return transformed;
-  };
-
-  const getScenarioRecommendation = (
-    scenarioId: string | undefined,
-    status: string,
-    backendRecommendation?: string,
-    scenarioTitle?: string,
-  ): string => {
-    if (isGtmAuditType(resolvedAuditType)) {
-      const gtmRec = getGtmAuditRecommendation(
-        String(scenarioId ?? ''),
-        String(status ?? ''),
-        scenarioTitle,
-      )
-      if (gtmRec) return gtmRec
-    }
-    return transformRecommendationForAuditType(backendRecommendation ?? '', resolvedAuditType)
-  }
 
   // Menu-first: on open, only call results-by-website-menu (boxes + labels).
   // Do not load by-id / scenarios / URL lists on this first paint.
@@ -2777,48 +2689,6 @@ export function AuditResults({
     }
   }, [auditSessionId, auditData, retryingDeepScanPages, toast])
 
-  const handleDownloadPageScanPartial = React.useCallback(() => {
-    if (!auditData) return
-    try {
-      const requestedUrls = Array.isArray(
-        (auditData as { technical_details?: { requested_urls?: unknown[] } })
-          ?.technical_details?.requested_urls
-      )
-        ? (
-            (auditData as { technical_details?: { requested_urls?: unknown[] } })
-              .technical_details?.requested_urls ?? []
-          ).length
-        : 0
-      const exportData = transformAuditData(
-        auditData,
-        scenariosForDisplay ?? [],
-        categoryIssues,
-        getSourceUrlForScenario,
-        Math.max(1, requestedUrls),
-        (scenariosForDisplay ?? []).length
-      )
-      const blob = generateCSVReport(exportData)
-      const filename = generateFilename(
-        String(auditData.url ?? "page-scan"),
-        "csv"
-      ).replace(/\.csv$/i, "-partial.csv")
-      downloadFile(blob, filename)
-    } catch (error) {
-      console.error("Page Scan partial export failed:", error)
-      toast({
-        title: "Failed to download partial results",
-        description: "Please try again.",
-        variant: "destructive",
-      })
-    }
-  }, [
-    auditData,
-    scenariosForDisplay,
-    categoryIssues,
-    getSourceUrlForScenario,
-    toast,
-  ])
-
   const urlGroups = React.useMemo(() => {
     if (isTagScanAudit && auditData) {
       return buildTagScanUrlGroups(auditData)
@@ -3133,92 +3003,6 @@ export function AuditResults({
     [urlGroups],
   );
 
-  const setCategorySelectionAcrossAudit = React.useCallback(
-    (categoryToToggle: string, checked: boolean) => {
-      setSelectedIssuesByUrl((prev) => {
-        const next: Record<string, Record<string, SelectedIssueRow>> = { ...prev }
-
-        urlGroups.forEach((ug: any) => {
-          const url = String(ug?.url ?? "")
-          if (!url) return
-
-          const perUrl = { ...(next[url] ?? {}) }
-          ;(ug.allCategories ?? []).forEach((cat: any) => {
-            if (String(cat?.category ?? "") !== categoryToToggle) return
-            ;(cat.iterations ?? []).forEach((it: any, idx: number) => {
-              const status = String(it?.status ?? "").toUpperCase()
-              if (status !== "FAIL" && status !== "WARN") return
-              const key = buildIssueRowKey(
-                categoryToToggle,
-                it.scenario_id,
-                it.scenario_title,
-                idx
-              )
-              if (!checked) {
-                delete perUrl[key]
-              } else {
-                const elementMetadata =
-                  it.element_metadata && typeof it.element_metadata === "object"
-                    ? (it.element_metadata as Record<string, unknown>)
-                    : undefined
-                const gapDetails = readGapDetails({
-                  gap_details: it.gap_details as unknown[] | undefined,
-                  element_metadata: elementMetadata,
-                })
-                const observedContract =
-                  it.observed_contract && typeof it.observed_contract === "object"
-                    ? (it.observed_contract as Record<string, unknown>)
-                    : (elementMetadata?.observed_contract as Record<string, unknown> | undefined)
-                perUrl[key] = {
-                  key,
-                  category: categoryToToggle,
-                  scenario_id: it.scenario_id,
-                  scenario_title: it.scenario_title,
-                  source_url: url,
-                  details: getMistrackedDetailDisplay(
-                    it.scenario_id,
-                    it.ui_details,
-                    it.details,
-                    it.recommendation,
-                    it.status,
-                    undefined,
-                    undefined,
-                    undefined,
-                    undefined,
-                    undefined,
-                    resolvedAuditType || deployPlatform
-                  ),
-                  raw_details: String(it.details ?? ""),
-                  status: it.status,
-                  evidence: Array.isArray(it.evidence) ? it.evidence : [],
-                  recommendation: String(it.recommendation ?? ""),
-                  expected_contract:
-                    (it.expected_contract as Record<string, unknown> | undefined) ??
-                    (elementMetadata?.expected_contract as Record<string, unknown> | undefined) ??
-                    null,
-                  observed_contract: observedContract ?? null,
-                  interaction_filter_key:
-                    (it.interaction_filter_key as string | undefined) ??
-                    (it.interactionFilterKey as string | undefined) ??
-                    null,
-                  gap_code: (it.gap_code as string | undefined) ?? null,
-                  prescriptive_mode: Boolean(it.prescriptive_mode),
-                  // Phase 3: keep the element's address on the selected row (it was computed
-                  // above but never stored — heals arrived address-less).
-                  element_metadata: elementMetadata,
-                }
-              }
-            })
-          })
-
-          next[url] = perUrl
-        })
-
-        return next
-      })
-    },
-    [urlGroups]
-  )
 
   // Expand URL boxes
   const [expandedUrls, setExpandedUrls] = useState<Set<string>>(new Set());
@@ -3313,23 +3097,6 @@ export function AuditResults({
     [healableIssueEntries, healRecords, deployPlatform]
   )
 
-  const allHealableIssueEntries = React.useMemo(
-    () =>
-      isTagScanAudit
-        ? []
-        : collectHealableIssueEntries(
-        urlGroups,
-        "all",
-        defaultAuditResultsRowFilters(),
-        healRecords,
-        goalMetrics,
-        resolvedAuditType,
-        showInfrastructureIssues,
-        activeInteractionScope,
-        deployPlatform
-      ),
-    [urlGroups, healRecords, goalMetrics, resolvedAuditType, showInfrastructureIssues, activeInteractionScope, isTagScanAudit, deployPlatform]
-  )
 
   const allHealableRowsSelected = React.useMemo(() => {
     if (selectableForAutoHealEntries.length === 0) return false
@@ -5226,10 +4993,7 @@ export function AuditResults({
     groups.forEach((ug) => {
       (ug.allCategories ?? []).forEach((cat) => {
         const normalizedCategory = normalizeCategoryName(cat.category);
-        const issueCount = (cat.iterations ?? []).filter((it) => {
-          const status = String(it?.status ?? "").toUpperCase();
-          return status === "FAIL" || status === "WARN" || status === "ORPHAN";
-        }).length;
+        const issueCount = (cat.iterations ?? []).filter(isScenarioIssueIteration).length;
 
         if (issueCount > 0) {
           categoryCounts[normalizedCategory] = (categoryCounts[normalizedCategory] ?? 0) + issueCount;
@@ -5265,7 +5029,7 @@ export function AuditResults({
       if (Array.isArray(scenario.evidence)) {
         scenario.evidence.forEach((evidence: string) => {
           // Extract RSIDs from evidence text
-          const rsidMatch = evidence.match(/rsid[:\s]+([a-zA-Z0-9-_,]+)/i);
+          const rsidMatch = /rsid[:\s]+([a-zA-Z0-9-_,]+)/i.exec(evidence);
           if (rsidMatch) {
             const rsidList = rsidMatch[1].split(',');
             rsidList.forEach(rsid => rsids.add(rsid.trim()));
@@ -5374,19 +5138,8 @@ export function AuditResults({
       const categoryIssues = urlGroups.flatMap((ug) =>
         (ug.allCategories ?? []).flatMap((cat: any) =>
           (cat.iterations ?? [])
-            .filter((it: any) => {
-              const status = String(it?.status ?? "").toUpperCase()
-              return status === "FAIL" || status === "WARN" || status === "ORPHAN"
-            })
-            .map((it: any) => ({
-              tag: cat.category,
-              issue: it.scenario_title ?? it.details ?? "",
-              status: it.status,
-              page: ug.url ?? "/",
-              evidence: it.evidence,
-              recommendation: it.recommendation,
-              scenarioId: it.scenario_id,
-            }))
+            .filter(isScenarioIssueIteration)
+            .map((it: any) => mapCategoryIterationToExportIssue(cat, ug, it))
         )
       )
 
@@ -5786,6 +5539,359 @@ export function AuditResults({
     Number.isFinite(liveCompletedPages) && Number.isFinite(liveTotalPages) && liveTotalPages > 0
       ? `${liveCompletedPages} of ${liveTotalPages} pages completed`
       : "completed pages so far"
+
+  const renderRowHealActions = (
+    url: string,
+    row: any,
+    rowKey: string,
+    showHealNow: boolean,
+    healStorageKeyForGate: string
+  ): React.ReactNode => {
+    const healStorageKey = healStorageKeyForGate
+    const healRecord = healRecords[healStorageKey]
+    // Live request state replaces the action button only
+    // while the request is in flight; terminal outcomes
+    // (healed/failed/rejected/…) fall through so the row
+    // always keeps a re-request path.
+    const rowRequest = deployRequestByStorageKey[healStorageKey]
+    if (rowRequest && !isTerminalRunState(rowRequest)) {
+      const description = describeDeployRequest(rowRequest)
+      return (
+        <span
+          className={`inline-flex max-w-[160px] items-center rounded border px-2 py-0.5 text-[0.6rem] leading-tight ${
+            requestChipToneClasses[description.tone] ??
+            requestChipToneClasses.muted
+          }`}
+          title={description.comment ? description.comment : description.label}
+        >
+          {description.label}
+        </span>
+      )
+    }
+    const isRowSelected = Boolean(
+      selectedIssuesByUrl[url]?.[rowKey]
+    )
+    const showRollback = isHealRecordReadyForRollback(
+      healRecord,
+      deployPlatform
+    )
+    const showAdobeHealed =
+      deployPlatform === "adobe_launch" && showRollback
+    const isRowHealInProgress =
+      Boolean(activeImplementationId) &&
+      activeHealRowKeySet.has(healStorageKey)
+    const isRowRollbackInProgress =
+      (activeRollbackRowKeySet.has(healStorageKey) ||
+        activeRollbackStorageKeys.includes(healStorageKey)) &&
+      (rollbackPhase === "running" ||
+        aepRollbackPhase === "running")
+
+    if (isRowHealInProgress) {
+      const progress = Math.round(
+        deploySnapshot?.progress ?? 0
+      )
+      const failed = Boolean(deploySnapshot?.failed)
+      const cancelled = Boolean(
+        deploySnapshot?.cancelled
+      )
+      const done = Boolean(deploySnapshot?.done)
+      const { label, borderClass, fillClass } =
+        deployProgressUi({
+          failed,
+          cancelled,
+          done,
+          progress,
+        })
+      return (
+        <button
+          type="button"
+          onClick={() => setDeployDialogOpen(true)}
+          title="Click to view deployment details"
+          className={`relative h-7 w-full max-w-[7.75rem] overflow-hidden rounded-md border text-xs font-medium tabular-nums transition-colors ${borderClass}`}
+        >
+          <span
+            aria-hidden
+            className={`absolute inset-y-0 left-0 transition-[width] duration-300 ${fillClass}`}
+            style={{
+              width: `${Math.min(
+                100,
+                Math.max(progress, failed || cancelled || done ? 100 : 8)
+              )}%`,
+            }}
+          />
+          <span className="relative z-10 inline-flex items-center gap-1.5">
+            {!failed && !cancelled && !done ? (
+              <span className="h-3 w-3 animate-spin rounded-full border-2 border-green-600 border-t-transparent" />
+            ) : null}
+            {label}
+          </span>
+        </button>
+      )
+    }
+
+    if (isRowRollbackInProgress) {
+      const progress = Math.round(
+        rollbackSnapshot?.progress ?? 0
+      )
+      const failed = Boolean(rollbackSnapshot?.failed)
+      const done = Boolean(rollbackSnapshot?.done)
+      const { label, borderClass, fillClass } =
+        rollbackProgressUi({
+          failed,
+          done,
+          progress,
+          hasSnapshot: Boolean(rollbackSnapshot),
+        })
+      return (
+        <button
+          type="button"
+          onClick={() => {
+            if (deployPlatform === "aep_websdk") {
+              setAepRollbackDialogOpen(true)
+            } else {
+              setRollbackDialogOpen(true)
+            }
+          }}
+          title="Click to view rollback details"
+          className={`relative h-7 w-full max-w-[7.75rem] overflow-hidden rounded-md border text-xs font-medium tabular-nums transition-colors ${borderClass}`}
+        >
+          <span
+            aria-hidden
+            className={`absolute inset-y-0 left-0 transition-[width] duration-300 ${fillClass}`}
+            style={{
+              width: `${Math.min(
+                100,
+                Math.max(progress, failed || done ? 100 : 8)
+              )}%`,
+            }}
+          />
+          <span className="relative z-10 inline-flex items-center gap-1.5">
+            {!failed && !done ? (
+              <span className="h-3 w-3 animate-spin rounded-full border-2 border-amber-700 border-t-transparent" />
+            ) : null}
+            {label}
+          </span>
+        </button>
+      )
+    }
+
+    if (showRollback && showAdobeHealed) {
+      const scoreLine = healScoreDeltaSummary(healRecord)
+      return (
+        <div className="inline-flex max-w-[160px] flex-col gap-1">
+          <span
+            className="text-[0.6rem] leading-tight text-blue-800"
+            title={
+              [healVerificationSummary(healRecord), scoreLine]
+                .filter(Boolean)
+                .join(" · ") ||
+              "Deploy completed — tracking verification pending"
+            }
+          >
+            {healRecord.verificationStatus === "verifying" ||
+            healRecord.verificationStatus === "pending" ||
+            isHealRecordAwaitingProof(healRecord) ? (
+              <span className="text-blue-700">Verifying…</span>
+            ) : (
+              <span
+                className={healVerificationStatusClass(
+                  healRecord.verificationStatus
+                )}
+              >
+                {healVerificationSummary(healRecord) ??
+                  "Published — verification pending"}
+              </span>
+            )}
+            {scoreLine ? (
+              <span className="block text-gray-600">{scoreLine}</span>
+            ) : null}
+          </span>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            className={`h-6 text-[0.6rem] px-2 py-0 leading-none whitespace-nowrap border-amber-200 text-amber-800 hover:bg-amber-50 disabled:opacity-50 ${
+              !deployConfigured || !isRowSelected
+                ? "opacity-50 cursor-not-allowed"
+                : ""
+            }`}
+            disabled={
+              !isRowSelected ||
+              rollingBackRowKey === healStorageKey ||
+              activeRollbackRowKeys.length > 0 ||
+              (deployConfigured && !effectiveProjectId)
+            }
+            title={rowActionTitle({
+              isRowSelected,
+              selectFirstMessage:
+                "Select this issue first to enable Rollback",
+              isEditor: isEditorUser,
+              editorMessage:
+                "Ask an admin to remove the Adobe Launch rules created by Auto Heal for this issue",
+              deployConfigured,
+              connectTitle: healConnectDisabledTitle,
+              hasProject: Boolean(effectiveProjectId),
+              actionMessage:
+                "Remove Adobe Launch rules and data elements created by Auto Heal for this issue",
+            })}
+            onClick={() => {
+              if (!isRowSelected) return
+              if (
+                (!deployConfigured && !isEditorUser) ||
+                !effectiveProjectId
+              ) {
+                return
+              }
+              openRollbackConfirm(healStorageKey)
+            }}
+          >
+            {busyIdleEditorLabel(
+              rollingBackRowKey === healStorageKey,
+              isEditorUser,
+              {
+                busyEditor: "Requesting…",
+                busyOther: "Rolling back…",
+                idleEditor: "Request Rollback",
+                idleOther: "Rollback",
+              }
+            )}
+          </Button>
+        </div>
+      )
+    }
+
+    if (showRollback) {
+      return (
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          className={`h-6 text-[0.6rem] px-2 py-0 leading-none whitespace-nowrap border-amber-200 text-amber-800 hover:bg-amber-50 disabled:opacity-50 ${
+            !deployConfigured || !isRowSelected
+              ? "opacity-50 cursor-not-allowed"
+              : ""
+          }`}
+          disabled={
+            !isRowSelected ||
+            rollingBackRowKey === healStorageKey ||
+            activeRollbackRowKeys.length > 0 ||
+            (deployConfigured && !effectiveProjectId)
+          }
+          title={rowActionTitle({
+            isRowSelected,
+            selectFirstMessage:
+              "Select this issue first to enable Rollback",
+            isEditor: isEditorUser,
+            editorMessage:
+              "Ask an admin to remove what Auto Heal created for this issue",
+            deployConfigured,
+            connectTitle: healConnectDisabledTitle,
+            hasProject: Boolean(effectiveProjectId),
+            actionMessage:
+              deployPlatform === "aep_websdk"
+                ? "Remove the Web SDK send-event rule and XDM data element created by Auto Heal for this issue"
+                : "Remove GTM tags, triggers, and variables created by Auto Heal for this issue",
+          })}
+          onClick={() => {
+            if (!isRowSelected) return
+            if (
+              (!deployConfigured && !isEditorUser) ||
+              !effectiveProjectId
+            ) {
+              return
+            }
+            openRollbackConfirm(healStorageKey)
+          }}
+        >
+          {busyIdleEditorLabel(
+            rollingBackRowKey === healStorageKey,
+            isEditorUser,
+            {
+              busyEditor: "Requesting…",
+              busyOther: "Rolling back…",
+              idleEditor: "Request Rollback",
+              idleOther: "Rollback",
+            }
+          )}
+        </Button>
+      )
+    }
+
+    if (!showHealNow) {
+      return (
+        <span className="block text-center text-gray-400">—</span>
+      )
+    }
+
+    return (
+      <Button
+        type="button"
+        size="sm"
+        variant="outline"
+        className={`${AUTO_HEAL_BUTTON_CLASS} whitespace-nowrap ${
+          (!deployConfigured && !isEditorUser) || !isRowSelected
+            ? "cursor-not-allowed opacity-50"
+            : ""
+        }`}
+        disabled={
+          !isRowSelected ||
+          (deployConfigured && !effectiveProjectId)
+        }
+        title={rowActionTitle({
+          isRowSelected,
+          selectFirstMessage:
+            "Select this issue first to enable Auto Heal",
+          isEditor: isEditorUser,
+          editorMessage:
+            "File an Auto Heal request — an admin reviews, approves and runs it",
+          deployConfigured,
+          connectTitle: healConnectDisabledTitle,
+          hasProject: Boolean(effectiveProjectId),
+          actionMessage: `Open goals for this issue category: ${row.category ?? "—"}`,
+        })}
+        onClick={() => {
+          if (!isRowSelected) return
+          if (!deployConfigured && !isEditorUser) {
+            // P2/P3: editors never see connect UI — their
+            // request files even on an unconnected project.
+            openConnectForHeal()
+            return
+          }
+          if (!effectiveProjectId) {
+            setHealFlowError(
+              "Link this audit to a project before using Auto Heal. Open the audit from a project or add ?projectId= to the URL."
+            )
+            return
+          }
+          const rowForHeal = {
+            category: row.category,
+            scenario_id: row.scenario_id,
+            scenario_title: row.scenario_title,
+            details: row.raw_details || row.details,
+            status: row.status,
+            evidence: row.evidence,
+            recommendation: row.recommendation,
+            interaction_filter_key: row.interactionFilterKey,
+            element_metadata: row.element_metadata,
+            expected_contract: row.expected_contract,
+            observed_contract: row.observed_contract,
+            prescriptive_mode: row.prescriptive_mode,
+            gap_code: row.gap_code,
+          }
+          openHealConfirm(
+            url,
+            [row.category].filter(Boolean),
+            [rowForHeal],
+            {
+              rowKeys: [healStorageKey],
+            }
+          ).catch(() => {})
+        }}
+      >
+        {isEditorUser ? "Request Heal" : "Heal Now"}
+      </Button>
+    )
+  }
 
   return (
     <AuditHealHistoryProvider>
@@ -7046,6 +7152,7 @@ export function AuditResults({
                             const end = start + ISSUE_LIST_SCENARIO_PAGE_SIZE
                             const pageRows = allRows.slice(start, end)
 
+
                             return (
                               <>
                                 {allRows.length === 0 ? (
@@ -7102,9 +7209,7 @@ export function AuditResults({
                               // PASS/Accurate — still offer Auto Heal so the cycle can restart.
                               const rolledBackNeedsReheal =
                                 Boolean(healRecordForGate?.rolledBack) &&
-                                (healRecordForGate?.history ?? []).some(
-                                  (event) => event.action === "healed"
-                                )
+                                (healRecordForGate?.history ?? []).some(isHealedHistoryEvent)
                               const showHealNow =
                                 !isTagScanAudit &&
                                 (status === "FAIL" ||
@@ -7318,41 +7423,33 @@ export function AuditResults({
                                         disabled={!deployConfigured && !isEditorUser}
                                         title={!deployConfigured ? healConnectDisabledTitle : undefined}
                                         checked={!!selectedIssuesByUrl[ug.url]?.[rowKey]}
-                                        onChange={(e) => {
-                                          if (!deployConfigured) return
-                                          const checked = e.target.checked
-                                          const url = String(ug?.url ?? "")
-                                          if (!url) return
-                                          setSelectedIssuesByUrl((prev) => {
-                                            const perUrl = { ...(prev[url] ?? {}) }
-                                            if (!checked) {
-                                              delete perUrl[rowKey]
-                                            } else {
-                                              perUrl[rowKey] = {
-                                                key: rowKey,
-                                                category: String(row.category ?? ""),
-                                                scenario_id: row.scenario_id,
-                                                scenario_title: row.scenario_title,
-                                                source_url: url,
-                                                details: row.details,
-                                                raw_details: row.raw_details,
-                                                status: row.status,
-                                                evidence: row.evidence,
-                                                recommendation: row.recommendation,
-                                                expected_contract: row.expected_contract ?? null,
-                                                observed_contract: row.observed_contract ?? null,
-                                                interaction_filter_key:
-                                                  row.interactionFilterKey ?? null,
-                                                gap_code: row.gap_code ?? null,
-                                                prescriptive_mode: row.prescriptive_mode,
-                                                // Phase 3: element address rides with the row.
-                                                element_metadata:
-                                                  row.element_metadata ?? undefined,
-                                              }
-                                            }
-                                            return { ...prev, [url]: perUrl }
-                                          })
-                                        }}
+                                        onChange={makeIssueSelectChangeHandler({
+                                          deployConfigured,
+                                          url: String(ug?.url ?? ""),
+                                          rowKey,
+                                          setSelectedIssuesByUrl,
+                                          rowData: {
+                                            key: rowKey,
+                                            category: String(row.category ?? ""),
+                                            scenario_id: row.scenario_id,
+                                            scenario_title: row.scenario_title,
+                                            source_url: String(ug?.url ?? ""),
+                                            details: row.details,
+                                            raw_details: row.raw_details,
+                                            status: row.status,
+                                            evidence: row.evidence,
+                                            recommendation: row.recommendation,
+                                            expected_contract: row.expected_contract ?? null,
+                                            observed_contract: row.observed_contract ?? null,
+                                            interaction_filter_key:
+                                              row.interactionFilterKey ?? null,
+                                            gap_code: row.gap_code ?? null,
+                                            prescriptive_mode: row.prescriptive_mode,
+                                            // Phase 3: element address rides with the row.
+                                            element_metadata:
+                                              row.element_metadata ?? undefined,
+                                          },
+                                        })}
                                       />
                                     ) : (
                                       <span className="block text-center text-gray-400">
@@ -7362,352 +7459,13 @@ export function AuditResults({
                                   </td>
                                   <td className={AUDIT_TABLE_CELL_CLASS}>
                                     {showHealActions ? (
-                                      (() => {
-                                        const healStorageKey = healStorageKeyForGate
-                                        const healRecord = healRecords[healStorageKey]
-                                        // Live request state replaces the action button only
-                                        // while the request is in flight; terminal outcomes
-                                        // (healed/failed/rejected/…) fall through so the row
-                                        // always keeps a re-request path.
-                                        const rowRequest = deployRequestByStorageKey[healStorageKey]
-                                        if (rowRequest && !isTerminalRunState(rowRequest)) {
-                                          const description = describeDeployRequest(rowRequest)
-                                          return (
-                                            <span
-                                              className={`inline-flex max-w-[160px] items-center rounded border px-2 py-0.5 text-[0.6rem] leading-tight ${
-                                                requestChipToneClasses[description.tone] ??
-                                                requestChipToneClasses.muted
-                                              }`}
-                                              title={description.comment || description.label}
-                                            >
-                                              {description.label}
-                                            </span>
-                                          )
-                                        }
-                                        const isRowSelected = Boolean(
-                                          selectedIssuesByUrl[ug.url]?.[rowKey]
-                                        )
-                                        const showRollback = isHealRecordReadyForRollback(
-                                          healRecord,
-                                          deployPlatform
-                                        )
-                                        const showAdobeHealed =
-                                          deployPlatform === "adobe_launch" && showRollback
-                                        const isRowHealInProgress =
-                                          Boolean(activeImplementationId) &&
-                                          activeHealRowKeySet.has(healStorageKey)
-                                        const isRowRollbackInProgress =
-                                          (activeRollbackRowKeySet.has(healStorageKey) ||
-                                            activeRollbackStorageKeys.includes(healStorageKey)) &&
-                                          (rollbackPhase === "running" ||
-                                            aepRollbackPhase === "running")
-
-                                        if (isRowHealInProgress) {
-                                          const progress = Math.round(
-                                            deploySnapshot?.progress ?? 0
-                                          )
-                                          const failed = Boolean(deploySnapshot?.failed)
-                                          const cancelled = Boolean(
-                                            deploySnapshot?.cancelled
-                                          )
-                                          const done = Boolean(deploySnapshot?.done)
-                                          const { label, borderClass, fillClass } =
-                                            deployProgressUi({
-                                              failed,
-                                              cancelled,
-                                              done,
-                                              progress,
-                                            })
-                                          return (
-                                            <button
-                                              type="button"
-                                              onClick={() => setDeployDialogOpen(true)}
-                                              title="Click to view deployment details"
-                                              className={`relative h-7 w-full max-w-[7.75rem] overflow-hidden rounded-md border text-xs font-medium tabular-nums transition-colors ${borderClass}`}
-                                            >
-                                              <span
-                                                aria-hidden
-                                                className={`absolute inset-y-0 left-0 transition-[width] duration-300 ${fillClass}`}
-                                                style={{
-                                                  width: `${Math.min(
-                                                    100,
-                                                    Math.max(progress, failed || cancelled || done ? 100 : 8)
-                                                  )}%`,
-                                                }}
-                                              />
-                                              <span className="relative z-10 inline-flex items-center gap-1.5">
-                                                {!failed && !cancelled && !done ? (
-                                                  <span className="h-3 w-3 animate-spin rounded-full border-2 border-green-600 border-t-transparent" />
-                                                ) : null}
-                                                {label}
-                                              </span>
-                                            </button>
-                                          )
-                                        }
-
-                                        if (isRowRollbackInProgress) {
-                                          const progress = Math.round(
-                                            rollbackSnapshot?.progress ?? 0
-                                          )
-                                          const failed = Boolean(rollbackSnapshot?.failed)
-                                          const done = Boolean(rollbackSnapshot?.done)
-                                          const { label, borderClass, fillClass } =
-                                            rollbackProgressUi({
-                                              failed,
-                                              done,
-                                              progress,
-                                              hasSnapshot: Boolean(rollbackSnapshot),
-                                            })
-                                          return (
-                                            <button
-                                              type="button"
-                                              onClick={() => {
-                                                if (deployPlatform === "aep_websdk") {
-                                                  setAepRollbackDialogOpen(true)
-                                                } else {
-                                                  setRollbackDialogOpen(true)
-                                                }
-                                              }}
-                                              title="Click to view rollback details"
-                                              className={`relative h-7 w-full max-w-[7.75rem] overflow-hidden rounded-md border text-xs font-medium tabular-nums transition-colors ${borderClass}`}
-                                            >
-                                              <span
-                                                aria-hidden
-                                                className={`absolute inset-y-0 left-0 transition-[width] duration-300 ${fillClass}`}
-                                                style={{
-                                                  width: `${Math.min(
-                                                    100,
-                                                    Math.max(progress, failed || done ? 100 : 8)
-                                                  )}%`,
-                                                }}
-                                              />
-                                              <span className="relative z-10 inline-flex items-center gap-1.5">
-                                                {!failed && !done ? (
-                                                  <span className="h-3 w-3 animate-spin rounded-full border-2 border-amber-700 border-t-transparent" />
-                                                ) : null}
-                                                {label}
-                                              </span>
-                                            </button>
-                                          )
-                                        }
-
-                                        if (showRollback && showAdobeHealed) {
-                                          const scoreLine = healScoreDeltaSummary(healRecord)
-                                          return (
-                                            <div className="inline-flex max-w-[160px] flex-col gap-1">
-                                              <span
-                                                className="text-[0.6rem] leading-tight text-blue-800"
-                                                title={
-                                                  [healVerificationSummary(healRecord), scoreLine]
-                                                    .filter(Boolean)
-                                                    .join(" · ") ||
-                                                  "Deploy completed — tracking verification pending"
-                                                }
-                                              >
-                                                {healRecord.verificationStatus === "verifying" ||
-                                                healRecord.verificationStatus === "pending" ||
-                                                isHealRecordAwaitingProof(healRecord) ? (
-                                                  <span className="text-blue-700">Verifying…</span>
-                                                ) : (
-                                                  <span
-                                                    className={healVerificationStatusClass(
-                                                      healRecord.verificationStatus
-                                                    )}
-                                                  >
-                                                    {healVerificationSummary(healRecord) ??
-                                                      "Published — verification pending"}
-                                                  </span>
-                                                )}
-                                                {scoreLine ? (
-                                                  <span className="block text-gray-600">{scoreLine}</span>
-                                                ) : null}
-                                              </span>
-                                              <Button
-                                                type="button"
-                                                size="sm"
-                                                variant="outline"
-                                                className={`h-6 text-[0.6rem] px-2 py-0 leading-none whitespace-nowrap border-amber-200 text-amber-800 hover:bg-amber-50 disabled:opacity-50 ${
-                                                  !deployConfigured || !isRowSelected
-                                                    ? "opacity-50 cursor-not-allowed"
-                                                    : ""
-                                                }`}
-                                                disabled={
-                                                  !isRowSelected ||
-                                                  rollingBackRowKey === healStorageKey ||
-                                                  activeRollbackRowKeys.length > 0 ||
-                                                  (deployConfigured && !effectiveProjectId)
-                                                }
-                                                title={rowActionTitle({
-                                                  isRowSelected,
-                                                  selectFirstMessage:
-                                                    "Select this issue first to enable Rollback",
-                                                  isEditor: isEditorUser,
-                                                  editorMessage:
-                                                    "Ask an admin to remove the Adobe Launch rules created by Auto Heal for this issue",
-                                                  deployConfigured,
-                                                  connectTitle: healConnectDisabledTitle,
-                                                  hasProject: Boolean(effectiveProjectId),
-                                                  actionMessage:
-                                                    "Remove Adobe Launch rules and data elements created by Auto Heal for this issue",
-                                                })}
-                                                onClick={() => {
-                                                  if (!isRowSelected) return
-                                                  if (
-                                                    (!deployConfigured && !isEditorUser) ||
-                                                    !effectiveProjectId
-                                                  ) {
-                                                    return
-                                                  }
-                                                  openRollbackConfirm(healStorageKey)
-                                                }}
-                                              >
-                                                {busyIdleEditorLabel(
-                                                  rollingBackRowKey === healStorageKey,
-                                                  isEditorUser,
-                                                  {
-                                                    busyEditor: "Requesting…",
-                                                    busyOther: "Rolling back…",
-                                                    idleEditor: "Request Rollback",
-                                                    idleOther: "Rollback",
-                                                  }
-                                                )}
-                                              </Button>
-                                            </div>
-                                          )
-                                        }
-
-                                        if (showRollback) {
-                                          return (
-                                            <Button
-                                              type="button"
-                                              size="sm"
-                                              variant="outline"
-                                              className={`h-6 text-[0.6rem] px-2 py-0 leading-none whitespace-nowrap border-amber-200 text-amber-800 hover:bg-amber-50 disabled:opacity-50 ${
-                                                !deployConfigured || !isRowSelected
-                                                  ? "opacity-50 cursor-not-allowed"
-                                                  : ""
-                                              }`}
-                                              disabled={
-                                                !isRowSelected ||
-                                                rollingBackRowKey === healStorageKey ||
-                                                activeRollbackRowKeys.length > 0 ||
-                                                (deployConfigured && !effectiveProjectId)
-                                              }
-                                              title={rowActionTitle({
-                                                isRowSelected,
-                                                selectFirstMessage:
-                                                  "Select this issue first to enable Rollback",
-                                                isEditor: isEditorUser,
-                                                editorMessage:
-                                                  "Ask an admin to remove what Auto Heal created for this issue",
-                                                deployConfigured,
-                                                connectTitle: healConnectDisabledTitle,
-                                                hasProject: Boolean(effectiveProjectId),
-                                                actionMessage:
-                                                  deployPlatform === "aep_websdk"
-                                                    ? "Remove the Web SDK send-event rule and XDM data element created by Auto Heal for this issue"
-                                                    : "Remove GTM tags, triggers, and variables created by Auto Heal for this issue",
-                                              })}
-                                              onClick={() => {
-                                                if (!isRowSelected) return
-                                                if (
-                                                  (!deployConfigured && !isEditorUser) ||
-                                                  !effectiveProjectId
-                                                ) {
-                                                  return
-                                                }
-                                                openRollbackConfirm(healStorageKey)
-                                              }}
-                                            >
-                                              {busyIdleEditorLabel(
-                                                rollingBackRowKey === healStorageKey,
-                                                isEditorUser,
-                                                {
-                                                  busyEditor: "Requesting…",
-                                                  busyOther: "Rolling back…",
-                                                  idleEditor: "Request Rollback",
-                                                  idleOther: "Rollback",
-                                                }
-                                              )}
-                                            </Button>
-                                          )
-                                        }
-
-                                        if (!showHealNow) {
-                                          return (
-                                            <span className="block text-center text-gray-400">—</span>
-                                          )
-                                        }
-
-                                        return (
-                                          <Button
-                                            type="button"
-                                            size="sm"
-                                            variant="outline"
-                                            className={`${AUTO_HEAL_BUTTON_CLASS} whitespace-nowrap ${
-                                              (!deployConfigured && !isEditorUser) || !isRowSelected
-                                                ? "cursor-not-allowed opacity-50"
-                                                : ""
-                                            }`}
-                                            disabled={
-                                              !isRowSelected ||
-                                              (deployConfigured && !effectiveProjectId)
-                                            }
-                                            title={rowActionTitle({
-                                              isRowSelected,
-                                              selectFirstMessage:
-                                                "Select this issue first to enable Auto Heal",
-                                              isEditor: isEditorUser,
-                                              editorMessage:
-                                                "File an Auto Heal request — an admin reviews, approves and runs it",
-                                              deployConfigured,
-                                              connectTitle: healConnectDisabledTitle,
-                                              hasProject: Boolean(effectiveProjectId),
-                                              actionMessage: `Open goals for this issue category: ${row.category ?? "—"}`,
-                                            })}
-                                            onClick={() => {
-                                              if (!isRowSelected) return
-                                              if (!deployConfigured && !isEditorUser) {
-                                                // P2/P3: editors never see connect UI — their
-                                                // request files even on an unconnected project.
-                                                openConnectForHeal()
-                                                return
-                                              }
-                                              if (!effectiveProjectId) {
-                                                setHealFlowError(
-                                                  "Link this audit to a project before using Auto Heal. Open the audit from a project or add ?projectId= to the URL."
-                                                )
-                                                return
-                                              }
-                                              const rowForHeal = {
-                                                category: row.category,
-                                                scenario_id: row.scenario_id,
-                                                scenario_title: row.scenario_title,
-                                                details: row.raw_details || row.details,
-                                                status: row.status,
-                                                evidence: row.evidence,
-                                                recommendation: row.recommendation,
-                                                interaction_filter_key: row.interactionFilterKey,
-                                                element_metadata: row.element_metadata,
-                                                expected_contract: row.expected_contract,
-                                                observed_contract: row.observed_contract,
-                                                prescriptive_mode: row.prescriptive_mode,
-                                                gap_code: row.gap_code,
-                                              }
-                                              openHealConfirm(
-                                                ug.url,
-                                                [row.category].filter(Boolean),
-                                                [rowForHeal],
-                                                {
-                                                  rowKeys: [healStorageKey],
-                                                }
-                                              ).catch(() => {})
-                                            }}
-                                          >
-                                            {isEditorUser ? "Request Heal" : "Heal Now"}
-                                          </Button>
-                                        )
-                                      })()
+                                      renderRowHealActions(
+                                        ug.url,
+                                        row,
+                                        rowKey,
+                                        showHealNow,
+                                        healStorageKeyForGate
+                                      )
                                     ) : (
                                       <span className="block text-center text-gray-400">
                                         {isTagScanAudit ? TAG_SCAN_NOT_IN_SCOPE_LABEL : "—"}
@@ -7744,12 +7502,11 @@ export function AuditResults({
                                           <Button
                                             variant="outline"
                                             size="sm"
-                                            onClick={() =>
-                                              setScenarioPageByUrl((prev) => ({
-                                                ...prev,
-                                                [ug.url]: Math.max(1, pageSafe - 1),
-                                              }))
-                                            }
+                                            onClick={makeScenarioPageClickHandler(
+                                              setScenarioPageByUrl,
+                                              ug.url,
+                                              Math.max(1, pageSafe - 1)
+                                            )}
                                             disabled={pageSafe <= 1}
                                           >
                                             Prev
@@ -7760,12 +7517,11 @@ export function AuditResults({
                                           <Button
                                             variant="outline"
                                             size="sm"
-                                            onClick={() =>
-                                              setScenarioPageByUrl((prev) => ({
-                                                ...prev,
-                                                [ug.url]: Math.min(totalPages, pageSafe + 1),
-                                              }))
-                                            }
+                                            onClick={makeScenarioPageClickHandler(
+                                              setScenarioPageByUrl,
+                                              ug.url,
+                                              Math.min(totalPages, pageSafe + 1)
+                                            )}
                                             disabled={pageSafe >= totalPages}
                                           >
                                             Next

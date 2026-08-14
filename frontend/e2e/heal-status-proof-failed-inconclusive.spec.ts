@@ -2,6 +2,46 @@ import { test, expect } from "./fixtures/auth"
 import { installE2eApiMocks } from "./fixtures/vendor-api"
 import type { Route } from "@playwright/test"
 
+/** Serialized into the browser by page.evaluate — keep self-contained. */
+function readFailedHealPollStateFromStorage(): {
+  verificationStatus: string | null
+  rolledBack: boolean
+} | null {
+  const raw = localStorage.getItem("audit_heal_records_1")
+  if (!raw) return null
+  const parsed = JSON.parse(raw) as Record<
+    string,
+    {
+      verificationStatus?: string
+      rolledBack?: boolean
+      history?: Array<{ verificationStatus?: string; action?: string }>
+    }
+  >
+  const record = Object.values(parsed)[0]
+  const healed = record?.history?.find((e) => e.action === "healed")
+  const verificationStatus =
+    record?.verificationStatus ?? healed?.verificationStatus ?? null
+  return { verificationStatus, rolledBack: record?.rolledBack === true }
+}
+
+function readFailedHealLabelsFromStorage(): {
+  verificationStatus: string | null
+  rolledBack: boolean
+} {
+  const raw = localStorage.getItem("audit_heal_records_1")
+  const parsed = raw ? JSON.parse(raw) : {}
+  const record = Object.values(parsed)[0] as {
+    verificationStatus?: string
+    rolledBack?: boolean
+    history?: Array<{ verificationStatus?: string; action?: string }>
+  }
+  const healed = record?.history?.find((e) => e.action === "healed")
+  return {
+    verificationStatus: record?.verificationStatus ?? healed?.verificationStatus ?? null,
+    rolledBack: record?.rolledBack === true,
+  }
+}
+
 /**
  * Release 5A heal proof — failed/inconclusive must not look Verified.
  * This is a UI smoke test via heal-records persistence in localStorage.
@@ -80,40 +120,11 @@ test.describe("Release 5A heal proof failed/inconclusive", () => {
 
     await expect
       .poll(async () => {
-        return page.evaluate(() => {
-          const raw = localStorage.getItem("audit_heal_records_1")
-          if (!raw) return null
-          const parsed = JSON.parse(raw) as Record<
-            string,
-            {
-              verificationStatus?: string
-              rolledBack?: boolean
-              history?: Array<{ verificationStatus?: string; action?: string }>
-            }
-          >
-          const record = Object.values(parsed)[0]
-          const healed = record?.history?.find((e) => e.action === "healed")
-          const verificationStatus =
-            record?.verificationStatus ?? healed?.verificationStatus ?? null
-          return { verificationStatus, rolledBack: record?.rolledBack === true }
-        })
+        return page.evaluate(readFailedHealPollStateFromStorage)
       }, { timeout: 20_000 })
       .not.toBeNull()
 
-    const labels = await page.evaluate(() => {
-      const raw = localStorage.getItem("audit_heal_records_1")
-      const parsed = raw ? JSON.parse(raw) : {}
-      const record = Object.values(parsed)[0] as {
-        verificationStatus?: string
-        rolledBack?: boolean
-        history?: Array<{ verificationStatus?: string; action?: string }>
-      }
-      const healed = record?.history?.find((e) => e.action === "healed")
-      return {
-        verificationStatus: record?.verificationStatus ?? healed?.verificationStatus ?? null,
-        rolledBack: record?.rolledBack === true,
-      }
-    })
+    const labels = await page.evaluate(readFailedHealLabelsFromStorage)
 
     expect(labels.verificationStatus).toBe("failed")
     expect(labels.rolledBack).toBe(false)
@@ -135,20 +146,7 @@ test.describe("Release 5A heal proof failed/inconclusive", () => {
       timeout: 45_000,
     })
 
-    const labels = await page.evaluate(() => {
-      const raw = localStorage.getItem("audit_heal_records_1")
-      const parsed = raw ? JSON.parse(raw) : {}
-      const record = Object.values(parsed)[0] as {
-        verificationStatus?: string
-        rolledBack?: boolean
-        history?: Array<{ verificationStatus?: string; action?: string }>
-      }
-      const healed = record?.history?.find((e) => e.action === "healed")
-      return {
-        verificationStatus: record?.verificationStatus ?? healed?.verificationStatus ?? null,
-        rolledBack: record?.rolledBack === true,
-      }
-    })
+    const labels = await page.evaluate(readFailedHealLabelsFromStorage)
 
     // Inconclusive mapping can be stored as `inconclusive` or left undefined
     // depending on the merge path; assert it is never verified.

@@ -3,6 +3,20 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import type { Project } from "@/app/actions";
 import { asString, firstString } from "@/lib/as-string"
+
+function listHasContainerId(
+  list: ReadonlyArray<{ container_id: string }>,
+  id: string
+): boolean {
+  return list.some((c) => c.container_id === id)
+}
+
+function listHasPublicId(
+  list: ReadonlyArray<{ public_id?: string | null }>,
+  id: string
+): boolean {
+  return list.some((c) => c.public_id === id)
+}
 import {
   Card,
   CardContent,
@@ -743,7 +757,7 @@ export function GtmConfigureWizard({
         if (!cancelled) {
           setContainerOptions(list);
           setContainerId((prev) =>
-            prev && list.some((c) => c.container_id === prev)
+            prev && listHasContainerId(list, prev)
               ? prev
               : autoSelectContainerId(list)
           );
@@ -781,7 +795,7 @@ export function GtmConfigureWizard({
         if (!cancelled) {
           setWebContainerOptions(list);
           setWebContainerPublicId((prev) =>
-            prev && list.some((c) => c.public_id === prev) ? prev : ""
+            prev && listHasPublicId(list, prev) ? prev : ""
           );
         }
       } catch {

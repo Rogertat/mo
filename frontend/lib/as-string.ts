@@ -20,3 +20,13 @@ export function firstString(...values: unknown[]): string {
   }
   return ""
 }
+
+/** Empty string becomes undefined so optional fields stay omitted (S6606). */
+export function absentIfBlank(value: string): string | undefined {
+  return value ? value : undefined
+}
+
+/** Use fallback only when value is blank. */
+export function fallbackText(value: string, fallback: string): string {
+  return value ? value : fallback
+}

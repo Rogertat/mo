@@ -32,6 +32,15 @@ const validatePasswordInline = (password: string): { isValid: boolean; message?:
   return { isValid: true };
 };
 
+function observeSsoSectionIntersecting(
+  entries: IntersectionObserverEntry[],
+  onIntersect: () => void
+): void {
+  entries.forEach((entry) => {
+    if (entry.isIntersecting) onIntersect();
+  });
+}
+
 // Form validation hook
 const useLoginForm = () => {
   const [values, setValues] = useState({ email: '', password: '' });
@@ -581,7 +590,7 @@ function LoginLeftBrandPanel(props: Readonly<{
     <div
       className="hidden lg:flex lg:w-2/5 items-center justify-center relative overflow-hidden pb-14"
       style={{
-        backgroundImage: `url('${loginBackground || imgUrl(leftPanelBg)}')`,
+        backgroundImage: `url('${loginBackground ? loginBackground : imgUrl(leftPanelBg)}')`,
         backgroundSize: "cover",
         backgroundPosition: "center",
         backgroundRepeat: "no-repeat",
@@ -740,8 +749,8 @@ const NewLogin = () => {
       if (ssoSectionRef.current && 'IntersectionObserver' in window) {
         observer = new IntersectionObserver(
           (entries) => {
-            entries.forEach((entry) => {
-              if (entry.isIntersecting && !cancelled && !hasLoadedSSO.current) {
+            observeSsoSectionIntersecting(entries, () => {
+              if (!cancelled && !hasLoadedSSO.current) {
                 scheduleIdle(loadSSOProviders, 2000);
                 observer?.disconnect();
               }
@@ -786,7 +795,7 @@ const NewLogin = () => {
   }, [searchParams, isProcessingSSO, handleSSOLogin, navigate]);
 
   const handleSSOButtonClick = useCallback((provider: SsoProvider) => {
-    const url = (provider.protocol === 'SAML') ? getSSOUrlInline() : (provider.login_url || getSSOUrlInline());
+    const url = (provider.protocol === 'SAML') ? getSSOUrlInline() : (provider.login_url ? provider.login_url : getSSOUrlInline());
     if (ssoProviderDisabled(provider, loadingSSOCheck)) return;
     window.location.href = url;
   }, [loadingSSOCheck]);
@@ -796,7 +805,6 @@ const NewLogin = () => {
     errors,
     touched,
     isSubmitting,
-    isValid,
     setFieldValue,
     setFieldTouched,
     setIsSubmitting,

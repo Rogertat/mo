@@ -18,17 +18,16 @@ import { ArrowLeft, FileBarChart, ThumbsUp, AlertTriangle, EyeOff, Activity } fr
 
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
-import { Badge } from "@/components/ui/badge"
 import { AuditApiService, AnalyticsPresenceAudit } from "@/lib/audit-api"
 import { ProjectsApi, Project } from "@/lib/api/projects-api"
 import { cn } from "@/lib/utils"
+import { stripTrailingSlashes, stripUrlScheme } from "@/lib/safe-string"
 
 type PresetRange = "7d" | "3m" | "6m" | "custom"
 
 function normalizeDomainKey(raw: string): string {
   let s = String(raw ?? "").trim().toLowerCase()
-  s = s.replace(/^https?:\/\//, "")
-  s = s.replace(/\/+$/, "")
+  s = stripTrailingSlashes(stripUrlScheme(s))
   return s
 }
 
@@ -81,7 +80,7 @@ function uniqueProjectOptions(projects: Project[]): Array<{ id: number; label: s
     const name = baseName(p)
     const raw = String(p.project_domain_url ?? "").trim()
     const displayDomain = raw
-      ? raw.replace(/^https?:\/\//i, "").replace(/\/+$/, "")
+      ? stripTrailingSlashes(stripUrlScheme(raw))
       : ""
     const label = displayDomain ? `${name} · ${displayDomain}` : name
     return { id: Number(p.id), label }
@@ -291,16 +290,15 @@ export default function AuditTrendsPage() {
     return { start: s, end: e }
   }, [preset, customStart, customEnd])
 
-  const { currentAudits, previousAudits } = React.useMemo(() => {
+  const { currentAudits } = React.useMemo(() => {
     const current = allAudits.filter((a) => {
       const d = toDate(a.created_date)
       return d ? withinRange(d, start, end) : false
     })
-    return { currentAudits: current, previousAudits: [] as AnalyticsPresenceAudit[] }
+    return { currentAudits: current }
   }, [allAudits, start, end])
 
   const currentSummary = React.useMemo(() => summarize(currentAudits), [currentAudits])
-  const previousSummary = React.useMemo(() => summarize(previousAudits), [previousAudits])
 
   const chartRows = React.useMemo(() => buildChartRows(currentAudits), [currentAudits])
   const johariVariance = React.useMemo(() => {

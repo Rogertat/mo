@@ -204,25 +204,33 @@ async function installMultiPlatformMocks(page: Page, mode: MpMode = "completed")
   const apiHandler = async (route: Route) => {
   const handlers: MockRouteHandler[] = [
     async ({ route, path, method, url, request }) => {
-      if (!(path.includes(".") && !path.includes("/api/"))) return false
+      if (!(path.includes(".") && !path.includes("/api/"))) {
+        return false
+      }
             await route.continue()
             return true
     
     },
     async ({ route, path, method, url, request }) => {
-      if (!(path.includes("/public/features") && method === "GET")) return false
+      if (!(path.includes("/public/features") && method === "GET")) {
+        return false
+      }
             await fulfill(route, { approval_enabled: false })
             return true
     
     },
     async ({ route, path, method, url, request }) => {
-      if (!(path.includes("/heal/interaction-mappings"))) return false
+      if (!(path.includes("/heal/interaction-mappings"))) {
+        return false
+      }
             await fulfill(route, DEFAULT_HEAL_INTERACTION_MAPPINGS_API)
             return true
     
     },
     async ({ route, path, method, url, request }) => {
-      if (!(path.includes("/configuration/integrations/platform-status") && method === "GET")) return false
+      if (!(path.includes("/configuration/integrations/platform-status") && method === "GET")) {
+        return false
+      }
             await fulfill(route, {
               platforms: {
                 gtm: { integration: "gtm", connected: true, status: "connected" },
@@ -242,7 +250,9 @@ async function installMultiPlatformMocks(page: Page, mode: MpMode = "completed")
     
     },
     async ({ route, path, method, url, request }) => {
-      if (!(path.includes("/complete-details") && method === "GET")) return false
+      if (!(path.includes("/complete-details") && method === "GET")) {
+        return false
+      }
             await fulfill(route, {
               project_id: PROJECT_ID,
               details: {
@@ -280,13 +290,17 @@ async function installMultiPlatformMocks(page: Page, mode: MpMode = "completed")
     
     },
     async ({ route, path, method, url, request }) => {
-      if (!(path.includes("/complete-details") && method === "POST")) return false
+      if (!(path.includes("/complete-details") && method === "POST")) {
+        return false
+      }
             await fulfill(route, { message: "saved", project_id: PROJECT_ID })
             return true
     
     },
     async ({ route, path, method, url, request }) => {
-      if (!(path.includes("/autotag/by-project/") && method === "GET")) return false
+      if (!(path.includes("/autotag/by-project/") && method === "GET")) {
+        return false
+      }
             await fulfill(route, {
               project_id: PROJECT_ID,
               configurations: [
@@ -313,7 +327,9 @@ async function installMultiPlatformMocks(page: Page, mode: MpMode = "completed")
     
     },
     async ({ route, path, method, url, request }) => {
-      if (!(path.includes("/gtm/trigger-implementation") && method === "POST")) return false
+      if (!(path.includes("/gtm/trigger-implementation") && method === "POST")) {
+        return false
+      }
             state.gtmTriggerPosts += 1
             state.lastGtmTriggerBody = request.postDataJSON() as Record<string, unknown>
             await fulfill(route, {
@@ -325,7 +341,9 @@ async function installMultiPlatformMocks(page: Page, mode: MpMode = "completed")
     
     },
     async ({ route, path, method, url, request }) => {
-      if (!(path.includes("/analytics-presence-audit/by-group/") && method === "GET")) return false
+      if (!(path.includes("/analytics-presence-audit/by-group/") && method === "GET")) {
+        return false
+      }
             await fulfill(route, {
               audit_group_id: GROUP_ID,
               project_id: PROJECT_ID,
@@ -348,7 +366,9 @@ async function installMultiPlatformMocks(page: Page, mode: MpMode = "completed")
     
     },
     async ({ route, path, method, url, request }) => {
-      if (!(path.includes("/analytics-presence-audit/dashboard") && method === "GET")) return false
+      if (!(path.includes("/analytics-presence-audit/dashboard") && method === "GET")) {
+        return false
+      }
             await fulfill(route, {
               count: 1,
               total_records: 1,
@@ -388,7 +408,9 @@ async function installMultiPlatformMocks(page: Page, mode: MpMode = "completed")
     
     },
     async ({ route, path, method, url, request }) => {
-      if (!((path === "/api/projects" || path.endsWith("/projects")) && method === "GET")) return false
+      if (!((path === "/api/projects" || path.endsWith("/projects")) && method === "GET")) {
+        return false
+      }
             await fulfill(route, {
               projects: [
                 {
@@ -408,7 +430,9 @@ async function installMultiPlatformMocks(page: Page, mode: MpMode = "completed")
     
     },
     async ({ route, path, method, url, request }) => {
-      if (!(/\/projects\/\d+$/.test(path) && method === "GET")) return false
+      if (!(/\/projects\/\d+$/.test(path) && method === "GET")) {
+        return false
+      }
             await fulfill(route, {
               id: PROJECT_ID,
               title: "Multi Platform Site",
@@ -419,7 +443,9 @@ async function installMultiPlatformMocks(page: Page, mode: MpMode = "completed")
     
     },
     async ({ route, path, method, url, request }) => {
-      if (!(/\/analytics-presence-audit\/[^/]+\/cancel$/.test(path) && method === "POST")) return false
+      if (!(/\/analytics-presence-audit\/[^/]+\/cancel$/.test(path) && method === "POST")) {
+        return false
+      }
             const sessionId = path.split("/").slice(-2)[0]
             state.cancelCalls.push(sessionId)
             statusBySession[sessionId] = "CANCELLED"
@@ -432,7 +458,9 @@ async function installMultiPlatformMocks(page: Page, mode: MpMode = "completed")
     
     },
     async ({ route, path, method, url, request }) => {
-      if (!(path.includes("/analytics-presence-audit/by-id/") && method === "GET")) return false
+      if (!(path.includes("/analytics-presence-audit/by-id/") && method === "GET")) {
+        return false
+      }
             const id = Number(path.split("/").pop())
             if (id === GTM_AUDIT_ID) {
               await fulfill(
@@ -449,7 +477,9 @@ async function installMultiPlatformMocks(page: Page, mode: MpMode = "completed")
     
     },
     async ({ route, path, method, url, request }) => {
-      if (!(/\/analytics-presence-audit\/[^/]+\/scenarios$/.test(path) && method === "GET")) return false
+      if (!(/\/analytics-presence-audit\/[^/]+\/scenarios$/.test(path) && method === "GET")) {
+        return false
+      }
             const sessionId = path.split("/").slice(-2)[0]
             state.scenarioFetches.push(sessionId)
             await fulfill(route, scenariosFor(sessionId))
@@ -457,7 +487,9 @@ async function installMultiPlatformMocks(page: Page, mode: MpMode = "completed")
     
     },
     async ({ route, path, method, url, request }) => {
-      if (!(/\/analytics-presence-audit\/[^/]+\/(status|logs)$/.test(path) && method === "GET")) return false
+      if (!(/\/analytics-presence-audit\/[^/]+\/(status|logs)$/.test(path) && method === "GET")) {
+        return false
+      }
             const sessionId = path.split("/").slice(-2)[0]
             const status = statusBySession[sessionId] ?? "RUNNING"
             if (path.endsWith("/logs")) {
@@ -482,7 +514,9 @@ async function installMultiPlatformMocks(page: Page, mode: MpMode = "completed")
     
     },
     async ({ route, path, method, url, request }) => {
-      if (!(/\/analytics-presence-audit\/[^/?]+$/.test(path) && method === "GET")) return false
+      if (!(/\/analytics-presence-audit\/[^/?]+$/.test(path) && method === "GET")) {
+        return false
+      }
             const sessionId = path.split("/").pop() ?? ""
             if (sessionId === GTM_SESSION || sessionId.includes("gtm")) {
               await fulfill(
@@ -499,7 +533,9 @@ async function installMultiPlatformMocks(page: Page, mode: MpMode = "completed")
     
     },
     async ({ route, path, method, url, request }) => {
-      if (!(path.includes("/audit/interaction-filters") && method === "GET")) return false
+      if (!(path.includes("/audit/interaction-filters") && method === "GET")) {
+        return false
+      }
             await fulfill(route, {
               filter_keys: [
                 {
@@ -524,7 +560,9 @@ async function installMultiPlatformMocks(page: Page, mode: MpMode = "completed")
     
     },
     async ({ route, path, method, url, request }) => {
-      if (!(path.includes("/kpi/") || path.includes("/goals"))) return false
+      if (!(path.includes("/kpi/") || path.includes("/goals"))) {
+        return false
+      }
             await fulfill(route, [])
             return true
     

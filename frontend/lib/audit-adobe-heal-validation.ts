@@ -381,12 +381,16 @@ function findScenarioOnUrls(
 
   urlGroups.forEach((group) => {
     const groupUrl = asString(group.url)
-    if (!groupUrl || (urlSet.size > 0 && !urlSet.has(groupUrl))) return
+    if (!groupUrl || (urlSet.size > 0 && !urlSet.has(groupUrl))) {
+      return
+    }
 
     ;(group.allCategories ?? []).forEach((cat) => {
       ;(cat.iterations ?? []).forEach((iter) => {
         const scenarioId = asString(iter.scenario_id).toLowerCase()
-        if (!scenarioIds.has(scenarioId)) return
+        if (!scenarioIds.has(scenarioId)) {
+          return
+        }
         matches.push({
           url: groupUrl,
           scenarioId,

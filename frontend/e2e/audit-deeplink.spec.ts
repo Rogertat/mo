@@ -88,19 +88,25 @@ async function installDeeplinkMocks(page: Page, options: DeeplinkMockOptions = {
   const apiHandler = async (route: Route) => {
   const handlers: MockRouteHandler[] = [
     async ({ route, path, method, url, request }) => {
-      if (!(path.includes(".") && !path.includes("/api/"))) return false
+      if (!(path.includes(".") && !path.includes("/api/"))) {
+        return false
+      }
             await route.continue()
             return true
     
     },
     async ({ route, path, method, url, request }) => {
-      if (!(path.includes("/public/features") && method === "GET")) return false
+      if (!(path.includes("/public/features") && method === "GET")) {
+        return false
+      }
             await fulfill(route, { approval_enabled: false })
             return true
     
     },
     async ({ route, path, method, url, request }) => {
-      if (!(path.includes("/heal/interaction-mappings"))) return false
+      if (!(path.includes("/heal/interaction-mappings"))) {
+        return false
+      }
             await fulfill(route, {
               issue_type_to_interaction: {},
               path_roots_by_interaction: {},
@@ -109,7 +115,9 @@ async function installDeeplinkMocks(page: Page, options: DeeplinkMockOptions = {
     
     },
     async ({ route, path, method, url, request }) => {
-      if (!(path.includes("/configuration/integrations/platform-status") && method === "GET")) return false
+      if (!(path.includes("/configuration/integrations/platform-status") && method === "GET")) {
+        return false
+      }
             await fulfill(route, {
               platforms: {
                 gtm: { integration: "gtm", connected: false, status: "disconnected" },
@@ -129,19 +137,25 @@ async function installDeeplinkMocks(page: Page, options: DeeplinkMockOptions = {
     
     },
     async ({ route, path, method, url, request }) => {
-      if (!(path.includes("/complete-details") && method === "GET")) return false
+      if (!(path.includes("/complete-details") && method === "GET")) {
+        return false
+      }
             await fulfill(route, { project_id: PROJECT_ID, details: { goals: [] } })
             return true
     
     },
     async ({ route, path, method, url, request }) => {
-      if (!(path.includes("/autotag/by-project/") && method === "GET")) return false
+      if (!(path.includes("/autotag/by-project/") && method === "GET")) {
+        return false
+      }
             await fulfill(route, { detail: "not found" }, 404)
             return true
     
     },
     async ({ route, path, method, url, request }) => {
-      if (!(path.includes("/analytics-presence-audit/dashboard") && method === "GET")) return false
+      if (!(path.includes("/analytics-presence-audit/dashboard") && method === "GET")) {
+        return false
+      }
             await fulfill(route, {
               count: 1,
               total_records: 1,
@@ -173,7 +187,9 @@ async function installDeeplinkMocks(page: Page, options: DeeplinkMockOptions = {
     
     },
     async ({ route, path, method, url, request }) => {
-      if (!((path === "/api/projects" || path.endsWith("/projects")) && method === "GET")) return false
+      if (!((path === "/api/projects" || path.endsWith("/projects")) && method === "GET")) {
+        return false
+      }
             await fulfill(route, {
               projects: [
                 {
@@ -193,7 +209,9 @@ async function installDeeplinkMocks(page: Page, options: DeeplinkMockOptions = {
     
     },
     async ({ route, path, method, url, request }) => {
-      if (!(/\/projects\/\d+$/.test(path) && method === "GET")) return false
+      if (!(/\/projects\/\d+$/.test(path) && method === "GET")) {
+        return false
+      }
             await fulfill(route, {
               id: PROJECT_ID,
               title: "Deeplink Site",
@@ -203,7 +221,9 @@ async function installDeeplinkMocks(page: Page, options: DeeplinkMockOptions = {
     
     },
     async ({ route, path, method, url, request }) => {
-      if (!(path.includes("/analytics-presence-audit/by-id/") && method === "GET")) return false
+      if (!(path.includes("/analytics-presence-audit/by-id/") && method === "GET")) {
+        return false
+      }
             const id = Number(path.split("/").pop())
             if (auditFetchStatus !== 200 || id !== AUDIT_ID) {
               await fulfill(
@@ -218,7 +238,9 @@ async function installDeeplinkMocks(page: Page, options: DeeplinkMockOptions = {
     
     },
     async ({ route, path, method, url, request }) => {
-      if (!(/\/analytics-presence-audit\/[^/]+\/scenarios$/.test(path) && method === "GET")) return false
+      if (!(/\/analytics-presence-audit\/[^/]+\/scenarios$/.test(path) && method === "GET")) {
+        return false
+      }
             const key = path.split("/").slice(-2)[0]
             if (key !== SESSION_ID && key !== String(AUDIT_ID)) {
               await fulfill(route, [])
@@ -241,7 +263,9 @@ async function installDeeplinkMocks(page: Page, options: DeeplinkMockOptions = {
     
     },
     async ({ route, path, method, url, request }) => {
-      if (!(/\/analytics-presence-audit\/[^/]+\/(status|logs)$/.test(path) && method === "GET")) return false
+      if (!(/\/analytics-presence-audit\/[^/]+\/(status|logs)$/.test(path) && method === "GET")) {
+        return false
+      }
             if (path.endsWith("/logs")) {
               await fulfill(route, { logs: [] })
             return true
@@ -255,7 +279,9 @@ async function installDeeplinkMocks(page: Page, options: DeeplinkMockOptions = {
     
     },
     async ({ route, path, method, url, request }) => {
-      if (!(/\/analytics-presence-audit\/[^/?]+$/.test(path) && method === "GET")) return false
+      if (!(/\/analytics-presence-audit\/[^/?]+$/.test(path) && method === "GET")) {
+        return false
+      }
             const sessionId = path.split("/").pop() ?? ""
             if (auditFetchStatus !== 200 || sessionId !== SESSION_ID) {
               // Non-404 errors fail closed without the 60s retry loop.
@@ -273,7 +299,9 @@ async function installDeeplinkMocks(page: Page, options: DeeplinkMockOptions = {
     
     },
     async ({ route, path, method, url, request }) => {
-      if (!(path.includes("/audit/interaction-filters") && method === "GET")) return false
+      if (!(path.includes("/audit/interaction-filters") && method === "GET")) {
+        return false
+      }
             await fulfill(route, { filter_keys: [] })
             return true
     

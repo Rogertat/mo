@@ -8,6 +8,14 @@ import '@testing-library/jest-dom';
 import Login from '@/components/login';
 import Logout from '@/components/logout';
 
+function delayResolve(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function neverResolvingPromise(): Promise<void> {
+  return new Promise(() => {});
+}
+
 // Mock dependencies
 jest.mock('@/lib/auth', () => ({
   login: jest.fn(),
@@ -174,7 +182,7 @@ describe('Login Component', () => {
     });
 
     test('should show loading state during submission', async () => {
-      mockLogin.mockImplementation(() => new Promise(resolve => setTimeout(resolve, 100)));
+      mockLogin.mockImplementation(() => delayResolve(100));
       
       render(<Login />);
       
@@ -210,7 +218,7 @@ describe('Login Component', () => {
     });
 
     test('should handle timeout', async () => {
-      mockLogin.mockImplementation(() => new Promise(() => {})); // Never resolves
+      mockLogin.mockImplementation(() => neverResolvingPromise()); // Never resolves
       
       render(<Login />);
       
@@ -263,7 +271,7 @@ describe('Login Component', () => {
     });
 
     test('should prevent multiple submissions', async () => {
-      mockLogin.mockImplementation(() => new Promise(resolve => setTimeout(resolve, 100)));
+      mockLogin.mockImplementation(() => delayResolve(100));
       
       render(<Login />);
       

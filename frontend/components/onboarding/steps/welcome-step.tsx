@@ -32,7 +32,7 @@ const FEATURE_ICONS: LucideIcon[] = [
 
 function resolveWelcomeName(): string {
   const stored = getStoredUser()
-  const fromUser = String(stored?.name || "").trim()
+  const fromUser = String(stored?.name ?? "").trim()
   if (fromUser) {
     const first = fromUser.split(/\s+/)[0]
     return first || fromUser

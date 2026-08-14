@@ -97,7 +97,6 @@ export function MultiPlatformAuditResults({
     }
   }, [isCancellingGroup, onGroupCancelled, sessions])
 
-  const activeSession = sessions[activePlatform]
   const anyRunning = platforms.some((platform) => {
     const status = platformStatuses[platform]
     return !status || !FINISHED_STATUSES.has(status)

@@ -303,7 +303,7 @@ function pageLedgerStatusBadgeClass(status: string): string {
   }
 }
 
-import { formatRegionalDate, formatRegionalTime } from "@/lib/regional-time"
+import { formatRegionalTime } from "@/lib/regional-time"
 import { useRegionalTime } from "@/context/regional-time-context"
 
 function AuditPageProgressGrid({
@@ -662,7 +662,6 @@ export function AuditLoading({
     const idleMs = Date.now() - lastProgressBumpTsRef.current
     if (idleMs < CREEP_IDLE_MS) return
 
-    const gap = timeCeiling - current
     const step = analysisCompleteRef.current ? 2 : 1
     bumpProgress(current + step)
   }
@@ -1303,7 +1302,6 @@ export function AuditLoading({
     options?: { usePageCounterDirect?: boolean }
   ) => {
     const statusTotalUrls = Number(statusData?.total_urls)
-    const statusCompletedUrls = Number(statusData?.completed_urls)
     const stepsPerUrl = Number(statusData?.steps_per_url)
     const completedStepsCurrentUrl = Number(statusData?.completed_steps_current_url)
     const hasStepTracking =

@@ -97,7 +97,7 @@ export function summarizeRowStatuses(
 ): string {
   const counts = new Map<string, number>()
   for (const row of rows) {
-    const key = String(row.latest_status || "unknown").trim() || "unknown"
+    const key = String(row.latest_status ?? "unknown").trim() || "unknown"
     counts.set(key, (counts.get(key) ?? 0) + 1)
   }
   return [...counts.entries()]

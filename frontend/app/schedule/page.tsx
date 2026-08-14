@@ -156,7 +156,7 @@ function scheduleSortValue(schedule: AuditSchedule, column: ScheduleSortColumn):
     return `${scanTypeLabel(schedule.scan_type ?? "page_scan")} ${schedulePlatformLabel(schedule)}`.toLowerCase()
   }
   if (column === "timing") {
-    const when = schedule.next_run_at || schedule.run_at || ""
+    const when = schedule.next_run_at ?? schedule.run_at ?? ""
     const date = parseBackendUtcDate(when)
     return date ? date.getTime() : 0
   }
