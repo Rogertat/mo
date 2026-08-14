@@ -110,7 +110,7 @@ def default_config() -> Dict[str, Any]:
             "fontWeight": "400",
         },
         "layout": {
-            "sidebarWidthPx": 268,
+            "sidebarWidthPx": 224,
             "chatWidthPx": 381,
             "contentWidth": "full",
             "headerHeightPx": 56,
@@ -184,7 +184,7 @@ def validate_config(config: Dict[str, Any]) -> Dict[str, Any]:
 
     layout = merged.get("layout") or {}
     try:
-        sw = int(layout.get("sidebarWidthPx", 268))
+        sw = int(layout.get("sidebarWidthPx", 224))
         cw = int(layout.get("chatWidthPx", 381))
         hh = int(layout.get("headerHeightPx", 56))
     except (TypeError, ValueError) as exc:

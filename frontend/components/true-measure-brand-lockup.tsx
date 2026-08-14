@@ -42,7 +42,7 @@ export function TrueMeasureBrandLockup({ variant, className }: TrueMeasureBrandL
   > = {
     "sidebar-expanded": {
       root: "flex min-w-0 flex-col",
-      img: "h-auto w-full max-w-[12.5rem] object-contain object-left",
+      img: "h-auto w-full max-w-[11rem] object-contain object-left",
       align: "text-left",
     },
     "welcome-inline": {
