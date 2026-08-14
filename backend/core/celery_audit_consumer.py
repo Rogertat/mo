@@ -31,7 +31,9 @@ from core.jobs.audit_task_config import load_backend_dotenv  # noqa: E402
 
 load_backend_dotenv()
 
+from core.audit.cdp_slice import runtime as cdp_runtime
 from core.audit.cdp_slice.aep_catalog import launch_slice_keys
+from core.audit.cdp_slice.runner import _cdp_control_metadata, _finalize_cdp_element_metadata
 from core.deep_scan import resolve_url_list
 from core.platform.ids import normalize_platform_id
 from core.tag_platforms.base import platform_slice
@@ -638,6 +640,52 @@ def _log_page_done(
         run.line(f"page done attempted={attempted} passed={passed} | {url}")
     except Exception:
         pass
+
+
+def _hits_between(
+    bucket: List[Dict[str, Any]],
+    platform: Any,
+    t0: float,
+    t1: float,
+) -> List[str]:
+    """Tracking URLs whose capture time falls in [t0, t1)."""
+    return [
+        str(item.get("url") or "")
+        for item in bucket
+        if t0 <= float(item.get("t") or 0) < t1 and platform.is_tracking(str(item.get("url") or ""))
+    ]
+
+
+def _next_interaction_t(
+    records: List[Dict[str, Any]],
+    index: int,
+    fallback: float,
+) -> float:
+    for rec in records[index + 1 :]:
+        t = rec.get("t")
+        if t is not None:
+            return float(t)
+    return fallback
+
+
+async def _perform_control(tab, spec, selector: str, url: str):
+    """Exercise one CDP-discovered control (develop branch interaction path)."""
+    action = str(getattr(spec, "action", "") or "")
+    if action == "hover":
+        return await cdp_runtime.hover_selector(tab, selector)
+    if action == "fill":
+        return await cdp_runtime.fill_selector(tab, selector, "test")
+    if action == "fill_submit":
+        return await cdp_runtime.fill_and_submit(tab, selector, "test")
+    if action == "form":
+        return await cdp_runtime.form_engage(tab, selector)
+    if action == "scroll_h":
+        return await cdp_runtime.horizontal_scroll(tab, selector)
+    if action == "video":
+        return await cdp_runtime.video_play(tab, selector)
+    if action.startswith("gesture_"):
+        return await cdp_runtime.run_gesture(tab, action, selector)
+    return await cdp_runtime.click_selector(tab, selector)
 
 
 async def _wait_for_tracking(
@@ -1292,6 +1340,26 @@ async def visit_page(
                     probe_label = str(
                         (probe_control or {}).get("text") or spec.label or key
                     )
+                    base_meta = (
+                        _cdp_control_metadata(probe_control)
+                        if isinstance(probe_control, dict)
+                        else {"page_url": url, "control_label": probe_label}
+                    )
+                    element_metadata = _finalize_cdp_element_metadata(
+                        {
+                            **base_meta,
+                            "selector": getattr(act_spec, "selector", None)
+                            or base_meta.get("selector"),
+                            "control_label": probe_label,
+                            "prefer_kind": prefer,
+                            "observed_kinds": kinds,
+                            "exercised": run_exercised,
+                            "skip_reason": run_skip,
+                            "window_hits": window_log,
+                        },
+                        filter_key=key,
+                        action=str(getattr(spec, "action", "") or ""),
+                    )
                     db.add(
                         AnalyticsPresenceScenarioDB(
                             audit_id=audit_id,
@@ -1303,6 +1371,7 @@ async def visit_page(
                             source_url=url,
                             interaction_filter_key=key,
                             evidence=evidence_urls[:3],
+                            element_metadata=element_metadata,
                         )
                     )
                     page_scenarios.append(
@@ -1318,15 +1387,7 @@ async def visit_page(
                             "window_since": run_since,
                             "prefer_kind": prefer,
                             "hit_ids": [_hit_id(h) for h in run_hits],
-                            "element_metadata": {
-                                "selector": getattr(act_spec, "selector", None),
-                                "control_label": probe_label,
-                                "prefer_kind": prefer,
-                                "observed_kinds": kinds,
-                                "exercised": run_exercised,
-                                "skip_reason": run_skip,
-                                "window_hits": window_log,
-                            },
+                            "element_metadata": element_metadata,
                         }
                     )
                     _log_interaction_result(
@@ -1655,6 +1716,11 @@ def finalize_audit(
             technical["run_audit_pipeline"] = "celery_audit_consumer"
             technical["run_audit_info_scenarios"] = int(info_n)
             audit.technical_details = technical
+            from models.base import utc_now
+            from core.audit.website_menu_results import stamp_audit_duration
+
+            audit.last_progress_at = utc_now()
+            stamp_audit_duration(audit)
             db.add(audit)
         db.commit()
     _append_move(

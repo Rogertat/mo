@@ -344,6 +344,14 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
               show_infrastructure_issues: payload.showInfrastructureIssues,
             }
           : {}),
+        interaction_scope_mode:
+          payload.interactionScopeMode === "tier" ? "tier" : "default",
+        ...(payload.interactionScopeMode === "tier"
+          ? {
+              interaction_scope_tier_keys: payload.interactionScopeTierKeys,
+              interaction_scope_by_tier: payload.interactionScopeByTier,
+            }
+          : {}),
         discovery_mode: discoveryMode,
         scan_type: payload.scanType,
       })

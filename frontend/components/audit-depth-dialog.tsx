@@ -66,6 +66,9 @@ export type AuditDepthConfirmPayload = {
   auditType: string
   auditTypes?: AuditType[]
   interactionScope: string[]
+  interactionScopeMode?: string
+  interactionScopeTierKeys?: string[]
+  interactionScopeByTier?: Record<string, string[]>
   showInfrastructureIssues: boolean
   discoveryMode?: DiscoveryMode
   urls?: string[]
@@ -606,6 +609,18 @@ export function AuditDepthDialog({
       if (!saved) return
 
       const resolvedScope = await resolveConfirmInteractionScope()
+      let byTierSnapshot = tierScopeByKey
+      if (scopeMode === "tier") {
+        const missing = selectedTierKeys.some((key) => !(tierScopeByKey[key] || []).length)
+        if (missing) {
+          try {
+            const loaded = await loadCatalogInteractionKeys("tier", selectedTierKeys)
+            byTierSnapshot = loaded.byTier
+          } catch {
+            byTierSnapshot = tierScopeByKey
+          }
+        }
+      }
       const depth = auditDepthForScanType(
         selectedScanType,
         selectedScanType === SCAN_TYPE_PAGE ? pageScanMode : "single"
@@ -618,6 +633,15 @@ export function AuditDepthDialog({
           auditType,
           auditTypes,
           interactionScope: resolvedScope,
+          ...(scopeMode === "tier"
+            ? {
+                interactionScopeMode: "tier" as const,
+                interactionScopeTierKeys: selectedTierKeys,
+                interactionScopeByTier: Object.fromEntries(
+                  selectedTierKeys.map((key) => [key, [...(byTierSnapshot[key] || [])]])
+                ),
+              }
+            : {}),
           showInfrastructureIssues: resolveShowInfrastructureIssues(
             resolvedScope,
             false,

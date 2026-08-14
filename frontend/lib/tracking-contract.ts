@@ -39,22 +39,33 @@ export type HealRowWithContract = HealScenarioRow & {
 
 export type AuditDeployPlatform = "gtm" | "adobe_launch" | "aep_websdk"
 
-/** Resolve deploy platform from audit type and/or prescriptive contract.platform. */
+function platformFromToken(raw: string): AuditDeployPlatform | null {
+  const normalized = asString(raw)
+    .trim()
+    .toLowerCase()
+    .replace(/^adobe_/, "")
+  if (!normalized) return null
+  if (normalized === "gtm") return "gtm"
+  if (normalized === "aep_websdk" || normalized === "aep" || normalized === "websdk") {
+    return "aep_websdk"
+  }
+  if (normalized === "launch" || normalized === "adobe_launch" || normalized === "adobe") {
+    return "adobe_launch"
+  }
+  return null
+}
+
+/** Resolve deploy platform from audit type first, then prescriptive contract.platform. */
 export function resolveAuditDeployPlatform(
   auditType: string,
   contract?: TrackingContract | null
 ): AuditDeployPlatform {
-  const fromContract = asString(contract?.platform).toLowerCase()
-  if (fromContract === "gtm") return "gtm"
-  if (fromContract === "aep_websdk" || fromContract === "aep") return "aep_websdk"
-  if (fromContract === "adobe_launch" || fromContract === "launch") return "adobe_launch"
+  const fromAuditType = platformFromToken(auditType)
+  if (fromAuditType) return fromAuditType
 
-  const normalized = asString(auditType)
-    .trim()
-    .toLowerCase()
-    .replace(/^adobe_/, "")
-  if (normalized === "gtm") return "gtm"
-  if (normalized === "aep_websdk" || normalized === "aep") return "aep_websdk"
+  const fromContract = platformFromToken(asString(contract?.platform))
+  if (fromContract) return fromContract
+
   return "adobe_launch"
 }
 

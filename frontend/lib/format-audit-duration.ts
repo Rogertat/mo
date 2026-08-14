@@ -1,13 +1,10 @@
-/** Format a count with singular/plural unit labels. */
-function formatUnit(count: number, one: string, many: string): string {
-  return count === 1 ? one : `${count} ${many}`
-}
-
-/** Format audit elapsed time for Diagnosis On (e.g. 30s, 2 mins 20 seconds, 2 hr 2 minutes 35 seconds). */
+/** Format audit elapsed time for Diagnosis On (e.g. 15 sec, 1 min 12 sec). */
 export function formatAuditElapsedLabel(totalSeconds: number): string {
-  const secondsTotal = Math.max(0, Math.round(Number(totalSeconds)))
+  const raw = Number(totalSeconds)
+  const rounded = Math.round(raw)
+  const secondsTotal = raw > 0 ? Math.max(1, rounded) : Math.max(0, rounded)
   if (secondsTotal < 60) {
-    return `${secondsTotal}s`
+    return `${secondsTotal} sec`
   }
 
   const hours = Math.floor(secondsTotal / 3600)
@@ -17,18 +14,15 @@ export function formatAuditElapsedLabel(totalSeconds: number): string {
 
   if (hours > 0) {
     parts.push(`${hours} hr`)
-    if (minutes > 0) {
-      parts.push(formatUnit(minutes, "1 minute", "minutes"))
-    }
-    if (seconds > 0) {
-      parts.push(formatUnit(seconds, "1 second", "seconds"))
-    }
-    return parts.join(" ")
   }
-
-  parts.push(formatUnit(minutes, "1 min", "mins"))
+  if (minutes > 0) {
+    parts.push(`${minutes} min`)
+  }
   if (seconds > 0) {
-    parts.push(formatUnit(seconds, "1 second", "seconds"))
+    parts.push(`${seconds} sec`)
+  }
+  if (parts.length === 0) {
+    return "0 sec"
   }
   return parts.join(" ")
 }
@@ -58,6 +52,7 @@ function secondsFromStage(stage?: {
 type AuditElapsedSource = {
   created_date?: string | null
   updated_date?: string | null
+  last_progress_at?: string | null
   evidence_summary?: {
     scanning_time?: string | null
     duration_seconds?: number | null
@@ -69,7 +64,15 @@ type AuditElapsedSource = {
       duration_seconds?: number | null
       duration_ms?: number | null
       includes_auto_heal?: boolean
+      started_at?: string | null
+      ended_at?: string | null
     } | null
+    workflow_started_at?: string | null
+  } | null
+  technical_details?: {
+    run_audit_started_at?: string | null
+    run_audit_finished_at?: string | null
+    run_audit_last_progress_at?: string | null
   } | null
 }
 
@@ -92,10 +95,22 @@ function resolveFromPerformanceTotal(audit: AuditElapsedSource): number | null {
 }
 
 function resolveFromWallClock(audit: AuditElapsedSource): number | null {
-  const start = parseIsoDate(audit.created_date)
-  const end = parseIsoDate(audit.updated_date)
+  const start = parseIsoDate(
+    audit.technical_details?.run_audit_started_at ??
+      audit.performance_metrics?.total?.started_at ??
+      audit.performance_metrics?.workflow_started_at ??
+      audit.created_date
+  )
+  const end = parseIsoDate(
+    audit.technical_details?.run_audit_finished_at ??
+      audit.technical_details?.run_audit_last_progress_at ??
+      audit.last_progress_at ??
+      audit.updated_date ??
+      audit.performance_metrics?.total?.ended_at
+  )
   if (start && end && end.getTime() >= start.getTime()) {
-    return (end.getTime() - start.getTime()) / 1000
+    const delta = (end.getTime() - start.getTime()) / 1000
+    return delta > 0 ? delta : 1
   }
   return null
 }
