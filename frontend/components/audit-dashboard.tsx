@@ -1378,7 +1378,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
   }
 
   return (
-    <div className="min-h-full max-w-full flex-1 space-y-6 overflow-x-hidden bg-white p-4 pt-6 md:p-8">
+    <div className="max-w-full flex-1 space-y-6 bg-white p-4 pt-6 md:p-8">
       <h2 className="text-xl font-bold tracking-tight text-[#202124] md:text-2xl">
         Audit Dashboard
       </h2>
@@ -1754,8 +1754,8 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
             </div>
           </div>
         </div>
-        <div className="relative z-0 w-full overflow-x-auto rounded-lg border border-[#E5E7EB] bg-white">
-          <table className="w-full min-w-[1280px] table-fixed border-collapse">
+        <div className="relative z-0 w-full overflow-hidden rounded-lg border border-[#E5E7EB] bg-white">
+          <table className="w-full table-fixed border-collapse">
             <colgroup>
               <col className="w-[15%]" />
               <col className="w-[16%]" />

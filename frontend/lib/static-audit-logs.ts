@@ -59,13 +59,13 @@ export function buildCustomerFacingAuditLogs(ctx: CustomerAuditLogContext): stri
   const summary = interactionSummary(labels)
 
   const lines: string[] = [
-    `INFO Starting diagnosis for ${platform}`,
-    `INFO Platform under review: ${platform}`,
-    `INFO Audit scope: ${totalPages} page${totalPages === 1 ? "" : "s"}`,
-    `INFO Interactions selected: ${summary}`,
-    "INFO Preparing secure diagnosis session",
-    "INFO Connecting to the site under review",
-    "INFO Loading page inventory for this diagnosis",
+    `Starting diagnosis for ${platform}`,
+    `Platform under review: ${platform}`,
+    `Audit scope: ${totalPages} page${totalPages === 1 ? "" : "s"}`,
+    `Interactions selected: ${summary}`,
+    "Preparing secure diagnosis session",
+    "Connecting to the site under review",
+    "Loading page inventory for this diagnosis",
   ]
 
   const reviewKinds =
@@ -74,21 +74,21 @@ export function buildCustomerFacingAuditLogs(ctx: CustomerAuditLogContext): stri
       : ["Page Load", "Click interactions", "Form interactions", "Scroll"]
 
   for (let page = 1; page <= totalPages; page += 1) {
-    lines.push(`INFO Checking page ${page} of ${totalPages}`)
-    lines.push(`INFO Confirming page is reachable and ready for diagnosis`)
+    lines.push(`Checking page ${page} of ${totalPages}`)
+    lines.push(`Confirming page is reachable and ready for diagnosis`)
     for (const kind of reviewKinds) {
-      lines.push(`INFO Reviewing ${kind} coverage on page ${page}`)
+      lines.push(`Reviewing ${kind} coverage on page ${page}`)
     }
-    lines.push(`INFO Page ${page} of ${totalPages} completed`)
+    lines.push(`Page ${page} of ${totalPages} completed`)
     lines.push(
-      `INFO Progress: ${page} of ${totalPages} page${totalPages === 1 ? "" : "s"} completed`
+      `Progress: ${page} of ${totalPages} page${totalPages === 1 ? "" : "s"} completed`
     )
   }
 
-  lines.push("INFO Aggregating diagnosis findings across pages")
-  lines.push("INFO Preparing diagnostic score and issue summary")
-  lines.push("INFO Finalizing customer-facing diagnosis report")
-  lines.push("INFO Diagnosis completed successfully")
+  lines.push("Aggregating diagnosis findings across pages")
+  lines.push("Preparing diagnostic score and issue summary")
+  lines.push("Finalizing customer-facing diagnosis report")
+  lines.push("Diagnosis completed successfully")
 
   return lines
 }

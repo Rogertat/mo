@@ -189,6 +189,41 @@ def is_scroll_beacon(platform: str, url: str, body: str) -> bool:
     return False
 
 
+def _aep_link_clicks_value(body: str) -> Optional[float]:
+    """Return webInteraction.linkClicks.value when present on any XDM event."""
+    text = str(body or "").strip()
+    if not text:
+        return None
+    try:
+        parsed = json.loads(text)
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(parsed, dict):
+        return None
+    xdms: List[Any] = []
+    events = parsed.get("events")
+    if isinstance(events, list):
+        for ev in events:
+            if isinstance(ev, dict) and isinstance(ev.get("xdm"), dict):
+                xdms.append(ev.get("xdm"))
+    if isinstance(parsed.get("xdm"), dict):
+        xdms.append(parsed.get("xdm"))
+    for xdm in xdms:
+        web = xdm.get("web") if isinstance(xdm, dict) else None
+        if not isinstance(web, dict):
+            continue
+        interaction = web.get("webInteraction")
+        if not isinstance(interaction, dict):
+            continue
+        metric = interaction.get("linkClicks")
+        if isinstance(metric, dict) and metric.get("value") is not None:
+            try:
+                return float(metric.get("value"))
+            except (TypeError, ValueError):
+                return None
+    return None
+
+
 def is_click_beacon(platform: str, url: str, body: str) -> bool:
     params = extract_beacon_params(platform, url, body)
     if platform == PLATFORM_GTM:
@@ -198,12 +233,21 @@ def is_click_beacon(platform: str, url: str, body: str) -> bool:
         pe = (params.get("pe") or [""])[0].lower()
         return pe.startswith("lnk_")
     if platform == PLATFORM_AEP_WEBSDK:
-        blob = f"{url} {body}".lower()
-        if "linkclicks" in blob.replace("_", "").replace(".", "") or "link_clicks" in blob:
-            return True
+        # Require a real click metric / eventType. Do not treat every
+        # web.webinteraction.* (scroll, hover, form) or a linkClicks mixin
+        # with value 0 as a click.
         summary = extract_payload_summary(platform, url, body)
         et = str(summary.get("event_type") or "").lower()
-        return "linkclick" in et.replace(".", "").replace("_", "") or "webinteraction" in et
+        et_norm = et.replace(".", "").replace("_", "").replace("-", "")
+        if "scroll" in et or "pageview" in et_norm:
+            return False
+        if "linkclick" in et_norm:
+            value = _aep_link_clicks_value(body)
+            if value is not None and value < 1:
+                return False
+            return True
+        value = _aep_link_clicks_value(body)
+        return value is not None and value >= 1
     return False
 
 
@@ -223,11 +267,17 @@ def filter_platform_beacons(
 
 
 def is_aep_identity_or_consent_beacon(url: str, body: str) -> bool:
-    """True for AEP Edge calls that are identity/consent/config — not interaction evidence."""
+    """True for AEP Edge calls that are identity/consent/config — not interaction evidence.
+
+    An empty POST body is **not** identity. Chrome often omits Blob/fetch bodies from
+    CDP; those hits stay ``other`` until a hook or getRequestPostData fills the XDM.
+    """
+    if not str(body or "").strip():
+        return False
     summary = extract_payload_summary(PLATFORM_AEP_WEBSDK, url, body)
     et = str(summary.get("event_type") or "").strip().lower()
     if not et:
-        return True
+        return False
     if et in {"identity", "consent"}:
         return True
     # Tolerate dotted / namespaced variants.
@@ -238,15 +288,74 @@ def is_aep_identity_or_consent_beacon(url: str, body: str) -> bool:
     return False
 
 
+def is_form_or_search_beacon(platform: str, url: str, body: str) -> bool:
+    """Submit / search XDM or a click on the submit control — not destination page view."""
+    if is_click_beacon(platform, url, body):
+        return True
+    params = extract_beacon_params(platform, url, body)
+    if platform == PLATFORM_GTM:
+        en = (params.get("en") or [""])[0].lower()
+        return en in {
+            "form_submit",
+            "form_start",
+            "generate_lead",
+            "search",
+            "view_search_results",
+        } or "form" in en or "search" in en
+    if platform == PLATFORM_LAUNCH:
+        events = (params.get("events") or [""])[0].lower()
+        pev2 = (params.get("pev2") or [""])[0].lower()
+        return "form" in events or "search" in events or "form" in pev2 or "search" in pev2
+    if platform == PLATFORM_AEP_WEBSDK:
+        summary = extract_payload_summary(platform, url, body)
+        et = str(summary.get("event_type") or "").lower()
+        return any(
+            token in et
+            for token in ("form", "search", "fieldchange", "fileupload")
+        )
+    return False
+
+
+def is_interaction_beacon(platform: str, url: str, body: str) -> bool:
+    """True for interaction-shaped traffic (click / scroll / hover / form), not page view."""
+    if is_page_view_beacon(platform, url, body):
+        return False
+    if platform == PLATFORM_AEP_WEBSDK and is_aep_identity_or_consent_beacon(url, body):
+        return False
+    if is_click_beacon(platform, url, body) or is_scroll_beacon(platform, url, body):
+        return True
+    if is_form_or_search_beacon(platform, url, body):
+        return True
+    if platform == PLATFORM_GTM:
+        en = (extract_beacon_params(platform, url, body).get("en") or [""])[0].lower()
+        return bool(en) and en not in ("page_view", "pageview")
+    if platform == PLATFORM_LAUNCH:
+        pe = (extract_beacon_params(platform, url, body).get("pe") or [""])[0].lower()
+        return pe.startswith("lnk_")
+    if platform == PLATFORM_AEP_WEBSDK:
+        if not str(body or "").strip():
+            return False
+        summary = extract_payload_summary(platform, url, body)
+        if summary.get("event_type") or summary.get("interaction_name"):
+            return True
+        blob = str(body).lower().replace("_", "").replace("-", "")
+        return "webinteraction" in blob
+    return False
+
+
 def classify_beacon_kind(platform: str, url: str, body: str) -> str:
+    """Kind order for AEP: real identity → page_view → scroll → click → other.
+
+    Empty-body Edge URLs stay ``other`` (not identity) until a body is merged.
+    """
     if platform == PLATFORM_AEP_WEBSDK and is_aep_identity_or_consent_beacon(url, body):
         return "identity"
-    if is_click_beacon(platform, url, body):
-        return "click"
-    if is_scroll_beacon(platform, url, body):
-        return "scroll"
     if is_page_view_beacon(platform, url, body):
         return "page_view"
+    if is_scroll_beacon(platform, url, body):
+        return "scroll"
+    if is_click_beacon(platform, url, body):
+        return "click"
     return "other"
 
 

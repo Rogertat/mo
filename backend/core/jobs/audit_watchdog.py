@@ -364,6 +364,8 @@ def maybe_dispatch_aggregate(
     from core.audit.deep_scan.page_ledger import get_page_ledger
 
     ledger = get_page_ledger(audit_session_id)
+    if hasattr(ledger, "is_discovery_open") and ledger.is_discovery_open():
+        return {"dispatched": False, "reason": "discovery_open"}
     snap = ledger.snapshot()
     deferred = int(getattr(snap, "deferred_count", 0) or 0)
     if snap.queued_count == 0 and snap.leased_count == 0 and deferred > 0:

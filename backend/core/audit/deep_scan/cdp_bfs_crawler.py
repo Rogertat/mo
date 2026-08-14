@@ -206,6 +206,7 @@ async def run_cdp_bfs_discovery(
     seed_urls: Optional[Sequence[str]] = None,
     frontier: Optional[DiscoveryFrontier] = None,
     progress_callback: Optional[Any] = None,
+    url_batch_callback: Optional[Any] = None,
     deadline_s: Optional[float] = None,
     estimated_pages: Optional[int] = None,
 ) -> DiscoveryResult:
@@ -253,6 +254,20 @@ async def run_cdp_bfs_discovery(
             url_policy.filter_urls(list(seed_urls), entry_url=seed, limit=limit)
         )
     fr.enqueue(initial)
+
+    def _offer_discovered_batch() -> None:
+        if url_batch_callback is None:
+            return
+        try:
+            url_batch_callback(list(fr.snapshot().discovered or []))
+        except Exception as batch_exc:
+            logger.debug(
+                "CDP BFS url_batch_callback failed session=%s: %s",
+                session_id,
+                batch_exc,
+            )
+
+    _offer_discovered_batch()
 
     supervisor = CdpBrowserSupervisor()
     lease = await supervisor.checkout()
@@ -430,6 +445,7 @@ async def run_cdp_bfs_discovery(
                 fr.enqueue(eligible)
                 fr.mark_visited(current)
                 failed_reasons.pop(current, None)
+                _offer_discovered_batch()
                 await _emit_progress(current_url=current)
                 if supervisor.should_recycle(lease):
                     lease = await supervisor.recycle_if_needed(lease)
@@ -491,6 +507,7 @@ async def run_cdp_bfs_discovery(
 
         snap = fr.snapshot()
         ordered = snap.discovered[:limit] or [seed]
+        _offer_discovered_batch()
         await _emit_progress(force=True)
         if audit_logger is not None:
             audit_logger.info(
