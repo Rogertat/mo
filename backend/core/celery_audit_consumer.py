@@ -19,6 +19,7 @@ import nodriver as uc
 from celery import Celery
 from nodriver import cdp
 
+from core.audit.cdp_slice import runtime as cdp_runtime
 from core.audit.cdp_slice.aep_catalog import launch_slice_keys
 from core.deep_scan import resolve_url_list
 from core.tag_platforms.base import platform_slice
@@ -84,7 +85,7 @@ def _env_int(name: str, default: int, *, minimum: int = 1) -> int:
 
 def _beacon_wait_s() -> float:
     # Full wait when traffic is seen; keep low so 67 interactions fit in ~2 minutes.
-    return _env_float("AUDIT_RUN_AUDIT_BEACON_WAIT_S", 0.7, minimum=0.1)
+    return _env_float("AUDIT_RUN_AUDIT_BEACON_WAIT_S", 3, minimum=0.1)
 
 
 def _beacon_miss_s() -> float:
@@ -148,79 +149,49 @@ def _append_move(
         logger.warning("run_audit move persist failed audit_id=%s move=%s err=%s", audit_id, move, exc)
 
 
-async def _wait_for_tracking(
+def _hits_between(
+    bucket: List[Dict[str, Any]],
     platform: Any,
-    bucket: List[str],
-    before: int,
-    *,
-    action: str,
+    t0: float,
+    t1: float,
 ) -> List[str]:
-    """Poll network hits; exit early on first tracking URL or miss budget."""
-    wait_s = _beacon_wait_s()
-    miss_s = _beacon_miss_s()
-    if action in ("page_load", "observe"):
-        wait_s = min(wait_s, miss_s, 0.25)
-        miss_s = wait_s
-    loop = asyncio.get_running_loop()
-    start = loop.time()
-    while True:
-        hits = [u for u in bucket[before:] if platform.is_tracking(u)]
-        if hits:
-            await asyncio.sleep(min(0.12, wait_s))
-            return [u for u in bucket[before:] if platform.is_tracking(u)]
-        elapsed = loop.time() - start
-        if elapsed >= miss_s:
-            return []
-        if elapsed >= wait_s:
-            return []
-        await asyncio.sleep(0.05)
+    """Tracking URLs whose capture time falls in [t0, t1)."""
+    return [
+        item["url"]
+        for item in bucket
+        if t0 <= item["time"] < t1 and platform.is_tracking(item["url"])
+    ]
 
 
-_NON_MULTI_ACTIONS = (
-    "page_load",
-    "observe",
-    "scroll",
-    "scroll_h",
-    "hover",
-    "fill",
-    "fill_submit",
-    "form",
-)
+def _next_interaction_t(
+    records: List[Dict[str, Any]],
+    index: int,
+    fallback: float,
+) -> float:
+    for rec in records[index + 1 :]:
+        t = rec.get("t")
+        if t is not None:
+            return float(t)
+    return fallback
 
 
-async def _is_visible(tab, el):
-    remote = await tab.send(cdp.dom.resolve_node(backend_node_id=el.backend_node_id))
-    quads = await tab.send(cdp.dom.get_content_quads(object_id=remote.object_id))
-    if not quads:
-        return False
-    left, top, right, _, _, bottom, _, _ = quads[0]
-    return (right - left) > 0 and (bottom - top) > 0
-
-
-async def pick(tab, selector):
-    nodes = await tab.query_selector_all(selector)
-    for el in nodes or []:
-        if await _is_visible(tab, el):
-            return el
-    return None
-
-
-async def act(tab, spec):
-    if spec.action in ("page_load", "observe"):
-        return
-    if spec.action in ("scroll", "scroll_h"):
-        await tab.scroll_down()
-        return
-    el = await pick(tab, spec.selector)
-    if el is None:
-        return
-    if spec.action == "hover":
-        await el.mouse_move()
-        return
-    if spec.action in ("fill", "fill_submit", "form"):
-        await el.send_keys("test")
-        return
-    await el.click()
+async def _perform_control(tab, spec, selector, url):
+    action = spec.action
+    if action == "hover":
+        return await cdp_runtime.hover_selector(tab, selector)
+    if action == "fill":
+        return await cdp_runtime.fill_selector(tab, selector, "test")
+    if action == "fill_submit":
+        return await cdp_runtime.fill_and_submit(tab, selector, "test")
+    if action == "form":
+        return await cdp_runtime.form_engage(tab, selector)
+    if action == "scroll_h":
+        return await cdp_runtime.horizontal_scroll(tab, selector)
+    if action == "video":
+        return await cdp_runtime.video_play(tab, selector)
+    if action.startswith("gesture_"):
+        return await cdp_runtime.run_gesture(tab, action, selector)
+    return await cdp_runtime.click_selector(tab, selector)
 
 
 async def _start_chromium(headless: bool) -> Any:
@@ -238,10 +209,13 @@ async def _start_chromium(headless: bool) -> Any:
 
 
 async def visit_page(url, audit_id, scope, audit_type, scenario_offset):
-    bucket: List[str] = []
+    if url and "http" not in url:
+        url = "https://" + url
+    bucket: List[Dict[str, Any]] = []
+    loop = asyncio.get_running_loop()
 
     def on_request(event):
-        bucket.append(str(getattr(event.request, "url", "") or ""))
+        bucket.append({"time": loop.time(), "url": str(getattr(event.request, "url", "") or "")})
 
     platform = platform_slice(audit_type)
     specs = platform.specs(scope)
@@ -291,103 +265,108 @@ async def visit_page(url, audit_id, scope, audit_type, scenario_offset):
         _append_move(audit_id, "page_navigate_start", url=url)
         await tab.get(url)
         _append_move(audit_id, "page_navigate_ok", url=url)
-        with get_db_session() as db:
-            pending_commits = 0
-            for key in scope:
-                spec = specs.get(key)
-                if spec is None:
-                    _append_move(
-                        audit_id,
-                        "interaction_skipped_no_spec",
-                        persist=False,
-                        url=url,
-                        key=key,
-                        total_n=n + scenario_offset,
-                        passed=passed,
-                    )
-                    continue
+        await cdp_runtime.warm_page_for_catalog(tab)
+        records: List[Dict[str, Any]] = []
+        for key in scope:
+            spec = specs.get(key)
+            if spec is None:
                 _append_move(
                     audit_id,
-                    "interaction_start",
+                    "interaction_skipped_no_spec",
                     persist=False,
                     url=url,
                     key=key,
-                    action=spec.action,
-                    label=spec.label,
                     total_n=n + scenario_offset,
                     passed=passed,
                 )
-                hit_batches = []
-                if spec.action in _NON_MULTI_ACTIONS:
-                    before = len(bucket)
-                    await act(tab, spec)
-                    hit_batches.append(
-                        await _wait_for_tracking(
-                            platform, bucket, before, action=spec.action
-                        )
-                    )
+                continue
+            _append_move(
+                audit_id,
+                "interaction_start",
+                persist=False,
+                url=url,
+                key=key,
+                action=spec.action,
+                label=spec.label,
+                total_n=n + scenario_offset,
+                passed=passed,
+            )
+            if spec.action in ("page_load", "observe"):
+                records.append({"key": key, "spec": spec, "t": loop.time()})
+            elif spec.action == "scroll":
+                interaction_t = loop.time()
+                await cdp_runtime.bounded_scroll(tab)
+                records.append({"key": key, "spec": spec, "t": interaction_t})
+            elif spec.action == "scroll_h":
+                interaction_t = loop.time()
+                await cdp_runtime.horizontal_scroll(tab, spec.selector)
+                records.append({"key": key, "spec": spec, "t": interaction_t})
+            else:
+                if key == "button_click":
+                    controls = await cdp_runtime.discover_buttons(tab)
                 else:
-                    i = 0
-                    while True:
-                        nodes = await tab.query_selector_all(spec.selector)
-                        els = []
-                        for el in nodes or []:
-                            if await _is_visible(tab, el):
-                                els.append(el)
-                        if i >= len(els):
-                            if i == 0:
-                                hit_batches.append([])
-                            break
-                        before = len(bucket)
-                        page_url = await tab.evaluate("location.href")
-                        await els[i].click()
-                        hit_batches.append(
-                            await _wait_for_tracking(
-                                platform, bucket, before, action=spec.action
-                            )
-                        )
-                        i += 1
-                        current_url = await tab.evaluate("location.href")
-                        if current_url != page_url:
-                            await tab.get(url)
-                            await asyncio.sleep(1.0)
-                for hits in hit_batches:
-                    n += 1
-                    if hits:
-                        passed += 1
-                    status = "PASS" if hits else "FAIL"
-                    db.add(
-                        AnalyticsPresenceScenarioDB(
-                            audit_id=audit_id,
-                            scenario_id=f"scenario_{scenario_offset + n}",
-                            scenario_title=spec.label,
-                            status=status,
-                            source_url=url,
-                            interaction_filter_key=key,
-                            evidence=hits[:3],
-                        )
+                    controls = await cdp_runtime.discover_by_selector(
+                        tab,
+                        css_selector=spec.selector,
+                        prefix=spec.key,
+                        max_items=0,
                     )
-                    pending_commits += 1
-                    if pending_commits >= commit_every or status == "PASS":
-                        db.commit()
-                        pending_commits = 0
-                    should_persist = (
-                        status == "PASS"
-                        or n == 1
-                        or n % progress_every == 0
-                        or n == len(scope)
-                    )
-                    _append_move(
-                        audit_id,
-                        "interaction_done",
-                        persist=should_persist,
-                        url=url,
-                        key=key,
+                if not controls:
+                    records.append({"key": key, "spec": spec, "t": None})
+                for control in controls:
+                    interaction_t = loop.time()
+                    selector = str(control.get("selector") or "")
+                    await _perform_control(tab, spec, selector, url)
+                    records.append({"key": key, "spec": spec, "t": interaction_t})
+                    await cdp_runtime.restore_url_if_needed(tab, url)
+        await asyncio.sleep(_beacon_wait_s())
+        t_end = loop.time()
+        with get_db_session() as db:
+            pending_commits = 0
+            for i, rec in enumerate(records):
+                spec = rec["spec"]
+                key = rec["key"]
+                if rec["t"] is None:
+                    hits: List[str] = []
+                else:
+                    t1 = _next_interaction_t(records, i, t_end)
+                    hits = _hits_between(bucket, platform, rec["t"], t1)
+                n += 1
+                if hits:
+                    passed += 1
+                status = "PASS" if hits else "FAIL"
+                db.add(
+                    AnalyticsPresenceScenarioDB(
+                        audit_id=audit_id,
+                        scenario_id=f"scenario_{scenario_offset + n}",
+                        scenario_title=spec.label,
                         status=status,
-                        hit_count=len(hits),
-                        total_n=scenario_offset + n,
-                        passed=passed,
+                        source_url=url,
+                        interaction_filter_key=key,
+                        evidence=hits[:3],
                     )
+                )
+                pending_commits += 1
+                if pending_commits >= commit_every or status == "PASS":
+                    db.commit()
+                    pending_commits = 0
+                should_persist = (
+                    status == "PASS"
+                    or n == 1
+                    or n % progress_every == 0
+                    or n == len(scope)
+                )
+                _append_move(
+                    audit_id,
+                    "interaction_done",
+                    persist=should_persist,
+                    url=url,
+                    key=key,
+                    status=status,
+                    hit_count=len(hits),
+                    total_n=scenario_offset + n,
+                    passed=passed,
+                )
             if pending_commits:
                 db.commit()
     finally:
