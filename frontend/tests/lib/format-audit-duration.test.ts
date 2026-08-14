@@ -6,17 +6,19 @@ import {
 
 describe("formatAuditElapsedLabel", () => {
   it("formats seconds compactly", () => {
-    expect(formatAuditElapsedLabel(30)).toBe("30s")
-    expect(formatAuditElapsedLabel(0)).toBe("0s")
+    expect(formatAuditElapsedLabel(30)).toBe("30 sec")
+    expect(formatAuditElapsedLabel(15)).toBe("15 sec")
+    expect(formatAuditElapsedLabel(0)).toBe("0 sec")
   })
 
   it("formats minutes with remaining seconds", () => {
-    expect(formatAuditElapsedLabel(140)).toBe("2 mins 20 seconds")
+    expect(formatAuditElapsedLabel(72)).toBe("1 min 12 sec")
+    expect(formatAuditElapsedLabel(140)).toBe("2 min 20 sec")
     expect(formatAuditElapsedLabel(60)).toBe("1 min")
   })
 
   it("formats hours with minutes and seconds", () => {
-    expect(formatAuditElapsedLabel(7355)).toBe("2 hr 2 minutes 35 seconds")
+    expect(formatAuditElapsedLabel(7355)).toBe("2 hr 2 min 35 sec")
     expect(formatAuditElapsedLabel(3600)).toBe("1 hr")
   })
 })
@@ -70,5 +72,25 @@ describe("resolveAuditElapsedSeconds", () => {
         evidence_summary: { scanning_time: "2m 15s" },
       })
     ).toBe(135)
+  })
+
+  it("falls back to created_date vs last_progress_at", () => {
+    expect(
+      resolveAuditElapsedSeconds({
+        created_date: "2026-08-13T08:49:05.000Z",
+        last_progress_at: "2026-08-13T08:50:17.000Z",
+      })
+    ).toBe(72)
+  })
+
+  it("falls back to celery finish timestamp for Adobe/GTM/AEP", () => {
+    expect(
+      resolveAuditElapsedSeconds({
+        created_date: "2026-08-14T00:18:05.000Z",
+        technical_details: {
+          run_audit_finished_at: "2026-08-14T00:19:17.000Z",
+        },
+      })
+    ).toBe(72)
   })
 })

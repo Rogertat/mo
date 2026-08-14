@@ -742,7 +742,12 @@ export default function AuditPage() {
     interactionScope?: string[],
     showInfrastructureIssues = false,
     discoveryMode = resolveDiscoveryModeForApi(),
-    scanType?: string
+    scanType?: string,
+    tierScope?: {
+      mode?: string
+      tierKeys?: string[]
+      byTier?: Record<string, string[]>
+    }
   ) => {
     if (!selectedProject || auditTypes.length === 0) return
 
@@ -757,6 +762,9 @@ export default function AuditPage() {
         auditDepth: cleanDepth === "manual_entry" ? "single" : cleanDepth,
         auditTypes,
         interactionScope,
+        interactionScopeMode: tierScope?.mode,
+        interactionScopeTierKeys: tierScope?.tierKeys,
+        interactionScopeByTier: tierScope?.byTier,
         showInfrastructureIssues,
         discoveryMode: resolveDiscoveryModeForApi(discoveryMode),
         scanType,
@@ -782,7 +790,12 @@ export default function AuditPage() {
     interactionScope?: string[],
     showInfrastructureIssues = false,
     discoveryMode = resolveDiscoveryModeForApi(),
-    scanType?: string
+    scanType?: string,
+    tierScope?: {
+      mode?: string
+      tierKeys?: string[]
+      byTier?: Record<string, string[]>
+    }
   ) => {
     if (!selectedProject || urls.length === 0 || auditTypes.length === 0) return
     try {
@@ -796,6 +809,9 @@ export default function AuditPage() {
         auditDepth: cleanAuditDepth,
         auditTypes,
         interactionScope,
+        interactionScopeMode: tierScope?.mode,
+        interactionScopeTierKeys: tierScope?.tierKeys,
+        interactionScopeByTier: tierScope?.byTier,
         showInfrastructureIssues,
         discoveryMode: resolveDiscoveryModeForApi(discoveryMode),
         scanType,
@@ -856,7 +872,12 @@ export default function AuditPage() {
         payload.interactionScope,
         payload.showInfrastructureIssues,
         resolveDiscoveryModeForApi(payload.discoveryMode),
-        payload.scanType
+        payload.scanType,
+        {
+          mode: payload.interactionScopeMode,
+          tierKeys: payload.interactionScopeTierKeys,
+          byTier: payload.interactionScopeByTier,
+        }
       )
       return
     }
@@ -870,7 +891,12 @@ export default function AuditPage() {
       payload.interactionScope,
       payload.showInfrastructureIssues,
       resolveDiscoveryModeForApi(payload.discoveryMode),
-      payload.scanType
+      payload.scanType,
+      {
+        mode: payload.interactionScopeMode,
+        tierKeys: payload.interactionScopeTierKeys,
+        byTier: payload.interactionScopeByTier,
+      }
     )
   }
 
@@ -1063,62 +1089,60 @@ export default function AuditPage() {
   }, [currentAuditId, handleCompletionNavigation, loadProjects])
 
   return (
-    <div className="flex min-h-full min-w-0 bg-white">
-      <main className="min-w-0 max-w-full flex-1 overflow-x-hidden bg-white">
-               {view === "dashboard" && (
-                 <AuditDashboard 
-                   onStartAudit={handleStartAudit} 
-                   projectId={selectedProject?.id}
-                   projectName={selectedProject?.title}
-                   projects={projects}
-                   isLoading={isProjectsLoading}
-                   onProjectRefresh={loadProjects}
-                 />
-               )}
-        {view === "checking" && (
-          <div className="flex min-h-screen items-center justify-center p-8">
-            <div className="text-center">
-              <h2 className="text-xl font-semibold text-gray-900">Loading audit...</h2>
-              <p className="mt-2 text-sm text-gray-600">Checking latest audit status</p>
-            </div>
+    <div className="min-w-0 max-w-full flex-1 bg-white">
+      {view === "dashboard" && (
+        <AuditDashboard
+          onStartAudit={handleStartAudit}
+          projectId={selectedProject?.id}
+          projectName={selectedProject?.title}
+          projects={projects}
+          isLoading={isProjectsLoading}
+          onProjectRefresh={loadProjects}
+        />
+      )}
+      {view === "checking" && (
+        <div className="flex min-h-full items-center justify-center p-8">
+          <div className="text-center">
+            <h2 className="text-xl font-semibold text-gray-900">Loading audit...</h2>
+            <p className="mt-2 text-sm text-gray-600">Checking latest audit status</p>
           </div>
-        )}
-        {view === "loading" && (
-          <AuditLoading
-            depth={auditDepth}
-            auditSessionId={currentAuditSessionId ?? undefined}
-            auditId={currentAuditId ?? undefined}
-            auditType={chosenAuditType ?? activePlatform ?? undefined}
-            interactionScope={diagnosisInteractionScope}
-            onViewLiveResults={currentAuditSessionId ? handleViewLiveResults : undefined}
-            onBack={handleBackToDashboard}
-          />
-        )}
-        {view === "results" && isMultiPlatformView ? (
-          <MultiPlatformAuditResults
-            sessions={currentAuditSessions}
-            platforms={multiPlatformPlatforms}
-            activePlatform={activePlatform}
-            onActivePlatformChange={setActivePlatform}
-            projectId={resolvedProjectId}
-            isLive={isLiveResults}
-            onBack={isLiveResults ? handleBackToProgress : handleBackToDashboard}
-            onRunFinished={handleCompletionNavigation}
-            onGroupCancelled={handleGroupCancelled}
-          />
-        ) : null}
-        {view === "results" && !isMultiPlatformView ? (
-          <AuditResults
-            onBack={isLiveResults ? handleBackToProgress : handleBackToDashboard}
-            auditId={currentAuditId ?? undefined}
-            auditSessionId={currentAuditSessionId ?? undefined}
-            projectId={resolvedProjectId}
-            preferredAuditType={chosenAuditType || activePlatform || undefined}
-            isLive={isLiveResults}
-            onRunFinished={handleCompletionNavigation}
-          />
-        ) : null}
-      </main>
+        </div>
+      )}
+      {view === "loading" && (
+        <AuditLoading
+          depth={auditDepth}
+          auditSessionId={currentAuditSessionId ?? undefined}
+          auditId={currentAuditId ?? undefined}
+          auditType={chosenAuditType ?? activePlatform ?? undefined}
+          interactionScope={diagnosisInteractionScope}
+          onViewLiveResults={currentAuditSessionId ? handleViewLiveResults : undefined}
+          onBack={handleBackToDashboard}
+        />
+      )}
+      {view === "results" && isMultiPlatformView ? (
+        <MultiPlatformAuditResults
+          sessions={currentAuditSessions}
+          platforms={multiPlatformPlatforms}
+          activePlatform={activePlatform}
+          onActivePlatformChange={setActivePlatform}
+          projectId={resolvedProjectId}
+          isLive={isLiveResults}
+          onBack={isLiveResults ? handleBackToProgress : handleBackToDashboard}
+          onRunFinished={handleCompletionNavigation}
+          onGroupCancelled={handleGroupCancelled}
+        />
+      ) : null}
+      {view === "results" && !isMultiPlatformView ? (
+        <AuditResults
+          onBack={isLiveResults ? handleBackToProgress : handleBackToDashboard}
+          auditId={currentAuditId ?? undefined}
+          auditSessionId={currentAuditSessionId ?? undefined}
+          projectId={resolvedProjectId}
+          preferredAuditType={chosenAuditType || activePlatform || undefined}
+          isLive={isLiveResults}
+          onRunFinished={handleCompletionNavigation}
+        />
+      ) : null}
 
       <AuditDepthDialog
         open={showDepthDialog}

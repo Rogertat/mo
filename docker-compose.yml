@@ -2,9 +2,13 @@ version: '3.9'
 
 services:
   backend:
-    image: registry.xerago.com/x-dr/backend:${IMAGE_TAG:-test}
+    image: registry.xerago.com/x-dr/backend:${IMAGE_TAG}
     build:
       context: ./backend/
+#      dockerfile: Dockerfile
+
+    env_file:
+      - ./backend/.env
     ports:
       - "8013:8000"
       - "5900:5900"
@@ -27,7 +31,7 @@ services:
           memory: 2G
 
   frontend:
-    image: registry.xerago.com/x-dr/frontend:${IMAGE_TAG:-test}
+    image: registry.xerago.com/x-dr/frontend:${IMAGE_TAG}
     build:
       context: ./frontend/
     ports:

@@ -94,3 +94,54 @@ def test_launch_post_scroll_reads_body_events():
     url = "https://example.com/b/ss/rsid/1/JS-2.22.0"
     body = "events=event1%2Cscroll&pev2=ScrollDepth&pageName=home"
     assert is_scroll_beacon(PLATFORM_LAUNCH, url, body) is True
+
+
+def test_aep_empty_body_is_other_not_identity():
+    from core.audit.cdp_slice.beacon import (
+        classify_beacon_kind,
+        is_aep_identity_or_consent_beacon,
+    )
+    from core.platform.ids import PLATFORM_AEP_WEBSDK
+
+    url = "https://edge.adobedc.net/ee/v1/interact?configId=abc"
+    assert is_aep_identity_or_consent_beacon(url, "") is False
+    assert classify_beacon_kind(PLATFORM_AEP_WEBSDK, url, "") == "other"
+
+
+def test_aep_kind_order_page_view_before_click_and_scroll_before_click():
+    from core.audit.cdp_slice.beacon import classify_beacon_kind, is_click_beacon
+    from core.platform.ids import PLATFORM_AEP_WEBSDK
+
+    url = "https://edge.adobedc.net/ee/v1/interact?configId=abc"
+    scroll_body = (
+        '{"events":[{"xdm":{"eventType":"web.webinteraction.scroll",'
+        '"web":{"webInteraction":{"name":"50%","type":"other"}}}}]}'
+    )
+    hover_body = (
+        '{"events":[{"xdm":{"eventType":"web.webinteraction.hover",'
+        '"web":{"webInteraction":{"name":"Menu","type":"other"}}}}]}'
+    )
+    mixin_zero = (
+        '{"events":[{"xdm":{"eventType":"web.webpagedetails.pageViews",'
+        '"web":{"webPageDetails":{"pageViews":{"value":1}},'
+        '"webInteraction":{"linkClicks":{"value":0}}}}}}]}'
+    )
+    assert classify_beacon_kind(PLATFORM_AEP_WEBSDK, url, scroll_body) == "scroll"
+    assert is_click_beacon(PLATFORM_AEP_WEBSDK, url, scroll_body) is False
+    assert classify_beacon_kind(PLATFORM_AEP_WEBSDK, url, hover_body) == "other"
+    assert is_click_beacon(PLATFORM_AEP_WEBSDK, url, hover_body) is False
+    assert classify_beacon_kind(PLATFORM_AEP_WEBSDK, url, mixin_zero) == "page_view"
+    assert is_click_beacon(PLATFORM_AEP_WEBSDK, url, mixin_zero) is False
+
+
+def test_gtm_and_launch_still_classify_with_empty_post_body():
+    from core.audit.cdp_slice.beacon import classify_beacon_kind
+
+    gtm_pv = "https://www.google-analytics.com/g/collect?v=2&tid=G-ABC&en=page_view"
+    gtm_click = "https://www.google-analytics.com/g/collect?v=2&tid=G-ABC&en=click"
+    launch_pv = "https://example.com/b/ss/rsid/1?pageName=home"
+    launch_click = "https://example.com/b/ss/rsid/1?pe=lnk_o&pev2=CTA"
+    assert classify_beacon_kind(PLATFORM_GTM, gtm_pv, "") == "page_view"
+    assert classify_beacon_kind(PLATFORM_GTM, gtm_click, "") == "click"
+    assert classify_beacon_kind(PLATFORM_LAUNCH, launch_pv, "") == "page_view"
+    assert classify_beacon_kind(PLATFORM_LAUNCH, launch_click, "") == "click"

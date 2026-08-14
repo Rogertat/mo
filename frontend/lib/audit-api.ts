@@ -36,6 +36,9 @@ export interface AuditRequest {
   audit_type?: string
   audit_types?: string[]
   interaction_scope?: string[]
+  interaction_scope_mode?: string
+  interaction_scope_tier_keys?: string[]
+  interaction_scope_by_tier?: Record<string, string[]>
   show_infrastructure_issues?: boolean
   discovery_mode?: DiscoveryMode
   /** Explicit scan type: page_scan | tag_scan | deep_scan */
@@ -162,10 +165,12 @@ export interface AnalyticsPresenceAudit {
   warning_scenarios: number
   info_scenarios?: number
   created_date: string
+  last_progress_at?: string | null
   recommendations: string[]
   evidence_summary?: {
     total_pages_scanned: number
     scanning_time: string
+    duration_seconds?: number | null
     total_issues_found: number
     tags_detected: number
     active_tags: number
@@ -179,8 +184,14 @@ export interface AnalyticsPresenceAudit {
   }
   technical_details?: {
     audit_type?: string  // "launch" | "aep_websdk"
+    run_audit_started_at?: string
+    run_audit_finished_at?: string
+    run_audit_last_progress_at?: string
     audit_group_id?: string
     interaction_scope?: string[]
+    interaction_scope_mode?: string
+    interaction_scope_tier_keys?: string[]
+    interaction_scope_by_tier?: Record<string, string[]>
     ran_engines?: string[]
     skipped_engines?: string[]
     show_infrastructure_issues?: boolean
@@ -253,6 +264,7 @@ export interface WebsiteMenuBoxes {
   total_pages_scanned: number
   total_issues_found: number
   diagnosis_on?: string | null
+  diagnosis_duration_seconds?: number | null
   overview: number
   accurate: number
   mistracked: number
@@ -292,6 +304,9 @@ export interface WebsiteMenuResults {
   boxes: WebsiteMenuBoxes
   totals?: WebsiteMenuLabelNode
   labels: WebsiteMenuLabelNode[]
+  interaction_scope_mode?: string | null
+  interaction_scope_tier_keys?: string[] | null
+  interaction_scope_by_tier?: Record<string, string[]> | null
 }
 
 /** Scenario row nested under a page in results-by-website-menu/urls */

@@ -7,7 +7,10 @@ import { chromium } from "playwright";
 const BASE = process.env.UI_BASE_URL || "http://localhost:3000";
 const API = process.env.API_BASE_URL || "http://localhost:8000";
 const EMAIL = process.env.DEFAULT_ADMIN_EMAIL || "tkadmin@xerago.com";
-const PASSWORD = process.env.DEFAULT_ADMIN_PASSWORD || "Xera@123";
+const PASSWORD = process.env.DEFAULT_ADMIN_PASSWORD || "";
+if (!PASSWORD) {
+  throw new Error("DEFAULT_ADMIN_PASSWORD is required");
+}
 
 const results = [];
 

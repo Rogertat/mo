@@ -1305,6 +1305,7 @@ def discover_urls_task(
     """
     from celery.exceptions import SoftTimeLimitExceeded
 
+    from core.audit.deep_scan.discovery_batch import DiscoveryBatchPublisher
     from core.audit.deep_scan.discovery_runtime import discover_urls_with_chrome_or_fallback
     from core.audit.deep_scan.durable_crawl_log import (
         log_durable_event,
@@ -1388,173 +1389,217 @@ def discover_urls_task(
             "audit_session_id": audit_session_id,
         }
 
-    try:
-        discovered = discover_urls_with_chrome_or_fallback(
-            audit_session_id=audit_session_id,
-            entry_url=entry_url,
-            inventory_seeds=inventory_seeds,
-            platforms=platforms,
-            requested_page_target=requested_page_target,
-            audit_logger=crawl_log,
-            force_sitemap_fallback=bool(force_sitemap_fallback),
-        )
-    except SoftTimeLimitExceeded:
-        log_durable_event(
-            crawl_log,
-            "discover_urls soft time limit exceeded; falling back to sitemap seeds",
-            level="warning",
-            data={"phase": "discover_urls_soft_timeout"},
-            url=entry_url,
-        )
-        discovered = discover_urls_with_chrome_or_fallback(
-            audit_session_id=audit_session_id,
-            entry_url=entry_url,
-            inventory_seeds=inventory_seeds,
-            platforms=platforms,
-            requested_page_target=requested_page_target,
-            audit_logger=crawl_log,
-            force_sitemap_fallback=True,
-        )
-    seed_sources = discovered["seed_sources"]
-    rendered_urls = list(discovered["rendered_urls"] or [])
-    frontier_empty = bool(discovered["frontier_empty"])
-    discovery_meta = dict(discovered.get("discovery_meta") or {})
-    discovery_mode = str(discovered.get("discovery_mode") or "")
-
-    reconciled = reconcile_inventory(
-        entry_url=entry_url,
-        rendered_urls=rendered_urls,
-        inventory_seeds=seed_sources.get("inventory_seeds") or None,
-        sitemap_urls=seed_sources.get("sitemap") or None,
-        historical_urls=seed_sources.get("historical") or None,
-        bfs_frontier_empty=frontier_empty,
-        limit=int(
-            effective_discovery_max_pages(
-                requested_page_target=requested_page_target
-            )
-        ),
-    )
-    reconciliation_meta = reconciled.as_metadata()
-    reconciliation_meta.update(discovery_meta)
-    page_cap = int(
-        effective_discovery_max_pages(requested_page_target=requested_page_target)
-    )
-    reconciliation_meta["requested_page_target"] = page_cap
-    reconciliation_meta["discovery_max_pages"] = page_cap
-    if audit_id:
-        DeepScanService()._stamp_discovery_source(
-            audit_id=int(audit_id),
-            audit_session_id=audit_session_id,
-            discovery_source=discovery_mode or (
-                "cdp_bfs" if discovery_meta.get("discovery_engine") == "cdp_chrome"
-                else "seed_inventory"
-            ),
-            discovered_count=len(reconciled.urls),
-            reconciliation_meta=reconciliation_meta,
-        )
+    limits = load_audit_task_limits()
     ledger = get_page_ledger(
-        audit_session_id, lease_ttl_seconds=load_audit_task_limits().visibility_timeout
+        audit_session_id, lease_ttl_seconds=limits.visibility_timeout
     )
-    if machine.state == DISCOVERING:
-        persist_snapshot_to_redis(
-            machine.transition(
-                QUEUING_PAGES,
-                fencing_token=machine.fencing_token,
-                reason="discovery_urls_stable",
-            )
-        )
-        try:
-            from core.audit.deep_scan.request_meta import stamp_durable_phase
+    if hasattr(ledger, "set_discovery_open"):
+        ledger.set_discovery_open(True)
 
-            stamp_durable_phase(
-                audit_session_id=audit_session_id,
-                phase=QUEUING_PAGES,
-                audit_id=int(audit_id) if audit_id else None,
-            )
-        except Exception:
-            pass
-    added = ledger.enqueue_urls(reconciled.urls)
-    persist_snapshot_to_redis(
-        machine.transition(
-            SCANNING_PAGES,
-            fencing_token=machine.fencing_token,
-            reason="page_tasks_seeded",
-        )
-    )
-    try:
-        from core.audit.deep_scan.request_meta import stamp_durable_phase
-
-        stamp_durable_phase(
-            audit_session_id=audit_session_id,
-            phase=SCANNING_PAGES,
-            audit_id=int(audit_id) if audit_id else None,
-        )
-    except Exception:
-        pass
-    _top_up_page_dispatches(
-        audit_session_id,
-        audit_id,
+    batch_publisher = DiscoveryBatchPublisher(
+        audit_session_id=audit_session_id,
+        audit_id=int(audit_id or 0),
         platforms=platforms,
         interaction_scope=interaction_scope,
-        max_new_tasks=len(reconciled.urls),
     )
-    publish_progress_event(
-        audit_session_id,
-        durable_progress_event(
-            audit_session_id,
-            event="discovery_completed",
-            payload={
-                "source_counts": dict(reconciled.source_counts),
-                "orphan_candidates": list(reconciled.orphan_candidates),
-                "added_pages": added,
-                "frontier_empty": bool(reconciled.bfs_frontier_empty),
-                "inventory_truncated": bool(
-                    reconciliation_meta.get("inventory_truncated")
+
+    try:
+        try:
+            discovered = discover_urls_with_chrome_or_fallback(
+                audit_session_id=audit_session_id,
+                entry_url=entry_url,
+                inventory_seeds=inventory_seeds,
+                platforms=platforms,
+                requested_page_target=requested_page_target,
+                audit_logger=crawl_log,
+                force_sitemap_fallback=bool(force_sitemap_fallback),
+                url_batch_callback=batch_publisher.offer,
+            )
+        except SoftTimeLimitExceeded:
+            log_durable_event(
+                crawl_log,
+                "discover_urls soft time limit exceeded; falling back to sitemap seeds",
+                level="warning",
+                data={"phase": "discover_urls_soft_timeout"},
+                url=entry_url,
+            )
+            discovered = discover_urls_with_chrome_or_fallback(
+                audit_session_id=audit_session_id,
+                entry_url=entry_url,
+                inventory_seeds=inventory_seeds,
+                platforms=platforms,
+                requested_page_target=requested_page_target,
+                audit_logger=crawl_log,
+                force_sitemap_fallback=True,
+                url_batch_callback=batch_publisher.offer,
+            )
+        seed_sources = discovered["seed_sources"]
+        rendered_urls = list(discovered["rendered_urls"] or [])
+        frontier_empty = bool(discovered["frontier_empty"])
+        discovery_meta = dict(discovered.get("discovery_meta") or {})
+        discovery_mode = str(discovered.get("discovery_mode") or "")
+
+        reconciled = reconcile_inventory(
+            entry_url=entry_url,
+            rendered_urls=rendered_urls,
+            inventory_seeds=seed_sources.get("inventory_seeds") or None,
+            sitemap_urls=seed_sources.get("sitemap") or None,
+            historical_urls=seed_sources.get("historical") or None,
+            bfs_frontier_empty=frontier_empty,
+            limit=int(
+                effective_discovery_max_pages(
+                    requested_page_target=requested_page_target
+                )
+            ),
+        )
+        reconciliation_meta = reconciled.as_metadata()
+        reconciliation_meta.update(discovery_meta)
+        page_cap = int(
+            effective_discovery_max_pages(requested_page_target=requested_page_target)
+        )
+        reconciliation_meta["requested_page_target"] = page_cap
+        reconciliation_meta["discovery_max_pages"] = page_cap
+        reconciliation_meta["progressive_batch_flushed"] = int(
+            batch_publisher.flushed_count
+        )
+        reconciliation_meta["progressive_batch_events"] = int(
+            batch_publisher.flush_events
+        )
+        if audit_id:
+            DeepScanService()._stamp_discovery_source(
+                audit_id=int(audit_id),
+                audit_session_id=audit_session_id,
+                discovery_source=discovery_mode
+                or (
+                    "cdp_bfs"
+                    if discovery_meta.get("discovery_engine") == "cdp_chrome"
+                    else "seed_inventory"
                 ),
-                "discovery_max_pages": reconciliation_meta.get("discovery_max_pages"),
-                "discovery_engine": discovery_mode,
-                "discovery_platform": discovered.get("platform"),
+                discovered_count=len(reconciled.urls),
+                reconciliation_meta=reconciliation_meta,
+            )
+
+        # Final idempotent enqueue of reconciled inventory + leftover batch buffer.
+        batch_publisher.offer(reconciled.urls)
+        batch_publisher.flush_remaining()
+        if machine.state == DISCOVERING:
+            persist_snapshot_to_redis(
+                machine.transition(
+                    QUEUING_PAGES,
+                    fencing_token=machine.fencing_token,
+                    reason="discovery_urls_stable",
+                )
+            )
+            try:
+                from core.audit.deep_scan.request_meta import stamp_durable_phase
+
+                stamp_durable_phase(
+                    audit_session_id=audit_session_id,
+                    phase=QUEUING_PAGES,
+                    audit_id=int(audit_id) if audit_id else None,
+                )
+            except Exception:
+                pass
+        added = ledger.enqueue_urls(reconciled.urls)
+        if machine.state != SCANNING_PAGES:
+            persist_snapshot_to_redis(
+                machine.transition(
+                    SCANNING_PAGES,
+                    fencing_token=machine.fencing_token,
+                    reason="page_tasks_seeded",
+                )
+            )
+            try:
+                from core.audit.deep_scan.request_meta import stamp_durable_phase
+
+                stamp_durable_phase(
+                    audit_session_id=audit_session_id,
+                    phase=SCANNING_PAGES,
+                    audit_id=int(audit_id) if audit_id else None,
+                )
+            except Exception:
+                pass
+        _top_up_page_dispatches(
+            audit_session_id,
+            audit_id,
+            platforms=platforms,
+            interaction_scope=interaction_scope,
+            max_new_tasks=max(len(reconciled.urls), 1),
+        )
+        publish_progress_event(
+            audit_session_id,
+            durable_progress_event(
+                audit_session_id,
+                event="discovery_completed",
+                payload={
+                    "source_counts": dict(reconciled.source_counts),
+                    "orphan_candidates": list(reconciled.orphan_candidates),
+                    "added_pages": added,
+                    "progressive_batch_flushed": int(batch_publisher.flushed_count),
+                    "progressive_batch_events": int(batch_publisher.flush_events),
+                    "frontier_empty": bool(reconciled.bfs_frontier_empty),
+                    "inventory_truncated": bool(
+                        reconciliation_meta.get("inventory_truncated")
+                    ),
+                    "discovery_max_pages": reconciliation_meta.get("discovery_max_pages"),
+                    "discovery_engine": discovery_mode,
+                    "discovery_platform": discovered.get("platform"),
+                },
+            ),
+        )
+        logger.info(
+            "discover_urls completed session=%s mode=%s platform=%s "
+            "reconciled=%s enqueued=%s progressive_flushed=%s",
+            audit_session_id,
+            discovery_mode,
+            discovered.get("platform"),
+            len(reconciled.urls),
+            added,
+            batch_publisher.flushed_count,
+        )
+        log_durable_event(
+            crawl_log,
+            f"discover_urls completed mode={discovery_mode} "
+            f"platform={discovered.get('platform')} reconciled={len(reconciled.urls)} "
+            f"enqueued={added} progressive_flushed={batch_publisher.flushed_count}",
+            data={
+                "phase": "discovery_completed",
+                "discovery_mode": discovery_mode,
+                "platform": discovered.get("platform"),
+                "reconciled": len(reconciled.urls),
+                "enqueued": added,
+                "progressive_batch_flushed": int(batch_publisher.flushed_count),
+                "progressive_batch_events": int(batch_publisher.flush_events),
+                "source_counts": dict(reconciled.source_counts),
             },
-        ),
-    )
-    logger.info(
-        "discover_urls completed session=%s mode=%s platform=%s "
-        "reconciled=%s enqueued=%s",
-        audit_session_id,
-        discovery_mode,
-        discovered.get("platform"),
-        len(reconciled.urls),
-        added,
-    )
-    log_durable_event(
-        crawl_log,
-        f"discover_urls completed mode={discovery_mode} "
-        f"platform={discovered.get('platform')} reconciled={len(reconciled.urls)} "
-        f"enqueued={added}",
-        data={
-            "phase": "discovery_completed",
-            "discovery_mode": discovery_mode,
-            "platform": discovered.get("platform"),
-            "reconciled": len(reconciled.urls),
-            "enqueued": added,
+            url=entry_url,
+        )
+        return {
+            "ok": True,
+            "task_id": self.request.id,
+            "audit_session_id": audit_session_id,
+            "urls": list(reconciled.urls),
+            "state": machine.state,
             "source_counts": dict(reconciled.source_counts),
-        },
-        url=entry_url,
-    )
-    return {
-        "ok": True,
-        "task_id": self.request.id,
-        "audit_session_id": audit_session_id,
-        "urls": list(reconciled.urls),
-        "state": machine.state,
-        "source_counts": dict(reconciled.source_counts),
-        "orphan_candidates": list(reconciled.orphan_candidates),
-        "frontier_empty": bool(reconciled.bfs_frontier_empty),
-        "inventory_truncated": bool(reconciliation_meta.get("inventory_truncated")),
-        "discovery_max_pages": reconciliation_meta.get("discovery_max_pages"),
-        "discovery_engine": discovery_mode,
-        "enqueued": added,
-    }
+            "orphan_candidates": list(reconciled.orphan_candidates),
+            "frontier_empty": bool(reconciled.bfs_frontier_empty),
+            "inventory_truncated": bool(reconciliation_meta.get("inventory_truncated")),
+            "discovery_max_pages": reconciliation_meta.get("discovery_max_pages"),
+            "discovery_engine": discovery_mode,
+            "enqueued": added,
+            "progressive_batch_flushed": int(batch_publisher.flushed_count),
+            "progressive_batch_events": int(batch_publisher.flush_events),
+        }
+    finally:
+        if hasattr(ledger, "set_discovery_open"):
+            try:
+                ledger.set_discovery_open(False)
+            except Exception:
+                pass
+        try:
+            batch_publisher.flush_remaining()
+        except Exception:
+            pass
 
 
 @audit_celery_app.task(name="audit.scan_page", bind=True, max_retries=1)

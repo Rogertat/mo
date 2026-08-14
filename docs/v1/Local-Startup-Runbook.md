@@ -27,7 +27,7 @@ Measure normalizes URLs to https:// and a plain-HTTP server fails the scan with
 ERR_SSL_PROTOCOL_ERROR (learned 2026-07-06).
 
 ## Browser
-1. http://localhost:3000 → log in `tkadmin@xerago.com` / `Xera@123`
+1. http://localhost:3000 → log in with `DEFAULT_ADMIN_EMAIL` / `DEFAULT_ADMIN_PASSWORD` from `backend/.env`
 2. Diagnose: `https://localhost:8443/index.html` (clicks/scroll/hover/dropdown/search)
    or `https://localhost:8443/contact.html` (forms, branch locator)
 3. Duplicate-project message? Delete the old "Localhost" project from the dashboard, or make

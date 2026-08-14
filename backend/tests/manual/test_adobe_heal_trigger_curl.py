@@ -102,7 +102,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base-url", default=os.getenv("API_BASE_URL", "http://127.0.0.1:8000"))
     parser.add_argument("--email", default=os.getenv("DEFAULT_ADMIN_EMAIL", "tkadmin@xerago.com"))
-    parser.add_argument("--password", default=os.getenv("DEFAULT_ADMIN_PASSWORD", "Xera@123"))
+    parser.add_argument("--password", default=os.getenv("DEFAULT_ADMIN_PASSWORD") or "")
     parser.add_argument("--config-id", type=int, default=23)
     parser.add_argument("--project-id", type=int, default=277)
     parser.add_argument("--scenario-id", default="button_click_tracking")

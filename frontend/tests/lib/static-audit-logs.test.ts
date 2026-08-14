@@ -18,6 +18,7 @@ describe("static-audit-logs", () => {
     )
     expect(lines.some((l) => l.includes("Page 1 of 1 completed"))).toBe(true)
     expect(lines[lines.length - 1]).toContain("Diagnosis completed successfully")
+    expect(lines.some((l) => /^\s*INFO\b/.test(l))).toBe(false)
     // Must not leak probe/engine internals
     expect(lines.join("\n")).not.toMatch(/AppMeasurement|dataLayer|RSID|probe|selector/i)
   })

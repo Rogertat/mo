@@ -600,6 +600,67 @@ describe("audit-interaction-utils", () => {
     ).toBe('While clicking "About Us", no Adobe Analytics beacons were observed.')
   })
 
+  it("rewrites GTM/GA4 beacon details to Adobe Analytics on Adobe audits", () => {
+    expect(
+      getAuditDetailDisplay(
+        "page_load",
+        undefined,
+        "No GTM/GA4 page view beacon observed after load.",
+        undefined,
+        undefined,
+        undefined,
+        "FAIL",
+        undefined,
+        "adobe_launch"
+      )
+    ).toBe("No Adobe Analytics page view beacon observed after load.")
+    expect(
+      getAuditDetailDisplay(
+        "button_click",
+        "No GTM/GA4 beacon observed after this interaction.",
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        "FAIL",
+        undefined,
+        "launch"
+      )
+    ).toBe("No Adobe Analytics beacon observed after this interaction.")
+  })
+
+  it("rewrites GTM/GA4 beacon details to AEP on AEP audits", () => {
+    expect(
+      getAuditDetailDisplay(
+        "page_load",
+        undefined,
+        "No GTM/GA4 page view beacon observed after load.",
+        undefined,
+        undefined,
+        undefined,
+        "FAIL",
+        undefined,
+        "aep_websdk"
+      )
+    ).toBe("No AEP page view beacon observed after load.")
+  })
+
+  it("keeps GTM/GA4 beacon details on GTM audits", () => {
+    expect(
+      getAuditDetailDisplay(
+        "page_load",
+        undefined,
+        "No GTM/GA4 page view beacon observed after load.",
+        undefined,
+        undefined,
+        undefined,
+        "FAIL",
+        undefined,
+        "gtm"
+      )
+    ).toBe("No GTM/GA4 page view beacon observed after load.")
+  })
+
   it("keeps GA4 ui_details for GTM audits", () => {
     expect(
       getAuditDetailDisplay(
@@ -1468,6 +1529,34 @@ describe("audit-interaction-utils", () => {
     expect(enriched.technicalFixAvailable).toBe(true)
     expect(enriched.technicalFix).toContain("adobeDataLayer.push")
     expect(enriched.technicalFix).toContain("internalcampaignClick")
+    expect(enriched.technicalFix).toContain("Adobe Launch rule")
+    expect(enriched.technicalFix).not.toContain("GTM tag")
+  })
+
+  it("uses Adobe technical fix when audit type is Adobe even if contract platform is GTM", () => {
+    const enriched = enrichAuditRow(
+      {
+        scenario_id: "button_click",
+        scenario_title: "Button Click",
+        category: "Button / CTA",
+        status: "FAIL",
+        interaction_filter_key: "button_click",
+        expected_contract: {
+          interaction_filter_key: "button_click",
+          platform: "gtm",
+          datalayer_event_name: "cta_click",
+          expected_datalayer_push: { event: "cta_click" },
+        },
+      },
+      "https://example.com/",
+      [],
+      "adobe_launch",
+      "Dark Data"
+    )
+    expect(enriched.technicalFix).toContain("adobeDataLayer.push")
+    expect(enriched.technicalFix).toContain("Adobe Launch rule")
+    expect(enriched.technicalFix).not.toContain("GTM tag")
+    expect(enriched.technicalFix).not.toContain("GTM container")
   })
 
   it("shows technical fix for scroll rows without expected_contract", () => {

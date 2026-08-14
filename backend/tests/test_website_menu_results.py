@@ -197,7 +197,11 @@ def test_labels_endpoint_returns_names_and_diagnostic_boxes():
         "boxes",
         "totals",
         "labels",
+        "interaction_scope_mode",
+        "interaction_scope_tier_keys",
+        "interaction_scope_by_tier",
     }
+    assert result["interaction_scope_mode"] is None
     assert result["totals"]["key"] == "all"
     assert result["totals"]["label"] == "All"
     assert result["totals"]["urls"] == 5
@@ -242,6 +246,7 @@ def test_labels_endpoint_returns_names_and_diagnostic_boxes():
     assert boxes["overall_status"] == "COMPLETED"
     assert boxes["total_pages_scanned"] == 1
     assert boxes["diagnosis_on"] == "2026-08-13T03:02:47+00:00"
+    assert boxes["diagnosis_duration_seconds"] is None
     # sample scenarios: PASS=2, WARN=1, FAIL=2, ORPHAN=1
     assert boxes["accurate"] == 2
     assert boxes["mistracked"] == 1
@@ -249,6 +254,92 @@ def test_labels_endpoint_returns_names_and_diagnostic_boxes():
     assert boxes["unutilized"] == 1
     assert boxes["overview"] == 6
     assert boxes["total_issues_found"] == 4  # WARN + FAIL + ORPHAN
+
+
+def test_diagnostic_boxes_include_audit_duration():
+    from datetime import datetime, timezone
+
+    from core.audit.website_menu_results import build_diagnostic_boxes
+
+    audit = SimpleNamespace(
+        url="https://www.xerago.ai/",
+        health_score=22,
+        overall_status="COMPLETED",
+        created_date=datetime(2026, 8, 13, 8, 49, 5, tzinfo=timezone.utc),
+        evidence_summary={"total_pages_scanned": 1, "scanning_time": "1m 12s"},
+        technical_details={},
+        performance_metrics={
+            "audit": {"duration_seconds": 8},
+            "diagnosis": {"duration_seconds": 64},
+            "total": {"duration_seconds": 72},
+        },
+    )
+    boxes = build_diagnostic_boxes(audit=audit, scenarios=_sample_scenarios())
+    assert boxes["diagnosis_duration_seconds"] == 72
+
+
+def test_diagnostic_boxes_duration_from_last_progress_without_metrics():
+    from datetime import datetime, timezone
+
+    from core.audit.website_menu_results import build_diagnostic_boxes
+
+    audit = SimpleNamespace(
+        url="https://www.xerago.ai/",
+        health_score=100,
+        overall_status="COMPLETED",
+        created_date=datetime(2026, 8, 14, 0, 19, 13, tzinfo=timezone.utc),
+        last_progress_at=datetime(2026, 8, 14, 0, 19, 28, tzinfo=timezone.utc),
+        evidence_summary={"total_pages_scanned": 1},
+        technical_details={},
+        performance_metrics=None,
+    )
+    boxes = build_diagnostic_boxes(audit=audit, scenarios=_sample_scenarios())
+    assert boxes["diagnosis_duration_seconds"] == 15
+
+
+def test_diagnostic_boxes_duration_from_celery_finish_timestamp():
+    from datetime import datetime, timezone
+
+    from core.audit.website_menu_results import build_diagnostic_boxes
+
+    audit = SimpleNamespace(
+        url="https://www.xerago.ai/",
+        health_score=100,
+        overall_status="PASS",
+        created_date=datetime(2026, 8, 14, 0, 18, 5, tzinfo=timezone.utc),
+        last_progress_at=None,
+        evidence_summary={},
+        technical_details={
+            "run_audit_finished_at": "2026-08-14T00:19:17+00:00",
+            "audit_type": "gtm",
+        },
+        performance_metrics={},
+    )
+    boxes = build_diagnostic_boxes(audit=audit, scenarios=_sample_scenarios())
+    assert boxes["diagnosis_duration_seconds"] == 72
+
+
+def test_diagnostic_boxes_duration_from_scenario_created_date():
+    from datetime import datetime, timezone
+
+    from core.audit.website_menu_results import build_diagnostic_boxes
+
+    start = datetime(2026, 8, 14, 0, 18, 0, tzinfo=timezone.utc)
+    audit = SimpleNamespace(
+        url="https://www.xerago.ai/",
+        health_score=100,
+        overall_status="COMPLETED",
+        created_date=start,
+        last_progress_at=None,
+        evidence_summary={},
+        technical_details={"audit_type": "aep_websdk"},
+        performance_metrics=None,
+    )
+    scenarios = _sample_scenarios()
+    scenarios[0].created_date = start
+    scenarios[-1].created_date = datetime(2026, 8, 14, 0, 18, 41, tzinfo=timezone.utc)
+    boxes = build_diagnostic_boxes(audit=audit, scenarios=scenarios)
+    assert boxes["diagnosis_duration_seconds"] == 41
 
 
 def test_label_urls_for_section_and_child():
@@ -403,3 +494,113 @@ def test_serialize_preserves_and_falls_back_details():
     )
     assert not str(accurate["details"]).startswith("http")
     assert accurate["details"] == "Adobe Analytics beacon observed after 'Click Phone'."
+
+    adobe_stored_gtm = serialize_scenario_result(
+        SimpleNamespace(
+            id=5,
+            scenario_id="page_load",
+            scenario_title="Page Load",
+            status="FAIL",
+            details="No GTM/GA4 page view beacon observed after load.",
+            ui_details=None,
+            recommendation="",
+            evidence=[],
+            source_url="https://example.com/",
+            interaction_filter_key="page_load",
+            category=None,
+            element_metadata={"platform": "launch"},
+        )
+    )
+    assert adobe_stored_gtm["details"] == (
+        "No Adobe Analytics page view beacon observed after load."
+    )
+
+    aep_stored_gtm = serialize_scenario_result(
+        SimpleNamespace(
+            id=6,
+            scenario_id="button_click",
+            scenario_title="Button Click",
+            status="FAIL",
+            details="No GTM/GA4 beacon observed after this interaction.",
+            ui_details=None,
+            recommendation="",
+            evidence=[],
+            source_url="https://example.com/",
+            interaction_filter_key="button_click",
+            category=None,
+            element_metadata={"platform": "aep_websdk"},
+        )
+    )
+    assert aep_stored_gtm["details"] == "No AEP beacon observed after this interaction."
+
+
+def test_interaction_type_uses_taxonomy_name_not_page_url():
+    stored = serialize_scenario_result(
+        SimpleNamespace(
+            id=10,
+            scenario_id="cdp_adobe_page_load",
+            scenario_title="Adobe Analytics Page Load",
+            status="FAIL",
+            details="No Adobe Analytics page view beacon observed after load.",
+            ui_details=None,
+            recommendation="",
+            evidence=[],
+            source_url="https://xerago.ai/",
+            interaction_filter_key="page_load",
+            category=None,
+            element_metadata={
+                "control_label": "https://xerago.ai/",
+                "label": "https://xerago.ai/",
+            },
+        )
+    )
+    assert stored["interaction_type"] == "Page Load"
+    assert stored["interaction_filter_key"] == "page_load"
+    assert stored["interaction_type"] != "https://xerago.ai/"
+
+
+def test_interaction_type_infers_page_load_when_filter_key_missing():
+    stored = serialize_scenario_result(
+        SimpleNamespace(
+            id=11,
+            scenario_id="cdp_adobe_page_load",
+            scenario_title="Adobe Analytics Page Load",
+            status="FAIL",
+            details="No Adobe Analytics page view beacon observed after load.",
+            ui_details=None,
+            recommendation="",
+            evidence=[],
+            source_url="https://xerago.ai/",
+            interaction_filter_key=None,
+            category=None,
+            element_metadata={"control_label": "https://xerago.ai/"},
+        )
+    )
+    assert stored["interaction_type"] == "Page Load"
+    assert stored["interaction_filter_key"] == "page_load"
+
+
+def test_website_menu_labels_include_tier_scope_snapshot():
+    from datetime import datetime, timezone
+
+    audit = SimpleNamespace(
+        url="https://www.xerago.ai/",
+        health_score=7,
+        overall_status="COMPLETED",
+        created_date=datetime(2026, 8, 13, 3, 2, 47, tzinfo=timezone.utc),
+        evidence_summary={"total_pages_scanned": 1},
+        technical_details={
+            "interaction_scope_mode": "tier",
+            "interaction_scope_tier_keys": ["tier_1"],
+            "interaction_scope_by_tier": {"tier_1": ["page_load"]},
+        },
+    )
+    result = build_website_menu_labels(
+        audit_id=99,
+        audit_url="https://www.xerago.ai/",
+        scenarios=_sample_scenarios(),
+        audit=audit,
+    )
+    assert result["interaction_scope_mode"] == "tier"
+    assert result["interaction_scope_tier_keys"] == ["tier_1"]
+    assert result["interaction_scope_by_tier"] == {"tier_1": ["page_load"]}
