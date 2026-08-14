@@ -34,6 +34,7 @@ import {
 import { cn } from "@/lib/utils"
 import {
   AuditApiService,
+  type AnalyticsPresenceAudit,
   type WebsiteMenuLabelNode,
   type WebsiteMenuLabelUrls,
   type WebsiteMenuPageResult,
@@ -59,6 +60,10 @@ import {
   getMistrackedDetailDisplay,
   type AuditRowContext,
 } from "@/lib/audit-interaction-utils"
+import {
+  formatAuditElapsedLabel,
+  resolveAuditElapsedSeconds,
+} from "@/lib/format-audit-duration"
 
 type PagesPanelState =
   | { status: "loading" }
@@ -841,12 +846,12 @@ function platformBeaconLabel(
   scenario: WebsiteMenuUrlScenario,
   auditType: string
 ): string {
-  const blob = [
-    scenario.scenario_id,
-    scenario.scenario_title,
-    scenario.category,
-    auditType,
-  ]
+  const type = String(auditType ?? "").toLowerCase()
+  if (type.includes("aep") || type.includes("websdk")) return "AEP"
+  if (type.includes("launch") || type.includes("adobe")) return "Adobe Analytics"
+  if (type === "gtm" || type.includes("gtm")) return "GTM/GA4"
+
+  const blob = [scenario.scenario_id, scenario.scenario_title, scenario.category]
     .map((part) => String(part ?? ""))
     .join(" ")
     .toLowerCase()
@@ -2365,6 +2370,7 @@ type AuditWebsiteMenuFirstProps = {
   readonly onBack: () => void
   readonly heal?: WebsiteMenuHealActions | null
   readonly auditType?: string
+  readonly audit?: AnalyticsPresenceAudit | null
 }
 
 export function AuditWebsiteMenuFirst({
@@ -2372,6 +2378,7 @@ export function AuditWebsiteMenuFirst({
   onBack,
   heal = null,
   auditType = "",
+  audit = null,
 }: AuditWebsiteMenuFirstProps) {
   const { formatDate, formatTime } = useRegionalTime()
   const boxes = results.boxes
@@ -2393,6 +2400,15 @@ export function AuditWebsiteMenuFirst({
       diagnosisDateLabel = String(diagnosisRaw)
     }
   }
+
+  const diagnosisDurationLabel = useMemo(() => {
+    const fromBoxes = boxes.diagnosis_duration_seconds
+    const seconds =
+      fromBoxes != null && Number.isFinite(Number(fromBoxes)) && Number(fromBoxes) > 0
+        ? Number(fromBoxes)
+        : resolveAuditElapsedSeconds(audit)
+    return seconds == null || seconds <= 0 ? null : formatAuditElapsedLabel(seconds)
+  }, [audit, boxes.diagnosis_duration_seconds])
 
   const tableRows = useMemo(() => {
     const rows: WebsiteMenuLabelNode[] = []
@@ -2755,6 +2771,11 @@ export function AuditWebsiteMenuFirst({
               {diagnosisTimeLabel ? (
                 <p className="text-base font-semibold leading-tight text-[#202124]">
                   {diagnosisTimeLabel}
+                </p>
+              ) : null}
+              {diagnosisDurationLabel ? (
+                <p className="text-xs font-medium leading-tight text-[#5F6368]">
+                  Duration: {diagnosisDurationLabel}
                 </p>
               ) : null}
             </div>

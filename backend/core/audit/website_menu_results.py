@@ -8,10 +8,12 @@ Mirrors the "Results by website menu" report shape:
 
 from __future__ import annotations
 
+import re
 from collections import defaultdict
 from dataclasses import dataclass, field
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 from urllib.parse import unquote, urlsplit
+from datetime import datetime, timezone
 
 from core.audit.issue_counting import normalize_audit_url
 
@@ -344,6 +346,117 @@ def _label_metrics_node(node: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
+def _stage_duration_seconds(stage: Any) -> Optional[float]:
+    if not isinstance(stage, dict):
+        return None
+    seconds = stage.get("duration_seconds")
+    if seconds is not None:
+        try:
+            value = float(seconds)
+        except (TypeError, ValueError):
+            value = None
+        if value is not None and value > 0:
+            return value
+    millis = stage.get("duration_ms")
+    if millis is None:
+        return None
+    try:
+        value = float(millis) / 1000.0
+    except (TypeError, ValueError):
+        return None
+    return value if value > 0 else None
+
+
+def _parse_compact_duration_seconds(raw: Any) -> Optional[float]:
+    value = str(raw or "").strip().lower()
+    if not value:
+        return None
+    if re.fullmatch(r"\d+(?:\.\d+)?s", value):
+        try:
+            parsed = float(value[:-1])
+        except (TypeError, ValueError):
+            return None
+        return parsed if parsed > 0 else None
+    hours = re.search(r"(\d+(?:\.\d+)?)\s*h(?:r|ours?)?", value)
+    minutes = re.search(r"(\d+(?:\.\d+)?)\s*m(?:in(?:ute)?s?)?", value)
+    seconds = re.search(r"(\d+(?:\.\d+)?)\s*s(?:ec(?:ond)?s?)?", value)
+    if hours is None and minutes is None and seconds is None:
+        return None
+    total = 0.0
+    try:
+        if hours is not None:
+            total += float(hours.group(1)) * 3600.0
+        if minutes is not None:
+            total += float(minutes.group(1)) * 60.0
+        if seconds is not None:
+            total += float(seconds.group(1))
+    except (TypeError, ValueError):
+        return None
+    return total if total > 0 else None
+
+
+def _as_aware_utc(value: Any) -> Optional[datetime]:
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        if value.tzinfo is None:
+            return value.replace(tzinfo=timezone.utc)
+        return value.astimezone(timezone.utc)
+    text = str(value).strip()
+    if not text:
+        return None
+    if text.endswith("Z"):
+        text = text[:-1] + "+00:00"
+    try:
+        parsed = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
+
+
+def resolve_audit_duration_seconds(audit: Any) -> Optional[float]:
+    """Wall-clock audit runtime for the Diagnosis On card."""
+    evidence = getattr(audit, "evidence_summary", None) or {}
+    if not isinstance(evidence, dict):
+        evidence = {}
+    metrics = getattr(audit, "performance_metrics", None) or {}
+    if not isinstance(metrics, dict):
+        metrics = {}
+
+    evidence_duration = evidence.get("duration_seconds")
+    try:
+        if evidence_duration is not None and float(evidence_duration) > 0:
+            return float(evidence_duration)
+    except (TypeError, ValueError):
+        pass
+
+    total = _stage_duration_seconds(metrics.get("total"))
+    audit_sec = _stage_duration_seconds(metrics.get("audit")) or 0.0
+    diagnosis_sec = _stage_duration_seconds(metrics.get("diagnosis")) or 0.0
+    stage_sum = audit_sec + diagnosis_sec
+    if isinstance(metrics.get("total"), dict) and metrics["total"].get("includes_auto_heal") and stage_sum > 0:
+        return stage_sum
+    if total:
+        return total
+    if stage_sum > 0:
+        return stage_sum
+
+    scanning = _parse_compact_duration_seconds(evidence.get("scanning_time"))
+    if scanning:
+        return scanning
+
+    start = _as_aware_utc(getattr(audit, "created_date", None))
+    end = _as_aware_utc(
+        getattr(audit, "last_progress_at", None) or getattr(audit, "updated_date", None)
+    )
+    if start and end and end >= start:
+        delta = (end - start).total_seconds()
+        return delta if delta > 0 else None
+    return None
+
+
 def _scenario_status(scenario: Any) -> str:
     if isinstance(scenario, dict):
         return str(scenario.get("status") or "").strip().upper()
@@ -415,6 +528,9 @@ def build_diagnostic_boxes(
 
     created = getattr(audit, "created_date", None)
     diagnosis_on = created.isoformat() if created is not None and hasattr(created, "isoformat") else None
+    duration_seconds = resolve_audit_duration_seconds(audit)
+    if duration_seconds is not None:
+        duration_seconds = round(float(duration_seconds), 3)
 
     overall_status = str(getattr(audit, "overall_status", "") or "").strip() or None
 
@@ -425,6 +541,7 @@ def build_diagnostic_boxes(
         "total_pages_scanned": total_pages_scanned,
         "total_issues_found": total_issues_found,
         "diagnosis_on": diagnosis_on,
+        "diagnosis_duration_seconds": duration_seconds,
         "overview": overview,
         "accurate": accurate,
         "mistracked": mistracked,
@@ -459,8 +576,10 @@ def build_website_menu_labels(
                 "health_score": None,
                 "overall_status": None,
                 "created_date": None,
+                "last_progress_at": None,
                 "evidence_summary": {},
                 "technical_details": {},
+                "performance_metrics": {},
             },
         )()
 
@@ -603,16 +722,46 @@ def _control_label(row: Dict[str, Any]) -> str:
     return _nonempty_text(row.get("interaction_type"))
 
 
-def _platform_beacon_label(row: Dict[str, Any]) -> str:
+def _inferred_beacon_label(row: Dict[str, Any]) -> Optional[str]:
+    meta = row.get("element_metadata") if isinstance(row.get("element_metadata"), dict) else {}
+    contract = row.get("expected_contract") if isinstance(row.get("expected_contract"), dict) else {}
+    if not contract and isinstance(meta.get("expected_contract"), dict):
+        contract = meta.get("expected_contract") or {}
     blob = " ".join(
-        str(row.get(key) or "")
-        for key in ("scenario_id", "scenario_title", "category", "interaction_type")
+        str(value or "")
+        for value in (
+            meta.get("platform"),
+            meta.get("platform_id"),
+            contract.get("platform") if isinstance(contract, dict) else "",
+            row.get("scenario_id"),
+            row.get("scenario_title"),
+            row.get("category"),
+            row.get("interaction_type"),
+            row.get("audit_type"),
+            row.get("analytics_tool"),
+        )
     ).lower()
     if "aep" in blob or "websdk" in blob:
         return "AEP"
     if "launch" in blob or "adobe" in blob:
         return "Adobe Analytics"
-    return "GTM/GA4"
+    if "gtm" in blob or "ga4" in blob:
+        return "GTM/GA4"
+    return None
+
+
+def _platform_beacon_label(row: Dict[str, Any]) -> str:
+    return _inferred_beacon_label(row) or "GTM/GA4"
+
+
+_BEACON_PRODUCT_RE = re.compile(r"GTM/GA4|Adobe Analytics|AEP Web SDK", re.I)
+
+
+def _rewrite_detail_beacon_label(text: str, row: Dict[str, Any]) -> str:
+    inferred = _inferred_beacon_label(row)
+    if not text or not inferred:
+        return text
+    return _BEACON_PRODUCT_RE.sub(inferred, text)
 
 
 def _detail_fallback(row: Dict[str, Any]) -> str:
@@ -658,12 +807,12 @@ def _detail_display(row: Dict[str, Any]) -> Optional[str]:
     for key in ("ui_details", "details", "detail"):
         text = _usable_detail_text(_nonempty_text(row.get(key)), accurate=accurate)
         if text:
-            return text
+            return _rewrite_detail_beacon_label(text, row)
     meta = row.get("element_metadata") if isinstance(row.get("element_metadata"), dict) else {}
     for key in ("ui_details", "details", "detail_summary"):
         text = _usable_detail_text(_nonempty_text(meta.get(key)), accurate=accurate)
         if text:
-            return text
+            return _rewrite_detail_beacon_label(text, row)
     if not accurate:
         evidence = row.get("evidence") or []
         if isinstance(evidence, list):
@@ -672,7 +821,7 @@ def _detail_display(row: Dict[str, Any]) -> Optional[str]:
                 if text.startswith("__METADATA_") or text.startswith("{") or text.startswith("["):
                     continue
                 if text and not _is_raw_beacon_text(text):
-                    return text
+                    return _rewrite_detail_beacon_label(text, row)
     fallback = _detail_fallback(row)
     return fallback or None
 
