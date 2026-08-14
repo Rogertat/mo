@@ -12,7 +12,9 @@ except Exception:
 base = os.getenv("API_BASE_URL", "http://127.0.0.1:8000")
 impl = sys.argv[1] if len(sys.argv) > 1 else ""
 email = os.getenv("DEFAULT_ADMIN_EMAIL", "tkadmin@xerago.com")
-password = os.getenv("DEFAULT_ADMIN_PASSWORD", "Xera@123")
+password = (os.getenv("DEFAULT_ADMIN_PASSWORD") or "").strip()
+if not password:
+    raise SystemExit("DEFAULT_ADMIN_PASSWORD is required")
 max_wait = int(sys.argv[2]) if len(sys.argv) > 2 else 900
 
 login = subprocess.check_output(

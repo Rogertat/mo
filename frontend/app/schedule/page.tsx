@@ -80,6 +80,7 @@ import {
 } from "@/lib/interaction-management"
 import { AuditMultiTierControls } from "@/components/ui/audit-multi-tier-controls"
 import { cn } from "@/lib/utils"
+import { ProjectPagination } from "@/components/project-pagination"
 import { useRegionalTime } from "@/context/regional-time-context"
 import {
   dateTimeLocalToUtcIso,
@@ -133,6 +134,8 @@ function getCreateWizardSteps(scanType: ScanType): CreateWizardStep[] {
 type ScheduleSortColumn = "website" | "scan" | "timing" | "status"
 type ScheduleSortDirection = "asc" | "desc"
 
+const SCHEDULE_PAGE_SIZE_OPTIONS = [10, 25, 50, 100] as const
+
 function scheduleStatusFilterKey(schedule: AuditSchedule): string {
   const label = scheduleStatusLabel(schedule).toLowerCase()
   if (label === "running") return "running"
@@ -183,6 +186,8 @@ export default function SchedulePage() {
   const [scheduleTypeFilter, setScheduleTypeFilter] = useState("all")
   const [sortColumn, setSortColumn] = useState<ScheduleSortColumn | null>("timing")
   const [sortDirection, setSortDirection] = useState<ScheduleSortDirection>("desc")
+  const [currentPage, setCurrentPage] = useState(1)
+  const [pageSize, setPageSize] = useState(10)
 
   const [targetUrl, setTargetUrl] = useState("")
   const [scanType, setScanType] = useState<ScanType>(SCAN_TYPE_PAGE)
@@ -892,6 +897,17 @@ export default function SchedulePage() {
     sortColumn,
     sortDirection,
   ])
+
+  useEffect(() => {
+    setCurrentPage(1)
+  }, [searchTerm, scanTypeFilter, statusFilter, scheduleTypeFilter, sortColumn, sortDirection, pageSize])
+
+  const totalPages = Math.max(1, Math.ceil(filteredSchedules.length / pageSize))
+  const safePage = Math.min(currentPage, totalPages)
+  const paginatedSchedules = useMemo(() => {
+    const start = (safePage - 1) * pageSize
+    return filteredSchedules.slice(start, start + pageSize)
+  }, [filteredSchedules, safePage, pageSize])
 
   const scheduleTableHeadClass =
     "overflow-hidden text-ellipsis whitespace-nowrap border-b border-[#E5E7EB] px-4 py-3.5 text-left align-middle text-[14px] font-bold text-black"
@@ -1693,6 +1709,7 @@ export default function SchedulePage() {
           </p>
         ) : null}
         {!isLoading && filteredSchedules.length > 0 ? (
+          <>
           <div className="relative z-0 w-full overflow-x-auto rounded-lg border border-[#E5E7EB] bg-white">
             <table className="w-full min-w-[720px] border-collapse">
               <thead>
@@ -1705,7 +1722,7 @@ export default function SchedulePage() {
                 </tr>
               </thead>
               <tbody>
-                {filteredSchedules.map((schedule, rowIndex) => {
+                {paginatedSchedules.map((schedule, rowIndex) => {
                   const zebraBg = rowIndex % 2 === 1 ? "bg-[#F9FAFB]" : "bg-white"
                   const detail = scheduleStatusDetailText(schedule)
                   return (
@@ -1852,6 +1869,19 @@ export default function SchedulePage() {
               </tbody>
             </table>
           </div>
+          <ProjectPagination
+            currentPage={safePage}
+            totalPages={totalPages}
+            totalCount={filteredSchedules.length}
+            pageSize={pageSize}
+            pageSizeOptions={SCHEDULE_PAGE_SIZE_OPTIONS}
+            onPageChange={setCurrentPage}
+            onPageSizeChange={(size) => {
+              setPageSize(size)
+              setCurrentPage(1)
+            }}
+          />
+          </>
         ) : null}
       </div>
       </div>

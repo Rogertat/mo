@@ -41,13 +41,13 @@ class AdminAuth(AuthenticationBackend):
             
             # Use environment variables for admin credentials
             admin_username = os.getenv('ADMIN_USERNAME', 'admin')
-            admin_password = os.getenv('ADMIN_PASSWORD', 'admin123')
+            admin_password = (os.getenv('ADMIN_PASSWORD') or "").strip()
             
             # Debug logging (remove in production)
             print(f"[AdminAuth] Login attempt - Username: {username}, Expected: {admin_username}")
             print(f"[AdminAuth] Password match: {password == admin_password}")
             
-            if username == admin_username and password == admin_password:
+            if admin_password and username == admin_username and password == admin_password:
                 request.session.update({"token": "authenticated"})
                 print("[AdminAuth] Login successful")
                 return True
@@ -618,7 +618,7 @@ class MapGoalKpiCategoryKpiAdmin(ModelView, model=MapGoalKpiCategoryKpiDB):
 def setup_admin(app):
     # Setup SQLAdmin
     # Use the same secret key as SessionMiddleware
-    secret_key = os.getenv("SECRET_KEY", "supersecretkey-change-in-production")
+    secret_key = (os.getenv("SECRET_KEY") or os.getenv("JWT_SECRET") or "").strip()
     authentication_backend = AdminAuth(secret_key=secret_key)
     admin = Admin(
         app, 

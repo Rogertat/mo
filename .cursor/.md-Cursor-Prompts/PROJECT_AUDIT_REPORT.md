@@ -78,11 +78,11 @@ export function getApiKey(): string | null {
 
 #### 2.3 Hardcoded Default Secret Key
 **Location:** `backend/main.py:614`
-**Issue:** Default secret key "supersecretkey-change-in-production" is hardcoded
+**Issue:** A hardcoded default JWT signing key was present in source
 **Impact:** Weak encryption/signing in production if not overridden
 **Code:**
 ```python
-secret_key=os.getenv("SECRET_KEY", "supersecretkey-change-in-production"),
+secret_key=os.getenv("SECRET_KEY"),
 ```
 **Remediation:**
 - Remove default value, require SECRET_KEY environment variable
