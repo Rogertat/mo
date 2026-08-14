@@ -209,7 +209,7 @@ Create/read/update paths for projects, scans, and schedules are present. Delete/
 | Assess weak randomness | Assess weak randomness | Pass | 100% | No math.random for security tokens found in reviewed auth paths |
 | Identify hardcoded secrets | Hardcoded secret literals in committed source | Fail | 0% | env_defaults.py SMTP password; admin.py SECRET_KEY default; admin password default |
 | Identify hardcoded API keys | Hardcoded credential/key material present | Fail | 0% | Hardcoded SMTP credentials and default admin secret material in source |
-| Identify hardcoded credentials | Hardcoded username/password pairs in repo | Fail | 0% | admin123, Xera@123 defaults in admin.py/base_controller/scripts; SMTP Xmail$531 |
+| Identify hardcoded credentials | Hardcoded username/password pairs in repo | Fail | 0% | Default admin/SMTP password literals in admin.py/base_controller/scripts |
 | Review sensitive logging | Sensitive auth fields logged | Fail | 0% | admin.py logs password match boolean; username on login attempts |
 | Review information disclosure | Internal error details returned to clients | Partial | 75% | Main handlers sanitize; many detail=str(e) return internal messages |
 | Review insecure exception disclosure | Internal exception details exposed | Partial | 75% | exception_handlers generic message; other paths serialize exception text |
@@ -228,7 +228,7 @@ Additional findings: SQLAdmin debug prints password match; default admin/SMTP cr
 | Check | Status | Completion % | Evidence |
 | ----- | ------ | ------------ | -------- |
 | Scan for API keys | Fail | 0% | Default secret/key material in admin.py and env_defaults.py |
-| Scan for passwords | Fail | 0% | Hardcoded passwords admin123, Xera@123, Xmail$531 in source/scripts |
+| Scan for passwords | Fail | 0% | Hardcoded password literals in source/scripts |
 | Scan for tokens | Partial | 90% | No live access tokens found; placeholder BEARER_TOKEN in scripts/example |
 | Scan for secrets | Fail | 0% | SECRET_KEY default and SMTP password defaults committed |
 | Scan for certificates | Pass | 100% | No committed certificate files found in release scope |
@@ -434,12 +434,12 @@ Build manifests and containers are largely correct. Release-blocking failures ar
 | High | 5.22 | scan_type enums and Page 1–5 limits exist | — | PRD constraints missing in some validators | Enforce remaining enum/range/format rules |
 | Critical | 5.26 | env_defaults.py SMTP password | — | Hardcoded secret literals in committed source | Remove defaults; require env-provided secrets |
 | Critical | 5.27 | Hardcoded SMTP credentials and default admin secret material in source | — | Hardcoded credential/key material present | Eliminate hardcoded API/secret key defaults |
-| Critical | 5.28 | admin123 | — | Hardcoded username/password pairs in repo | Remove all hardcoded credentials from source |
+| Critical | 5.28 | hardcoded admin password | — | Hardcoded username/password pairs in repo | Remove all hardcoded credentials from source |
 | High | 5.29 | admin.py logs password match boolean | — | Sensitive auth fields logged | Redact credentials from all logs |
 | High | 5.30 | Main handlers sanitize | — | Internal error details returned to clients | Return generic client errors only |
 | High | 5.31 | exception_handlers generic message | — | Internal exception details exposed | Unify safe exception responses |
 | Critical | 6.1 | Default secret/key material in admin.py and env_defaults.py | — | Committed secret/key literals | Remove committed secret literals |
-| Critical | 6.2 | Hardcoded passwords admin123 | — | Committed password literals | Remove password literals from source |
+| Critical | 6.2 | Hardcoded password literals | — | Committed password literals | Remove password literals from source |
 | Critical | 6.3 | No live access tokens found | — | Placeholder token strings remain | Remove placeholder token literals |
 | Critical | 6.4 | SECRET_KEY default and SMTP password defaults committed | — | Committed application secrets | Require secrets from secret store/env only |
 | High | 6.7 | xmail.xerago.com | — | Internal/demo hostnames committed | Externalize hostnames to env-only config |
@@ -508,7 +508,7 @@ Build manifests and containers are largely correct. Release-blocking failures ar
 | Critical | 10.12 | Local-Startup-Runbook documents steps | — | Undeclared implicit env assumptions | Declare all required deploy inputs |
 | Critical | 10.13 | Runbooks cover local/startup | — | Missing required deploy steps vs TAD | Complete build/configure/deploy script chain |
 | Critical | 10.16 | Demo hosts and default creds in env_defaults.py production fallbacks | — | Dev/demo config leakage in defaults | Remove demo hosts/creds from production defaults |
-| Critical | 10.17 | admin123 / Xera@123 / SMTP password defaults ship in code | — | Default passwords in production profiles/defaults | Fail closed without explicit secrets |
+| Critical | 10.17 | default admin / SMTP passwords ship in code | — | Default passwords in production profiles/defaults | Fail closed without explicit secrets |
 | Critical | 10.18 | Secrets inlined as defaults rather than secret-store handles only | — | Inlined secret values in committed config modules | Reference secrets by name/store handle only |
 | Critical | 11.1 | TAD §16 logging structured JSON | — | No dedicated logging strategy artifact | Publish logging strategy levels/destinations doc |
 | Critical | 11.2 | logging_config.py + structured_logging.py exist | — | Strategy incompletely followed | Align all loggers with strategy and redaction |
@@ -652,13 +652,13 @@ Build manifests and containers are largely correct. Release-blocking failures ar
 | 5.25 | Assess weak randomness | Pass | 100% | No math.random for security tokens found in reviewed auth paths |  |
 | 5.26 | Identify hardcoded secrets | Fail | 0% | env_defaults.py SMTP password; admin.py SECRET_KEY default; admin password default | 5.26 |
 | 5.27 | Identify hardcoded API keys | Fail | 0% | Hardcoded SMTP credentials and default admin secret material in source | 5.27 |
-| 5.28 | Identify hardcoded credentials | Fail | 0% | admin123, Xera@123 defaults in admin.py/base_controller/scripts; SMTP Xmail$531 | 5.28 |
+| 5.28 | Identify hardcoded credentials | Fail | 0% | Default admin/SMTP password literals in admin.py/base_controller/scripts | 5.28 |
 | 5.29 | Review sensitive logging | Fail | 0% | admin.py logs password match boolean; username on login attempts | 5.29 |
 | 5.30 | Review information disclosure | Partial | 75% | Main handlers sanitize; many detail=str(e) return internal messages | 5.30 |
 | 5.31 | Review insecure exception disclosure | Partial | 75% | exception_handlers generic message; other paths serialize exception text | 5.31 |
 | 5.32 | Review unsafe exception fallback | Pass | 100% | No evidence authz skipped after exception fallback in reviewed paths |  |
 | 6.1 | Scan for API keys | Fail | 0% | Default secret/key material in admin.py and env_defaults.py | 6.1 |
-| 6.2 | Scan for passwords | Fail | 0% | Hardcoded passwords admin123, Xera@123, Xmail$531 in source/scripts | 6.2 |
+| 6.2 | Scan for passwords | Fail | 0% | Hardcoded password literals in source/scripts | 6.2 |
 | 6.3 | Scan for tokens | Partial | 90% | No live access tokens found; placeholder BEARER_TOKEN in scripts/example | 6.3 |
 | 6.4 | Scan for secrets | Fail | 0% | SECRET_KEY default and SMTP password defaults committed | 6.4 |
 | 6.5 | Scan for certificates | Pass | 100% | No committed certificate files found in release scope |  |
@@ -758,7 +758,7 @@ Build manifests and containers are largely correct. Release-blocking failures ar
 | 10.14 | Review feature flag implementation | Pass | 100% | APPROVAL_ENABLED, heal/proof flags, AEP_MODE evaluation points exist |  |
 | 10.15 | Review feature flag configuration | Pass | 100% | Flags defined in env_defaults and frontend .env.example |  |
 | 10.16 | Detect development config leakage | Fail | 0% | Demo hosts and default creds in env_defaults.py production fallbacks | 10.16 |
-| 10.17 | Detect default credentials | Fail | 0% | admin123 / Xera@123 / SMTP password defaults ship in code | 10.17 |
+| 10.17 | Detect default credentials | Fail | 0% | Default admin / SMTP passwords ship in code | 10.17 |
 | 10.18 | Review secret references | Fail | 0% | Secrets inlined as defaults rather than secret-store handles only | 10.18 |
 | 10.19 | Identify config duplication | Pass | 100% | Duplications listed: env_defaults vs scattered os.getenv; old compose duplicates |  |
 | 11.1 | Verify logging strategy defined | Partial | 50% | TAD §16 logging structured JSON; no dedicated logging-strategy document | 11.1 |

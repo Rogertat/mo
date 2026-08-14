@@ -14,23 +14,31 @@ Based on your cURL examples:
 import requests
 import json
 import os
+from pathlib import Path
 from typing import List, Dict, Any
+
+try:
+    from dotenv import load_dotenv
+
+    load_dotenv(Path(__file__).resolve().parents[1] / ".env")
+except Exception:
+    pass
 
 # Configuration
 host = os.getenv('API_HOST', 'localhost')
 port = os.getenv('API_PORT', '8000')
 BASE_URL = "https://%s:%s/api/adobe" % (host, port)
-PROPERTY_ID = "PR36f1d508309b43f685c1b71cea5a22eb"  # From your cURL
-AUTOTAG_CONFIG_ID = 1  # Replace with your actual autotag config ID
+PROPERTY_ID = (os.getenv("ADOBE_PROPERTY_ID") or "").strip()
+AUTOTAG_CONFIG_ID = int(os.getenv("AUTOTAG_CONFIG_ID", "1"))
 
-# Adobe Credentials (for dynamic endpoints)
-BEARER_TOKEN = "your_bearer_token_here"  # From your cURL
-API_KEY = os.getenv("ADOBE_API_KEY_EXAMPLE")  # From your cURL
-IMS_ORG = "71A2F92C57DB73627F000101@AdobeOrg"  # From your cURL
+# Adobe Credentials (for dynamic endpoints) — set in backend/.env
+BEARER_TOKEN = (os.getenv("ADOBE_ACCESS_TOKEN") or "").strip()
+API_KEY = (os.getenv("ADOBE_API_KEY") or os.getenv("ADOBE_CLIENT_ID") or "").strip()
+IMS_ORG = (os.getenv("ADOBE_IMS_ORG") or "").strip()
 
 # Extension IDs (you'll need to get these from your property)
-ADOBE_CLIENT_DATA_LAYER_EXTENSION_ID = "EX1315425b95924b0eb16b0869057391cf"  # From your cURL
-CORE_EXTENSION_ID = "EX560ac156baea4ff083d03e2007eac3a1"  # From your cURL
+ADOBE_CLIENT_DATA_LAYER_EXTENSION_ID = (os.getenv("ADOBE_ACDL_EXTENSION_ID") or "").strip()
+CORE_EXTENSION_ID = (os.getenv("ADOBE_CORE_EXTENSION_ID") or "").strip()
 
 class AdobeDataElementAPIClient:
     def __init__(self, base_url: str):
