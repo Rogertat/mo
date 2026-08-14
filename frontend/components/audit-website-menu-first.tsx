@@ -1034,7 +1034,8 @@ function useLiveInteractionScopeByTier(
       technical && typeof technical === "object"
         ? technical.interaction_scope_by_tier
         : null
-    const hasStored = stored != null && Object.keys(stored).length > 0
+    const hasStored =
+      stored != null && typeof stored === "object" && Object.keys(stored).length > 0
     if (hasStored) {
       setLiveByTier(null)
       return

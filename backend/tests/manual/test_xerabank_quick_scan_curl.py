@@ -23,7 +23,7 @@ except Exception:
 
 BASE_URL = os.getenv("API_BASE_URL", "http://localhost:8000").rstrip("/")
 EMAIL = os.getenv("DEFAULT_ADMIN_EMAIL", "tkadmin@xerago.com")
-PASSWORD = os.getenv("DEFAULT_ADMIN_PASSWORD", "Xera@123")
+PASSWORD = (os.getenv("DEFAULT_ADMIN_PASSWORD") or "").strip()
 DOMAIN = "xerabank.xerago.com"
 SCAN_URL = f"https://{DOMAIN}/"
 POLL_INTERVAL_S = 2

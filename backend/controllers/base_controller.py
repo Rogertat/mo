@@ -1220,10 +1220,11 @@ def init_admin_user(db: Session):
     - Otherwise, create it.
     """
     admin_email = os.getenv("DEFAULT_ADMIN_EMAIL", "tkadmin@xerago.com")
-    # Default matches the login UI placeholder creds used in local demos
-    admin_password = os.getenv("DEFAULT_ADMIN_PASSWORD", "Xera@123")
+    admin_password = (os.getenv("DEFAULT_ADMIN_PASSWORD") or "").strip()
     admin_name = os.getenv("DEFAULT_ADMIN_NAME", "Admin User")
     admin_role = os.getenv("DEFAULT_ADMIN_ROLE", "admin")
+    if not admin_password:
+        return
 
     existing = db.exec(select(UserDB).where(UserDB.email == admin_email)).first()
     if existing:

@@ -2,7 +2,7 @@ version: '3.9'
 
 services:
   backend:
-    image: registry.xerago.com/x-dr/backend:${IMAGE_TAG:-dev}
+    image: registry.xerago.com/x-dr/backend:${IMAGE_TAG}
     build:
       context: ./backend/
 #      dockerfile: Dockerfile
@@ -31,7 +31,7 @@ services:
           memory: 2G
 
   frontend:
-    image: registry.xerago.com/x-dr/frontend:${IMAGE_TAG:-dev}
+    image: registry.xerago.com/x-dr/frontend:${IMAGE_TAG}
     build:
       context: ./frontend/
     ports:

@@ -918,8 +918,11 @@ if not routers_available:
     @app.post("/api/login", tags=["Users"])
     async def fallback_login(payload: _FallbackLoginRequest):
         # NOTE: demo-only fallback, no DB. Do not log passwords.
-        if payload.email == os.getenv("DEFAULT_ADMIN_EMAIL", "tkadmin@xerago.com") and payload.password == os.getenv(
-            "DEFAULT_ADMIN_PASSWORD", "Xera@123"
+        expected_password = (os.getenv("DEFAULT_ADMIN_PASSWORD") or "").strip()
+        if (
+            expected_password
+            and payload.email == os.getenv("DEFAULT_ADMIN_EMAIL", "tkadmin@xerago.com")
+            and payload.password == expected_password
         ):
             return {"id": 1, "name": "Admin User", "email": payload.email, "role": "admin"}
         raise HTTPException(status_code=401, detail="Invalid email or password")

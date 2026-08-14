@@ -31,7 +31,7 @@
 
 **Before:**
 ```python
-secret_key=os.getenv("SECRET_KEY", "supersecretkey-change-in-production"),
+secret_key=os.getenv("SECRET_KEY"),
 ```
 
 **After:**
