@@ -1,9 +1,10 @@
 "use client"
 
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react"
-import { ArrowRightLeft, ChevronDown, ChevronRight, Layers, Loader2, Search } from "lucide-react"
+import { ArrowRightLeft, ChevronDown, ChevronUp, Loader2, Search } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
+import { Checkbox } from "@/components/ui/checkbox"
 import { Input } from "@/components/ui/input"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import {
@@ -32,6 +33,29 @@ import {
 
 const FAMILY_PAGE_SIZE_OPTIONS = [5, 10, 20, 50] as const
 const INTERACTION_PAGE_SIZE_OPTIONS = [5, 10, 20, 50] as const
+const INTERACTION_GRID_MAX_COLS = 5
+
+/** Prefer even rows; max columns capped (e.g. 6 → 3×2, 8 → 4×2, 10 → 5×2). */
+function interactionGridColumnCount(count: number, maxCols = INTERACTION_GRID_MAX_COLS): number {
+  if (count <= 1) return 1
+  if (count <= maxCols) return count
+
+  for (let cols = maxCols; cols >= 2; cols -= 1) {
+    if (count % cols === 0) return cols
+  }
+
+  let bestCols = maxCols
+  let bestEmpty = maxCols
+  for (let cols = maxCols; cols >= 2; cols -= 1) {
+    const remainder = count % cols
+    const empty = remainder === 0 ? 0 : cols - remainder
+    if (empty < bestEmpty) {
+      bestEmpty = empty
+      bestCols = cols
+    }
+  }
+  return bestCols
+}
 
 function CatalogTierRadios({
   name,
@@ -139,9 +163,8 @@ function CategoryRow({
   onMoveTier,
   onMoveCategoryTier,
 }: CategoryRowProps) {
-  const Chevron = expanded ? ChevronDown : ChevronRight
   const [interactionPage, setInteractionPage] = useState(1)
-  const [interactionPageSize, setInteractionPageSize] = useState<number>(10)
+  const [interactionPageSize, setInteractionPageSize] = useState<number>(20)
 
   const interactionTotal = category.interactions.length
   const interactionTotalPages = Math.max(1, Math.ceil(interactionTotal / interactionPageSize) || 1)
@@ -161,71 +184,106 @@ function CategoryRow({
     return category.interactions.slice(start, start + interactionPageSize)
   }, [category.interactions, interactionPage, interactionPageSize])
 
+  const gridColumnCount = interactionGridColumnCount(pagedInteractions.length)
+
   return (
     <div className="border-b border-[#E5E7EB] last:border-b-0">
-      <div className="flex w-full items-center gap-3 px-4 py-3.5">
+      <div className="flex w-full flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3.5">
         <button
           type="button"
-          className="flex min-w-0 flex-1 items-center gap-3 text-left hover:opacity-90"
+          className="min-w-0 flex-1 text-left hover:opacity-90"
           onClick={onToggle}
           aria-expanded={expanded}
         >
-          <Chevron className="h-4 w-4 shrink-0 text-muted-foreground" />
-          <div className="min-w-0 flex-1">
-            <div className="text-sm font-semibold text-foreground">{category.category}</div>
-          </div>
+          <div className="text-sm font-semibold text-[#202124]">{category.category}</div>
         </button>
-        <div className="flex shrink-0 items-center gap-2">
+
+        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
           {showTierSwitch ? (
-            <TierMoveMenu
-              tiers={tiers}
-              currentTierKey={currentTierKey}
-              onSelectTier={(value) => onMoveCategoryTier(category, value)}
-              menuLabel="Move entire family to"
-              trigger={
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  className="h-8 gap-1.5 border-dashed px-2.5 text-xs"
-                  aria-label={`Move entire ${category.category} family to another tier`}
-                  title="Move entire family to another tier"
-                  onClick={(e) => e.stopPropagation()}
-                >
-                  <Layers className="h-3.5 w-3.5 text-muted-foreground" />
-                  <span>Move family</span>
-                  <ChevronDown className="h-3.5 w-3.5 text-muted-foreground" />
-                </Button>
-              }
-            />
+            <div
+              className="flex flex-wrap items-center gap-x-3 gap-y-1.5"
+              onClick={(e) => e.stopPropagation()}
+              onKeyDown={(e) => e.stopPropagation()}
+            >
+              <span className="shrink-0 text-xs font-medium text-[#5F6368]">
+                Move family to:
+              </span>
+              <div
+                className="flex flex-wrap items-center gap-x-3 gap-y-1.5"
+                role="group"
+                aria-label={`Move ${category.category} family to a tier`}
+              >
+                {tiers.map((tier) => {
+                  const checked = tier.key === currentTierKey
+                  return (
+                    <label
+                      key={tier.key}
+                      className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-medium text-[#374151]"
+                    >
+                      <Checkbox
+                        checked={checked}
+                        onCheckedChange={(value) => {
+                          if (value === true && !checked) {
+                            onMoveCategoryTier(category, tier.key)
+                          }
+                        }}
+                        className="h-4 w-4 rounded-[3px] border-[#D1D5DB] data-[state=checked]:border-[#198754] data-[state=checked]:bg-[#198754] data-[state=checked]:text-white"
+                        aria-label={`Move family to ${tier.name}`}
+                      />
+                      {tier.name}
+                    </label>
+                  )
+                })}
+              </div>
+            </div>
           ) : null}
+
           <Badge
             variant="outline"
             size="sm"
-            className="rounded-full border-green-600 text-green-700 bg-white"
+            className="rounded-full border-green-600 bg-white text-green-700"
           >
             {category.active_count} enabled
           </Badge>
+
+          <button
+            type="button"
+            onClick={onToggle}
+            aria-label={expanded ? "Collapse category" : "Expand category"}
+            className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[#5F6368] hover:bg-[#F3F4F6] hover:text-[#202124]"
+          >
+            {expanded ? (
+              <ChevronUp className="h-4 w-4" strokeWidth={1.75} />
+            ) : (
+              <ChevronDown className="h-4 w-4" strokeWidth={1.75} />
+            )}
+          </button>
         </div>
       </div>
 
       {expanded ? (
-        <div className="border-t border-[#F3F4F6] bg-white">
+        <div className="border-t border-[#F3F4F6] bg-[#FAFBFC]">
           {interactionTotal === 0 ? (
             <p className="px-4 py-3 pl-11 text-sm text-muted-foreground">
               No interactions in this category.
             </p>
           ) : (
             <>
-              {pagedInteractions.map((item) => (
+              <div
+                className="grid gap-px border-b border-[#E5E7EB] bg-[#E5E7EB]"
+                style={{
+                  gridTemplateColumns: `repeat(${gridColumnCount}, minmax(0, 1fr))`,
+                }}
+              >
+                {pagedInteractions.map((item) => (
                   <div
                     key={item.id}
-                    className="flex flex-wrap items-center gap-3 border-b border-[#F3F4F6] px-4 py-3 pl-11 last:border-b-0"
+                    className="flex min-w-0 items-center gap-2 bg-white px-3 py-3"
                   >
-                    <div className="min-w-0 flex-1 basis-[12rem]">
-                      <div className="text-sm font-medium text-foreground">{item.name}</div>
+                    <div className="min-w-0 flex-1 truncate text-sm font-medium text-[#202124]">
+                      {item.name}
                     </div>
-                    <div className="flex shrink-0 flex-wrap items-center gap-2">
+                    <div className="flex shrink-0 items-center gap-1.5">
                       {showTierSwitch ? (
                         <TierMoveMenu
                           tiers={tiers}
@@ -237,25 +295,28 @@ function CategoryRow({
                               type="button"
                               variant="ghost"
                               size="sm"
-                              className="h-8 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground"
+                              className="h-7 w-7 shrink-0 p-0 text-muted-foreground hover:text-foreground"
                               aria-label={`Move ${item.name} to another tier`}
                               title="Move to another tier"
                               onClick={(e) => e.stopPropagation()}
                             >
                               <ArrowRightLeft className="h-3.5 w-3.5" />
-                              Move
                             </Button>
                           }
                         />
                       ) : null}
-                      <span
-                        className={[
-                          "text-xs font-medium",
-                          item.is_active ? "text-green-700" : "text-muted-foreground",
-                        ].join(" ")}
+                      <Badge
+                        variant="outline"
+                        size="sm"
+                        className={cn(
+                          "rounded-full bg-white px-2",
+                          item.is_active
+                            ? "border-green-600 text-green-700"
+                            : "border-[#D1D5DB] text-[#6B7280]"
+                        )}
                       >
                         {item.is_active ? "Enabled" : "Disabled"}
-                      </span>
+                      </Badge>
                       <Switch
                         checked={item.is_active}
                         onCheckedChange={() => onToggleActive(item)}
@@ -264,9 +325,10 @@ function CategoryRow({
                       />
                     </div>
                   </div>
-              ))}
-              {interactionTotal > INTERACTION_PAGE_SIZE_OPTIONS[0] || interactionTotalPages > 1 ? (
-                <div className="border-t border-[#F3F4F6] px-4 py-3 pl-11">
+                ))}
+              </div>
+              {interactionTotal > interactionPageSize ? (
+                <div className="border-t border-[#E5E7EB] bg-white px-4 py-3">
                   <ProjectPagination
                     currentPage={interactionPage}
                     totalPages={interactionTotalPages}
@@ -661,7 +723,7 @@ export function InteractionManagementPage() {
               ))
             )}
           </div>
-          {filteredCategories.length > 0 ? (
+          {filteredCategories.length > familyPageSize ? (
             <div className="rounded-lg border border-[#D1D5DB] bg-white px-4 py-3">
               <ProjectPagination
                 currentPage={familyPage}

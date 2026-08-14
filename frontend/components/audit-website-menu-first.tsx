@@ -1312,10 +1312,7 @@ function MenuPageScenarioTable({
   const showBulkRollbackAll = rollbackReadyEntries.length >= 1
   const showBulkActions =
     !isViewerUser &&
-    (showBulkHealSelected ||
-      showBulkHealAll ||
-      showBulkRollbackSelected ||
-      showBulkRollbackAll)
+    (showBulkHealSelected || showBulkRollbackSelected || showBulkRollbackAll)
 
   const toggleSelectAll = () => {
     setSelectedKeys((prev) => {
@@ -1371,142 +1368,161 @@ function MenuPageScenarioTable({
                 />
               </div>
 
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => setScenarioFiltersOpen((open) => !open)}
-                className={cn(
-                  "h-10 shrink-0 gap-2 rounded-md border-[#E5E7EB] bg-white px-3 text-sm font-medium text-[#374151] shadow-none hover:bg-[#F9FAFB]",
-                  scenarioFiltersOpen && "border-[#198754]/40 bg-[#F7FBF9] text-[#198754]"
-                )}
-              >
-                <Filter className="h-4 w-4" strokeWidth={1.5} />
-                Filter
-                {activeFilterCount > 0 ? (
-                  <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-md bg-[#198754] px-1.5 text-[10px] font-semibold text-white">
-                    {activeFilterCount}
-                  </span>
-                ) : null}
+              <div className="relative shrink-0">
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => setScenarioFiltersOpen((open) => !open)}
+                  className={cn(
+                    "h-10 shrink-0 gap-2 rounded-md border-[#E5E7EB] bg-white px-3 text-sm font-medium text-[#374151] shadow-none hover:bg-[#F9FAFB]",
+                    scenarioFiltersOpen && "border-[#198754]/40 bg-[#F7FBF9] text-[#198754]"
+                  )}
+                >
+                  <Filter className="h-4 w-4" strokeWidth={1.5} />
+                  Filter
+                  {activeFilterCount > 0 ? (
+                    <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-md bg-[#198754] px-1.5 text-[10px] font-semibold text-white">
+                      {activeFilterCount}
+                    </span>
+                  ) : null}
+                  {scenarioFiltersOpen ? (
+                    <ChevronUp className="h-4 w-4" strokeWidth={1.75} />
+                  ) : (
+                    <ChevronDown className="h-4 w-4" strokeWidth={1.75} />
+                  )}
+                </Button>
+
                 {scenarioFiltersOpen ? (
-                  <ChevronUp className="h-4 w-4" strokeWidth={1.75} />
-                ) : (
-                  <ChevronDown className="h-4 w-4" strokeWidth={1.75} />
-                )}
-              </Button>
-
-              {scenarioFiltersOpen ? (
-                <div className="absolute right-0 top-[calc(100%+8px)] z-30 w-[min(100vw-2rem,560px)] rounded-md border border-[#E5E7EB] bg-white p-4 shadow-lg">
-                  <div className="mb-4 flex items-center justify-between gap-3">
-                    <button
-                      type="button"
-                      onClick={clearScenarioFilters}
-                      disabled={!hasActiveScenarioFilters}
-                      className="inline-flex items-center gap-1.5 text-sm font-medium text-[#9AA0A6] transition-colors hover:text-[#5F6368] disabled:opacity-40"
-                    >
-                      <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.75} />
-                      Clear Filters
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setScenarioFiltersOpen(false)}
-                      className="rounded-md p-1 text-[#9AA0A6] hover:bg-[#F3F4F6] hover:text-[#5F6368]"
-                      aria-label="Collapse filters"
-                    >
-                      <ChevronUp className="h-4 w-4" strokeWidth={1.75} />
-                    </button>
-                  </div>
-
-                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-3 sm:gap-0">
-                    <div className="space-y-3 sm:border-r sm:border-[#E5E7EB] sm:pr-4">
-                      <p className="text-[11px] font-semibold uppercase tracking-wide text-[#6B7280]">
-                        Interaction Type
-                      </p>
-                      <div className="max-h-40 space-y-3 overflow-y-auto pr-1">
-                        {filterOptions.interactionTypes.length === 0 ? (
-                          <p className="text-xs text-[#9AA0A6]">No values</p>
-                        ) : (
-                          filterOptions.interactionTypes.map((value) => (
-                            <label
-                              key={value}
-                              className="flex cursor-pointer items-center gap-2.5 text-sm text-[#374151]"
-                            >
-                              <Checkbox
-                                checked={interactionTypeFilters.includes(value)}
-                                onCheckedChange={() =>
-                                  toggleFilterValue(
-                                    value,
-                                    interactionTypeFilters,
-                                    setInteractionTypeFilters
-                                  )
-                                }
-                                className="rounded-md"
-                              />
-                              {value}
-                            </label>
-                          ))
-                        )}
-                      </div>
+                  <div className="absolute right-0 top-[calc(100%+8px)] z-30 w-[min(100vw-2rem,560px)] rounded-md border border-[#E5E7EB] bg-white p-4 shadow-lg">
+                    <div className="mb-4 flex items-center justify-between gap-3">
+                      <button
+                        type="button"
+                        onClick={clearScenarioFilters}
+                        disabled={!hasActiveScenarioFilters}
+                        className="inline-flex items-center gap-1.5 text-sm font-medium text-[#9AA0A6] transition-colors hover:text-[#5F6368] disabled:opacity-40"
+                      >
+                        <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.75} />
+                        Clear Filters
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setScenarioFiltersOpen(false)}
+                        className="rounded-md p-1 text-[#9AA0A6] hover:bg-[#F3F4F6] hover:text-[#5F6368]"
+                        aria-label="Collapse filters"
+                      >
+                        <ChevronUp className="h-4 w-4" strokeWidth={1.75} />
+                      </button>
                     </div>
 
-                    <div className="space-y-3 sm:border-r sm:border-[#E5E7EB] sm:px-4">
-                      <p className="text-[11px] font-semibold uppercase tracking-wide text-[#6B7280]">
-                        Issue Type
-                      </p>
-                      <div className="max-h-40 space-y-3 overflow-y-auto pr-1">
-                        {filterOptions.issueTypes.length === 0 ? (
-                          <p className="text-xs text-[#9AA0A6]">No values</p>
-                        ) : (
-                          filterOptions.issueTypes.map((value) => (
-                            <label
-                              key={value}
-                              className="flex cursor-pointer items-center gap-2.5 text-sm text-[#374151]"
-                            >
-                              <Checkbox
-                                checked={issueTypeFilters.includes(value)}
-                                onCheckedChange={() =>
-                                  toggleFilterValue(
-                                    value,
-                                    issueTypeFilters,
-                                    setIssueTypeFilters
-                                  )
-                                }
-                                className="rounded-md"
-                              />
-                              {value}
-                            </label>
-                          ))
-                        )}
+                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-3 sm:gap-0">
+                      <div className="space-y-3 sm:border-r sm:border-[#E5E7EB] sm:pr-4">
+                        <p className="text-[11px] font-semibold uppercase tracking-wide text-[#6B7280]">
+                          Interaction Type
+                        </p>
+                        <div className="max-h-40 space-y-3 overflow-y-auto pr-1">
+                          {filterOptions.interactionTypes.length === 0 ? (
+                            <p className="text-xs text-[#9AA0A6]">No values</p>
+                          ) : (
+                            filterOptions.interactionTypes.map((value) => (
+                              <label
+                                key={value}
+                                className="flex cursor-pointer items-center gap-2.5 text-sm text-[#374151]"
+                              >
+                                <Checkbox
+                                  checked={interactionTypeFilters.includes(value)}
+                                  onCheckedChange={() =>
+                                    toggleFilterValue(
+                                      value,
+                                      interactionTypeFilters,
+                                      setInteractionTypeFilters
+                                    )
+                                  }
+                                  className="rounded-md"
+                                />
+                                {value}
+                              </label>
+                            ))
+                          )}
+                        </div>
                       </div>
-                    </div>
 
-                    <div className="space-y-3 sm:pl-4">
-                      <p className="text-[11px] font-semibold uppercase tracking-wide text-[#6B7280]">
-                        Status
-                      </p>
-                      <div className="max-h-40 space-y-3 overflow-y-auto pr-1">
-                        {filterOptions.statuses.length === 0 ? (
-                          <p className="text-xs text-[#9AA0A6]">No values</p>
-                        ) : (
-                          filterOptions.statuses.map((value) => (
-                            <label
-                              key={value}
-                              className="flex cursor-pointer items-center gap-2.5 text-sm text-[#374151]"
-                            >
-                              <Checkbox
-                                checked={statusFilters.includes(value)}
-                                onCheckedChange={() =>
-                                  toggleFilterValue(value, statusFilters, setStatusFilters)
-                                }
-                                className="rounded-md"
-                              />
-                              {toTitleCaseStatus(value)}
-                            </label>
-                          ))
-                        )}
+                      <div className="space-y-3 sm:border-r sm:border-[#E5E7EB] sm:px-4">
+                        <p className="text-[11px] font-semibold uppercase tracking-wide text-[#6B7280]">
+                          Issue Type
+                        </p>
+                        <div className="max-h-40 space-y-3 overflow-y-auto pr-1">
+                          {filterOptions.issueTypes.length === 0 ? (
+                            <p className="text-xs text-[#9AA0A6]">No values</p>
+                          ) : (
+                            filterOptions.issueTypes.map((value) => (
+                              <label
+                                key={value}
+                                className="flex cursor-pointer items-center gap-2.5 text-sm text-[#374151]"
+                              >
+                                <Checkbox
+                                  checked={issueTypeFilters.includes(value)}
+                                  onCheckedChange={() =>
+                                    toggleFilterValue(
+                                      value,
+                                      issueTypeFilters,
+                                      setIssueTypeFilters
+                                    )
+                                  }
+                                  className="rounded-md"
+                                />
+                                {value}
+                              </label>
+                            ))
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="space-y-3 sm:pl-4">
+                        <p className="text-[11px] font-semibold uppercase tracking-wide text-[#6B7280]">
+                          Status
+                        </p>
+                        <div className="max-h-40 space-y-3 overflow-y-auto pr-1">
+                          {filterOptions.statuses.length === 0 ? (
+                            <p className="text-xs text-[#9AA0A6]">No values</p>
+                          ) : (
+                            filterOptions.statuses.map((value) => (
+                              <label
+                                key={value}
+                                className="flex cursor-pointer items-center gap-2.5 text-sm text-[#374151]"
+                              >
+                                <Checkbox
+                                  checked={statusFilters.includes(value)}
+                                  onCheckedChange={() =>
+                                    toggleFilterValue(value, statusFilters, setStatusFilters)
+                                  }
+                                  className="rounded-md"
+                                />
+                                {toTitleCaseStatus(value)}
+                              </label>
+                            ))
+                          )}
+                        </div>
                       </div>
                     </div>
                   </div>
-                </div>
+                ) : null}
+              </div>
+
+              {!isViewerUser && showBulkHealAll ? (
+                <Button
+                  type="button"
+                  className={cn(BULK_HEAL_ALL_BUTTON_CLASS, "h-10 shrink-0 px-4 text-sm")}
+                  disabled={Boolean(healActionBlockedTitle)}
+                  title={
+                    healActionBlockedTitle ||
+                    (isEditorUser
+                      ? "Request a heal for every healable issue on this page"
+                      : "Heal every healable issue on this page")
+                  }
+                  onClick={() => requestHealForEntries(healableEntries)}
+                >
+                  {isEditorUser ? "Request Heal All" : "Heal All"}
+                </Button>
               ) : null}
             </div>
           </div>
@@ -1535,23 +1551,6 @@ function MenuPageScenarioTable({
               >
                 {isEditorUser ? "Request Heal Selected" : "Heal Selected"} (
                 {selectedHealEntries.length})
-              </Button>
-            ) : null}
-            {showBulkHealAll ? (
-              <Button
-                type="button"
-                size="sm"
-                className={BULK_HEAL_ALL_BUTTON_CLASS}
-                disabled={Boolean(healActionBlockedTitle)}
-                title={
-                  healActionBlockedTitle ||
-                  (isEditorUser
-                    ? "Request a heal for every healable issue on this page"
-                    : "Heal every healable issue on this page")
-                }
-                onClick={() => requestHealForEntries(healableEntries)}
-              >
-                {isEditorUser ? "Request Heal All" : "Heal All"}
               </Button>
             ) : null}
             {showBulkRollbackSelected ? (
