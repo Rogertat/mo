@@ -1,0 +1,1357 @@
+[
+  {
+    "tag": "a",
+    "text": "",
+    "href": "/",
+    "id": null,
+    "classes": [
+      "gtm-cta-btn"
+    ],
+    "onclick": null
+  },
+  {
+    "tag": "a",
+    "text": "Digital OS",
+    "href": "/digital-os",
+    "id": null,
+    "classes": [
+      "text-[15px]",
+      "lg:text-[18px]",
+      "xl:text-[18px]",
+      "py-8",
+      "transition-all",
+      "duration-300",
+      "border-b-2",
+      "text-white",
+      "font-[600]",
+      "hover:text-[#249E5E]",
+      "hover:border-[#249E5E]",
+      "hover:font-[600]",
+      "border-transparent"
+    ],
+    "onclick": null
+  },
+  {
+    "tag": "a",
+    "text": "Book a Bootcamp",
+    "href": "/bootcamp",
+    "id": null,
+    "classes": [
+      "text-[15px]",
+      "lg:text-[18px]",
+      "xl:text-[18px]",
+      "py-8",
+      "transition-all",
+      "duration-300",
+      "border-b-2",
+      "text-white",
+      "font-[600]",
+      "hover:text-[#249E5E]",
+      "hover:border-[#249E5E]",
+      "hover:font-[600]",
+      "border-transparent"
+    ],
+    "onclick": null
+  },
+  {
+    "tag": "a",
+    "text": "Talk to Sales",
+    "href": "/contact",
+    "id": null,
+    "classes": [
+      "navbar-main-cta",
+      "lg:px-4",
+      "xl:px-6",
+      "py-2.5",
+      "rounded-none",
+      "font-[700]",
+      "text-[18px]",
+      "transition-all",
+      "duration-300",
+      "bg-[#0E2C57]",
+      "text-white"
+    ],
+    "onclick": null
+  },
+  {
+    "tag": "button",
+    "text": "",
+    "href": null,
+    "id": null,
+    "classes": [
+      "inline-flex",
+      "items-center",
+      "justify-center",
+      "p-2",
+      "transition-all",
+      "duration-300",
+      "rounded-full",
+      "hover:bg-white/10",
+      "bg-transparent",
+      "border-0",
+      "cursor-pointer",
+      "gtm-cta-btn",
+      "text-white",
+      "hover:bg-white/10"
+    ],
+    "onclick": null
+  },
+  {
+    "tag": "button",
+    "text": "",
+    "href": null,
+    "id": null,
+    "classes": [
+      "navbar-mobile-toggle",
+      "lg:hidden",
+      "p-2",
+      "relative",
+      "w-10",
+      "h-10",
+      "flex",
+      "items-center",
+      "justify-center",
+      "text-white"
+    ],
+    "onclick": null
+  },
+  {
+    "tag": "a",
+    "text": "Explore Solutions",
+    "href": "#gradient-section",
+    "id": null,
+    "classes": [
+      "inline-flex",
+      "items-center",
+      "justify-center",
+      "text-white",
+      "font-[700]",
+      "px-8",
+      "md:px-10",
+      "py-3.5",
+      "md:py-4",
+      "text-base",
+      "md:text-[18px]",
+      "transition-all",
+      "duration-300",
+      "group",
+      "gtm-cta-btn"
+    ],
+    "onclick": null
+  },
+  {
+    "tag": "a",
+    "text": "Explore Products",
+    "href": "#products",
+    "id": null,
+    "classes": [
+      "inline-flex",
+      "items-center",
+      "justify-center",
+      "gap-4",
+      "px-6",
+      "py-3",
+      "border",
+      "border-gray-400",
+      "text-white",
+      "hover:bg-white",
+      "hover:text-[#0B2559]",
+      "transition-colors",
+      "duration-300",
+      "min-w-[140px]",
+      "group",
+      "gtm-cta-btn"
+    ],
+    "onclick": null
+  },
+  {
+    "tag": "a",
+    "text": "Try a Bootcamp",
+    "href": "https://www.xerago.ai/bootcamp/",
+    "id": null,
+    "classes": [
+      "group",
+      "inline-flex",
+      "items-center",
+      "gap-2",
+      "text-base",
+      "md:text-[18px]",
+      "text-white",
+      "hover:text-white/90",
+      "font-bold",
+      "transition-colors"
+    ],
+    "onclick": null
+  },
+  {
+    "tag": "a",
+    "text": "Explore CX Solutions",
+    "href": "/solutions/customer-experience",
+    "id": null,
+    "classes": [
+      "inline-flex",
+      "pt-4",
+      "mt-8",
+      "items-center",
+      "text-sm",
+      "md:text-[18px]",
+      "gap-1",
+      "text-white",
+      "font-bold",
+      "transition-colors",
+      "group-hover:gap-2",
+      "gtm-cta-btn"
+    ],
+    "onclick": null
+  },
+  {
+    "tag": "a",
+    "text": "Explore Data Solutions",
+    "href": "/solutions/data-analytics",
+    "id": null,
+    "classes": [
+      "inline-flex",
+      "pt-4",
+      "mt-8",
+      "items-center",
+      "text-sm",
+      "md:text-[18px]",
+      "gap-1",
+      "text-white",
+      "font-bold",
+      "transition-colors",
+      "group-hover:gap-2",
+      "gtm-cta-btn"
+    ],
+    "onclick": null
+  },
+  {
+    "tag": "a",
+    "text": "Explore MarTech Solutions",
+    "href": "/solutions/martech",
+    "id": null,
+    "classes": [
+      "inline-flex",
+      "pt-4",
+      "mt-8",
+      "items-center",
+      "text-sm",
+      "md:text-[18px]",
+      "gap-1",
+      "text-white",
+      "font-bold",
+      "transition-colors",
+      "group-hover:gap-2",
+      "gtm-cta-btn"
+    ],
+    "onclick": null
+  },
+  {
+    "tag": "a",
+    "text": "Explore Cloud Solutions",
+    "href": "/solutions/cloud-transformation",
+    "id": null,
+    "classes": [
+      "inline-flex",
+      "pt-4",
+      "mt-8",
+      "items-center",
+      "text-sm",
+      "md:text-[18px]",
+      "gap-1",
+      "text-white",
+      "font-bold",
+      "transition-colors",
+      "group-hover:gap-2",
+      "gtm-cta-btn"
+    ],
+    "onclick": null
+  },
+  {
+    "tag": "a",
+    "text": "Explore AI Solutions",
+    "href": "/solutions/artificial-intelligence",
+    "id": null,
+    "classes": [
+      "inline-flex",
+      "pt-4",
+      "mt-8",
+      "items-center",
+      "text-sm",
+      "md:text-[18px]",
+      "gap-1",
+      "text-white",
+      "font-bold",
+      "transition-colors",
+      "group-hover:gap-2",
+      "gtm-cta-btn"
+    ],
+    "onclick": null
+  },
+  {
+    "tag": "a",
+    "text": "Explore Engagement",
+    "href": "/solutions/customer-engagement",
+    "id": null,
+    "classes": [
+      "inline-flex",
+      "pt-4",
+      "mt-8",
+      "items-center",
+      "text-sm",
+      "md:text-[18px]",
+      "gap-1",
+      "text-white",
+      "font-bold",
+      "transition-colors",
+      "group-hover:gap-2",
+      "gtm-cta-btn"
+    ],
+    "onclick": null
+  },
+  {
+    "tag": "a",
+    "text": "Explore Analytics",
+    "href": "/solutions/digital-analytics",
+    "id": null,
+    "classes": [
+      "inline-flex",
+      "pt-4",
+      "mt-8",
+      "items-center",
+      "text-sm",
+      "md:text-[18px]",
+      "gap-1",
+      "text-white",
+      "font-bold",
+      "transition-colors",
+      "group-hover:gap-2",
+      "gtm-cta-btn"
+    ],
+    "onclick": null
+  },
+  {
+    "tag": "a",
+    "text": "Explore Commerce",
+    "href": "/solutions/digital-commerce",
+    "id": null,
+    "classes": [
+      "inline-flex",
+      "pt-4",
+      "mt-8",
+      "items-center",
+      "text-sm",
+      "md:text-[18px]",
+      "gap-1",
+      "text-white",
+      "font-bold",
+      "transition-colors",
+      "group-hover:gap-2",
+      "gtm-cta-btn"
+    ],
+    "onclick": null
+  },
+  {
+    "tag": "a",
+    "text": "Explore Campaign",
+    "href": "/solutions/campaign-management",
+    "id": null,
+    "classes": [
+      "inline-flex",
+      "pt-4",
+      "mt-8",
+      "items-center",
+      "text-sm",
+      "md:text-[18px]",
+      "gap-1",
+      "text-white",
+      "font-bold",
+      "transition-colors",
+      "group-hover:gap-2",
+      "gtm-cta-btn"
+    ],
+    "onclick": null
+  },
+  {
+    "tag": "a",
+    "text": "Book a Demo",
+    "href": "/product/journeyassist/book-a-demo",
+    "id": null,
+    "classes": [
+      "inline-flex",
+      "items-center",
+      "text-[#0E2C57]",
+      "text-[18px]",
+      "font-[700]",
+      "hover:text-[#249E5E]",
+      "transition-colors",
+      "group/link"
+    ],
+    "onclick": null
+  },
+  {
+    "tag": "a",
+    "text": "Book a Demo",
+    "href": "/product/clickinsights/book-a-demo",
+    "id": null,
+    "classes": [
+      "inline-flex",
+      "items-center",
+      "text-[#0E2C57]",
+      "text-[18px]",
+      "font-[700]",
+      "hover:text-[#249E5E]",
+      "transition-colors",
+      "group/link"
+    ],
+    "onclick": null
+  },
+  {
+    "tag": "a",
+    "text": "Book a Demo",
+    "href": "/product/aigateway/book-a-demo",
+    "id": null,
+    "classes": [
+      "inline-flex",
+      "items-center",
+      "text-[#0E2C57]",
+      "text-[18px]",
+      "font-[700]",
+      "hover:text-[#249E5E]",
+      "transition-colors",
+      "group/link"
+    ],
+    "onclick": null
+  },
+  {
+    "tag": "a",
+    "text": "Book a Demo",
+    "href": "/product/infracentral/book-a-demo",
+    "id": null,
+    "classes": [
+      "inline-flex",
+      "items-center",
+      "text-[#0E2C57]",
+      "text-[18px]",
+      "font-[700]",
+      "hover:text-[#249E5E]",
+      "transition-colors",
+      "group/link"
+    ],
+    "onclick": null
+  },
+  {
+    "tag": "a",
+    "text": "Book a Demo",
+    "href": "/product/truemeasure/book-a-demo",
+    "id": null,
+    "classes": [
+      "inline-flex",
+      "items-center",
+      "text-[#0E2C57]",
+      "text-[18px]",
+      "font-[700]",
+      "hover:text-[#249E5E]",
+      "transition-colors",
+      "group/link"
+    ],
+    "onclick": null
+  },
+  {
+    "tag": "a",
+    "text": "Book a Demo",
+    "href": "/product/mediaoptimizer/book-a-demo",
+    "id": null,
+    "classes": [
+      "inline-flex",
+      "items-center",
+      "text-[#0E2C57]",
+      "text-[18px]",
+      "font-[700]",
+      "hover:text-[#249E5E]",
+      "transition-colors",
+      "group/link"
+    ],
+    "onclick": null
+  },
+  {
+    "tag": "button",
+    "text": "",
+    "href": null,
+    "id": null,
+    "classes": [
+      "swiper-button-prev-custom",
+      "flex",
+      "items-center",
+      "justify-center",
+      "transition-all",
+      "cursor-pointer"
+    ],
+    "onclick": null
+  },
+  {
+    "tag": "button",
+    "text": "",
+    "href": null,
+    "id": null,
+    "classes": [
+      "swiper-button-next-custom",
+      "flex",
+      "items-center",
+      "justify-center",
+      "transition-all",
+      "cursor-pointer"
+    ],
+    "onclick": null
+  },
+  {
+    "tag": "a",
+    "text": "Book a Bootcamp",
+    "href": "/bootcamp",
+    "id": null,
+    "classes": [
+      "inline-flex",
+      "pt-4",
+      "mt-8",
+      "items-center",
+      "text-sm",
+      "md:text-[18px]",
+      "gap-1",
+      "text-white",
+      "font-bold",
+      "transition-colors",
+      "group-hover:gap-2",
+      "gtm-cta-btn"
+    ],
+    "onclick": null
+  },
+  {
+    "tag": "a",
+    "text": "Become a Partner",
+    "href": "/partners-with-us",
+    "id": null,
+    "classes": [
+      "inline-flex",
+      "pt-4",
+      "mt-8",
+      "items-center",
+      "text-sm",
+      "md:text-[18px]",
+      "gap-1",
+      "text-white",
+      "font-bold",
+      "transition-colors",
+      "group-hover:gap-2",
+      "gtm-cta-btn"
+    ],
+    "onclick": null
+  },
+  {
+    "tag": "a",
+    "text": "Achieve Digital Independence",
+    "href": "/digital-os",
+    "id": null,
+    "classes": [
+      "inline-flex",
+      "pt-4",
+      "mt-8",
+      "items-center",
+      "text-sm",
+      "md:text-[18px]",
+      "gap-1",
+      "text-white",
+      "font-bold",
+      "transition-colors",
+      "group-hover:gap-2",
+      "gtm-cta-btn"
+    ],
+    "onclick": null
+  },
+  {
+    "tag": "a",
+    "text": "Talk to Us",
+    "href": "/contact",
+    "id": null,
+    "classes": [
+      "inline-flex",
+      "items-center",
+      "gap-3",
+      "bg-white",
+      "text-[#0E2C57]",
+      "px-8",
+      "py-4",
+      "font-[700]",
+      "text-lg",
+      "hover:bg-gray-100",
+      "transition-all",
+      "duration-300",
+      "transform",
+      "hover:scale-105",
+      "hover:shadow-xl"
+    ],
+    "onclick": null
+  },
+  {
+    "tag": "a",
+    "text": "Explore case study",
+    "href": "/customer-stories/customer-acquisition-and-engagement-for-mena-bank",
+    "id": null,
+    "classes": [
+      "inline-flex",
+      "items-center",
+      "justify-between",
+      "gap-4",
+      "px-6",
+      "py-3",
+      "border-1",
+      "border-white",
+      "text-white",
+      "hover:bg-white",
+      "hover:text-[#0B2559]",
+      "transition-colors",
+      "duration-300",
+      "min-w-[140px]",
+      "group",
+      "gtm-cta-btn"
+    ],
+    "onclick": null
+  },
+  {
+    "tag": "a",
+    "text": "Cross-System Orchestration",
+    "href": "/customer-stories/customer-acquisition-and-engagement-for-mena-bank",
+    "id": null,
+    "classes": [
+      "inline-block",
+      "mb-6",
+      "px-4",
+      "py-2",
+      "bg-[#EBF1FA1A]",
+      "text-white",
+      "uppercase",
+      "text-[13px]",
+      "font-regular",
+      "tracking-[0.2rem]"
+    ],
+    "onclick": null
+  },
+  {
+    "tag": "button",
+    "text": "",
+    "href": null,
+    "id": null,
+    "classes": [
+      "w-3",
+      "h-3",
+      "rounded-full",
+      "transition-all",
+      "duration-300",
+      "bg-[#155DFC]",
+      "border-none"
+    ],
+    "onclick": null
+  },
+  {
+    "tag": "button",
+    "text": "",
+    "href": null,
+    "id": null,
+    "classes": [
+      "w-3",
+      "h-3",
+      "rounded-full",
+      "transition-all",
+      "duration-300",
+      "bg-white",
+      "border-1",
+      "border-[#0E2C57]"
+    ],
+    "onclick": null
+  },
+  {
+    "tag": "button",
+    "text": "",
+    "href": null,
+    "id": null,
+    "classes": [
+      "w-3",
+      "h-3",
+      "rounded-full",
+      "transition-all",
+      "duration-300",
+      "bg-white",
+      "border-1",
+      "border-[#0E2C57]"
+    ],
+    "onclick": null
+  },
+  {
+    "tag": "a",
+    "text": "Explore Careers",
+    "href": "https://www.xerago.com/career",
+    "id": null,
+    "classes": [
+      "group",
+      "flex",
+      "items-center",
+      "gap-2",
+      "border-1",
+      "border-white",
+      "bg-white/15",
+      "px-8",
+      "py-3",
+      "transition-all",
+      "duration-300",
+      "mt-4",
+      "lg:mt-0"
+    ],
+    "onclick": null
+  },
+  {
+    "tag": "a",
+    "text": "Read article",
+    "href": "https://www.xerago.com/xtelligence/data-analytics-tools",
+    "id": null,
+    "classes": [
+      "flex",
+      "items-center",
+      "mt-auto",
+      "cursor-pointer",
+      "text-[18px]",
+      "font-[700]",
+      "text-white",
+      "gtm-cta-btn"
+    ],
+    "onclick": null
+  },
+  {
+    "tag": "a",
+    "text": "Read article",
+    "href": "https://www.xerago.com/xtelligence/customer-experience-in-banking",
+    "id": null,
+    "classes": [
+      "flex",
+      "items-center",
+      "mt-auto",
+      "cursor-pointer",
+      "text-[18px]",
+      "font-[700]",
+      "text-white",
+      "gtm-cta-btn"
+    ],
+    "onclick": null
+  },
+  {
+    "tag": "a",
+    "text": "Read article",
+    "href": "https://www.xerago.com/xtelligence/ai-sentiment-analysis-techniques",
+    "id": null,
+    "classes": [
+      "flex",
+      "items-center",
+      "mt-auto",
+      "cursor-pointer",
+      "text-[18px]",
+      "font-[700]",
+      "text-white",
+      "gtm-cta-btn"
+    ],
+    "onclick": null
+  },
+  {
+    "tag": "a",
+    "text": "Customer Experience",
+    "href": "/solutions/customer-experience",
+    "id": null,
+    "classes": [
+      "text-white",
+      "text-[14px]",
+      "font-regular",
+      "font-[400]"
+    ],
+    "onclick": null
+  },
+  {
+    "tag": "a",
+    "text": "Customer Engagement &Retention",
+    "href": "/solutions/customer-engagement",
+    "id": null,
+    "classes": [
+      "text-white",
+      "text-[14px]",
+      "font-regular",
+      "font-[400]"
+    ],
+    "onclick": null
+  },
+  {
+    "tag": "a",
+    "text": "MarTech",
+    "href": "/solutions/martech",
+    "id": null,
+    "classes": [
+      "text-white",
+      "text-[14px]",
+      "font-regular",
+      "font-[400]"
+    ],
+    "onclick": null
+  },
+  {
+    "tag": "a",
+    "text": "Digital Analytics",
+    "href": "/solutions/digital-analytics",
+    "id": null,
+    "classes": [
+      "text-white",
+      "text-[14px]",
+      "font-regular",
+      "font-[400]"
+    ],
+    "onclick": null
+  },
+  {
+    "tag": "a",
+    "text": "Data Analytics",
+    "href": "/solutions/data-analytics",
+    "id": null,
+    "classes": [
+      "text-white",
+      "text-[14px]",
+      "font-regular",
+      "font-[400]"
+    ],
+    "onclick": null
+  },
+  {
+    "tag": "a",
+    "text": "Cloud",
+    "href": "/solutions/cloud-transformation",
+    "id": null,
+    "classes": [
+      "text-white",
+      "text-[14px]",
+      "font-regular",
+      "font-[400]"
+    ],
+    "onclick": null
+  },
+  {
+    "tag": "a",
+    "text": "AI",
+    "href": "/solutions/artificial-intelligence",
+    "id": null,
+    "classes": [
+      "text-white",
+      "text-[14px]",
+      "font-regular",
+      "font-[400]"
+    ],
+    "onclick": null
+  },
+  {
+    "tag": "a",
+    "text": "Digital Commerce",
+    "href": "/solutions/digital-commerce",
+    "id": null,
+    "classes": [
+      "text-white",
+      "text-[14px]",
+      "font-regular",
+      "font-[400]"
+    ],
+    "onclick": null
+  },
+  {
+    "tag": "a",
+    "text": "Campaign Management",
+    "href": "/solutions/campaign-management",
+    "id": null,
+    "classes": [
+      "text-white",
+      "text-[14px]",
+      "font-regular",
+      "font-[400]"
+    ],
+    "onclick": null
+  },
+  {
+    "tag": "a",
+    "text": "Managed Services",
+    "href": "/managed-services",
+    "id": null,
+    "classes": [
+      "text-white",
+      "text-[14px]",
+      "font-regular",
+      "font-[400]"
+    ],
+    "onclick": null
+  },
+  {
+    "tag": "a",
+    "text": "JourneyAssist",
+    "href": "/product/journeyassist",
+    "id": null,
+    "classes": [
+      "text-white",
+      "text-[14px]",
+      "font-regular",
+      "font-[400]"
+    ],
+    "onclick": null
+  },
+  {
+    "tag": "a",
+    "text": "AIGateway",
+    "href": "/product/aigateway",
+    "id": null,
+    "classes": [
+      "text-white",
+      "text-[14px]",
+      "font-regular",
+      "font-[400]"
+    ],
+    "onclick": null
+  },
+  {
+    "tag": "a",
+    "text": "MediaOptimizer",
+    "href": "/product/mediaoptimizer",
+    "id": null,
+    "classes": [
+      "text-white",
+      "text-[14px]",
+      "font-regular",
+      "font-[400]"
+    ],
+    "onclick": null
+  },
+  {
+    "tag": "a",
+    "text": "ClickInsights",
+    "href": "/product/clickinsights",
+    "id": null,
+    "classes": [
+      "text-white",
+      "text-[14px]",
+      "font-regular",
+      "font-[400]"
+    ],
+    "onclick": null
+  },
+  {
+    "tag": "a",
+    "text": "Infracentral",
+    "href": "/product/infracentral",
+    "id": null,
+    "classes": [
+      "text-white",
+      "text-[14px]",
+      "font-regular",
+      "font-[400]"
+    ],
+    "onclick": null
+  },
+  {
+    "tag": "a",
+    "text": "TrueMeasure",
+    "href": "/product/truemeasure",
+    "id": null,
+    "classes": [
+      "text-white",
+      "text-[14px]",
+      "font-regular",
+      "font-[400]"
+    ],
+    "onclick": null
+  },
+  {
+    "tag": "a",
+    "text": "Banking",
+    "href": "/industries/banking",
+    "id": null,
+    "classes": [
+      "text-white",
+      "text-[14px]",
+      "font-regular",
+      "font-[400]"
+    ],
+    "onclick": null
+  },
+  {
+    "tag": "a",
+    "text": "Insurance",
+    "href": "/industries/insurance",
+    "id": null,
+    "classes": [
+      "text-white",
+      "text-[14px]",
+      "font-regular",
+      "font-[400]"
+    ],
+    "onclick": null
+  },
+  {
+    "tag": "a",
+    "text": "E-Commerce",
+    "href": "/industries/e-commerce",
+    "id": null,
+    "classes": [
+      "text-white",
+      "text-[14px]",
+      "font-regular",
+      "font-[400]"
+    ],
+    "onclick": null
+  },
+  {
+    "tag": "a",
+    "text": "Telecom",
+    "href": "/industries/telecom",
+    "id": null,
+    "classes": [
+      "text-white",
+      "text-[14px]",
+      "font-regular",
+      "font-[400]"
+    ],
+    "onclick": null
+  },
+  {
+    "tag": "a",
+    "text": "Hospitality",
+    "href": "/industries/hospitality",
+    "id": null,
+    "classes": [
+      "text-white",
+      "text-[14px]",
+      "font-regular",
+      "font-[400]"
+    ],
+    "onclick": null
+  },
+  {
+    "tag": "a",
+    "text": "Travel",
+    "href": "/industries/travel",
+    "id": null,
+    "classes": [
+      "text-white",
+      "text-[14px]",
+      "font-regular",
+      "font-[400]"
+    ],
+    "onclick": null
+  },
+  {
+    "tag": "a",
+    "text": "Media and Entertainment",
+    "href": "/industries/entertainment",
+    "id": null,
+    "classes": [
+      "text-white",
+      "text-[14px]",
+      "font-regular",
+      "font-[400]"
+    ],
+    "onclick": null
+  },
+  {
+    "tag": "a",
+    "text": "B2B Tech",
+    "href": "/industries/saas-and-gaming",
+    "id": null,
+    "classes": [
+      "text-white",
+      "text-[14px]",
+      "font-regular",
+      "font-[400]"
+    ],
+    "onclick": null
+  },
+  {
+    "tag": "a",
+    "text": "Healthcare",
+    "href": "/industries/healthcare",
+    "id": null,
+    "classes": [
+      "text-white",
+      "text-[14px]",
+      "font-regular",
+      "font-[400]"
+    ],
+    "onclick": null
+  },
+  {
+    "tag": "a",
+    "text": "Retail",
+    "href": "/industries/retail",
+    "id": null,
+    "classes": [
+      "text-white",
+      "text-[14px]",
+      "font-regular",
+      "font-[400]"
+    ],
+    "onclick": null
+  },
+  {
+    "tag": "a",
+    "text": "Adobe",
+    "href": "/partners/adobe",
+    "id": null,
+    "classes": [
+      "text-white",
+      "text-[14px]",
+      "font-regular",
+      "font-[400]"
+    ],
+    "onclick": null
+  },
+  {
+    "tag": "a",
+    "text": "Acoustic",
+    "href": "/partners/acoustic",
+    "id": null,
+    "classes": [
+      "text-white",
+      "text-[14px]",
+      "font-regular",
+      "font-[400]"
+    ],
+    "onclick": null
+  },
+  {
+    "tag": "a",
+    "text": "Salesforce",
+    "href": "/partners/salesforce",
+    "id": null,
+    "classes": [
+      "text-white",
+      "text-[14px]",
+      "font-regular",
+      "font-[400]"
+    ],
+    "onclick": null
+  },
+  {
+    "tag": "a",
+    "text": "SAS",
+    "href": "/partners/sas",
+    "id": null,
+    "classes": [
+      "text-white",
+      "text-[14px]",
+      "font-regular",
+      "font-[400]"
+    ],
+    "onclick": null
+  },
+  {
+    "tag": "a",
+    "text": "Unica",
+    "href": "/partners/unica",
+    "id": null,
+    "classes": [
+      "text-white",
+      "text-[14px]",
+      "font-regular",
+      "font-[400]"
+    ],
+    "onclick": null
+  },
+  {
+    "tag": "a",
+    "text": "Acquia",
+    "href": "/partners/acquia",
+    "id": null,
+    "classes": [
+      "text-white",
+      "text-[14px]",
+      "font-regular",
+      "font-[400]"
+    ],
+    "onclick": null
+  },
+  {
+    "tag": "a",
+    "text": "IBM",
+    "href": "/partners/IBM",
+    "id": null,
+    "classes": [
+      "text-white",
+      "text-[14px]",
+      "font-regular",
+      "font-[400]"
+    ],
+    "onclick": null
+  },
+  {
+    "tag": "a",
+    "text": "About Us",
+    "href": "/about-us",
+    "id": null,
+    "classes": [
+      "text-white",
+      "text-[14px]",
+      "font-regular",
+      "font-[400]"
+    ],
+    "onclick": null
+  },
+  {
+    "tag": "a",
+    "text": "Careers",
+    "href": "/career",
+    "id": null,
+    "classes": [
+      "text-white",
+      "text-[14px]",
+      "font-regular",
+      "font-[400]"
+    ],
+    "onclick": null
+  },
+  {
+    "tag": "a",
+    "text": "Terms &Conditions",
+    "href": "/terms-and-conditions-of-use",
+    "id": null,
+    "classes": [
+      "text-white",
+      "text-[14px]",
+      "font-regular",
+      "font-[400]"
+    ],
+    "onclick": null
+  },
+  {
+    "tag": "a",
+    "text": "Privacy Policy",
+    "href": "/privacy-policy",
+    "id": null,
+    "classes": [
+      "text-white",
+      "text-[14px]",
+      "font-regular",
+      "font-[400]"
+    ],
+    "onclick": null
+  },
+  {
+    "tag": "a",
+    "text": "",
+    "href": "https://www.facebook.com/Xerago/",
+    "id": null,
+    "classes": [
+      "w-10",
+      "h-10",
+      "flex-shrink-0",
+      "bg-[#FFFFFF17]",
+      "rounded-full",
+      "flex",
+      "items-center",
+      "justify-center",
+      "text-gray-300",
+      "hover:bg-white/15",
+      "hover:text-[#1B3B6F]",
+      "transition-all",
+      "duration-200",
+      "gtm-cta-btn"
+    ],
+    "onclick": null
+  },
+  {
+    "tag": "a",
+    "text": "",
+    "href": "https://www.linkedin.com/company/xerago",
+    "id": null,
+    "classes": [
+      "w-10",
+      "h-10",
+      "flex-shrink-0",
+      "bg-[#FFFFFF17]",
+      "rounded-full",
+      "flex",
+      "items-center",
+      "justify-center",
+      "text-gray-300",
+      "hover:bg-white/15",
+      "hover:text-[#1B3B6F]",
+      "transition-all",
+      "duration-200",
+      "gtm-cta-btn"
+    ],
+    "onclick": null
+  },
+  {
+    "tag": "a",
+    "text": "",
+    "href": "https://www.instagram.com/goxerago/",
+    "id": null,
+    "classes": [
+      "w-10",
+      "h-10",
+      "flex-shrink-0",
+      "bg-[#FFFFFF17]",
+      "rounded-full",
+      "flex",
+      "items-center",
+      "justify-center",
+      "text-gray-300",
+      "hover:bg-white/15",
+      "hover:text-[#1B3B6F]",
+      "transition-all",
+      "duration-200",
+      "gtm-cta-btn"
+    ],
+    "onclick": null
+  },
+  {
+    "tag": "a",
+    "text": "",
+    "href": "https://www.youtube.com/user/GoXerago",
+    "id": null,
+    "classes": [
+      "w-10",
+      "h-10",
+      "flex-shrink-0",
+      "bg-[#FFFFFF17]",
+      "rounded-full",
+      "flex",
+      "items-center",
+      "justify-center",
+      "text-gray-300",
+      "hover:bg-white/15",
+      "hover:text-[#1B3B6F]",
+      "transition-all",
+      "duration-200",
+      "gtm-cta-btn"
+    ],
+    "onclick": null
+  },
+  {
+    "tag": "a",
+    "text": "",
+    "href": "https://x.com/xerago",
+    "id": null,
+    "classes": [
+      "w-10",
+      "h-10",
+      "flex-shrink-0",
+      "bg-[#FFFFFF17]",
+      "rounded-full",
+      "flex",
+      "items-center",
+      "justify-center",
+      "text-gray-300",
+      "hover:bg-white/15",
+      "hover:text-[#1B3B6F]",
+      "transition-all",
+      "duration-200",
+      "gtm-cta-btn"
+    ],
+    "onclick": null
+  }
+]

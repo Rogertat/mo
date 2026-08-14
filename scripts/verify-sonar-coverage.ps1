@@ -32,7 +32,7 @@ if (-not (Test-Path $props)) {
 }
 $propText = Get-Content $props -Raw
 $checks = @(
-  @{ Name = "projectKey"; Ok = $propText -match 'sonar\.projectKey=Acclerator-XDR-Web-App-Dev' },
+  @{ Name = "projectKey"; Ok = $propText -match 'sonar\.projectKey=x-dr-Dev' },
   @{ Name = "python coverage path"; Ok = $propText -match 'sonar\.python\.coverage\.reportPaths=backend/coverage\.xml' },
   @{ Name = "js lcov path"; Ok = $propText -match 'sonar\.javascript\.lcov\.reportPaths=frontend/coverage/lcov\.info' }
 )
