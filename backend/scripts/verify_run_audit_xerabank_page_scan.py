@@ -12,7 +12,7 @@ from pathlib import Path
 
 BASE = os.getenv("API_BASE_URL", "http://localhost:8000").rstrip("/")
 EMAIL = os.getenv("DEFAULT_ADMIN_EMAIL", "tkadmin@xerago.com")
-PASSWORD = os.getenv("DEFAULT_ADMIN_PASSWORD", "Xera@123")
+PASSWORD = (os.getenv("DEFAULT_ADMIN_PASSWORD") or "").strip()
 PROJECT_ID = int(os.getenv("XERABANK_PROJECT_ID", "882"))
 AUDIT_URL = os.getenv("XERABANK_URL", "https://xerabank.xerago.com/")
 

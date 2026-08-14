@@ -493,7 +493,7 @@ File: `frontend/lib/auth.ts`
 
 ### 7.5 Separate admin panel
 
-`backend/admin.py` — SQLAdmin with independent `ADMIN_USERNAME` / `ADMIN_PASSWORD` (defaults: `admin` / `admin123`). Direct DB model editing.
+`backend/admin.py` — SQLAdmin with independent `ADMIN_USERNAME` / `ADMIN_PASSWORD` (set via environment; no default password). Direct DB model editing.
 
 ---
 
