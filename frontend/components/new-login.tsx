@@ -1166,7 +1166,7 @@ const NewLogin = () => {
                   <button
                     type="button"
                     onClick={() => {
-                      window.location.href = '/onboarding';
+                      window.location.href = '/signup';
                     }}
                     style={{
                       fontFamily: 'Inter, sans-serif',

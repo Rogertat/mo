@@ -212,10 +212,10 @@ export function AuditResultsFiltersPanel({
   }, [filters.healFrom, filters.healTo])
 
   return (
-    <div className="space-y-3 rounded-lg border border-gray-200 bg-white p-4 min-w-0">
+    <div className="min-w-0 space-y-3 rounded-lg border border-[#E5E7EB] bg-white p-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2 text-sm font-bold text-gray-900">
-          <Filter className="h-4 w-4 shrink-0 text-gray-700" aria-hidden />
+        <div className="flex items-center gap-2 text-sm font-bold text-[#202124]">
+          <Filter className="h-4 w-4 shrink-0 text-[#5F6368]" aria-hidden />
           Filter Results
         </div>
         <div className="flex flex-wrap items-center justify-end gap-2">
@@ -338,17 +338,20 @@ export function AuditResultsFiltersPanel({
         <div className="flex flex-wrap items-center gap-2">
           <Badge
             variant="outline"
-            className="border-emerald-200 bg-emerald-50 text-xs text-emerald-700"
+            className="rounded-full border-0 bg-[#E8F5E9] px-2.5 py-0.5 text-xs font-medium text-[#2E7D32]"
           >
             Active heal: {summary.active}
           </Badge>
           <Badge
             variant="outline"
-            className="border-amber-200 bg-amber-50 text-xs text-amber-700"
+            className="rounded-full border-0 bg-[#FFF3E0] px-2.5 py-0.5 text-xs font-medium text-[#EF6C00]"
           >
             Rolled back: {summary.rolledBack}
           </Badge>
-          <Badge variant="outline" className="bg-gray-50 text-xs text-gray-800">
+          <Badge
+            variant="outline"
+            className="rounded-full border-0 bg-[#F3F4F6] px-2.5 py-0.5 text-xs font-medium text-[#4B5563]"
+          >
             Ever healed: {summary.healed}
           </Badge>
           {active ? (

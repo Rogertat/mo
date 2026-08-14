@@ -63,6 +63,12 @@ GTM_INPUT_INTERACTION_FILTER_KEYS = frozenset(
     }
 )
 
+# Internal site search: submit / Enter → dataLayer search + search_term (not click/change).
+GTM_SEARCH_INTERACTION_FILTER_KEYS = frozenset({"search"})
+
+# Form start: first field focus/input → dataLayer formStart (not click on the form).
+GTM_FORM_START_INTERACTION_FILTER_KEYS = frozenset({"form", "form_start"})
+
 # Selection family: tabs/filters click inject; sort / multi-select change inject.
 GTM_SELECTION_CLICK_INTERACTION_FILTER_KEYS = frozenset(
     {"tabs", "filters", "category_selection"}
@@ -148,6 +154,8 @@ GTM_INJECT_INTERACTION_FILTER_KEYS = (
     GTM_CLICK_INTERACTION_FILTER_KEYS
     | GTM_AUTH_INTERACTION_FILTER_KEYS
     | GTM_INPUT_INTERACTION_FILTER_KEYS
+    | GTM_SEARCH_INTERACTION_FILTER_KEYS
+    | GTM_FORM_START_INTERACTION_FILTER_KEYS
     | GTM_SELECTION_CLICK_INTERACTION_FILTER_KEYS
     | GTM_SELECTION_CHANGE_INTERACTION_FILTER_KEYS
     | GTM_NAVIGATION_INTERACTION_FILTER_KEYS

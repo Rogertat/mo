@@ -26,15 +26,15 @@ export const SCAN_TYPE_OPTIONS: ScanTypeOption[] = [
     title: "Tag Scan",
     description:
       "Inspect deployed tag configuration and metadata — no interaction selection required.",
-    duration: "~1 – 3 mins",
-    evidenceHint: "Configuration assessment only (not runtime firing proof)",
+    duration: "~1–5 mins",
+    evidenceHint: "Configuration assessment only (no runtime firing proof)",
   },
   {
     value: SCAN_TYPE_PAGE,
     title: "Page Scan",
     description:
       "Runtime audit of up to five selected pages only — no site-wide crawl.",
-    duration: "~2 – 10 mins",
+    duration: "~2–8 mins",
     evidenceHint: "1 to 5 selected pages · browser interaction evidence",
   },
   {
@@ -42,7 +42,7 @@ export const SCAN_TYPE_OPTIONS: ScanTypeOption[] = [
     title: "Deep Scan",
     description:
       "Checks the declared site inventory in a browser, including eligible interactions and journeys.",
-    duration: "~30 – 60+ mins",
+    duration: "~30–60+ mins",
     evidenceHint: "Full inventory · all interactions selected by default",
   },
 ]

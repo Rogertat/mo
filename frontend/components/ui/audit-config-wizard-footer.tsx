@@ -1,6 +1,6 @@
 "use client"
 
-import { ArrowLeft, ArrowRight, Clock, Play } from "lucide-react"
+import { ArrowLeft, ArrowRight, Clock, Loader2 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 
@@ -11,6 +11,8 @@ type AuditConfigWizardFooterProps = {
   readonly isLastStep?: boolean
   readonly continueDisabled?: boolean
   readonly confirmDisabled?: boolean
+  readonly isLoading?: boolean
+  readonly loadingLabel?: string
   readonly onSkip?: () => void
   readonly onBack?: () => void
   readonly onContinue?: () => void
@@ -26,6 +28,8 @@ export function AuditConfigWizardFooter({
   isLastStep = false,
   continueDisabled = false,
   confirmDisabled = false,
+  isLoading = false,
+  loadingLabel = "Working…",
   onSkip,
   onBack,
   onContinue,
@@ -46,27 +50,22 @@ export function AuditConfigWizardFooter({
           variant="outline"
           size="sm"
           onClick={onBack}
-          className="h-9 gap-1.5 rounded-lg border-gray-200 px-4 text-sm font-medium"
+          disabled={isLoading}
+          className="h-10 gap-1.5 rounded-md border-[#E5E7EB] px-4 text-sm font-semibold text-[#198754] hover:bg-[#E9F8EF] hover:text-[#16784A]"
         >
-          <ArrowLeft className="h-4 w-4" />
+          <ArrowLeft className="h-4 w-4 text-[#198754]" />
           Back
         </Button>
 
         <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={onSkip}
-            className="px-2 text-sm font-medium text-gray-500 transition-colors hover:text-gray-700"
-          >
-            Skip
-          </button>
           {onSchedule ? (
             <Button
               type="button"
               variant="outline"
               size="sm"
               onClick={onSchedule}
-              className="h-9 gap-1.5 rounded-lg border-gray-200 px-4 text-sm font-medium"
+              disabled={isLoading}
+              className="h-10 gap-1.5 rounded-md border-[#E5E7EB] px-4 text-sm font-medium"
             >
               <Clock className="h-4 w-4" />
               Schedule
@@ -75,12 +74,21 @@ export function AuditConfigWizardFooter({
           <Button
             type="button"
             size="sm"
-            disabled={confirmDisabled}
+            disabled={confirmDisabled || isLoading}
             onClick={onConfirm}
-            className="h-9 gap-1.5 rounded-lg bg-[#249E5E] px-5 text-sm font-medium text-white hover:bg-[#1B7A49]"
+            className="h-10 gap-1.5 rounded-md bg-[#198754] px-6 text-sm font-semibold text-white hover:bg-[#16784A]"
           >
-            Run audit
-            <Play className="h-3.5 w-3.5 fill-current" />
+            {isLoading ? (
+              <>
+                <Loader2 className="h-4 w-4 animate-spin" />
+                {loadingLabel}
+              </>
+            ) : (
+              <>
+                Continue
+                <ArrowRight className="h-4 w-4" />
+              </>
+            )}
           </Button>
         </div>
       </div>
@@ -99,7 +107,8 @@ export function AuditConfigWizardFooter({
           <button
             type="button"
             onClick={onSkip}
-            className="text-sm font-medium text-gray-500 transition-colors hover:text-gray-700"
+            disabled={isLoading}
+            className="text-sm font-medium text-[#198754] transition-colors hover:text-[#16784A] disabled:opacity-50"
           >
             Skip it
           </button>
@@ -110,9 +119,10 @@ export function AuditConfigWizardFooter({
             variant="outline"
             size="sm"
             onClick={onBack}
-            className="h-9 gap-1.5 rounded-lg border-gray-200 px-4 text-sm font-medium"
+            disabled={isLoading}
+            className="h-10 gap-1.5 rounded-md border-[#E5E7EB] px-4 text-sm font-semibold text-[#198754] hover:bg-[#E9F8EF] hover:text-[#16784A]"
           >
-            <ArrowLeft className="h-4 w-4" />
+            <ArrowLeft className="h-4 w-4 text-[#198754]" />
             Back
           </Button>
         )}
@@ -123,23 +133,41 @@ export function AuditConfigWizardFooter({
         <Button
           type="button"
           size="sm"
-          disabled={confirmDisabled}
+          disabled={confirmDisabled || isLoading}
           onClick={onConfirm}
-          className="h-9 gap-1.5 rounded-lg bg-[#249E5E] px-5 text-sm font-medium text-white hover:bg-[#1B7A49]"
+          className="h-9 gap-1.5 rounded-md bg-[#249E5E] px-5 text-sm font-medium text-white hover:bg-[#1B7A49]"
         >
-          Start audit
-          <ArrowRight className="h-4 w-4" />
+          {isLoading ? (
+            <>
+              <Loader2 className="h-4 w-4 animate-spin" />
+              {loadingLabel}
+            </>
+          ) : (
+            <>
+              Start audit
+              <ArrowRight className="h-4 w-4" />
+            </>
+          )}
         </Button>
       ) : (
         <Button
           type="button"
           size="sm"
-          disabled={continueDisabled}
+          disabled={continueDisabled || isLoading}
           onClick={onContinue}
-          className="h-9 gap-1.5 rounded-lg bg-[#249E5E] px-5 text-sm font-medium text-white hover:bg-[#1B7A49]"
+          className="h-10 gap-1.5 rounded-md bg-[#198754] px-6 text-sm font-semibold text-white hover:bg-[#16784A]"
         >
-          Continue
-          <ArrowRight className="h-4 w-4" />
+          {isLoading ? (
+            <>
+              <Loader2 className="h-4 w-4 animate-spin" />
+              {loadingLabel}
+            </>
+          ) : (
+            <>
+              Continue
+              <ArrowRight className="h-4 w-4" />
+            </>
+          )}
         </Button>
       )}
     </div>

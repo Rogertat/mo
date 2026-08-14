@@ -1,6 +1,5 @@
 "use client"
 
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -36,6 +35,7 @@ import {
   Calendar,
   FileText,
   FileDown,
+  Loader2,
 } from "lucide-react"
 import {
   Tooltip,
@@ -49,8 +49,10 @@ import {
   AuditApiService, 
   AnalyticsPresenceAudit, 
   AnalyticsPresenceScenario,
-  formatAuditDate
+  formatAuditDate,
+  type WebsiteMenuResults,
 } from "@/lib/audit-api"
+import { AuditWebsiteMenuFirst } from "@/components/audit-website-menu-first"
 import { isAuditLivePartial, isAuditRunFinished } from "@/lib/audit-in-progress-polling"
 import { logUiResultsError, logUiResultsLoaded } from "@/lib/ui-scan-trace"
 import { auditWebSocket } from "@/services/audit-websocket"
@@ -536,19 +538,19 @@ function scenarioToIterationRow(
 type JohariFilter = "all" | "open" | "blind" | "hiddenUnknown" | "orphan"
 
 const AUDIT_TABLE_HEADER_CLASS =
-  "overflow-hidden px-2 py-3 text-left text-[11px] font-semibold uppercase tracking-wide text-gray-500 text-ellipsis whitespace-nowrap"
-const AUDIT_TABLE_CELL_CLASS = "px-2 py-3 align-top text-xs text-gray-700"
+  "overflow-hidden px-4 py-3.5 text-left text-[14px] font-bold text-black text-ellipsis whitespace-nowrap"
+const AUDIT_TABLE_CELL_CLASS = "px-4 py-3.5 align-top text-[14px] text-[#202124]"
 
 const JOHARI_MISTRACKED_TEXT_CLASS = "text-orange-800"
 const JOHARI_DARK_DATA_TEXT_CLASS = "text-red-800"
 
 function issueTypeTextClass(rawStatus: string): string {
   const status = String(rawStatus ?? "").toUpperCase()
-  if (status === "PASS") return "text-emerald-800"
-  if (status === "WARN") return JOHARI_MISTRACKED_TEXT_CLASS
-  if (status === "FAIL") return JOHARI_DARK_DATA_TEXT_CLASS
-  if (status === "ORPHAN") return "text-violet-800"
-  return "text-gray-700"
+  if (status === "PASS") return "rounded-full border-0 bg-[#E8F5E9] px-2.5 py-0.5 text-[#2E7D32]"
+  if (status === "WARN") return "rounded-full border-0 bg-[#FFF3E0] px-2.5 py-0.5 text-[#EF6C00]"
+  if (status === "FAIL") return "rounded-full border-0 bg-[#FFEBEE] px-2.5 py-0.5 text-[#C62828]"
+  if (status === "ORPHAN") return "rounded-full border-0 bg-[#F3E5F5] px-2.5 py-0.5 text-[#7B1FA2]"
+  return "rounded-full border-0 bg-[#F3F4F6] px-2.5 py-0.5 text-[#4B5563]"
 }
 
 // function healPossibilityTextClass(label: string): string {
@@ -618,9 +620,9 @@ function scoreBandStatus(
   if (score >= 90) {
     return {
       label: auditData?.status_label ?? "Excellent",
-      color: "text-green-600",
-      bgColor: "bg-green-100",
-      textColor: "text-green-800",
+      color: "text-[#198754]",
+      bgColor: "bg-[#198754]",
+      textColor: "text-white",
       description:
         auditData?.status_description ??
         "All core analytics components implemented successfully",
@@ -629,9 +631,9 @@ function scoreBandStatus(
   if (score >= 75) {
     return {
       label: auditData?.status_label ?? "Good",
-      color: "text-green-500",
-      bgColor: "bg-green-50",
-      textColor: "text-green-700",
+      color: "text-[#2E7D32]",
+      bgColor: "bg-[#2E7D32]",
+      textColor: "text-white",
       description:
         auditData?.status_description ?? "Minor gaps or isolated missing elements",
     }
@@ -639,9 +641,9 @@ function scoreBandStatus(
   if (score >= 60) {
     return {
       label: auditData?.status_label ?? "Fair",
-      color: "text-yellow-600",
-      bgColor: "bg-yellow-100",
-      textColor: "text-yellow-800",
+      color: "text-[#EF6C00]",
+      bgColor: "bg-[#EF6C00]",
+      textColor: "text-white",
       description:
         auditData?.status_description ?? "Key areas incomplete or partially configured",
     }
@@ -649,18 +651,18 @@ function scoreBandStatus(
   if (score >= 40) {
     return {
       label: auditData?.status_label ?? "Poor",
-      color: "text-orange-600",
-      bgColor: "bg-orange-100",
-      textColor: "text-orange-800",
+      color: "text-[#E65100]",
+      bgColor: "bg-[#E65100]",
+      textColor: "text-white",
       description:
         auditData?.status_description ?? "Several components missing or misfiring",
     }
   }
   return {
     label: auditData?.status_label ?? "Critical",
-    color: "text-red-600",
-    bgColor: "bg-red-100",
-    textColor: "text-red-800",
+    color: "text-[#C62828]",
+    bgColor: "bg-[#C62828]",
+    textColor: "text-white",
     description:
       auditData?.status_description ?? "Major tracking failure; analytics unreliable",
   }
@@ -677,9 +679,9 @@ function resolveAuditScoreStatus(
   if (auditData?.overall_status === "CANCELLED" || auditData?.overall_status === "CANCELED") {
     return {
       label: "Cancelled",
-      color: "text-orange-600",
-      bgColor: "bg-orange-100",
-      textColor: "text-orange-800",
+      color: "text-[#EF6C00]",
+      bgColor: "bg-[#EF6C00]",
+      textColor: "text-white",
       description: "Audit was cancelled by user before completion",
     }
   }
@@ -687,9 +689,9 @@ function resolveAuditScoreStatus(
   if (auditData?.overall_status === "FAILED") {
     return {
       label: "Failed",
-      color: "text-red-600",
-      bgColor: "bg-red-100",
-      textColor: "text-red-800",
+      color: "text-[#C62828]",
+      bgColor: "bg-[#C62828]",
+      textColor: "text-white",
       description: "Audit failed to complete successfully",
     }
   }
@@ -697,9 +699,9 @@ function resolveAuditScoreStatus(
   if (isAuditLivePartial(auditData)) {
     return {
       label: "In Progress",
-      color: "text-blue-600",
-      bgColor: "bg-blue-100",
-      textColor: "text-blue-800",
+      color: "text-[#1565C0]",
+      bgColor: "bg-[#1565C0]",
+      textColor: "text-white",
       description: "Audit is still running; scores update as each page completes",
     }
   }
@@ -708,9 +710,9 @@ function resolveAuditScoreStatus(
   if (status && COMPLETED_AUDIT_STATUSES.has(status)) {
     return {
       label: "Completed",
-      color: "text-green-600",
-      bgColor: "bg-green-100",
-      textColor: "text-green-800",
+      color: "text-[#198754]",
+      bgColor: "bg-[#198754]",
+      textColor: "text-white",
       description: "Audit completed successfully",
     }
   }
@@ -721,9 +723,9 @@ function resolveAuditScoreStatus(
   ) {
     return {
       label: "Failed",
-      color: "text-red-600",
-      bgColor: "bg-red-100",
-      textColor: "text-red-800",
+      color: "text-[#C62828]",
+      bgColor: "bg-[#C62828]",
+      textColor: "text-white",
       description: "Audit failed to complete successfully",
     }
   }
@@ -947,6 +949,75 @@ function buildIssueRowKey(
   return `${cat}::${scenarioPart}::${iterationIndex}`
 }
 
+type HealConfirmRow = {
+  category?: string
+  scenario_id?: string
+  scenario_title?: string
+  interaction_type?: string
+  details?: string
+}
+
+function collectHealInteractionLabels(rows: HealConfirmRow[] | undefined): string[] {
+  const seen = new Set<string>()
+  const labels: string[] = []
+  for (const row of rows ?? []) {
+    const label = String(
+      row.interaction_type ||
+        row.scenario_title ||
+        row.details ||
+        row.category ||
+        ""
+    ).trim()
+    if (!label) continue
+    const key = label.toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    labels.push(label)
+  }
+  return labels
+}
+
+function HealSelectedInteractionsSummary({
+  rows,
+  issueTypes,
+}: {
+  readonly rows?: HealConfirmRow[]
+  readonly issueTypes?: string[]
+}) {
+  const interactions = collectHealInteractionLabels(rows)
+  const count = rows?.length ?? 0
+  return (
+    <>
+      <div className="mb-2">
+        {count > 0
+          ? `You selected ${count} issue${count === 1 ? "" : "s"} to auto heal.`
+          : "You selected issues to auto heal."}
+      </div>
+      {interactions.length > 0 ? (
+        <div className="mb-3">
+          <p className="mb-1.5 font-medium text-foreground">
+            {interactions.length === 1
+              ? "Interaction to heal"
+              : `Interactions to heal (${interactions.length})`}
+          </p>
+          <ul className="max-h-40 list-disc overflow-y-auto rounded-md border border-[#E5E7EB] bg-[#F9FAFB] px-5 py-2 text-foreground">
+            {interactions.map((name) => (
+              <li key={name} className="py-0.5">
+                {name}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : issueTypes?.length ? (
+        <div className="mb-2">
+          You selected:{" "}
+          <span className="font-medium text-foreground">{issueTypes.join(", ")}</span>.
+        </div>
+      ) : null}
+    </>
+  )
+}
+
 function isRowReadyForRollback(
   healRecords: Record<string, AuditHealRecord>,
   url: string,
@@ -974,6 +1045,8 @@ export function AuditResults({
   const healVerifyAbortRef = useRef<AbortController | null>(null)
   /** Stable snapshot for WebSocket callbacks — avoids reconnecting on every poll setAuditData. */
   const auditDataRef = useRef<AnalyticsPresenceAudit | null>(null)
+  /** Ignores stale fetch failures when a newer load (or another API) already succeeded. */
+  const resultsLoadGenRef = useRef(0)
   const [retryingDeepScanPages, setRetryingDeepScanPages] = useState(false)
   const [expandedRows, setExpandedRows] = useState<Set<string>>(new Set())
   const [selectedCategory, setSelectedCategory] = useState<string>("All")
@@ -1029,6 +1102,7 @@ export function AuditResults({
       category?: string
       scenario_id?: string
       scenario_title?: string
+      interaction_type?: string
       details?: string
       status?: string
       evidence?: string[]
@@ -1085,6 +1159,7 @@ export function AuditResults({
         category?: string
         scenario_id?: string
         scenario_title?: string
+        interaction_type?: string
         details?: string
         status?: string
         evidence?: string[]
@@ -1179,6 +1254,8 @@ export function AuditResults({
   const [auditData, setAuditData] = useState<AnalyticsPresenceAudit | null>(null)
   auditDataRef.current = auditData
   const [scenarios, setScenarios] = useState<AnalyticsPresenceScenario[]>([])
+  /** Menu-first payload from results-by-website-menu (boxes + labels, no URLs). */
+  const [websiteMenu, setWebsiteMenu] = useState<WebsiteMenuResults | null>(null)
   const [sessionWaitHint, setSessionWaitHint] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -1285,15 +1362,15 @@ export function AuditResults({
     }
   }, [])
 
-  // Single fetch for deploy-config + heal records. Wait until auditData is loaded so
-  // deployPlatform comes from the real audit_type (not the empty→adobe_launch default).
+  // Single fetch for deploy-config + heal records.
+  // Menu-first may not load auditData; websiteMenu.audit_id is enough to proceed.
   useEffect(() => {
     if (!effectiveProjectId) {
       setDeployConfigured(false)
       setHealRecords({})
       return
     }
-    if (!auditData?.id) {
+    if (!auditData?.id && !websiteMenu?.audit_id) {
       return
     }
 
@@ -1345,7 +1422,7 @@ export function AuditResults({
     return () => {
       cancelled = true
     }
-  }, [effectiveProjectId, deployPlatform, auditData?.id])
+  }, [effectiveProjectId, deployPlatform, auditData?.id, websiteMenu?.audit_id])
 
   // Restore in-progress Auto Heal onto this page only (no global floating tracker).
   useEffect(() => {
@@ -1868,24 +1945,83 @@ export function AuditResults({
     return transformRecommendationForAuditType(backendRecommendation ?? '', resolvedAuditType)
   }
 
-  // Fetch audit data on mount
+  // Menu-first: on open, only call results-by-website-menu (boxes + labels).
+  // Do not load by-id / scenarios / URL lists on this first paint.
   useEffect(() => {
+    const loadGen = ++resultsLoadGenRef.current
+    setError(null)
+    setDisplayError(null)
+    setSessionWaitHint(null)
+    setWebsiteMenu(null)
     setAuditData(null)
     setScenarios([])
-    setError(null)
-    setSessionWaitHint(null)
+    setLoading(true)
     runFinishedNotifiedRef.current = false
 
-    if (auditId) {
-      fetchAuditData(auditId)
-    } else if (auditSessionId) {
-      fetchAuditBySessionId(auditSessionId)
-    } else {
-      // Neither auditId nor auditSessionId available
-      setError("No audit data available. Please start a new audit.")
-      setLoading(false)
+    const loadMenuFirst = async (id: number) => {
+      try {
+        const menu = await AuditApiService.getResultsByWebsiteMenu(id)
+        if (loadGen !== resultsLoadGenRef.current) return
+        setWebsiteMenu(menu)
+        setError(null)
+        setDisplayError(null)
+        setLoading(false)
+        logUiResultsLoaded({
+          project_id: projectId ?? null,
+          count: 1,
+          status_summary: menu.boxes?.overall_status ?? null,
+          scan_id: null,
+          result_id: menu.audit_id ?? id,
+        })
+      } catch (err) {
+        if (loadGen !== resultsLoadGenRef.current) return
+        console.error("Error fetching website-menu results:", err)
+        logUiResultsError({
+          error: err instanceof Error ? err.message : "Failed to load audit results",
+          scan_id: null,
+        })
+        setError("Failed to load audit results")
+        setLoading(false)
+      }
     }
-  }, [auditId, auditSessionId])
+
+    if (auditId != null && Number.isFinite(Number(auditId))) {
+      void loadMenuFirst(Number(auditId))
+      return
+    }
+
+    if (auditSessionId) {
+      // Website-menu endpoint needs a numeric audit id; resolve id once, then menu only.
+      void (async () => {
+        try {
+          const audit = await AuditApiService.getAuditBySessionId(auditSessionId)
+          if (loadGen !== resultsLoadGenRef.current) return
+          if (audit?.id) {
+            await loadMenuFirst(audit.id)
+            return
+          }
+          setError("Failed to load audit results")
+          setLoading(false)
+        } catch (err) {
+          if (loadGen !== resultsLoadGenRef.current) return
+          console.error("Error resolving audit id for website-menu:", err)
+          setError("Failed to load audit results")
+          setLoading(false)
+        }
+      })()
+      return
+    }
+
+    setError("No audit data available. Please start a new audit.")
+    setLoading(false)
+  }, [auditId, auditSessionId, projectId])
+
+  // If menu (or later audit data) loads, clear residual error.
+  useEffect(() => {
+    if (!websiteMenu && !auditData) return
+    setError(null)
+    setDisplayError(null)
+  }, [websiteMenu?.audit_id, auditData?.id])
 
   // Live mode: while the audit is still RUNNING, poll for fresh partial results so the page
   // fills in page-by-page as each URL finishes. Auto-stops once the run is finished.
@@ -2150,13 +2286,24 @@ export function AuditResults({
     setScenarios(patched.scenarios)
   }, [auditData, deployPlatform, healRecords, scenarios])
 
-  const fetchAuditData = async (id: number) => {
+  const fetchAuditData = async (
+    id: number,
+    options?: { loadGen?: number; allowSessionFallback?: boolean }
+  ) => {
+    const loadGen = options?.loadGen ?? resultsLoadGenRef.current
+    const allowSessionFallback = options?.allowSessionFallback !== false
+    const alreadyHasThisAudit = auditDataRef.current?.id === id
+
     try {
-      setLoading(true)
+      // Avoid blanking results when refreshing an already-visible audit (e.g. websocket complete).
+      if (!alreadyHasThisAudit) {
+        setLoading(true)
+      }
       setSessionWaitHint(null)
       // Fetch core audit record first so the page can render quickly.
       const audit = await AuditApiService.getAuditById(id)
-      
+      if (loadGen !== resultsLoadGenRef.current) return
+
       if (audit) {
         // Normalize recommendations to ensure it's always an array
         setAuditData({
@@ -2171,8 +2318,9 @@ export function AuditResults({
           result_id: audit.id ?? null,
         })
       }
-      
+
       setError(null)
+      setDisplayError(null)
       // Unblock UI immediately after core audit payload is available.
       setLoading(false)
 
@@ -2181,7 +2329,24 @@ export function AuditResults({
         await loadScenariosForAuditId(audit.id)
       }
     } catch (err) {
+      if (loadGen !== resultsLoadGenRef.current) return
       console.error("Error fetching audit data:", err)
+
+      // Another API / earlier load already painted results — keep them.
+      if (auditDataRef.current) {
+        setLoading(false)
+        setError(null)
+        setDisplayError(null)
+        return
+      }
+
+      // by-id failed on open — try session endpoint before showing an error.
+      if (allowSessionFallback && auditSessionId) {
+        console.info("getAuditById failed; falling back to getAuditBySessionId")
+        await fetchAuditBySessionId(auditSessionId, 0, loadGen)
+        return
+      }
+
       logUiResultsError({
         error: err instanceof Error ? err.message : "Failed to load audit results",
         scan_id: null,
@@ -2191,27 +2356,36 @@ export function AuditResults({
     }
   }
 
-  const fetchAuditBySessionId = async (sessionId: string, retryCount: number = 0) => {
+  const fetchAuditBySessionId = async (
+    sessionId: string,
+    retryCount: number = 0,
+    loadGen: number = resultsLoadGenRef.current
+  ) => {
     const maxRetries = 30 // ~60s while the audit row is committed after long runs (e.g. GTM)
-    
+
     // If we already have a terminal audit for this session, don't refetch
     if (
-      auditData &&
-      auditData.id &&
-      isAuditRunFinished(auditData.overall_status, auditData) &&
-      String(auditData.audit_session_id ?? "") === sessionId
+      auditDataRef.current &&
+      auditDataRef.current.id &&
+      isAuditRunFinished(auditDataRef.current.overall_status, auditDataRef.current) &&
+      String(auditDataRef.current.audit_session_id ?? "") === sessionId
     ) {
       console.log('Audit already completed and loaded for this session, skipping refetch')
+      setLoading(false)
+      setError(null)
+      setDisplayError(null)
       return
     }
-    
+
     try {
       // Keep loading state only for the first attempt; retries should not hard-reset UI repeatedly.
-      if (retryCount === 0) {
+      if (retryCount === 0 && !auditDataRef.current) {
         setLoading(true)
         setSessionWaitHint(null)
       }
       const audit = await AuditApiService.getAuditBySessionId(sessionId)
+      if (loadGen !== resultsLoadGenRef.current) return
+
       if (audit && audit.id) {
         setSessionWaitHint(null)
         // Normalize recommendations to ensure it's always an array
@@ -2219,10 +2393,12 @@ export function AuditResults({
           ...audit,
           recommendations: Array.isArray(audit.recommendations) ? audit.recommendations : []
         })
+        setError(null)
+        setDisplayError(null)
         setLoading(false)
 
         await loadScenariosForAuditId(audit.id)
-        
+
         // Stop retries for any terminal status (PASS/FAIL/FAILED/CANCELLED/…).
         if (isAuditRunFinished(audit.overall_status, audit)) {
           logUiResultsLoaded({
@@ -2242,16 +2418,19 @@ export function AuditResults({
           `Waiting for the audit record… attempt ${retryCount + 1} of ${maxRetries}. This is normal right after a long audit.`
         )
         setTimeout(() => {
-          fetchAuditBySessionId(sessionId, retryCount + 1)
+          void fetchAuditBySessionId(sessionId, retryCount + 1, loadGen)
         }, 2000)
       } else {
         // Max retries reached
+        if (loadGen !== resultsLoadGenRef.current) return
         setSessionWaitHint(null)
-        setError("Audit is taking longer than expected. Please refresh the page.")
+        if (!auditDataRef.current) {
+          setError("Audit is taking longer than expected. Please refresh the page.")
+        }
         setLoading(false)
       }
-      setError(null)
     } catch (err) {
+      if (loadGen !== resultsLoadGenRef.current) return
       const retriable =
         err instanceof ApiError &&
         (err.status === 404 || err.status === 408 || err.status === 0)
@@ -2263,11 +2442,21 @@ export function AuditResults({
           `Waiting for the audit record… attempt ${retryCount + 1} of ${maxRetries}. This is normal right after a long GTM or multi-page audit.`
         )
         setTimeout(() => {
-          fetchAuditBySessionId(sessionId, retryCount + 1)
+          void fetchAuditBySessionId(sessionId, retryCount + 1, loadGen)
         }, 2000)
         return
       }
       console.error("Error fetching audit data:", err)
+
+      // Keep existing results if another path already loaded them.
+      if (auditDataRef.current) {
+        setLoading(false)
+        setError(null)
+        setDisplayError(null)
+        setSessionWaitHint(null)
+        return
+      }
+
       setSessionWaitHint(null)
       setError(
         err instanceof ApiError && err.status === 404
@@ -3300,6 +3489,7 @@ export function AuditResults({
         category?: string
         scenario_id?: string
         scenario_title?: string
+        interaction_type?: string
         details?: string
         status?: string
         evidence?: string[]
@@ -3415,6 +3605,7 @@ export function AuditResults({
         category?: string
         scenario_id?: string
         scenario_title?: string
+        interaction_type?: string
         details?: string
         status?: string
         evidence?: string[]
@@ -3826,9 +4017,10 @@ export function AuditResults({
       setPendingHeal(null)
       setHealTechnicalFixSnippets([])
       setShowHealTechnicalFix(false)
-      setDeployDialogOpen(false)
       setActiveHealRowKeys(healSnapshot.rowKeys ?? [])
       setActiveImplementationId(result.implementationId)
+      // Keep the progress dialog open so background deploy status is visible.
+      setDeployDialogOpen(true)
       trackActiveDeployment({
         implementationId: result.implementationId,
         platformLabel: deployPlatformLabel(deployPlatform),
@@ -5224,17 +5416,16 @@ export function AuditResults({
     }
   }
 
-  if (loading || !healMappingsReady) {
+  // Full-page spinner only when we have nothing to show yet.
+  if (loading && !websiteMenu && !auditData) {
     return (
-      <div className="p-8">
+      <div className="min-h-full max-w-full flex-1 space-y-6 overflow-x-hidden bg-white p-4 pt-6 md:p-8">
         <div className="flex items-center justify-center py-12">
         <div className="text-center max-w-md">
-            <div className="mx-auto h-12 w-12 animate-spin rounded-full border-4 border-green-600 border-t-transparent"></div>
-            <p className="mt-4 text-sm text-gray-600">
-              {loading ? "Loading audit results..." : "Loading heal configuration..."}
-            </p>
+            <div className="mx-auto h-12 w-12 animate-spin rounded-full border-4 border-[#198754] border-t-transparent"></div>
+            <p className="mt-4 text-sm text-[#5F6368]">Loading audit results...</p>
             {sessionWaitHint ? (
-              <p className="mt-3 text-xs text-gray-500 leading-relaxed">{sessionWaitHint}</p>
+              <p className="mt-3 text-xs leading-relaxed text-[#5F6368]">{sessionWaitHint}</p>
             ) : null}
           </div>
         </div>
@@ -5242,14 +5433,342 @@ export function AuditResults({
     )
   }
 
-  if (displayError) {
+  // Never replace already-loaded results with a full-page error (stale/failed secondary API).
+  if (displayError && !websiteMenu && !auditData) {
     return (
-      <div className="p-8">
+      <div className="min-h-full max-w-full flex-1 space-y-6 overflow-x-hidden bg-white p-4 pt-6 md:p-8">
         <div className="flex items-center justify-center py-12">
           <div className="text-center">
-            <XCircle className="mx-auto h-12 w-12 text-red-600" />
-            <p className="mt-4 text-sm font-semibold text-gray-900">Error Loading Results</p>
-            <p className="mt-2 text-sm text-gray-600">{displayError}</p>
+            <XCircle className="mx-auto h-12 w-12 text-[#C62828]" />
+            <p className="mt-4 text-sm font-semibold text-[#202124]">Error Loading Results</p>
+            <p className="mt-2 text-sm text-[#5F6368]">{displayError}</p>
+            <Button onClick={onBack} className="mt-4">Back to Dashboard</Button>
+          </div>
+        </div>
+      </div>
+    )
+  }
+
+  // First paint: website-menu boxes + labels only (no page URL / scenario APIs).
+  // Mount heal confirm/deploy dialogs here so Auto Heal from page results still works.
+  if (websiteMenu) {
+    return (
+      <AuditHealHistoryProvider>
+        <AuditWebsiteMenuFirst
+          results={websiteMenu}
+          onBack={onBack}
+          auditType={resolvedAuditType}
+          heal={{
+            healRecords,
+            deployConfigured,
+            isEditorUser,
+            isViewerUser,
+            hasProject: Boolean(effectiveProjectId),
+            connectDisabledTitle: healConnectDisabledTitle,
+            deployPlatform,
+            healRunning:
+              healDeploying ||
+              healFlowPreparing ||
+              (Boolean(activeImplementationId) &&
+                !(
+                  deploySnapshot?.done ||
+                  deploySnapshot?.failed ||
+                  deploySnapshot?.cancelled
+                )),
+            activeHealRowKeys,
+            deploySnapshot,
+            onOpenDeployProgress: () => setDeployDialogOpen(true),
+            rollingBackRowKey,
+            activeRollbackRowKeys,
+            rollbackSnapshot,
+            onOpenRollbackProgress: () => {
+              if (deployPlatform === "aep_websdk") {
+                setAepRollbackDialogOpen(true)
+              } else {
+                setRollbackDialogOpen(true)
+              }
+            },
+            onRequestHeal: ({ url, categories, rows, rowKeys }) => {
+              void openHealConfirm(url, categories, rows, { rowKeys })
+            },
+            onRequestRollback: (storageKey, rowContext) => {
+              openRollbackConfirm(storageKey, rowContext)
+            },
+            onRequestBulkRollback: (storageKeys) => {
+              openBulkRollbackConfirm(storageKeys)
+            },
+          }}
+        />
+
+        <AlertDialog open={healFlowPreparing} onOpenChange={() => undefined}>
+          <AlertDialogContent className="max-w-md">
+            <AlertDialogHeader>
+              <AlertDialogTitle>Preparing Auto Heal</AlertDialogTitle>
+              <AlertDialogDescription asChild>
+                <div className="flex items-center gap-3 text-sm text-muted-foreground">
+                  <Loader2 className="h-4 w-4 shrink-0 animate-spin text-indigo-700" />
+                  <span>Checking prerequisites and goal mappings…</span>
+                </div>
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+          </AlertDialogContent>
+        </AlertDialog>
+
+        <AlertDialog
+          open={healConfirmOpen}
+          onOpenChange={(open) => {
+            if (healDeploying) return
+            setHealConfirmOpen(open)
+            if (!open) {
+              setPendingHeal(null)
+              setHealTechnicalFixSnippets([])
+              setShowHealTechnicalFix(false)
+              setHealDeployError(null)
+              setAdobeHealValidation(null)
+              setHealGoalsSource(null)
+            }
+          }}
+        >
+          <AlertDialogContent className="w-[92vw] max-w-[900px] max-h-[85vh] overflow-hidden">
+            <AlertDialogHeader>
+              <AlertDialogTitle>
+                {isEditorUser ? "Request Auto Heal" : "Auto Heal selected issues"}
+              </AlertDialogTitle>
+              <AlertDialogDescription asChild>
+                <div className="text-sm text-muted-foreground">
+                  {isEditorUser ? (
+                    <div className="mb-2 rounded-md border border-indigo-200 bg-indigo-50 px-3 py-2 text-indigo-900">
+                      This files an Auto Heal request — an admin reviews, approves and runs the
+                      deploy. Nothing changes on the site until then.
+                    </div>
+                  ) : null}
+                  <HealSelectedInteractionsSummary
+                    rows={pendingHeal?.rows}
+                    issueTypes={pendingHeal?.issueTypes}
+                  />
+                  {healDeploying ? (
+                    <div className="mt-3 flex items-center gap-3 rounded-md border border-indigo-200 bg-indigo-50 px-3 py-3 text-indigo-900">
+                      <Loader2 className="h-4 w-4 shrink-0 animate-spin" />
+                      <span>
+                        {isEditorUser
+                          ? "Sending Auto Heal request…"
+                          : "Starting Auto Heal deploy… This may take a moment."}
+                      </span>
+                    </div>
+                  ) : null}
+                  {healDeployError ? (
+                    <div className="mt-2 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-red-800">
+                      {healDeployError}
+                    </div>
+                  ) : null}
+                  {healFlowError ? (
+                    <div className="mt-2 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-red-800">
+                      {healFlowError}
+                    </div>
+                  ) : null}
+                </div>
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel disabled={healDeploying || healFlowPreparing}>
+                Cancel
+              </AlertDialogCancel>
+              <AlertDialogAction
+                disabled={healDeploying || healFlowPreparing}
+                onClick={(e) => {
+                  e.preventDefault()
+                  handleAutoHealProceed().catch(() => {})
+                }}
+              >
+                <span className="inline-flex items-center gap-2">
+                  {healDeploying || healFlowPreparing ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : null}
+                  {(() => {
+                    if (healFlowPreparing) return "Preparing…"
+                    if (healDeploying) {
+                      return isEditorUser ? "Sending…" : "Starting deploy…"
+                    }
+                    if (isEditorUser) return "Send request"
+                    if (deployPlatform === "aep_websdk") return "Confirm & Apply"
+                    return "Proceed"
+                  })()}
+                </span>
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
+
+        <GtmDeployProgressDialog
+          key={activeImplementationId ?? "gtm-deploy-idle-menu"}
+          open={deployDialogOpen}
+          implementationId={activeImplementationId}
+          onOpenChange={(open) => {
+            setDeployDialogOpen(open)
+            if (
+              !open &&
+              deploySnapshot &&
+              (deploySnapshot.done || deploySnapshot.failed || deploySnapshot.cancelled)
+            ) {
+              clearHealDeployUi(activeImplementationId)
+            }
+          }}
+          platformLabel={deployPlatformLabel(deployPlatform)}
+          playSound={false}
+          onSnapshotChange={setDeploySnapshot}
+          onComplete={() => {
+            const implId =
+              lastHealDeployRef.current?.result.implementationId ||
+              activeImplementationId
+            handleDeployComplete()
+            window.setTimeout(() => {
+              clearHealDeployUi(implId)
+            }, 1200)
+          }}
+          onDeployFailed={(message) => {
+            setDeployFailureMessage(message)
+          }}
+        />
+
+        <AlertDialog
+          open={rollbackConfirmOpen}
+          onOpenChange={(open) => {
+            if (!open && rollingBackRowKey) return
+            setRollbackConfirmOpen(open)
+            if (!open) {
+              setPendingRollbackKey(null)
+              setPendingBulkRollbackKeys(null)
+              setPendingRollback(null)
+              setRollbackError(null)
+            }
+          }}
+        >
+          <AlertDialogContent className="w-[92vw] max-w-[900px] max-h-[85vh] overflow-hidden">
+            <AlertDialogHeader>
+              <AlertDialogTitle>
+                {isEditorUser ? "Request Rollback" : "Roll back Auto Heal"}
+              </AlertDialogTitle>
+              <AlertDialogDescription asChild>
+                <div className="text-sm text-muted-foreground">
+                  {isEditorUser ? (
+                    <div className="mb-2 rounded-md border border-indigo-200 bg-indigo-50 px-3 py-2 text-indigo-900">
+                      This files a rollback request — an admin reviews, approves and runs it.
+                      Nothing is removed until then.
+                    </div>
+                  ) : null}
+                  <div className="mb-2">
+                    {pendingBulkRollbackKeys && pendingBulkRollbackKeys.length > 1 ? (
+                      <>
+                        You selected{" "}
+                        <span className="font-medium text-foreground">
+                          {pendingBulkRollbackKeys.length} issues
+                        </span>{" "}
+                        to roll back. Issues healed in the same deploy batch are rolled back together.
+                      </>
+                    ) : pendingRollback?.issueTypes?.length ||
+                      pendingRollback?.categories?.length ? (
+                      <>
+                        You selected:{" "}
+                        <span className="font-medium text-foreground">
+                          {(pendingRollback.issueTypes?.length
+                            ? pendingRollback.issueTypes
+                            : pendingRollback.categories ?? []
+                          ).join(", ")}
+                        </span>
+                        .
+                      </>
+                    ) : (
+                      <>You selected an issue to roll back.</>
+                    )}
+                  </div>
+                  {pendingRollback?.scenarioTitle &&
+                  !(pendingBulkRollbackKeys && pendingBulkRollbackKeys.length > 1) ? (
+                    <div className="mt-2 text-foreground">
+                      <span className="font-medium">Issue:</span> “{pendingRollback.scenarioTitle}”
+                    </div>
+                  ) : null}
+                  {rollbackError ? (
+                    <div className="mt-3 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+                      {rollbackError}
+                    </div>
+                  ) : null}
+                  {rollingBackRowKey ? (
+                    <div className="mt-3 flex items-center gap-3 rounded-md border border-amber-200 bg-amber-50 px-3 py-3 text-amber-900">
+                      <Loader2 className="h-4 w-4 shrink-0 animate-spin" />
+                      <span>
+                        {isEditorUser
+                          ? "Sending rollback request…"
+                          : "Starting rollback… This may take a moment."}
+                      </span>
+                    </div>
+                  ) : null}
+                </div>
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel disabled={Boolean(rollingBackRowKey)}>Cancel</AlertDialogCancel>
+              <AlertDialogAction
+                className={isEditorUser ? undefined : "bg-red-600 hover:bg-red-700"}
+                disabled={Boolean(rollingBackRowKey)}
+                onClick={(e) => {
+                  e.preventDefault()
+                  handleRollbackProceed().catch(() => {})
+                }}
+              >
+                <span className="inline-flex items-center gap-2">
+                  {rollingBackRowKey ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+                  {busyIdleEditorLabel(Boolean(rollingBackRowKey), isEditorUser, {
+                    busyEditor: "Sending…",
+                    busyOther: "Rolling back…",
+                    idleEditor: "Send request",
+                    idleOther: "Rollback",
+                  })}
+                </span>
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
+
+        <GtmRollbackProgressDialog
+          open={rollbackDialogOpen}
+          phase={rollbackPhase}
+          error={rollbackProgressError}
+          warning={rollbackProgressWarning}
+          onOpenChange={(open) => {
+            setRollbackDialogOpen(open)
+            if (!open && rollbackPhase !== "running") {
+              clearRollbackProgressUi()
+            }
+          }}
+          platformLabel={deployPlatformLabel(deployPlatform)}
+          onSnapshotChange={setRollbackSnapshot}
+        />
+
+        <AepRollbackProgressDialog
+          open={aepRollbackDialogOpen}
+          phase={aepRollbackPhase}
+          error={rollbackProgressError}
+          warning={rollbackProgressWarning}
+          onOpenChange={(open) => {
+            setAepRollbackDialogOpen(open)
+            if (!open && aepRollbackPhase !== "running") {
+              clearRollbackProgressUi()
+            }
+          }}
+          onSnapshotChange={setRollbackSnapshot}
+        />
+      </AuditHealHistoryProvider>
+    )
+  }
+
+  if (!auditData) {
+    return (
+      <div className="min-h-full max-w-full flex-1 space-y-6 overflow-x-hidden bg-white p-4 pt-6 md:p-8">
+        <div className="flex items-center justify-center py-12">
+          <div className="text-center">
+            <XCircle className="mx-auto h-12 w-12 text-[#C62828]" />
+            <p className="mt-4 text-sm font-semibold text-[#202124]">Error Loading Results</p>
+            <p className="mt-2 text-sm text-[#5F6368]">Failed to load audit results</p>
             <Button onClick={onBack} className="mt-4">Back to Dashboard</Button>
           </div>
         </div>
@@ -5269,8 +5788,12 @@ export function AuditResults({
 
   return (
     <AuditHealHistoryProvider>
-    <div className="max-w-full min-w-0 overflow-x-hidden px-4 pt-4 pb-8 sm:px-8">
-      <Button variant="ghost" onClick={onBack} className="mb-3">
+    <div className="min-h-full max-w-full flex-1 space-y-6 overflow-x-hidden bg-white p-4 pt-6 md:p-8">
+      <Button
+        variant="ghost"
+        onClick={onBack}
+        className="mb-0 h-auto px-0 text-[#5F6368] hover:bg-transparent hover:text-[#202124]"
+      >
         <ArrowLeft className="mr-2 h-4 w-4" />
         {auditRunning ? "Back to Progress" : "Back to Dashboard"}
       </Button>
@@ -5539,6 +6062,7 @@ export function AuditResults({
       <AlertDialog
         open={healConfirmOpen}
         onOpenChange={(open) => {
+          if (healDeploying) return
           setHealConfirmOpen(open)
           if (!open) {
             setPendingHeal(null)
@@ -5564,19 +6088,20 @@ export function AuditResults({
                       runs the deploy. Nothing changes on the site until then.
                     </div>
                   ) : null}
-                  <div className="mb-2">
-                    {pendingHeal?.issueTypes?.length ? (
-                      <>
-                        You selected:{" "}
-                        <span className="font-medium text-foreground">
-                          {pendingHeal.issueTypes.join(", ")}
-                        </span>
-                        .
-                      </>
-                    ) : (
-                      <>You selected issues to auto heal.</>
-                    )}
-                  </div>
+                  <HealSelectedInteractionsSummary
+                    rows={pendingHeal?.rows}
+                    issueTypes={pendingHeal?.issueTypes}
+                  />
+                  {healDeploying ? (
+                    <div className="mb-3 flex items-center gap-3 rounded-md border border-indigo-200 bg-indigo-50 px-3 py-3 text-indigo-900">
+                      <Loader2 className="h-4 w-4 shrink-0 animate-spin" />
+                      <span>
+                        {isEditorUser
+                          ? "Sending Auto Heal request…"
+                          : "Starting Auto Heal deploy… This may take a moment."}
+                      </span>
+                    </div>
+                  ) : null}
                   <div>
                     {(() => {
                       const lead = isEditorUser
@@ -5767,7 +6292,9 @@ export function AuditResults({
               {showHealTechnicalFix ? "Hide technical fix" : "Show technical fix"}
             </Button>
             <div className="flex w-full flex-row flex-wrap justify-end gap-2 sm:mt-0 sm:w-auto">
-              <AlertDialogCancel className="mt-0">Cancel</AlertDialogCancel>
+              <AlertDialogCancel className="mt-0" disabled={healDeploying}>
+                Cancel
+              </AlertDialogCancel>
               <AlertDialogAction
                 disabled={healDeploying}
                 onClick={(e) => {
@@ -5775,14 +6302,17 @@ export function AuditResults({
                   handleAutoHealProceed().catch(() => {})
                 }}
               >
-                {(() => {
-                  if (healDeploying) {
-                    return isEditorUser ? "Sending…" : "Starting deploy…"
-                  }
-                  if (isEditorUser) return "Send request"
-                  if (deployPlatform === "aep_websdk") return "Confirm & Apply"
-                  return "Proceed"
-                })()}
+                <span className="inline-flex items-center gap-2">
+                  {healDeploying ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+                  {(() => {
+                    if (healDeploying) {
+                      return isEditorUser ? "Sending…" : "Starting deploy…"
+                    }
+                    if (isEditorUser) return "Send request"
+                    if (deployPlatform === "aep_websdk") return "Confirm & Apply"
+                    return "Proceed"
+                  })()}
+                </span>
               </AlertDialogAction>
             </div>
           </AlertDialogFooter>
@@ -5912,141 +6442,126 @@ export function AuditResults({
         </div>
       ) : null}
 
-      <div className="mb-4">
-        <div className="rounded-lg border border-gray-200 border-t-[3px] border-t-primary bg-white shadow-md">
-          <div className="flex flex-wrap items-center justify-between gap-3 px-5 pb-3 pt-4">
-            <CardTitle className="text-2xl font-bold text-gray-900 flex flex-wrap items-center gap-2">
-              Diagnostic
-              {auditData?.technical_details?.audit_type === "aep_websdk" && (
-                <Badge variant="secondary" className="text-xs">AEP</Badge>
-              )}
-            </CardTitle>
-            <div className="flex flex-wrap items-center gap-2">
-              {canDownloadReport &&
-              auditData &&
-              isAuditRunFinished(auditData.overall_status, auditData) ? (
-                <DropdownMenu>
-                  <DropdownMenuTrigger asChild>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      className="h-9 border-green-600 text-green-600 hover:bg-green-50 hover:text-green-700"
-                      disabled={isDownloadingReport || loading}
-                      title="Download audit report"
-                    >
-                      <FileDown className="mr-2 h-4 w-4" />
-                      Download Report
-                      <ChevronDown className="ml-2 h-4 w-4" />
-                    </Button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end">
-                    <DropdownMenuItem onClick={() => handleDownloadReport("csv").catch(() => {})}>
-                      <FileDown className="mr-2 h-4 w-4" />
-                      Download as CSV
-                    </DropdownMenuItem>
-                    <DropdownMenuItem onClick={() => handleDownloadReport("xlsx").catch(() => {})}>
-                      <FileDown className="mr-2 h-4 w-4" />
-                      Download as Excel
-                    </DropdownMenuItem>
-                    <DropdownMenuItem onClick={() => handleDownloadReport("pdf").catch(() => {})}>
-                      <FileDown className="mr-2 h-4 w-4" />
-                      Download as PDF
-                    </DropdownMenuItem>
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              ) : null}
-            </div>
+      <div className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h2 className="flex flex-wrap items-center gap-2 text-xl font-bold tracking-tight text-[#202124] md:text-2xl">
+            Diagnostic
+            {auditData?.technical_details?.audit_type === "aep_websdk" && (
+              <Badge
+                variant="secondary"
+                className="rounded-full border-0 bg-[#E0F2F1] px-2.5 py-0.5 text-xs font-medium text-[#00695C] hover:!bg-[#E0F2F1]"
+              >
+                AEP
+              </Badge>
+            )}
+          </h2>
+          <div className="flex flex-wrap items-center gap-2">
+            {canDownloadReport &&
+            auditData &&
+            isAuditRunFinished(auditData.overall_status, auditData) ? (
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="h-9 rounded-md border-[#E5E7EB] bg-white shadow-none hover:bg-[#F9FAFB]"
+                    disabled={isDownloadingReport || loading}
+                    title="Download audit report"
+                  >
+                    <FileDown className="mr-2 h-4 w-4" />
+                    Download Report
+                    <ChevronDown className="ml-2 h-4 w-4" />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  <DropdownMenuItem onClick={() => handleDownloadReport("csv").catch(() => {})}>
+                    <FileDown className="mr-2 h-4 w-4" />
+                    Download as CSV
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onClick={() => handleDownloadReport("xlsx").catch(() => {})}>
+                    <FileDown className="mr-2 h-4 w-4" />
+                    Download as Excel
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onClick={() => handleDownloadReport("pdf").catch(() => {})}>
+                    <FileDown className="mr-2 h-4 w-4" />
+                    Download as PDF
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            ) : null}
+          </div>
         </div>
 
-          <div className="grid grid-cols-1 gap-4 px-5 pb-5 sm:grid-cols-2 xl:grid-cols-4">
-            <Card className="min-w-0">
-              <CardContent className="flex h-full flex-col p-0">
-                <div className="mb-3 flex items-start justify-between gap-2">
-                  <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-                    Diagnostic Score
-                  </p>
-                  {overallScore !== null ? (
-                    <Badge className={`shrink-0 text-[10px] font-medium ${scoreStatus.bgColor} ${scoreStatus.textColor}`}>
-                      {scoreStatus.label}
-                    </Badge>
-                  ) : null}
-                </div>
-                <div className="flex flex-1 items-center justify-center pt-2">
-                  <svg width="180" height="90" viewBox="0 0 240 120" className="overflow-visible">
-                    <path d={getArcPath(0, 180)} fill="none" stroke="#e5e7eb" strokeWidth="20" strokeLinecap="round" />
-                    {overallScore !== null && (
-                      <path
-                        d={getArcPath(0, scoreAngle)}
-                        fill="none"
-                        stroke={healthScoreStrokeColor(overallScore)}
-                        strokeWidth="20"
-                        strokeLinecap="round"
-                      />
-                    )}
-                    <text x="120" y="82" textAnchor="middle" className="text-5xl font-bold" fill="#1f2937">
-                      {overallScore !== null ? overallScore : "--"}
-                    </text>
-                    <text x="120" y="102" textAnchor="middle" className="text-base" fill="#6b7280">
-                      {overallScore !== null ? "out of 100" : ""}
-                    </text>
-                  </svg>
-                </div>
-              </CardContent>
-            </Card>
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          <div className="flex min-h-[130px] min-w-0 flex-col rounded-lg border border-[#E5E7EB] bg-white p-5">
+            <div className="mb-3 flex items-start justify-between gap-2">
+              <p className="text-sm font-bold leading-5 text-[#202124]">Diagnostic Score</p>
+              {overallScore !== null ? (
+                <Badge
+                  className={`shrink-0 rounded-full border-0 px-2.5 py-0.5 text-xs font-medium hover:!bg-inherit ${scoreStatus.bgColor} ${scoreStatus.textColor}`}
+                >
+                  {scoreStatus.label}
+                </Badge>
+              ) : null}
+            </div>
+            <div className="flex flex-1 items-center justify-center pt-1">
+              <svg width="160" height="80" viewBox="0 0 240 120" className="overflow-visible">
+                <path d={getArcPath(0, 180)} fill="none" stroke="#E5E7EB" strokeWidth="20" strokeLinecap="round" />
+                {overallScore !== null && (
+                  <path
+                    d={getArcPath(0, scoreAngle)}
+                    fill="none"
+                    stroke={healthScoreStrokeColor(overallScore)}
+                    strokeWidth="20"
+                    strokeLinecap="round"
+                  />
+                )}
+                <text x="120" y="82" textAnchor="middle" className="text-5xl font-bold" fill="#202124">
+                  {overallScore !== null ? overallScore : "--"}
+                </text>
+                <text x="120" y="102" textAnchor="middle" className="text-base" fill="#5F6368">
+                  {overallScore !== null ? "out of 100" : ""}
+                </text>
+              </svg>
+            </div>
+          </div>
 
-            <Card className="min-w-0">
-              <CardContent className="flex h-full min-h-[140px] flex-col p-0">
-                <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-                  Total Pages Scanned
-                </p>
-                <div className="mt-auto flex items-center justify-between gap-3 pt-4">
-                  <p className="text-5xl font-bold leading-none text-gray-900">
-                    {auditMetrics.totalPagesScanned}
-                  </p>
-                  <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-green-50">
-                    <FileText className="h-6 w-6 text-primary" aria-hidden />
-                  </div>
-                </div>
-              </CardContent>
-            </Card>
+          <div className="flex min-h-[130px] min-w-0 flex-col rounded-lg border border-[#E5E7EB] bg-white p-5">
+            <div className="flex items-center justify-between">
+              <span className="text-sm font-bold leading-5 text-[#202124]">Total Pages Scanned</span>
+              <FileText className="h-6 w-6 text-[#198754]" strokeWidth={1.5} aria-hidden />
+            </div>
+            <p className="mt-3 text-3xl font-extrabold leading-tight text-[#202124]">
+              {auditMetrics.totalPagesScanned}
+            </p>
+            <p className="mt-1 text-xs font-medium text-[#5F6368]">pages included</p>
+          </div>
 
-            <Card className="min-w-0">
-              <CardContent className="flex h-full min-h-[140px] flex-col p-0">
-                <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-                  Total Issues Found
-                </p>
-                <div className="mt-auto flex items-center justify-between gap-3 pt-4">
-                  <p className="text-5xl font-bold leading-none text-red-600">
-                    {auditMetrics.totalIssuesFound}
-                  </p>
-                  <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-red-50">
-                    <AlertCircle className="h-6 w-6 text-red-600" aria-hidden />
-                  </div>
-                </div>
-              </CardContent>
-            </Card>
+          <div className="flex min-h-[130px] min-w-0 flex-col rounded-lg border border-[#E5E7EB] bg-white p-5">
+            <div className="flex items-center justify-between">
+              <span className="text-sm font-bold leading-5 text-[#202124]">Total Issues Found</span>
+              <AlertCircle className="h-6 w-6 text-[#C62828]" strokeWidth={1.5} aria-hidden />
+            </div>
+            <p className="mt-3 text-3xl font-extrabold leading-tight text-[#C62828]">
+              {auditMetrics.totalIssuesFound}
+            </p>
+            <p className="mt-1 text-xs font-medium text-[#5F6368]">across scanned pages</p>
+          </div>
 
-            <Card className="min-w-0">
-              <CardContent className="flex h-full min-h-[140px] flex-col p-0">
-                <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-                  Diagnosis On
+          <div className="flex min-h-[130px] min-w-0 flex-col rounded-lg border border-[#E5E7EB] bg-white p-5">
+            <div className="flex items-center justify-between">
+              <span className="text-sm font-bold leading-5 text-[#202124]">Diagnosis On</span>
+              <Calendar className="h-6 w-6 text-[#198754]" strokeWidth={1.5} aria-hidden />
+            </div>
+            <div className="mt-3 min-w-0 space-y-0.5">
+              <p className="text-xl font-extrabold leading-tight text-[#202124]">{diagnosisDateLabel}</p>
+              <p className="text-base font-semibold leading-tight text-[#202124]">{diagnosisTimeLabel}</p>
+              {diagnosisDurationLabel ? (
+                <p className="text-xs font-medium leading-tight text-[#5F6368]">
+                  Duration: {diagnosisDurationLabel}
                 </p>
-                <div className="mt-auto flex items-center justify-between gap-3 pt-4">
-                  <div className="min-w-0 space-y-0.5">
-                    <p className="text-xl font-bold leading-tight text-gray-900">{diagnosisDateLabel}</p>
-                    <p className="text-xl font-bold leading-tight text-gray-900">{diagnosisTimeLabel}</p>
-                    {diagnosisDurationLabel ? (
-                      <p className="text-sm font-medium leading-tight text-slate-600">
-                        Duration: {diagnosisDurationLabel}
-                      </p>
-                    ) : null}
-                  </div>
-                  <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-green-50">
-                    <Calendar className="h-6 w-6 text-primary" aria-hidden />
-                  </div>
-                </div>
-              </CardContent>
-            </Card>
+              ) : null}
+            </div>
           </div>
         </div>
       </div>
@@ -6055,10 +6570,10 @@ export function AuditResults({
       {!isDeepScanAudit && !isPageScanAudit ? <AuditCoverageSummary audit={auditData} /> : null}
 
       {/* Row 2: Issue Summary */}
-      <div className="mb-4 space-y-4">
+      <div className="space-y-4">
         <div>
-          <h2 className="text-2xl font-bold text-gray-900">Issue Summary</h2>
-          <p className="mt-1 text-sm text-gray-600">
+          <h2 className="text-xl font-bold tracking-tight text-[#202124] md:text-2xl">Issue Summary</h2>
+          <p className="mt-1 text-sm text-[#5F6368]">
             Overview of Issues by accuracy and impact.
           </p>
         </div>
@@ -6202,8 +6717,8 @@ export function AuditResults({
                     key={q.key}
                     type="button"
                     onClick={() => setJohariFilter(q.key)}
-                    className={`rounded-xl border border-gray-200 bg-white p-4 text-left shadow-sm transition-shadow hover:shadow-md ${
-                      johariFilter === q.key ? "ring-2 ring-primary/40" : ""
+                    className={`rounded-lg border border-[#E5E7EB] bg-white p-4 text-left transition-all hover:shadow-sm ${
+                      johariFilter === q.key ? "ring-2 ring-[#198754]" : ""
                     }`}
                   >
                     <div className="flex items-start justify-between gap-2">
@@ -6213,10 +6728,10 @@ export function AuditResults({
                       >
                         <Icon className={`h-4 w-4 ${q.iconColor}`} strokeWidth={2.25} />
                       </div>
-                      <div className="text-2xl font-bold tabular-nums text-gray-900">{q.count}</div>
+                      <div className="text-2xl font-extrabold tabular-nums text-[#202124]">{q.count}</div>
                     </div>
-                    <div className="mt-3 text-sm font-semibold text-gray-900">{q.title}</div>
-                    <div className="mt-1.5 space-y-0.5 text-xs leading-snug text-gray-600">
+                    <div className="mt-3 text-sm font-bold text-[#202124]">{q.title}</div>
+                    <div className="mt-1.5 space-y-0.5 text-xs leading-snug text-[#5F6368]">
                       {q.lines.map((line) => (
                         <div key={line}>{line}</div>
                       ))}
@@ -6387,7 +6902,7 @@ export function AuditResults({
               return (
             <div
               key={ug.url + '-' + uIdx}
-              className="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm"
+              className="overflow-hidden rounded-lg border border-[#E5E7EB] bg-white"
             >
               {/* URL header */}
               <div className="flex min-w-0 items-center justify-between gap-3 px-4 py-3">
@@ -6489,7 +7004,7 @@ export function AuditResults({
                           <col className="w-[12%]" />
                         </colgroup>
                         <thead>
-                          <tr className="border-b border-gray-200 bg-white">
+                          <tr className="border-b border-[#E5E7EB] bg-[#F3F4F6]">
                             <th className={AUDIT_TABLE_HEADER_CLASS}>Interaction Type</th>
                             <th className={AUDIT_TABLE_HEADER_CLASS}>Tracking Event</th>
                             <th className={AUDIT_TABLE_HEADER_CLASS}>Metadata</th>
@@ -6644,7 +7159,9 @@ export function AuditResults({
                               return (
                                 <tr
                                   key={`${row.category}-${row.scenario_id || rIdx}-${rIdx}`}
-                                  className="border-b border-gray-100 bg-white"
+                                  className={`border-b border-[#E5E7EB] transition-colors hover:bg-[#F3F4F6] ${
+                                    rIdx % 2 === 1 ? "bg-[#F9FAFB]" : "bg-white"
+                                  }`}
                                 >
                                   <td className={AUDIT_TABLE_CELL_CLASS}>
                                     <div className="truncate font-medium text-gray-800" title={row.interactionType}>
@@ -6692,7 +7209,7 @@ export function AuditResults({
                                   <td className={AUDIT_TABLE_CELL_CLASS}>
                                     <div className="flex flex-col gap-0.5">
                                       <span
-                                        className={`text-xs font-medium whitespace-nowrap ${issueTypeTextClass(status)}`}
+                                        className={`inline-flex w-fit text-xs font-medium whitespace-nowrap ${issueTypeTextClass(status)}`}
                                       >
                                         {row.issueTypeLabel}
                                       </span>
@@ -7305,9 +7822,9 @@ export function AuditResults({
       </div>
 
       {/* Row 3: Analytical Issues by Category (full width) */}
-      <div className="mb-4 rounded-xl border border-gray-200 bg-[#f8f9fa] p-5 shadow-sm">
-        <h2 className="text-lg font-bold text-gray-900">Analytical Issues by Category</h2>
-        <p className="mt-1 mb-4 text-sm text-gray-600">
+      <div className="rounded-lg border border-[#E5E7EB] bg-white p-5">
+        <h2 className="text-xl font-bold tracking-tight text-[#202124]">Analytical Issues by Category</h2>
+        <p className="mb-4 mt-1 text-sm text-[#5F6368]">
           Each card shows the number of issues found in that category.
         </p>
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -7316,7 +7833,7 @@ export function AuditResults({
             return (
               <div
                 key={category.name}
-                className="rounded-xl border border-gray-200 bg-white p-4 shadow-sm transition-shadow hover:shadow-md"
+                className="rounded-lg border border-[#E5E7EB] bg-white p-4 transition-all hover:shadow-sm"
               >
                 <div className="flex items-center gap-3">
                   <div
@@ -7326,11 +7843,11 @@ export function AuditResults({
                     <Icon className="h-5 w-5" strokeWidth={2} />
                   </div>
                   <div className="min-w-0 flex-1">
-                    <p className="text-sm font-semibold leading-snug text-gray-900">
+                    <p className="text-sm font-bold leading-snug text-[#202124]">
                       {category.name}
                     </p>
                     <p
-                      className="mt-1 text-xs text-gray-500"
+                      className="mt-1 text-xs text-[#5F6368]"
                       title={`${category.count} ${category.count === 1 ? "issue" : "issues"} in ${category.name}`}
                     >
                       {category.count} {category.count === 1 ? "issue" : "issues"}
