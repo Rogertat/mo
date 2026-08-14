@@ -25,7 +25,7 @@ export function EnvironmentDebug() {
     if (projectId) {
       const payload = {
         project_id: Number(projectId),
-        website_url: projectDomain || projectName,
+        website_url: projectDomain ?? projectName,
         headless: true
       };
       setValidationPayload(payload);
@@ -152,7 +152,7 @@ export function EnvironmentDebug() {
                 <div className="text-red-600">❌ {backendHealth.error}</div>
               ) : (
                 <div className="text-green-600">
-                  ✅ Backend Health: {backendHealth.status}
+                   Backend Health: {backendHealth.status}
                   <br />
                   Service: {backendHealth.service}
                   <br />
@@ -188,7 +188,7 @@ export function EnvironmentDebug() {
           <h4 className="font-semibold mb-2">🔍 Environment Comparison:</h4>
           <div className="text-sm space-y-1">
             <div><strong>Expected IP Environment:</strong></div>
-            <div>• Python API URL: http://localhost:8000</div>
+            <div>• Python API URL: {envInfo?.config?.pythonApiUrl || (import.meta.env.VITE_API_URL as string)?.replace(/\/api$/, '') || 'http://localhost:8000'}</div>
             <div>• Environment: local</div>
             <div>• Failed Pages: 4</div>
             <div>• Headless: true</div>

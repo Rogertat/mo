@@ -1,0 +1,23 @@
+{
+  "implementation_id": "gtm_impl_fixture_1",
+  "status": "published_unverified",
+  "heal_context": {
+    "event_names": ["select_content"],
+    "row_keys": ["https://example.com::Click::cta::0"],
+    "scenario_ids": ["cta_click_1"]
+  },
+  "created": [
+    {
+      "id": "TAG_1",
+      "name": "GA4 Event - select_content",
+      "type": "tag",
+      "event_name": "select_content"
+    }
+  ],
+  "updated": [],
+  "pre_snapshot": {
+    "version_id": "GTM_VER_PRE",
+    "workspace_id": "WS_1"
+  },
+  "proof": {}
+}

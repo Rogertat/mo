@@ -10,7 +10,7 @@
   },
   {
     "label": "Internal Campaign Clicks",
-    "event": "internalCampaignClick",
+    "event": "internalcampaignClick",
     "cta": {
       "name": "<Name>",
       "category": "<Category>",

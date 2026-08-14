@@ -1,0 +1,647 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Tag Scan Results Wireframe</title>
+    <style>
+      :root {
+        --bg: #0b1020;
+        --panel: #121933;
+        --panel-2: #18213f;
+        --panel-3: #0f1630;
+        --text: #e8ecf8;
+        --muted: #a6b0cf;
+        --border: #2a355d;
+        --good: #22c55e;
+        --warn: #f59e0b;
+        --bad: #ef4444;
+        --info: #60a5fa;
+        --chip: #222d52;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      body {
+        margin: 0;
+        font-family: Arial, Helvetica, sans-serif;
+        background: linear-gradient(180deg, #09101f 0%, #0d1530 100%);
+        color: var(--text);
+      }
+
+      .page {
+        max-width: 1400px;
+        margin: 0 auto;
+        padding: 24px;
+      }
+
+      .topbar {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        margin-bottom: 20px;
+      }
+
+      .title h1 {
+        margin: 0;
+        font-size: 28px;
+      }
+
+      .title p {
+        margin: 6px 0 0;
+        color: var(--muted);
+      }
+
+      .actions {
+        display: flex;
+        gap: 10px;
+      }
+
+      .btn {
+        border: 1px solid var(--border);
+        background: var(--panel-2);
+        color: var(--text);
+        border-radius: 10px;
+        padding: 10px 14px;
+        cursor: default;
+        font-size: 14px;
+      }
+
+      .status-banner {
+        background: rgba(245, 158, 11, 0.12);
+        border: 1px solid rgba(245, 158, 11, 0.45);
+        border-radius: 14px;
+        padding: 18px 20px;
+        margin-bottom: 20px;
+      }
+
+      .status-banner strong {
+        font-size: 18px;
+      }
+
+      .status-banner p {
+        margin: 8px 0 0;
+        color: #fde7b0;
+      }
+
+      .layout {
+        display: grid;
+        grid-template-columns: 2.2fr 1fr;
+        gap: 20px;
+      }
+
+      .left,
+      .right {
+        display: flex;
+        flex-direction: column;
+        gap: 20px;
+      }
+
+      .card {
+        background: var(--panel);
+        border: 1px solid var(--border);
+        border-radius: 16px;
+        padding: 18px;
+      }
+
+      .card h2,
+      .card h3 {
+        margin: 0 0 12px;
+      }
+
+      .subtext {
+        color: var(--muted);
+        font-size: 14px;
+      }
+
+      .summary-grid {
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        gap: 12px;
+        margin-top: 16px;
+      }
+
+      .metric {
+        background: var(--panel-3);
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        padding: 14px;
+      }
+
+      .metric .label {
+        color: var(--muted);
+        font-size: 13px;
+      }
+
+      .metric .value {
+        font-size: 24px;
+        font-weight: bold;
+        margin-top: 8px;
+      }
+
+      .chips {
+        display: flex;
+        gap: 8px;
+        flex-wrap: wrap;
+        margin-top: 12px;
+      }
+
+      .chip {
+        background: var(--chip);
+        border: 1px solid var(--border);
+        color: var(--text);
+        padding: 7px 10px;
+        border-radius: 999px;
+        font-size: 13px;
+      }
+
+      .notice {
+        background: rgba(96, 165, 250, 0.08);
+        border: 1px solid rgba(96, 165, 250, 0.35);
+        border-radius: 12px;
+        padding: 14px;
+        margin-top: 14px;
+      }
+
+      .platform-tabs {
+        display: flex;
+        gap: 10px;
+        margin-bottom: 14px;
+      }
+
+      .tab {
+        padding: 10px 12px;
+        border-radius: 10px;
+        border: 1px solid var(--border);
+        background: var(--panel-3);
+        color: var(--muted);
+      }
+
+      .tab.active {
+        background: #22325f;
+        color: var(--text);
+      }
+
+      .platform-panel {
+        display: grid;
+        grid-template-columns: 1.3fr 1fr;
+        gap: 14px;
+      }
+
+      .list {
+        margin: 0;
+        padding-left: 18px;
+        color: var(--muted);
+      }
+
+      .list li {
+        margin: 8px 0;
+      }
+
+      .table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 14px;
+      }
+
+      .table th,
+      .table td {
+        text-align: left;
+        padding: 12px 10px;
+        border-bottom: 1px solid var(--border);
+        vertical-align: top;
+      }
+
+      .table th {
+        color: var(--muted);
+        font-weight: normal;
+      }
+
+      .pill {
+        display: inline-block;
+        padding: 5px 9px;
+        border-radius: 999px;
+        font-size: 12px;
+        font-weight: bold;
+      }
+
+      .pill.good {
+        background: rgba(34, 197, 94, 0.15);
+        color: #8ef0af;
+      }
+
+      .pill.warn {
+        background: rgba(245, 158, 11, 0.15);
+        color: #fcd58a;
+      }
+
+      .pill.bad {
+        background: rgba(239, 68, 68, 0.15);
+        color: #f4a1a1;
+      }
+
+      .section-title {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        margin-bottom: 10px;
+      }
+
+      .accordion {
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        overflow: hidden;
+      }
+
+      .accordion details {
+        border-top: 1px solid var(--border);
+        background: var(--panel-3);
+      }
+
+      .accordion details:first-child {
+        border-top: none;
+      }
+
+      .accordion summary {
+        list-style: none;
+        cursor: pointer;
+        padding: 14px 16px;
+        font-weight: bold;
+      }
+
+      .accordion summary::-webkit-details-marker {
+        display: none;
+      }
+
+      .accordion-content {
+        padding: 0 16px 16px;
+        color: var(--muted);
+      }
+
+      .side-list {
+        display: grid;
+        gap: 10px;
+      }
+
+      .side-item {
+        background: var(--panel-3);
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        padding: 12px;
+      }
+
+      .side-item strong {
+        display: block;
+        margin-bottom: 4px;
+      }
+
+      .legend {
+        display: grid;
+        gap: 10px;
+      }
+
+      .legend-row {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        background: var(--panel-3);
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        padding: 12px;
+      }
+
+      .footer-note {
+        margin-top: 20px;
+        color: var(--muted);
+        font-size: 13px;
+      }
+
+      @media (max-width: 1100px) {
+        .layout,
+        .platform-panel {
+          grid-template-columns: 1fr;
+        }
+
+        .summary-grid {
+          grid-template-columns: repeat(2, 1fr);
+        }
+      }
+
+      @media (max-width: 700px) {
+        .topbar {
+          flex-direction: column;
+          align-items: flex-start;
+          gap: 12px;
+        }
+
+        .summary-grid {
+          grid-template-columns: 1fr;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="page">
+      <div class="topbar">
+        <div class="title">
+          <h1>Tag Scan Result</h1>
+          <p>Wireframe demo for post-scan configuration assessment</p>
+        </div>
+        <div class="actions">
+          <div class="btn">Export Report</div>
+          <div class="btn">Download JSON</div>
+          <div class="btn">Run Again</div>
+        </div>
+      </div>
+
+      <div class="status-banner">
+        <strong>Tag Scan completed with gaps</strong>
+        <p>
+          Primary artifacts were found and parsed, but some referenced files were
+          missing and several AEP configuration items require manual review.
+        </p>
+      </div>
+
+      <div class="layout">
+        <div class="left">
+          <div class="card">
+            <h2>Configuration Assessment</h2>
+            <div class="subtext">
+              This scan checks deployed container or Web SDK artifacts. It does
+              not prove tags fired on every live page.
+            </div>
+
+            <div class="chips">
+              <span class="chip">Scan Type: tag_scan</span>
+              <span class="chip">Completeness: partial</span>
+              <span class="chip">Validation: issues_found</span>
+              <span class="chip">Platforms: Launch, AEP Web SDK</span>
+            </div>
+
+            <div class="summary-grid">
+              <div class="metric">
+                <div class="label">Files Checked</div>
+                <div class="value">4</div>
+              </div>
+              <div class="metric">
+                <div class="label">XDR Items Mapped</div>
+                <div class="value">18</div>
+              </div>
+              <div class="metric">
+                <div class="label">Missing Items</div>
+                <div class="value">3</div>
+              </div>
+              <div class="metric">
+                <div class="label">Manual Review Needed</div>
+                <div class="value">5</div>
+              </div>
+            </div>
+
+            <div class="summary-grid">
+              <div class="metric">
+                <div class="label">Launch Rules Found</div>
+                <div class="value">27</div>
+              </div>
+              <div class="metric">
+                <div class="label">GTM Tags Found</div>
+                <div class="value">0</div>
+              </div>
+              <div class="metric">
+                <div class="label">AEP Signals Found</div>
+                <div class="value">6</div>
+              </div>
+              <div class="metric">
+                <div class="label">Unsupported Items</div>
+                <div class="value">2</div>
+              </div>
+            </div>
+
+            <div class="notice">
+              <strong>Why this result is partial</strong>
+              <div class="subtext" style="margin-top: 8px">
+                One referenced Launch chunk could not be fetched, and multiple
+                AEP Web SDK markers were only recoverable as minified literals
+                without enough confidence to mark as mapped.
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="section-title">
+              <h2>Platform Breakdown</h2>
+              <span class="subtext">Per-platform recoverable configuration</span>
+            </div>
+
+            <div class="platform-tabs">
+              <div class="tab active">Adobe Launch</div>
+              <div class="tab">GTM</div>
+              <div class="tab">AEP Web SDK</div>
+            </div>
+
+            <div class="platform-panel">
+              <div class="card" style="margin: 0; padding: 16px">
+                <h3>Adobe Launch</h3>
+                <div class="subtext">Production library detected from public artifact</div>
+                <ul class="list">
+                  <li>Library URL: `assets.adobedtm.com/.../launch-abc.min.js`</li>
+                  <li>Environment: Production</li>
+                  <li>Extensions found: 5</li>
+                  <li>Rules found: 27</li>
+                  <li>Data elements found: 41</li>
+                  <li>Referenced chunks: 2 fetched, 1 missing</li>
+                </ul>
+              </div>
+
+              <div class="card" style="margin: 0; padding: 16px">
+                <h3>AEP Web SDK relationship</h3>
+                <div class="subtext">Recovered through Launch-hosted alloy extension</div>
+                <ul class="list">
+                  <li>Deployment type: Launch-hosted Web SDK</li>
+                  <li>Alloy extension marker found</li>
+                  <li>Datastream ID recoverable</li>
+                  <li>Org ID recoverable</li>
+                  <li>`sendEvent` marker present in rule actions</li>
+                </ul>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="section-title">
+              <h2>XDR Mapping Results</h2>
+              <span class="subtext">What matched, what is missing, and what needs review</span>
+            </div>
+
+            <table class="table">
+              <thead>
+                <tr>
+                  <th>XDR Item</th>
+                  <th>Platform</th>
+                  <th>Status</th>
+                  <th>Confidence</th>
+                  <th>Evidence / Reason</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>page_view_event</td>
+                  <td>launch</td>
+                  <td><span class="pill good">Mapped</span></td>
+                  <td>High</td>
+                  <td>Recovered from Launch rule event/action chain</td>
+                </tr>
+                <tr>
+                  <td>checkout_start_event</td>
+                  <td>aep_websdk</td>
+                  <td><span class="pill warn">Ambiguous</span></td>
+                  <td>Low</td>
+                  <td>Minified literal reference only; runtime-only configuration suspected</td>
+                </tr>
+                <tr>
+                  <td>login_event</td>
+                  <td>launch</td>
+                  <td><span class="pill bad">Missing</span></td>
+                  <td>None</td>
+                  <td>No matching recoverable rule or action found in fetched artifacts</td>
+                </tr>
+                <tr>
+                  <td>consent_update_event</td>
+                  <td>aep_websdk</td>
+                  <td><span class="pill warn">Unsupported</span></td>
+                  <td>Low</td>
+                  <td>Custom code pattern detected; parser cannot safely interpret</td>
+                </tr>
+                <tr>
+                  <td>product_view_event</td>
+                  <td>launch</td>
+                  <td><span class="pill good">Mapped</span></td>
+                  <td>Medium</td>
+                  <td>Mapped through recoverable data element and rule action references</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="card">
+            <h2>Technical Details</h2>
+            <div class="accordion">
+              <details open>
+                <summary>Artifact Discovery</summary>
+                <div class="accordion-content">
+                  Source URL: `https://example.com`<br />
+                  Detected platforms: Launch, AEP Web SDK<br />
+                  Artifact URLs discovered: 4<br />
+                  Static HTML discovery: yes<br />
+                  Minimal CDP fallback used: no
+                </div>
+              </details>
+              <details>
+                <summary>Parser Confidence and Limitations</summary>
+                <div class="accordion-content">
+                  Launch parser version: 1.0<br />
+                  AEP parser version: 0.1<br />
+                  One referenced chunk missing.<br />
+                  Two items marked unsupported due to opaque custom code.<br />
+                  Five items marked ambiguous because confidence was not high enough
+                  to claim a mapping.
+                </div>
+              </details>
+              <details>
+                <summary>Completeness Decision</summary>
+                <div class="accordion-content">
+                  Completeness status: partial<br />
+                  Reasons:
+                  <ul class="list">
+                    <li>Referenced artifact missing</li>
+                    <li>Recoverable classification produced unresolved ambiguity</li>
+                    <li>Result remains trustworthy as configuration assessment</li>
+                  </ul>
+                </div>
+              </details>
+            </div>
+          </div>
+        </div>
+
+        <div class="right">
+          <div class="card">
+            <h3>Audit Snapshot</h3>
+            <div class="side-list">
+              <div class="side-item">
+                <strong>Target URL</strong>
+                https://example.com
+              </div>
+              <div class="side-item">
+                <strong>Audit Session</strong>
+                audit_7f3c_tag_demo
+              </div>
+              <div class="side-item">
+                <strong>Platforms Detected</strong>
+                Adobe Launch, AEP Web SDK
+              </div>
+              <div class="side-item">
+                <strong>Deployment Type</strong>
+                Launch-hosted Web SDK
+              </div>
+              <div class="side-item">
+                <strong>Started</strong>
+                2026-07-28 14:32 UTC
+              </div>
+              <div class="side-item">
+                <strong>Completed</strong>
+                2026-07-28 14:35 UTC
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <h3>Status Legend</h3>
+            <div class="legend">
+              <div class="legend-row">
+                <span>Mapped</span>
+                <span class="pill good">Good</span>
+              </div>
+              <div class="legend-row">
+                <span>Ambiguous</span>
+                <span class="pill warn">Review</span>
+              </div>
+              <div class="legend-row">
+                <span>Missing</span>
+                <span class="pill bad">Issue</span>
+              </div>
+              <div class="legend-row">
+                <span>Unsupported</span>
+                <span class="pill warn">Limit</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <h3>Recommended User Actions</h3>
+            <ul class="list">
+              <li>Review missing XDR items first.</li>
+              <li>Confirm ambiguous AEP items with a runtime Deep Scan.</li>
+              <li>Investigate the missing Launch chunk before sign-off.</li>
+              <li>Export the JSON result for engineering review.</li>
+            </ul>
+          </div>
+
+          <div class="card">
+            <h3>Wireframe Notes</h3>
+            <ul class="list">
+              <li>This is a visual demo only.</li>
+              <li>Tabs are static in this mockup.</li>
+              <li>No live backend data is connected.</li>
+              <li>Use this to validate information hierarchy before coding.</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+
+      <div class="footer-note">
+        Demo file: `docs/docs/tag-scan-wireframe-demo.html`
+      </div>
+    </div>
+  </body>
+</html>

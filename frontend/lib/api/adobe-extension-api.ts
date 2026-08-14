@@ -1,4 +1,4 @@
-import { API_CONFIG } from '../api-config';
+import { API_CONFIG, getAuthRequestHeaders } from '../api-config';
 
 // Types for extension responses
 export interface ExtensionResponse {
@@ -268,9 +268,9 @@ export async function createAllExtensionsComprehensive(
 
     const response = await fetch('/api/autotag/extensions/create-all', {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
+      // Our backend proxy is admin-gated — the app JWT rides here; the Adobe
+      // access token travels in the body.
+      headers: getAuthRequestHeaders(),
       body: JSON.stringify(requestData),
     });
 
@@ -285,7 +285,7 @@ export async function createAllExtensionsComprehensive(
 
     const result: ComprehensiveExtensionResponse = await response.json();
     
-    console.log("✅ API Response Successful!");
+    console.log(" API Response Successful!");
     console.log("📊 Extension Creation Summary:");
     console.log(`  - Total Extensions: ${result.total_extensions}`);
     console.log(`  - Successful: ${result.successful_extensions}`);
@@ -356,7 +356,7 @@ export async function testIndividualExtensions(
   console.log("\n🔧 TESTING EXTENSION 1: Adobe Analytics");
   try {
     const analyticsResult = await createAnalyticsExtension(propertyId, reportSuites);
-    console.log("✅ Adobe Analytics Extension Created:", analyticsResult);
+    console.log(" Adobe Analytics Extension Created:", analyticsResult);
   } catch (error) {
     console.error("❌ Adobe Analytics Extension Failed:", error);
   }
@@ -365,7 +365,7 @@ export async function testIndividualExtensions(
   console.log("\n🔧 TESTING EXTENSION 2: Common Analytics Plugins");
   try {
     const pluginsResult = await createAnalyticsPluginsExtension(propertyId);
-    console.log("✅ Common Analytics Plugins Extension Created:", pluginsResult);
+    console.log(" Common Analytics Plugins Extension Created:", pluginsResult);
   } catch (error) {
     console.error("❌ Common Analytics Plugins Extension Failed:", error);
   }
@@ -374,7 +374,7 @@ export async function testIndividualExtensions(
   console.log("\n🔧 TESTING EXTENSION 3: Adobe Client Data Layer");
   try {
     const dataLayerResult = await createClientDataLayerExtension(propertyId);
-    console.log("✅ Adobe Client Data Layer Extension Created:", dataLayerResult);
+    console.log(" Adobe Client Data Layer Extension Created:", dataLayerResult);
   } catch (error) {
     console.error("❌ Adobe Client Data Layer Extension Failed:", error);
   }
@@ -444,9 +444,9 @@ export async function startBackgroundExtensionCreation(
     
     const response = await fetch(`${API_CONFIG.BASE_URL}/api/autotag/extensions/create-background`, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
+      // Our backend proxy is admin-gated — the app JWT rides here; the Adobe
+      // access token travels in the body.
+      headers: getAuthRequestHeaders(),
       body: JSON.stringify(requestData),
       signal: AbortSignal.timeout(30000) // 30 second timeout
     });
@@ -472,7 +472,7 @@ export async function startBackgroundExtensionCreation(
 
     const result: BackgroundExtensionResponse = await response.json();
     
-    console.log("✅ BACKGROUND TASK STARTED!");
+    console.log(" BACKGROUND TASK STARTED!");
     console.log("📊 Task Info:", {
       task_id: result.task_id,
       message: result.message,
@@ -571,7 +571,7 @@ export async function pollExtensionProgress(
         
         // Check if completed
         if (progress.status === 'completed') {
-          console.log("✅ Extension creation completed successfully!");
+          console.log(" Extension creation completed successfully!");
           
           // Store final results in session
           sessionStorage.setItem('extension_creation_completed', 'true');

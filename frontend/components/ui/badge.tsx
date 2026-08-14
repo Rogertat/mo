@@ -4,21 +4,36 @@ import { cva, type VariantProps } from "class-variance-authority"
 import { cn } from "@/lib/utils"
 
 const badgeVariants = cva(
-  "inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-semibold transition-colors focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2",
+  "inline-flex items-center rounded-full px-2 py-1 text-[11px] font-semibold transition-colors focus:outline-none focus:ring-2 focus:ring-primary/15 focus:ring-offset-2",
   {
     variants: {
+      // Keep original variants for compatibility, add design-system status variants
       variant: {
         default:
-          "border-transparent bg-primary text-primary-foreground hover:bg-primary/80",
+          "border border-transparent bg-primary text-white",
         secondary:
-          "border-transparent bg-secondary text-secondary-foreground hover:bg-secondary/80",
+          "border border-transparent bg-secondary text-white",
         destructive:
-          "border-transparent bg-destructive text-destructive-foreground hover:bg-destructive/80",
-        outline: "text-foreground",
+          "border border-transparent bg-danger text-white",
+        outline: "border border-gray-200 text-gray-700",
+
+        // Design system status badges
+        completed: "border border-transparent bg-success-light text-success",
+        pending: "border border-transparent bg-warning-light text-warning",
+        failed: "border border-transparent bg-danger-light text-danger",
+        running: "border border-transparent bg-info-light text-info",
+        inactive: "border border-transparent bg-gray-100 text-gray-500",
+        active: "border border-transparent bg-success-light text-success",
+      },
+      size: {
+        sm: "text-[11px] px-1.5 py-0.5",
+        md: "text-[12px] px-2 py-1",
+        lg: "text-[13px] px-2.5 py-1.5",
       },
     },
     defaultVariants: {
       variant: "default",
+      size: "md",
     },
   }
 )
@@ -27,9 +42,12 @@ export interface BadgeProps
   extends React.HTMLAttributes<HTMLDivElement>,
     VariantProps<typeof badgeVariants> {}
 
-function Badge({ className, variant, ...props }: BadgeProps) {
+function Badge({ className, variant, size, ...props }: BadgeProps) {
   return (
-    <div className={cn(badgeVariants({ variant }), className)} {...props} />
+    <div
+      className={cn(badgeVariants({ variant, size }), className)}
+      {...props}
+    />
   )
 }
 

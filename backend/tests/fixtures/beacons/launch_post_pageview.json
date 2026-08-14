@@ -1,0 +1,16 @@
+{
+  "id": "launch_post_pageview",
+  "description": "Adobe AppMeasurement POST page view: pageName in body, no pe.",
+  "platform": "launch",
+  "method": "POST",
+  "url": "https://example.com/b/ss/examplersid/1/JS-2.22.0",
+  "body": "AQB=1&ndh=1&pageName=home%3Aindex&g=https%3A%2F%2Fexample.com%2F&c1=home&v1=landing&AQE=1",
+  "headers": {
+    "content-type": "application/x-www-form-urlencoded"
+  },
+  "expected": {
+    "is_page_view": true,
+    "is_click": false,
+    "is_scroll": false
+  }
+}

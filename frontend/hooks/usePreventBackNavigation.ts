@@ -1,35 +1,33 @@
 "use client"
 
 import { useEffect } from 'react';
-import { useRouter } from 'next/navigation';
+import { useNavigate } from 'react-router-dom';
 
 /**
- * Custom hook to prevent users from navigating back to login page after authentication
- * This hook should be used in components where back navigation should be restricted
+ * Prevent authenticated users from landing on login/signup via Browser Back.
+ * Does not hijack other history entries (e.g. Back from 404 to the prior in-app page).
  */
+import { getAuthToken } from '@/lib/auth';
+
+const AUTH_ENTRY_PATHS = new Set(['/login', '/signup']);
+
 export const usePreventBackNavigation = (redirectPath: string = '/') => {
-  const router = useRouter();
+  const navigate = useNavigate();
 
   useEffect(() => {
-    const handlePopState = (event: PopStateEvent) => {
-      // Check if user is authenticated
-      const authToken = sessionStorage.getItem('authToken') || localStorage.getItem('authToken');
-      
-      if (authToken) {
-        // User is authenticated, prevent going back to login
-        window.history.pushState(null, '', redirectPath);
-        router.push(redirectPath);
-      }
+    const handlePopState = () => {
+      if (!getAuthToken()) return;
+
+      const path = window.location.pathname;
+      if (!AUTH_ENTRY_PATHS.has(path)) return;
+
+      window.history.pushState(null, '', redirectPath);
+      navigate(redirectPath, { replace: true });
     };
 
-    // Add popstate listener
     window.addEventListener('popstate', handlePopState);
-
-    // Cleanup listener on unmount
-    return () => {
-      window.removeEventListener('popstate', handlePopState);
-    };
-  }, [router, redirectPath]);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, [navigate, redirectPath]);
 };
 
 /**

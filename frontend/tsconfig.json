@@ -2,32 +2,32 @@
   "compilerOptions": {
     "lib": ["dom", "dom.iterable", "esnext"],
     "allowJs": true,
-    "target": "ES6",
+    "target": "ES2020",
     "skipLibCheck": true,
     "strict": true,
     "noEmit": true,
     "esModuleInterop": true,
-    "module": "esnext",
+    "module": "ESNext",
     "moduleResolution": "bundler",
     "resolveJsonModule": true,
     "isolatedModules": true,
-    "jsx": "preserve",
+    "jsx": "react-jsx",
     "incremental": true,
-    "plugins": [
-      {
-        "name": "next"
-      }
-    ],
-    "baseUrl": "./",
+    "baseUrl": ".",
     "paths": {
-      "@/lib/*": ["./lib/*"],
-      "@/components/*": ["./components/*"],
-      "@/services/*": ["./services/*"],
-      "@/app/*": ["./app/*"],
-      "@/context/*": ["./context/*"],
-      "@/hooks/*": ["./hooks/*"]
-    }
+      "@/*": ["./*"]
+    },
+    "types": ["vite/client"]
   },
-  "include": ["next-env.d.ts", "**/*.ts", "**/*.tsx", ".next/types/**/*.ts"],
-  "exclude": ["node_modules"]
+  "include": ["**/*.ts", "**/*.tsx", "src"],
+  "exclude": [
+    "node_modules",
+    ".next",
+    "app/layout.tsx",
+    "app/login/layout.tsx",
+    "app/api",
+    "tests",
+    "e2e",
+    "playwright.config.ts"
+  ]
 }

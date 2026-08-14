@@ -1,0 +1,13 @@
+{
+  "row_key": "https://example.com::Click::cta::0",
+  "scenario_id": "cta_click_1",
+  "category": "Click & CTA Tracking",
+  "interaction_filter_key": "click",
+  "element_context": {
+    "css_selector": "a.cta-primary",
+    "text": "Buy now",
+    "tag_name": "A",
+    "href": "/checkout"
+  },
+  "source_url": "https://example.com/"
+}

@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import { getEnvironmentInfo } from '@/lib/api-config';
+import { API_CONFIG, normalizeApiBaseUrl, normalizePythonApiRoot } from '@/lib/api-config';
 
 interface ApiConfig {
   baseUrl: string;
@@ -10,10 +10,29 @@ interface ApiConfig {
   isReady: boolean;
 }
 
+// Helper to get default URLs strictly from environment variables
+// Requires VITE_API_URL to be set; no localhost or hostname-based fallbacks.
+const getDefaultUrls = () => {
+  const apiUrl = import.meta.env.VITE_API_URL as string | undefined;
+
+  if (!apiUrl) {
+    throw new Error('VITE_API_URL is not set. Please configure it in the frontend .env file.');
+  }
+
+  const baseUrl = normalizeApiBaseUrl(apiUrl);
+  const pythonApiUrl = normalizePythonApiRoot(apiUrl);
+
+  return {
+    baseUrl,
+    pythonApiUrl,
+  };
+};
+
 export function useApiConfig(): ApiConfig {
+  const defaultUrls = getDefaultUrls();
   const [config, setConfig] = useState<ApiConfig>({
-    baseUrl: 'http://localhost:8000/api',
-    pythonApiUrl: 'http://localhost:8000',
+    baseUrl: defaultUrls.baseUrl,
+    pythonApiUrl: defaultUrls.pythonApiUrl,
     environment: 'local',
     isReady: false
   });
@@ -22,19 +41,16 @@ export function useApiConfig(): ApiConfig {
     // Only run on client side
     if (typeof window !== 'undefined') {
       try {
-        const envInfo = getEnvironmentInfo();
-        
         setConfig({
-          baseUrl: envInfo.config.apiUrl,
-          pythonApiUrl: envInfo.config.pythonApiUrl,
-          environment: envInfo.environment,
+          baseUrl: API_CONFIG.BASE_URL,
+          pythonApiUrl: API_CONFIG.PYTHON_API_URL,
+          environment: API_CONFIG.ENVIRONMENT,
           isReady: true
         });
-        
         console.log('🔧 API Config loaded:', {
-          baseUrl: envInfo.config.apiUrl,
-          pythonApiUrl: envInfo.config.pythonApiUrl,
-          environment: envInfo.environment
+          baseUrl: API_CONFIG.BASE_URL,
+          pythonApiUrl: API_CONFIG.PYTHON_API_URL,
+          environment: API_CONFIG.ENVIRONMENT
         });
       } catch (error) {
         console.error('❌ Failed to load API config:', error);
@@ -68,7 +84,7 @@ export function useValidationApi() {
       
       if (response.ok) {
         const data = await response.json();
-        console.log('✅ Validation service connection successful:', data);
+        console.log(' Validation service connection successful:', data);
         return true;
       } else {
         console.error('❌ Validation service connection failed:', response.status, response.statusText);

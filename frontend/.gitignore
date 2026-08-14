@@ -18,6 +18,7 @@ yarn-error.log*
 
 # env files
 .env*
+!.env.example
 
 # vercel
 .vercel
@@ -25,3 +26,23 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# playwright
+/test-results/
+/playwright-report/
+/blob-report/
+/playwright/.cache/
+
+
+# Python cache files
+backend/__pycache__/*
+backend/routers/__pycache__/*
+backend/services/__pycache__/*
+backend/tests/__pycache__/*
+
+# IDE and editor files
+.vscode/
+.idea/
+*.swp
+*.swo
+*~

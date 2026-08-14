@@ -19,8 +19,8 @@ import {
   ChevronUp,
   ChevronDown
 } from "lucide-react"
-import { useState, useEffect } from "react"
-import { Dialog, DialogContent } from "@/components/ui/dialog"
+import React, { useState, useEffect, useMemo } from "react"
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
 import { Progress } from "@/components/ui/progress"
 import { 
   AuditApiService, 
@@ -29,7 +29,8 @@ import {
   formatAuditDate
 } from "@/lib/audit-api"
 import { auditWebSocket } from "@/services/audit-websocket"
-import React, { useMemo, useCallback } from 'react';
+import { scenarioStatusDisplayLabel } from "@/lib/scenario-status-display"
+import { formatRegionalDate, regionalGeneratedLabel } from "@/lib/regional-time"
 
 // Advanced type definitions with strict typing
 export interface TagPerformance {
@@ -49,6 +50,7 @@ export interface Issue {
   details?: string;
   recommendation?: string;
   scenario_id?: string;
+  category?: string;
 }
 
 export interface PageDetailsContent {
@@ -100,10 +102,10 @@ function transformToRenderableContent(content: any): RenderableContent {
 function DetailsRenderer({
   title,
   renderContent,
-}: {
-  title: string;
+}: Readonly<{
+  readonly title: string;
   renderContent: () => RenderableContent;
-}): React.ReactElement | null {
+}>): React.ReactElement | null {
   const content = useMemo(() => {
     const rawContent = renderContent();
     return transformToRenderableContent(rawContent);
@@ -125,46 +127,49 @@ function DetailsRenderer({
   );
 }
 
-// Rendering hooks with advanced type safety
-const useTagPerformanceRenderer = (page: PageData) => 
-  useCallback((): RenderableContent => {
+// Rendering functions (not hooks) with advanced type safety
+const createTagPerformanceRenderer = (page: PageData): (() => RenderableContent) => {
+  return (): RenderableContent => {
     const tagPerformance = page.details?.tagPerformance || [];
     if (tagPerformance.length === 0) return null;
 
     return tagPerformance.map((tag: TagPerformance, idx: number) => (
       <div 
-        key={idx} 
+        key={`tag-${idx}-${tag.tool}-${tag.score}`} 
         className="flex justify-between items-center rounded-lg border p-2"
       >
         <span className="text-sm font-medium">{tag.tool}</span>
         <Badge 
-          variant={
-            tag.score >= 80 ? 'default' : 
-            tag.score >= 60 ? 'secondary' : 'destructive'
-          }
+          variant={(() => {
+            if (tag.score >= 80) return 'default'
+            if (tag.score >= 60) return 'secondary'
+            return 'destructive'
+          })()}
         >
           {tag.status} ({tag.score}%)
         </Badge>
       </div>
     ));
-  }, [page.details?.tagPerformance]);
+  };
+};
 
-const useIssuesRenderer = (page: PageData) => 
-  useCallback((): RenderableContent => {
+const createIssuesRenderer = (page: PageData): (() => RenderableContent) => {
+  return (): RenderableContent => {
     const issues = page.details?.issues || [];
     if (issues.length === 0) return null;
 
     return issues.map((issue: Issue, idx: number) => (
       <div 
-        key={idx} 
+        key={`issue-${idx}-${issue.id ?? issue.scenario_id ?? issue.message.substring(0, 20)}`} 
         className="flex items-center justify-between rounded-lg border p-2"
       >
         <div className="flex items-center space-x-2">
           <Badge 
-            variant={
-              issue.severity === 'high' ? 'destructive' : 
-              issue.severity === 'medium' ? 'default' : 'secondary'
-            }
+            variant={(() => {
+              if (issue.severity === 'high') return 'destructive'
+              if (issue.severity === 'medium') return 'default'
+              return 'secondary'
+            })()}
           >
             {issue.severity.toUpperCase()}
           </Badge>
@@ -172,22 +177,24 @@ const useIssuesRenderer = (page: PageData) =>
         </div>
       </div>
     ));
-  }, [page.details?.issues]);
+  };
+};
 
-const useRecommendationsRenderer = (page: PageData) => 
-  useCallback((): RenderableContent => {
+const createRecommendationsRenderer = (page: PageData): (() => RenderableContent) => {
+  return (): RenderableContent => {
     const recommendations = page.details?.recommendations || [];
     if (recommendations.length === 0) return null;
 
     return recommendations.map((rec: string, idx: number) => (
       <div 
-        key={idx} 
+        key={`recommendation-${idx}-${rec.substring(0, 30)}`} 
         className="text-sm text-gray-600 rounded-lg border p-2"
       >
         {rec}
       </div>
     ));
-  }, [page.details?.recommendations]);
+  };
+};
 
 interface IssueCategory {
   name: string;
@@ -195,11 +202,11 @@ interface IssueCategory {
   issues: Issue[];
 }
 
-interface AuditResultsProps {
+type AuditResultsProps = Readonly<{
   onBack: () => void
   auditId?: number
   projectId?: number
-}
+}>
 
 // Comprehensive Audit Data Transformation Utility
 const transformAuditData = (
@@ -226,6 +233,13 @@ const transformAuditData = (
     missingParameters: number;
     analyticsTool: string;
     tagManager: string;
+    ctaTotalInteractions: number;
+    ctaSuccessfulInteractions: number;
+    ctaFailedInteractions: number;
+    ctaTrackingCallsWithLinkParams: number;
+    ctaNavigationEvents: number;
+    ctaPopupEvents: number;
+    ctaTimeoutEvents: number;
   };
 } => {
   // Default empty/zero state
@@ -243,14 +257,22 @@ const transformAuditData = (
         activeTags: 0,
         failedTags: 0,
         coverageRate: 0,
-        lastAudit: new Date().toLocaleDateString(),
+        lastAudit: formatRegionalDate(new Date()),
         dataQuality: 0,
         tagLoadSpeed: 0,
         errorRate: 0,
         totalEventsTracked: 0,
         missingParameters: 0,
         analyticsTool: "Not Detected",
-        tagManager: "Not Configured"
+        tagManager: "Not Configured",
+        // CTA Tracking metrics
+        ctaTotalInteractions: 0,
+        ctaSuccessfulInteractions: 0,
+        ctaFailedInteractions: 0,
+        ctaTrackingCallsWithLinkParams: 0,
+        ctaNavigationEvents: 0,
+        ctaPopupEvents: 0,
+        ctaTimeoutEvents: 0
       }
     };
   }
@@ -258,69 +280,77 @@ const transformAuditData = (
   const evidence = auditData.evidence_summary as any || {};
 
   // Transform scenarios to issues
-  const issuesData: Issue[] = scenarios.map(scenario => ({
-    id: scenario.scenario_id,
-    type: scenario.status === 'FAIL' ? 'error' : 
-           scenario.status === 'WARN' ? 'warning' : 'info',
-    message: scenario.scenario_title,
-    severity: scenario.status === 'FAIL' ? 'high' : 
-              scenario.status === 'WARN' ? 'medium' : 'low',
-    page: auditData.url,
-    evidence: scenario.evidence || [],
-    details: scenario.details || '',
-    recommendation: scenario.recommendation || '',
-    scenario_id: scenario.scenario_id
-  }));
+  const issuesData: Issue[] = scenarios.map(scenario => {
+    let type: 'error' | 'warning' | 'info';
+    if (scenario.status === 'FAIL') {
+      type = 'error';
+    } else if (scenario.status === 'WARN') {
+      type = 'warning';
+    } else {
+      type = 'info';
+    }
 
-  // Group issues by category
+    let severity: 'high' | 'medium' | 'low';
+    if (scenario.status === 'FAIL') {
+      severity = 'high';
+    } else if (scenario.status === 'WARN') {
+      severity = 'medium';
+    } else {
+      severity = 'low';
+    }
+
+    return {
+      id: scenario.scenario_id,
+      type,
+      message: scenario.scenario_title,
+      severity,
+      page: auditData.url,
+      evidence: scenario.evidence || [],
+      details: scenario.details || '',
+      recommendation: scenario.recommendation || '',
+      scenario_id: scenario.scenario_id,
+      category: scenario.category
+    };
+  });
+
+  // Group issues by Adobe Analytics categories
   const requestedCategories = [
-    "Default analytics code presence in all pages",
-    "404 Error Page Tagging",
-    "Multiple Report Suites Check",
-    "Multiple Report Suites",
-    "Multiple Server Call Check",
-    "Button Click Tracking",
-    "Scroll Depth",
-    "Video Play",
-    "Form Load",
-    "FormInteractions",
-    "Form Error",
-    "Form Drop / Abandonment Tracking",
-    "Form Complete",
-    "Keyword with results captured",
-    "Keyword without results captured",
-    "File Downloads",
-    "Exit Link navigation",
-    "Link Clicks",
-    "Custom Link Click Event Fires",
-    "File Download Event Fires",
+    "Adobe Analytics Beacons Detection",
+    "Adobe Analytics JavaScript Objects", 
+    "Adobe Launch Container",
+    "Adobe DTM (Legacy)",
+    "Multiple Server Call Analysis",
+    "RSID Detection and Validation",
+    "PageName Detection and Validation",
+    "Button Click Tracking"
   ] as const
 
-  // Simple mapper from issue type/message to these categories (heuristic)
-  const categorize = (issue: Issue): string => {
-    const t = (issue.message || '').toLowerCase()
-    if (t.includes('appmeasurement') || t.includes('launch') || t.includes('analytics')) return requestedCategories[0]
-    if (t.includes('404')) return requestedCategories[1]
-    if (t.includes('rsid') && t.includes('check')) return requestedCategories[2]
-    if (t.includes('rsid') || t.includes('report suite')) return requestedCategories[3]
-    if (t.includes('duplicate') || t.includes('multiple') || t.includes('server call')) return requestedCategories[4]
-    if (t.includes('click') || t.includes('button')) return requestedCategories[5]
-    if (t.includes('scroll')) return requestedCategories[6]
-    if (t.includes('video')) return requestedCategories[7]
-    if (t.includes('form load')) return requestedCategories[8]
-    if (t.includes('form error')) return requestedCategories[10]
-    if (t.includes('form drop') || t.includes('abandon')) return requestedCategories[11]
-    if (t.includes('form complete')) return requestedCategories[12]
-    if (t.includes('form')) return requestedCategories[9]
-    if (t.includes('keyword') && t.includes('with results')) return requestedCategories[13]
-    if (t.includes('keyword') && (t.includes('without results') || t.includes('no result'))) return requestedCategories[14]
-    if (t.includes('file download') && t.includes('event')) return requestedCategories[18]
-    if (t.includes('file download')) return requestedCategories[15]
-    if (t.includes('exit link') || t.includes('external link')) return requestedCategories[16]
-    if (t.includes('link click')) return requestedCategories[17]
-    if (t.includes('custom link') && (t.includes('event') || t.includes('click'))) return requestedCategories[17]
-    return requestedCategories[0]
-  }
+  // Simple mapper from issue type/message to Adobe Analytics categories
+        const categorize = (issue: Issue): string => {
+            // First check if the issue has an explicit category field
+            if (issue.category) {
+                return issue.category
+            }
+            
+            // Fallback to keyword detection for legacy issues
+            const t = (issue.message || '').toLowerCase()
+            if (t.includes('beacons') || t.includes('/b/ss/')) return requestedCategories[0]
+            if (t.includes('javascript') || t.includes('window.s') || t.includes('appmeasurement')) return requestedCategories[1]
+            if (t.includes('launch') && !t.includes('dtm')) return requestedCategories[2]
+            if (t.includes('dtm') || t.includes('satellite')) return requestedCategories[3]
+            if (t.includes('multiple server') || t.includes('duplicate')) return requestedCategories[4]
+            if (t.includes('rsid') || t.includes('report suite')) return requestedCategories[5]
+            if (t.includes('pagename') || t.includes('page name')) return requestedCategories[6]
+            
+            // All CTA-related scenarios fall under Button Click Tracking
+            if (t.includes('button') || t.includes('click') || t.includes('cta') || 
+                t.includes('interaction') || t.includes('tracking') || t.includes('link') ||
+                t.includes('navigation') || t.includes('popup') || t.includes('timeout')) {
+                return requestedCategories[7] // Button Click Tracking
+            }
+            
+            return requestedCategories[0] // Default to beacons detection
+        }
 
   const issuesByCategory = new Map<string, Issue[]>()
   requestedCategories.forEach(c => issuesByCategory.set(c, []))
@@ -339,16 +369,16 @@ const transformAuditData = (
   const pageData: PageData[] = [{
     url: auditData.url,
     score: auditData.health_score,
-    tags_found: (evidence as any).tags_detected || 0,
+    tags_found: evidence.tags_detected || 0,
     issues: auditData.failed_scenarios + auditData.warning_scenarios,
     status: auditData.overall_status,
     details: {
-      tagPerformance: (evidence as any).tags_detected ? 
+      tagPerformance: evidence.tags_detected ? 
         [{ 
-          tool: (evidence as any).analytics_tool || 'Unknown', 
+          tool: evidence.analytics_tool || 'Unknown', 
           status: 'Active', 
           score: auditData.health_score,
-          loadTime: (evidence as any).tag_load_speed?.toString() 
+          loadTime: evidence.tag_load_speed?.toString() 
         }] : 
         [],
       issues: issuesData,
@@ -359,21 +389,29 @@ const transformAuditData = (
   // Comprehensive summary metrics
   const summaryMetrics = {
     overallHealthScore: auditData.health_score || 0,
-    totalPagesScanned: (evidence as any).total_pages_scanned || 0,
-    scanningTime: (evidence as any).scanning_time || "0s",
-    totalIssuesFound: (evidence as any).total_issues_found || 0,
-    tagsDetected: (evidence as any).tags_detected || 0,
-    activeTags: (evidence as any).active_tags || 0,
-    failedTags: (evidence as any).failed_tags || 0,
-    coverageRate: (evidence as any).coverage_rate || 0,
+    totalPagesScanned: evidence.total_pages_scanned || 0,
+    scanningTime: evidence.scanning_time || "0s",
+    totalIssuesFound: evidence.total_issues_found || 0,
+    tagsDetected: evidence.tags_detected || 0,
+    activeTags: evidence.active_tags || 0,
+    failedTags: evidence.failed_tags || 0,
+    coverageRate: evidence.coverage_rate || 0,
     lastAudit: formatAuditDate(auditData.created_date),
-    dataQuality: (evidence as any).data_quality || 0,
-    tagLoadSpeed: (evidence as any).tag_load_speed || 0,
-    errorRate: (evidence as any).error_rate || 0,
-    totalEventsTracked: (evidence as any).total_events_tracked || 0,
-    missingParameters: (evidence as any).missing_parameters || 0,
-    analyticsTool: (evidence as any).analytics_tool || "Unknown",
-    tagManager: (evidence as any).tag_manager || "Unknown"
+    dataQuality: evidence.data_quality || 0,
+    tagLoadSpeed: evidence.tag_load_speed || 0,
+    errorRate: evidence.error_rate || 0,
+    totalEventsTracked: evidence.total_events_tracked || 0,
+    missingParameters: evidence.missing_parameters || 0,
+    analyticsTool: evidence.analytics_tool || "Unknown",
+    tagManager: evidence.tag_manager || "Unknown",
+    // CTA Tracking metrics
+    ctaTotalInteractions: evidence.cta_total_interactions || 0,
+    ctaSuccessfulInteractions: evidence.cta_successful_interactions || 0,
+    ctaFailedInteractions: evidence.cta_failed_interactions || 0,
+    ctaTrackingCallsWithLinkParams: evidence.cta_tracking_calls_with_link_params || 0,
+    ctaNavigationEvents: evidence.cta_navigation_events || 0,
+    ctaPopupEvents: evidence.cta_popup_events || 0,
+    ctaTimeoutEvents: evidence.cta_timeout_events || 0
   };
 
   return { 
@@ -385,7 +423,6 @@ const transformAuditData = (
 };
 
 export function AuditResults({ onBack, auditId, projectId }: AuditResultsProps) {
-  const [showLogDialog, setShowLogDialog] = useState(false)
   const [viewMode, setViewMode] = useState<"overall" | "pagewise">("overall")
   const [expandedRows, setExpandedRows] = useState<Set<string>>(new Set())
   const [selectedCategory, setSelectedCategory] = useState<string>("All")
@@ -395,6 +432,7 @@ export function AuditResults({ onBack, auditId, projectId }: AuditResultsProps) 
   const [scenarios, setScenarios] = useState<AnalyticsPresenceScenario[]>([])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [showLogDialog, setShowLogDialog] = useState(false)
   
   // WebSocket realtime updates state
   const [realtimeProgress, setRealtimeProgress] = useState<{
@@ -418,14 +456,22 @@ export function AuditResults({ onBack, auditId, projectId }: AuditResultsProps) 
     activeTags: 0,
     failedTags: 0,
     coverageRate: 0,
-    lastAudit: new Date().toLocaleDateString(),
+    lastAudit: formatRegionalDate(new Date()),
     dataQuality: 0,
     tagLoadSpeed: 0,
     errorRate: 0,
     totalEventsTracked: 0,
     missingParameters: 0,
     analyticsTool: "Not Detected",
-    tagManager: "Not Configured"
+    tagManager: "Not Configured",
+    // CTA Tracking metrics
+    ctaTotalInteractions: 0,
+    ctaSuccessfulInteractions: 0,
+    ctaFailedInteractions: 0,
+    ctaTrackingCallsWithLinkParams: 0,
+    ctaNavigationEvents: 0,
+    ctaPopupEvents: 0,
+    ctaTimeoutEvents: 0
   })
 
   // Load audit data when component mounts
@@ -579,8 +625,8 @@ export function AuditResults({ onBack, auditId, projectId }: AuditResultsProps) 
     const evidence = auditData.evidence_summary as any || {};
     
     // Header Section
-    csvData.push("QUANTIX ANALYTICS AUDIT REPORT");
-    csvData.push(`Generated: ${new Date().toLocaleString()}`);
+    csvData.push("ANALYTICS AUDIT REPORT");
+    csvData.push(regionalGeneratedLabel());
     csvData.push(`URL: ${auditData.url || 'N/A'}`);
     csvData.push(`Health Score: ${auditData.health_score || 0}/100`);
     csvData.push(`Status: ${auditData.overall_status || 'Unknown'}`);
@@ -648,12 +694,20 @@ export function AuditResults({ onBack, auditId, projectId }: AuditResultsProps) 
       
       if (Array.isArray(scenario.evidence) && scenario.evidence.length > 0) {
         scenario.evidence.forEach((evidence) => {
-          const evidenceType = evidence.includes('http') ? 'URL' : 
-                              evidence.includes('script') ? 'Script' :
-                              evidence.includes('AppMeasurement') ? 'Analytics Code' :
-                              evidence.includes('RSID') ? 'RSID' :
-                              evidence.includes('form') ? 'Form Element' :
-                              'Other';
+          let evidenceType: string;
+          if (evidence.includes('http')) {
+            evidenceType = 'URL';
+          } else if (evidence.includes('script')) {
+            evidenceType = 'Script';
+          } else if (evidence.includes('AppMeasurement')) {
+            evidenceType = 'Analytics Code';
+          } else if (evidence.includes('RSID')) {
+            evidenceType = 'RSID';
+          } else if (evidence.includes('form')) {
+            evidenceType = 'Form Element';
+          } else {
+            evidenceType = 'Other';
+          }
           const foundCode = `"${evidence.replace(/"/g, '""')}"`;
           
           csvData.push(`${scenarioId},${scenarioTitle},${status},${evidenceType},${foundCode}`);
@@ -669,11 +723,18 @@ export function AuditResults({ onBack, auditId, projectId }: AuditResultsProps) 
     csvData.push("Priority,Recommendation");
     if (auditData.recommendations && Array.isArray(auditData.recommendations)) {
       auditData.recommendations.forEach((rec) => {
-        const priority = rec.includes('CRITICAL') || rec.includes('⚠️') ? 'CRITICAL' :
-                        rec.includes('❌') ? 'HIGH' :
-                        rec.includes('🟡') ? 'MEDIUM' :
-                        rec.includes('🟢') || rec.includes('✅') ? 'LOW' :
-                        'NORMAL';
+        let priority: string;
+        if (rec.includes('CRITICAL') || rec.includes('⚠️')) {
+          priority = 'CRITICAL';
+        } else if (rec.includes('❌')) {
+          priority = 'HIGH';
+        } else if (rec.includes('🟡')) {
+          priority = 'MEDIUM';
+        } else if (rec.includes('🟢') || rec.includes('✅')) {
+          priority = 'LOW';
+        } else {
+          priority = 'NORMAL';
+        }
         const recText = `"${rec.replace(/"/g, '""')}"`;
         csvData.push(`${priority},${recText}`);
       });
@@ -692,7 +753,7 @@ export function AuditResults({ onBack, auditId, projectId }: AuditResultsProps) 
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `quantix-audit-report-${timestamp}.csv`;
+    a.download = `audit-report-${timestamp}.csv`;
     a.style.display = "none";
     a.setAttribute("type", "text/csv");
     
@@ -776,7 +837,7 @@ export function AuditResults({ onBack, auditId, projectId }: AuditResultsProps) 
         </Button>
         <div className="flex items-center justify-between">
           <div>
-            <h1 className="mb-2 text-3xl font-bold text-gray-900">Audit Results</h1>
+            <h1 className="mb-2 text-3xl font-bold text-gray-900">Diagnostic</h1>
             <p className="text-gray-600">Complete analysis of your website's analytics implementation</p>
           </div>
           <div className="flex gap-3">
@@ -819,38 +880,51 @@ export function AuditResults({ onBack, auditId, projectId }: AuditResultsProps) 
               </div>
             </div>
             
-            {/* Real-time scenario updates */}
-            {realtimeScenarios.size > 0 && (
+            {/* Real-time scenario updates — Not Present (INFO) stays out of the live UI. */}
+            {(() => {
+              const recentVisible = Array.from(realtimeScenarios.values())
+                .filter((scenario) => String(scenario.status ?? "").toUpperCase() !== "INFO")
+                .slice(-3)
+              if (recentVisible.length === 0) return null
+              return (
               <div className="mt-3 pt-3 border-t border-blue-200">
                 <div className="text-xs text-blue-600 mb-2">Recent Updates:</div>
                 <div className="space-y-1 max-h-20 overflow-y-auto">
-                  {Array.from(realtimeScenarios.values()).slice(-3).map((scenario, idx) => (
-                    <div key={idx} className="text-xs text-blue-700 flex items-center gap-2">
-                      <div className={`w-2 h-2 rounded-full ${
-                        scenario.status === 'PASS' ? 'bg-green-500' : 
-                        scenario.status === 'FAIL' ? 'bg-red-500' : 'bg-yellow-500'
-                      }`} />
-                      <span className="truncate">{scenario.scenario_id}: {scenario.status}</span>
-                    </div>
-                  ))}
+                  {recentVisible.map((scenario) => {
+                    let statusColor: string;
+                    if (scenario.status === 'PASS') {
+                      statusColor = 'bg-green-500';
+                    } else if (scenario.status === 'FAIL') {
+                      statusColor = 'bg-red-500';
+                    } else {
+                      statusColor = 'bg-yellow-500';
+                    }
+                    return (
+                      <div key={`scenario-${scenario.scenario_id}-${scenario.status}`} className="text-xs text-blue-700 flex items-center gap-2">
+                        <div className={`w-2 h-2 rounded-full ${statusColor}`} />
+                        <span className="truncate">{scenario.scenario_id}: {scenarioStatusDisplayLabel(scenario.status)}</span>
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
-            )}
+              )
+            })()}
           </CardContent>
         </Card>
       )}
 
-      <div className="grid gap-8 lg:grid-cols-[350px_1fr]">
+      <div className="grid gap-8 lg:grid-cols-[280px_1fr]">
         {/* Left Column - Summary Metrics */}
         <div className="space-y-6">
-          {/* Overall Health Score Card */}
+          {/* Analytic score Card */}
           <Card>
-            <CardContent className="p-6">
+            <CardContent className="p-4">
               <div className="flex flex-col items-center">
-                <h2 className="mb-6 text-xl font-bold text-gray-900">Overall Health Score</h2>
+                <h2 className="mb-4 text-lg font-bold text-gray-900">Analytic score</h2>
 
-                <div className="relative mb-6">
-                  <svg width="280" height="160" viewBox="0 0 280 160" className="overflow-visible">
+                <div className="relative mb-4">
+                  <svg width="220" height="130" viewBox="0 0 280 160" className="overflow-visible">
                     {/* Background arc */}
                     <path d={getArcPath(0, 180)} fill="none" stroke="#e5e7eb" strokeWidth="24" strokeLinecap="round" />
 
@@ -858,27 +932,31 @@ export function AuditResults({ onBack, auditId, projectId }: AuditResultsProps) 
                     <path
                       d={getArcPath(0, scoreAngle)}
                       fill="none"
-                      stroke={overallScore >= 80 ? "#22c55e" : overallScore >= 40 ? "#eab308" : "#ef4444"}
+                      stroke={(() => {
+                        if (overallScore >= 80) return "#22c55e"
+                        if (overallScore >= 40) return "#eab308"
+                        return "#ef4444"
+                      })()}
                       strokeWidth="24"
                       strokeLinecap="round"
                     />
 
                     {/* Score text */}
-                    <text x="140" y="120" textAnchor="middle" className="text-5xl font-bold" fill="#1f2937">
+                    <text x="140" y="120" textAnchor="middle" className="text-4xl font-bold" fill="#1f2937">
                       {overallScore}
                     </text>
-                    <text x="140" y="145" textAnchor="middle" className="text-sm" fill="#6b7280">
+                    <text x="140" y="145" textAnchor="middle" className="text-xs" fill="#6b7280">
                       out of 100
                     </text>
                   </svg>
                 </div>
 
-                <Badge className={`mb-6 ${scoreStatus.bgColor} ${scoreStatus.textColor}`}>{scoreStatus.label}</Badge>
+                <Badge className={`mb-4 ${scoreStatus.bgColor} ${scoreStatus.textColor}`}>{scoreStatus.label}</Badge>
 
-                <div className="flex items-center gap-2 rounded-lg border border-gray-200 bg-gray-50 p-1">
+                <div className="flex items-center gap-1.5 rounded-lg border border-gray-200 bg-gray-50 p-1">
                   <button
                     onClick={() => setViewMode("overall")}
-                    className={`rounded-md px-6 py-2 text-sm font-medium transition-colors ${
+                    className={`rounded-md px-4 py-1.5 text-xs font-medium transition-colors ${
                       viewMode === "overall" ? "bg-white text-gray-900 shadow-sm" : "text-gray-600 hover:text-gray-900"
                     }`}
                   >
@@ -886,7 +964,7 @@ export function AuditResults({ onBack, auditId, projectId }: AuditResultsProps) 
                   </button>
                   <button
                     onClick={() => setViewMode("pagewise")}
-                    className={`rounded-md px-6 py-2 text-sm font-medium transition-colors ${
+                    className={`rounded-md px-4 py-1.5 text-xs font-medium transition-colors ${
                       viewMode === "pagewise" ? "bg-white text-gray-900 shadow-sm" : "text-gray-600 hover:text-gray-900"
                     }`}
                   >
@@ -914,25 +992,28 @@ export function AuditResults({ onBack, auditId, projectId }: AuditResultsProps) 
                 <span className="text-sm text-gray-600">Total Issues Found</span>
                 <span className="text-lg font-bold text-red-600">{summaryMetrics.totalIssuesFound}</span>
               </div>
-              <div className="flex items-center justify-between border-b border-gray-100 pb-3">
+              {/* Tags Detected - Commented out for future reuse */}
+              {/* <div className="flex items-center justify-between border-b border-gray-100 pb-3">
                 <span className="text-sm text-gray-600">Tags Detected</span>
                 <span className="text-lg font-bold text-gray-900">{summaryMetrics.tagsDetected}</span>
-              </div>
-              <div className="flex items-center justify-between border-b border-gray-100 pb-3">
+              </div> */}
+              {/* Active Tags - Commented out for future reuse */}
+              {/* <div className="flex items-center justify-between border-b border-gray-100 pb-3">
                 <span className="text-sm text-gray-600">Active Tags</span>
                 <span className="text-lg font-bold text-green-600">{summaryMetrics.activeTags}</span>
-              </div>
-              <div className="flex items-center justify-between border-b border-gray-100 pb-3">
+              </div> */}
+              {/* Failed Tags - Commented out for future reuse */}
+              {/* <div className="flex items-center justify-between border-b border-gray-100 pb-3">
                 <span className="text-sm text-gray-600">Failed Tags</span>
                 <span className="text-lg font-bold text-red-600">{summaryMetrics.failedTags}</span>
-              </div>
+              </div> */}
               <div className="flex items-center justify-between border-b border-gray-100 pb-3">
                 <span className="text-sm text-gray-600">Coverage Rate</span>
                 <span className="text-lg font-bold text-green-600">{summaryMetrics.coverageRate}%</span>
               </div>
               <div className="flex items-center justify-between">
                 <span className="text-sm text-gray-600">Last Audit</span>
-                <span className="text-sm font-medium text-gray-900">Oct 9, 2025</span>
+                <span className="text-sm font-medium text-gray-900">{formatAuditDate((auditData as any)?.created_date || new Date().toISOString())}</span>
               </div>
             </CardContent>
           </Card>
@@ -965,6 +1046,45 @@ export function AuditResults({ onBack, auditId, projectId }: AuditResultsProps) 
               </div>
             </CardContent>
           </Card>
+
+          {/* CTA Tracking Metrics */}
+          {summaryMetrics.ctaTotalInteractions > 0 && (
+            <Card>
+              <CardHeader>
+                <CardTitle className="text-lg">CTA Tracking Metrics</CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                <div className="flex items-center justify-between border-b border-gray-100 pb-3">
+                  <span className="text-sm text-gray-600">Total Interactions</span>
+                  <span className="text-lg font-bold text-gray-900">{summaryMetrics.ctaTotalInteractions}</span>
+                </div>
+                <div className="flex items-center justify-between border-b border-gray-100 pb-3">
+                  <span className="text-sm text-gray-600">Successful Interactions</span>
+                  <span className="text-lg font-bold text-green-600">{summaryMetrics.ctaSuccessfulInteractions}</span>
+                </div>
+                <div className="flex items-center justify-between border-b border-gray-100 pb-3">
+                  <span className="text-sm text-gray-600">Failed Interactions</span>
+                  <span className="text-lg font-bold text-red-600">{summaryMetrics.ctaFailedInteractions}</span>
+                </div>
+                <div className="flex items-center justify-between border-b border-gray-100 pb-3">
+                  <span className="text-sm text-gray-600">Link Tracking Calls</span>
+                  <span className="text-lg font-bold text-blue-600">{summaryMetrics.ctaTrackingCallsWithLinkParams}</span>
+                </div>
+                <div className="flex items-center justify-between border-b border-gray-100 pb-3">
+                  <span className="text-sm text-gray-600">Navigation Events</span>
+                  <span className="text-lg font-bold text-orange-600">{summaryMetrics.ctaNavigationEvents}</span>
+                </div>
+                <div className="flex items-center justify-between border-b border-gray-100 pb-3">
+                  <span className="text-sm text-gray-600">Popup Events</span>
+                  <span className="text-lg font-bold text-purple-600">{summaryMetrics.ctaPopupEvents}</span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-sm text-gray-600">Timeout Events</span>
+                  <span className="text-lg font-bold text-red-600">{summaryMetrics.ctaTimeoutEvents}</span>
+                </div>
+              </CardContent>
+            </Card>
+          )}
         </div>
 
         {/* Right Column - Main Content */}
@@ -1059,9 +1179,9 @@ export function AuditResults({ onBack, auditId, projectId }: AuditResultsProps) 
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-gray-100">
-                    {filteredIssues.map((issue, idx) => (
+                    {filteredIssues.map((issue) => (
                       <tr 
-                        key={idx} 
+                        key={`issue-${issue.id ?? issue.scenario_id ?? issue.page}-${issue.scenario_id}`} 
                         className="hover:bg-gray-50 cursor-pointer transition-colors group"
                         onClick={() => {
                           console.log('Row clicked, issue:', issue);
@@ -1086,7 +1206,19 @@ export function AuditResults({ onBack, auditId, projectId }: AuditResultsProps) 
                         </td>
                         <td className="py-3 font-mono text-sm text-gray-600">
                           <div className="max-w-xs truncate" title={issue.page}>
-                            {issue.page}
+                            {issue.page ? (
+                              <a 
+                                href={issue.page} 
+                                target="_blank" 
+                                rel="noopener noreferrer"
+                                className="text-blue-600 hover:text-blue-800 hover:underline cursor-pointer"
+                                onClick={(e) => e.stopPropagation()}
+                              >
+                                {issue.page}
+                              </a>
+                            ) : (
+                              <span className="text-gray-400">N/A</span>
+                            )}
                           </div>
                         </td>
                         <td className="py-3">
@@ -1185,7 +1317,11 @@ export function AuditResults({ onBack, auditId, projectId }: AuditResultsProps) 
                   <CardContent className="space-y-4">
                     <div className="flex items-center justify-between">
                       <span className="text-sm text-gray-600">Analytics Tool</span>
-                      <Badge variant="outline">Adobe Analytics</Badge>
+                      <Badge variant="outline">
+                        {summaryMetrics.analyticsTool && summaryMetrics.analyticsTool !== "Unknown"
+                          ? summaryMetrics.analyticsTool
+                          : "Not Detected"}
+                      </Badge>
                     </div>
                     <div className="flex items-center justify-between">
                       <span className="text-sm text-gray-600">Tracking ID</span>
@@ -1249,27 +1385,34 @@ export function AuditResults({ onBack, auditId, projectId }: AuditResultsProps) 
                     </div>
                   </CardHeader>
                   <CardContent className="space-y-4">
-                    <div className="flex items-center justify-between">
+                    {/* Total Tags - Commented out for future reuse */}
+                    {/* <div className="flex items-center justify-between">
                       <span className="text-sm text-gray-600">Total Tags</span>
                       <span className="font-semibold text-gray-900">18</span>
-                    </div>
-                    <div className="flex items-center justify-between">
+                    </div> */}
+                    {/* Active Tags - Commented out for future reuse */}
+                    {/* <div className="flex items-center justify-between">
                       <span className="text-sm text-gray-600">Active Tags</span>
                       <div className="flex items-center gap-2">
                         <span className="font-semibold text-gray-900">16</span>
                         <CheckCircle className="h-4 w-4 text-green-600" />
                       </div>
-                    </div>
-                    <div className="flex items-center justify-between">
+                    </div> */}
+                    {/* Failed Tags - Commented out for future reuse */}
+                    {/* <div className="flex items-center justify-between">
                       <span className="text-sm text-gray-600">Failed Tags</span>
                       <div className="flex items-center gap-2">
                         <span className="font-semibold text-gray-900">2</span>
                         <XCircle className="h-4 w-4 text-red-600" />
                       </div>
-                    </div>
+                    </div> */}
                     <div className="flex items-center justify-between">
                       <span className="text-sm text-gray-600">Tag Manager</span>
-                      <Badge variant="outline">Google Tag Manager</Badge>
+                      <Badge variant="outline">
+                        {summaryMetrics.tagManager && summaryMetrics.tagManager !== "Unknown"
+                          ? summaryMetrics.tagManager
+                          : "Not Detected"}
+                      </Badge>
                     </div>
                   </CardContent>
                 </Card>
@@ -1383,14 +1526,15 @@ export function AuditResults({ onBack, auditId, projectId }: AuditResultsProps) 
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-gray-100">
-                      {pageData.map((page, index) => {
-                        const tagPerformanceRenderer = useTagPerformanceRenderer(page);
-                        const issuesRenderer = useIssuesRenderer(page);
-                        const recommendationsRenderer = useRecommendationsRenderer(page);
+                      {pageData.map((page) => {
                         const isExpanded = expandedRows.has(page.url);
+                        // Create renderer functions (not hooks)
+                        const tagPerformanceRenderer = createTagPerformanceRenderer(page);
+                        const issuesRenderer = createIssuesRenderer(page);
+                        const recommendationsRenderer = createRecommendationsRenderer(page);
 
                         return (
-                          <React.Fragment key={index}>
+                          <React.Fragment key={`page-${page.url}-${page.score}`}>
                             <tr 
                               className="hover:bg-gray-50 cursor-pointer transition-colors"
                               onClick={() => toggleRow(page.url)}
@@ -1420,14 +1564,22 @@ export function AuditResults({ onBack, auditId, projectId }: AuditResultsProps) 
                               </td>
                               <td className="py-3">
                                 <Badge 
-                                  variant={page.score >= 80 ? 'default' : page.score >= 40 ? 'secondary' : 'destructive'}
+                                  variant={(() => {
+                                    if (page.score >= 80) return 'default'
+                                    if (page.score >= 40) return 'secondary'
+                                    return 'destructive'
+                                  })()}
                                 >
                                   {page.score}/100
                                 </Badge>
                               </td>
                               <td className="py-3">
                                 <Badge 
-                                  variant={page.status === 'PASS' ? 'default' : page.status === 'FAIL' ? 'destructive' : 'secondary'}
+                                  variant={(() => {
+                                    if (page.status === 'PASS') return 'default'
+                                    if (page.status === 'FAIL') return 'destructive'
+                                    return 'secondary'
+                                  })()}
                                 >
                                   {page.status}
                                 </Badge>
@@ -1458,6 +1610,7 @@ export function AuditResults({ onBack, auditId, projectId }: AuditResultsProps) 
 
         <Dialog open={isModalOpen} onOpenChange={setIsModalOpen}>
           <DialogContent>
+            <DialogTitle className="sr-only">Issue details</DialogTitle>
             {selectedIssue ? (
               <div>
                 {selectedIssue?.details && (
@@ -1480,6 +1633,31 @@ export function AuditResults({ onBack, auditId, projectId }: AuditResultsProps) 
                     </h4>
                     <div className="bg-blue-50 border border-blue-200 rounded-lg p-4">
                       <p className="text-sm text-blue-800 leading-relaxed">{selectedIssue.recommendation}</p>
+                    </div>
+                  </div>
+                )}
+
+                {selectedIssue?.page && (
+                  <div>
+                    <h4 className="font-semibold text-gray-900 mb-3 flex items-center gap-2">
+                      <ExternalLink className="h-4 w-4" />
+                      Affected Page
+                    </h4>
+                    <div className="bg-gray-50 border border-gray-200 rounded-lg p-4">
+                      <div className="flex items-center justify-between">
+                        <div className="flex-1 min-w-0">
+                          <p className="text-sm text-gray-600 font-mono break-all">{selectedIssue.page}</p>
+                        </div>
+                        <Button 
+                          size="sm" 
+                          variant="outline" 
+                          onClick={() => window.open(selectedIssue.page, '_blank')}
+                          className="ml-3 flex-shrink-0"
+                        >
+                          <ExternalLink className="h-4 w-4 mr-1" />
+                          Open
+                        </Button>
+                      </div>
                     </div>
                   </div>
                 )}

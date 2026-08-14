@@ -1,50 +1,105 @@
 import { AuditApiService } from '@/lib/audit-api';
 import { API_CONFIG } from '@/lib/api-config';
-import { getApiKey } from '@/lib/auth'; // Assume this function exists to retrieve API key
+import { getAuthToken } from '@/lib/auth';
+
+export function mapAuditProgressStage(state: string): string {
+  switch (String(state || "").toUpperCase()) {
+    case "CREATED":
+      return "Preparing scan"
+    case "DISCOVERING":
+      return "Discovering pages"
+    case "QUEUING_PAGES":
+    case "SCANNING_PAGES":
+      return "Checking pages"
+    case "AGGREGATING":
+      return "Checking important journeys"
+    case "VERIFYING":
+      return "Verifying results"
+    case "COMPLETED":
+    case "PARTIAL":
+    case "FAILED":
+      return "Preparing report"
+    default:
+      return "Preparing scan"
+  }
+}
+
+function mapAuditProgressPayload(data: any) {
+  const ledger = data?.page_ledger || {}
+  const completed = Number(ledger.completed || 0)
+  const failed = Number(ledger.failed || 0)
+  const total = Number(ledger.page_count || 0)
+  const percent = total > 0 ? Math.min(99, Math.round(((completed + failed) / total) * 100)) : 0
+  return {
+    status: "RUNNING",
+    progress_percentage: percent,
+    current_stage: mapAuditProgressStage(data?.state),
+    current_activity: mapAuditProgressStage(data?.state),
+    pages_found: total,
+    pages_checked: completed,
+    pages_needing_retry: failed,
+    page_ledger: ledger,
+  }
+}
 
 export class AuditWebSocketService {
   private socket: WebSocket | null = null;
   private auditSessionId: string | null = null;
   private reconnectAttempts = 0;
-  private maxReconnectAttempts = 5;
+  private readonly maxReconnectAttempts = 5;
   private reconnectTimer: any = null;
-  private listeners: {
+  private isPollingActive: boolean = false; // Track if polling fallback is active
+  private readonly listeners: {
     onStatusUpdate?: (status: any) => void;
     onScenarioUpdate?: (scenario: any) => void;
     onComplete?: (finalResults: any) => void;
     onError?: (error: any) => void;
+    onConnectionStatusChange?: (status: 'connected' | 'disconnected' | 'polling') => void;
   } = {};
 
-  constructor() {}
-
   connect(auditSessionId: string) {
+    // Same session already connecting/open — avoid close-during-CONNECTING races
+    // that produce "WebSocket is closed before the connection is established".
+    if (
+      this.auditSessionId === auditSessionId &&
+      this.socket &&
+      (this.socket.readyState === WebSocket.CONNECTING ||
+        this.socket.readyState === WebSocket.OPEN)
+    ) {
+      return;
+    }
+
     if (this.socket) {
-      this.disconnect();
+      this.disconnect({ preserveListeners: true });
     }
 
     this.auditSessionId = auditSessionId;
     
-    // Retrieve API key for authentication
-    const apiKey = getApiKey();
-    if (!apiKey) {
+    const authToken = getAuthToken();
+    if (!authToken) {
+      console.warn('No auth token found for WebSocket connection, attempting without authentication');
+    }
+
+    const baseHttp = API_CONFIG.PYTHON_API_URL;
+    const wsBase = baseHttp.replace(/^https:\/\//, 'wss://').replace(/^http:\/\//, 'ws://');
+    const wsUrl = authToken
+      ? `${wsBase}/ws/audit/${auditSessionId}?token=${encodeURIComponent(authToken)}`
+      : `${wsBase}/ws/audit/${auditSessionId}`;
+
+    try {
+      this.socket = new WebSocket(wsUrl);
+    } catch (error) {
+      console.error('Failed to create WebSocket connection:', error);
       this.listeners.onError?.({
-        type: 'authentication_error',
-        message: 'No API key found. Please log in.'
+        type: 'connection_error',
+        message: 'Failed to create WebSocket connection',
+        originalError: error
       });
       return;
     }
-    
-    // Construct WebSocket URL with API key using env config
-    const baseHttp = API_CONFIG.PYTHON_API_URL; // e.g., http://localhost:8000
-    // Determine ws protocol based on current page protocol
-    const isHttps = typeof window !== 'undefined' && window.location.protocol === 'https:';
-    const wsBase = baseHttp.replace(/^http/, isHttps ? 'wss' : 'ws');
-    const wsUrl = `${wsBase}/ws/audit/${auditSessionId}?api_key=${encodeURIComponent(apiKey)}`;
-
-    this.socket = new WebSocket(wsUrl);
 
     this.socket.onopen = () => {
-      console.log('WebSocket connection established');
+      this.listeners.onConnectionStatusChange?.('connected');
     };
 
     this.socket.onmessage = (event) => {
@@ -62,16 +117,79 @@ export class AuditWebSocketService {
     };
 
     this.socket.onerror = (error) => {
-      console.error('WebSocket error:', error);
-      this.listeners.onError?.({
-        type: 'connection_error',
-        message: 'WebSocket connection error',
-        originalError: error
-      });
+      // WebSocket error events don't provide detailed info, so we extract from readyState
+      const readyState = this.socket?.readyState;
+      
+      // Helper function to extract nested ternary for readyStateText
+      const getReadyStateText = (state: number | undefined): string => {
+        if (state === WebSocket.CONNECTING) return 'CONNECTING';
+        if (state === WebSocket.OPEN) return 'OPEN';
+        if (state === WebSocket.CLOSING) return 'CLOSING';
+        if (state === WebSocket.CLOSED) return 'CLOSED';
+        return 'UNKNOWN';
+      };
+      
+      // Helper function to extract nested ternary for likelyCause
+      const getLikelyCause = (state: number | undefined): string => {
+        if (state === WebSocket.CLOSED) {
+          return 'Server unreachable, network issue, or connection refused';
+        }
+        if (state === WebSocket.CONNECTING) {
+          return 'Connection timeout or server not responding';
+        }
+        return 'Unknown WebSocket error';
+      };
+      
+      const readyStateText = getReadyStateText(readyState);
+      const likelyCause = getLikelyCause(readyState);
+      
+      const errorInfo = {
+        readyState: readyState,
+        readyStateText: readyStateText,
+        url: this.socket?.url,
+        auditSessionId: this.auditSessionId,
+        timestamp: new Date().toISOString(),
+        // Common causes based on readyState
+        likelyCause: likelyCause
+      };
+      
+      // Use console.warn instead of console.error to avoid Next.js error interception
+      // Since polling fallback handles this, it's not a critical error
+      console.warn('WebSocket error details:', JSON.stringify(errorInfo, null, 2));
+      
+      // Enable polling fallback when WebSocket fails
+      this.enablePollingFallback();
+      
+      // Don't show error to user if polling fallback is available
+      // Just log it for debugging
+      console.warn('WebSocket connection failed, using polling fallback for real-time updates');
+      
+      // Only show error if polling is also not available (no auditSessionId means no fallback)
+      if (!this.auditSessionId) {
+        this.listeners.onError?.({
+          type: 'connection_error',
+          message: 'WebSocket connection error - using polling fallback',
+          details: errorInfo,
+          url: this.socket?.url,
+          auditSessionId: this.auditSessionId
+        });
+      }
     };
 
     this.socket.onclose = (event) => {
-      console.log('WebSocket connection closed', event);
+      const closeInfo = {
+        code: event.code,
+        reason: event.reason || 'No reason provided',
+        wasClean: event.wasClean,
+        timestamp: new Date().toISOString()
+      };
+      
+      // Don't trigger error for clean closures or when polling fallback is active
+      if (event.wasClean) {
+        // Clean closure - no error needed
+        this.listeners.onConnectionStatusChange?.('disconnected');
+        return;
+      }
       
       // Determine reason for closure
       if (event.code === 1008) {
@@ -80,19 +198,41 @@ export class AuditWebSocketService {
           type: 'authentication_error',
           message: 'WebSocket connection closed due to authentication failure',
           code: event.code,
-          reason: event.reason
+          reason: event.reason,
+          details: closeInfo
         });
         // Do not attempt to reconnect on auth failures
         return;
+      } else if (event.code === 1006) {
+        // Abnormal closure (connection lost) — expected during navigation; start polling.
+        if (this.auditSessionId && !this.isPollingActive) {
+          console.warn('WebSocket abnormal closure (code 1006) - starting polling fallback');
+          this.enablePollingFallback();
+        } else if (!this.auditSessionId) {
+          // No fallback available, show error
+          this.listeners.onError?.({
+            type: 'connection_error',
+            message: 'WebSocket connection closed unexpectedly - server may be unreachable',
+            code: event.code,
+            reason: event.reason || 'Connection lost (server may be unreachable)',
+            details: closeInfo
+          });
+        }
+        // Don't schedule reconnect if polling is active
+        return;
       } else if (!event.wasClean) {
-        // Unexpected closure
-        this.listeners.onError?.({
-          type: 'connection_error',
-          message: 'WebSocket connection closed unexpectedly',
-          code: event.code,
-          reason: event.reason
-        });
-        this.scheduleReconnect();
+        // Other unexpected closures
+        // Only show error if polling is not active
+        if (!this.isPollingActive) {
+          this.listeners.onError?.({
+            type: 'connection_error',
+            message: 'WebSocket connection closed unexpectedly',
+            code: event.code,
+            reason: event.reason,
+            details: closeInfo
+          });
+          this.scheduleReconnect();
+        }
       }
     };
   }
@@ -108,21 +248,46 @@ export class AuditWebSocketService {
       case 'audit_completed':
         this.listeners.onComplete?.(data.payload);
         break;
+      case 'audit_progress':
+        this.listeners.onStatusUpdate?.(mapAuditProgressPayload(data));
+        break;
       default:
         console.warn('Unknown WebSocket message type:', data.type);
     }
   }
 
-  disconnect() {
+  disconnect(options?: { preserveListeners?: boolean }) {
     if (this.socket) {
-      this.socket.close();
+      const socket = this.socket;
       this.socket = null;
+      // Drop handlers before close so a CONNECTING abort does not log as a failure.
+      socket.onopen = null;
+      socket.onmessage = null;
+      socket.onerror = null;
+      socket.onclose = null;
+      try {
+        if (
+          socket.readyState === WebSocket.CONNECTING ||
+          socket.readyState === WebSocket.OPEN
+        ) {
+          socket.close();
+        }
+      } catch {
+        // Ignore close errors on already-dead sockets.
+      }
     }
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
     }
+    // Clean up polling fallback
+    this.disablePollingFallback();
     this.reconnectAttempts = 0;
+    this.isPollingActive = false;
+    if (!options?.preserveListeners) {
+      this.auditSessionId = null;
+    }
+    this.listeners.onConnectionStatusChange?.('disconnected');
   }
 
   // Fallback method if WebSocket fails
@@ -137,9 +302,78 @@ export class AuditWebSocketService {
       return status;
     } catch (error) {
       console.error('Error polling audit status:', error);
-      this.listeners.onError?.(error);
+      this.listeners.onError?.({
+        type: 'polling_error',
+        message: 'Error polling audit status',
+        originalError: error,
+        auditSessionId: this.auditSessionId
+      });
       throw error;
     }
+  }
+
+  // Enable polling fallback when WebSocket fails
+  private enablePollingFallback() {
+    if (!this.auditSessionId) {
+      console.warn('Cannot enable polling fallback: no audit session ID');
+      return;
+    }
+    
+    // Prevent duplicate polling setup
+    if (this.isPollingActive) {
+      return;
+    }
+
+    // Clear any prior interval without clearing the active flag we are about to set
+    if ((this as any).pollingInterval) {
+      clearInterval((this as any).pollingInterval);
+      (this as any).pollingInterval = null;
+    }
+
+    this.isPollingActive = true;
+    this.listeners.onConnectionStatusChange?.('polling');
+    
+    // Start polling every 3 seconds as fallback
+    const pollInterval = setInterval(async () => {
+      if (!this.auditSessionId) {
+        clearInterval(pollInterval);
+        this.isPollingActive = false;
+        return;
+      }
+
+      try {
+        const status = await AuditApiService.getAuditStatus(this.auditSessionId);
+        this.listeners.onStatusUpdate?.(status);
+        
+        // Check for all completed statuses, not just 'COMPLETED'
+        const completedStatuses = ["COMPLETED", "PASS", "WARN", "FAIL", "POOR", "EXCELLENT", "GOOD", "FAIR", "CRITICAL", "CANCELLED", "UNKNOWN"]
+        const isCompleted = status?.status && completedStatuses.includes(status.status.toUpperCase())
+        const isProgressComplete = status?.progress_percentage === 100 && status?.status !== 'RUNNING'
+        
+        // If audit is completed, trigger completion and stop polling
+        if (isCompleted || isProgressComplete) {
+          this.listeners.onComplete?.(status);
+          clearInterval(pollInterval);
+          (this as any).pollingInterval = null;
+          this.isPollingActive = false;
+        }
+      } catch (error) {
+        console.warn('Polling fallback error:', error);
+        // Don't stop polling on individual errors, just log them
+      }
+    }, 3000);
+
+    // Store interval ID for cleanup
+    (this as any).pollingInterval = pollInterval;
+  }
+
+  // Disable polling fallback
+  private disablePollingFallback() {
+    if ((this as any).pollingInterval) {
+      clearInterval((this as any).pollingInterval);
+      (this as any).pollingInterval = null;
+    }
+    this.isPollingActive = false;
   }
 
   // Event listener registration methods
@@ -157,6 +391,10 @@ export class AuditWebSocketService {
 
   onError(callback: (error: any) => void) {
     this.listeners.onError = callback;
+  }
+
+  onConnectionStatusChange(callback: (status: 'connected' | 'disconnected' | 'polling') => void) {
+    this.listeners.onConnectionStatusChange = callback;
   }
 
   private scheduleReconnect() {

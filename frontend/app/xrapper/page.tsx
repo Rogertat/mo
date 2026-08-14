@@ -4,20 +4,12 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/com
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
-import { CheckCircle, XCircle, Clock, Play, AlertTriangle, Search, Filter, ArrowDownWideNarrow, RotateCcw, Download } from "lucide-react"
-import { useEffect, useState, useMemo } from "react"
-import { getProjects, type Project, type ProjectStage, type ProjectStatus, getXrapperValidatedProjectsCount } from "@/app/actions"
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger,
-} from "@/components/ui/dialog" // Added imports for Dialog
+import { CheckCircle, XCircle, Clock, Play, AlertTriangle, Search, Filter, ArrowDownWideNarrow, RotateCcw, Download, Eye } from "lucide-react"
+import { useEffect, useState, useMemo, useCallback } from "react"
+import { getProjectsPage, type Project, type ProjectStage, getXrapperValidatedProjectsCount } from "@/app/actions"
 import { Input } from "@/components/ui/input" // Added Input import
-import { Label } from "@/components/ui/label" // Added Label import
-import { useRouter } from "next/navigation" // Added useRouter
+import { useNavigate } from "react-router-dom"
+import { asString } from "@/lib/as-string"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -33,10 +25,21 @@ import {
 
 import { useProgress } from "@/context/progress-context"
 import { ProjectPagination } from "@/components/project-pagination"
-import { ValidationApi, type ValidationResponse, type ValidationResults, type ValidationLogs } from "@/lib/api/validation-api"
+import {
+  beginValidateSyncRequest,
+  ValidationApi,
+  type ValidationRequest,
+  type ValidationResponse,
+  type ValidationResults,
+  type ValidationLogs,
+} from "@/lib/api/validation-api"
 import { useValidationApi } from "@/hooks/use-api-config"
+import { analyticsToolToValidationType } from "@/lib/validation-analytics-type"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { ScrollArea } from "@/components/ui/scroll-area"
+import { StatCardValue } from "@/components/stat-card-value"
+import { cn } from "@/lib/utils"
+import { getStoredUserRole, isViewerRole } from "@/lib/user-roles"
 
 
 const getStatusIcon = (status: string) => {
@@ -56,7 +59,12 @@ const getStatusIcon = (status: string) => {
   }
 }
 
-const getStatusColor = (status: ProjectStatus) => {
+// Helper function to get validate-specific status based on validate_status only
+const getValidateStatus = (validateStatus: number): "Validated" | "In Progress" => {
+  return validateStatus === 100 ? "Validated" : "In Progress";
+};
+
+const getStatusColor = (status: string) => {
   switch (status) {
     case "Validated":
       return "bg-green-100 text-green-800"
@@ -78,7 +86,7 @@ const getStageColor = (stage: ProjectStage) => {
     case "Complete":
       return "bg-green-100 text-green-800"
     case "Deploy":
-      return "bg-blue-100 text-blue-800"
+      return "bg-teal-100 text-teal-800"
     case "Validate":
       return "bg-purple-100 text-purple-800"
     case "Design":
@@ -88,14 +96,31 @@ const getStageColor = (stage: ProjectStage) => {
   }
 }
 
+const displayAnalyticsToolLabel = (toolRaw: unknown): string => {
+  const tool = asString(toolRaw)
+  const lower = tool.toLowerCase()
+  if (
+    lower === "adobe experience platform web sdk" ||
+    lower.includes("experience platform web sdk") ||
+    lower.includes("aep web sdk") ||
+    lower === "adobe web sdk"
+  ) {
+    return "AEP"
+  }
+  return tool
+}
+
+const PROJECT_STAGES: ProjectStage[] = ["Validate", "Complete"]
+const VALIDATE_STATUSES = ["Validated", "In Progress"] as const
+
 export default function XrapperPage() {
   const [projects, setProjects] = useState<Project[]>([])
-  const [isRunXrapperModalOpen, setIsRunXrapperModalOpen] = useState(false) // State for the new dialog
-  const [dataLayerFile, setDataLayerFile] = useState<File | null>(null)
-  const [domainInput, setDomainInput] = useState("")
-  const router = useRouter()
+  const [statsProjects, setStatsProjects] = useState<Project[]>([])
+  const [isProjectsLoading, setIsProjectsLoading] = useState(true)
+  const navigate = useNavigate()
 
   const [searchTerm, setSearchTerm] = useState("")
+  const [debouncedSearch, setDebouncedSearch] = useState("")
   const [filterIndustry, setFilterIndustry] = useState("")
   const [filterPlatform, setFilterPlatform] = useState("")
   const [filterTool, setFilterTool] = useState("")
@@ -105,12 +130,79 @@ export default function XrapperPage() {
 
   // State for validated projects count
   const [validatedProjectsCount, setValidatedProjectsCount] = useState<number>(0)
+  const [validationInitiatedCount, setValidationInitiatedCount] = useState<number>(0)
+  const [isCountsLoading, setIsCountsLoading] = useState(true)
+  const [isStatsLoading, setIsStatsLoading] = useState(true)
 
   const { setCurrentMainStep, setCurrentSubStep } = useProgress()
 
   // Pagination state
   const [currentPage, setCurrentPage] = useState(1);
-  const [pageSize, setPageSize] = useState(5);
+  const [pageSize, setPageSize] = useState(10);
+  const [totalCount, setTotalCount] = useState(0);
+  const [totalPages, setTotalPages] = useState(1);
+
+  useEffect(() => {
+    const timer = setTimeout(() => setDebouncedSearch(searchTerm), 300)
+    return () => clearTimeout(timer)
+  }, [searchTerm])
+
+  useEffect(() => {
+    setCurrentPage(1)
+  }, [debouncedSearch, filterIndustry, filterPlatform, filterTool, filterStage, filterStatus, sortOrder])
+
+  const fetchProjectsPage = useCallback(async () => {
+    setIsProjectsLoading(true)
+    try {
+      const result = await getProjectsPage({
+        q: debouncedSearch || undefined,
+        industry: filterIndustry || undefined,
+        platform: filterPlatform || undefined,
+        analyticsTool: filterTool || undefined,
+        stage: filterStage || undefined,
+        includeStages: "Validate,Complete",
+        sort: sortOrder || "newest",
+        page: currentPage,
+        pageSize,
+      })
+      let pageProjects = result.projects
+      if (filterStatus) {
+        pageProjects = pageProjects.filter(
+          (project) => getValidateStatus(project.validateStatus) === filterStatus
+        )
+      }
+      setProjects(pageProjects)
+      setTotalCount(result.count)
+      setTotalPages(result.totalPages)
+    } finally {
+      setIsProjectsLoading(false)
+    }
+  }, [
+    debouncedSearch,
+    filterIndustry,
+    filterPlatform,
+    filterTool,
+    filterStage,
+    filterStatus,
+    sortOrder,
+    currentPage,
+    pageSize,
+  ])
+
+  const fetchStatsProjects = useCallback(async () => {
+    try {
+      const result = await getProjectsPage({
+        includeStages: "Validate,Complete",
+        pageSize: 500,
+        page: 1,
+      })
+      setStatsProjects(result.projects)
+    } catch {
+      setStatsProjects([])
+    } finally {
+      setIsStatsLoading(false)
+    }
+  }, [])
 
   // Validation API state
   const [validationResponse, setValidationResponse] = useState<ValidationResponse | null>(null)
@@ -121,6 +213,30 @@ export default function XrapperPage() {
   const [refreshInterval, setRefreshInterval] = useState<NodeJS.Timeout | null>(null)
   const [pythonServiceConnected, setPythonServiceConnected] = useState<boolean | null>(null)
   const validationApi = useValidationApi()
+
+  const isValidationConflictError = (err: unknown) => {
+    const msg = err instanceof Error ? err.message : asString(err)
+    return msg.includes("409") || msg.toLowerCase().includes("already in progress")
+  }
+
+  const startValidationRequest = (payload: ValidationRequest) => {
+    const pending = beginValidateSyncRequest(payload)
+    if (pending === null) {
+      setValidationError("A validation is already running. Please wait until it finishes.")
+      return false
+    }
+    setValidationError(null)
+    pending.catch((err: unknown) => {
+      if (isValidationConflictError(err)) {
+        setValidationError(
+          "A validation run is already in progress. Wait for it to finish before starting another.",
+        )
+      } else {
+        setValidationError(err instanceof Error ? err.message : "Validation failed")
+      }
+    })
+    return true
+  }
 
   // Helper function to normalize URL input
   const normalizeUrl = (input: string): string => {
@@ -136,16 +252,25 @@ export default function XrapperPage() {
     
     // Add https:// if no protocol specified
     if (!trimmed.startsWith('http://') && !trimmed.startsWith('https://')) {
-      return `https://${trimmed}`;
+      trimmed = `https://${trimmed}`;
     }
-    
-    return trimmed;
-  };
 
-  // Helper function to display normalized URL preview
-  const getUrlPreview = (input: string): string => {
-    if (!input) return '';
-    return normalizeUrl(input);
+    try {
+      const u = new URL(trimmed);
+      const host = u.hostname.toLowerCase();
+      if (!host.startsWith('www.')) {
+        const labels = host.split('.');
+        const compoundSuffixes = new Set([
+          'co.uk','com.au','co.in','com.sg','com.hk','com.vn','com.kh','com.my','co.nz','com.ph','com.id'
+        ]);
+        if (labels.length === 2 || (labels.length === 3 && compoundSuffixes.has(`${labels[1]}.${labels[2]}`))) {
+          u.hostname = `www.${host}`;
+        }
+      }
+      return u.toString();
+    } catch {
+      return trimmed;
+    }
   };
 
   const refreshValidationData = async () => {
@@ -162,68 +287,36 @@ export default function XrapperPage() {
     }
   }
 
-  // Helper function to filter eligible projects for Xrapper
-  const filterEligibleProjects = (fetchedProjects: Project[]) => {
-    return fetchedProjects.filter(project => {
-      const isEligible = project.stage === "Deploy" || project.stage === "Complete";
-      console.log(`Project ${project.id} (${project.name}): stage=${project.stage}, eligible=${isEligible}`);
-      return isEligible;
-    });
-  };
-
-  // Helper function to log projects data
-  const logProjectsData = (projects: Project[], label: string) => {
-    console.log(label, projects.map(p => ({ id: p.id, name: p.name, stage: p.stage, status: p.status })));
-  };
-
-  // Helper function to log eligible projects
-  const logEligibleProjects = (projects: Project[]) => {
-    console.log('✅ Xrapper eligible projects (same as Auto-Tag):', projects.map(p => ({ id: p.id, name: p.name, stage: p.stage })));
-  };
-
-  // Helper function to fetch and process projects
-  const fetchAndProcessProjects = async () => {
-    console.log('🔄 Fetching projects for Xrapper dashboard...');
-    const fetchedProjects = await getProjects();
-    logProjectsData(fetchedProjects, '📋 All fetched projects:');
-    
-    const xrapperEligibleProjects = filterEligibleProjects(fetchedProjects);
-    logEligibleProjects(xrapperEligibleProjects);
-    setProjects(xrapperEligibleProjects);
-  };
-
-  // Helper function to refresh projects (used in broadcast listener)
-  const refreshProjectsData = async () => {
-    const fetchedProjects = await getProjects();
-    logProjectsData(fetchedProjects, '📋 Refreshed projects:');
-    
-    const xrapperEligibleProjects = filterEligibleProjects(fetchedProjects);
-    console.log('✅ Updated Xrapper eligible projects (same as Auto-Tag):', xrapperEligibleProjects.map(p => ({ id: p.id, name: p.name, stage: p.stage })));
-    setProjects(xrapperEligibleProjects);
-  };
-
-  // Helper function to handle broadcast messages
-  const handleBroadcastMessage = (event: MessageEvent) => {
-    console.log('📡 Xrapper dashboard received broadcast:', event.data);
-    if (event.data.type === 'PROJECT_STATUS_UPDATED') {
-      console.log('🔄 Refreshing Xrapper dashboard due to status update...');
-      refreshProjectsData();
-      // Also refresh validated projects count
-      getXrapperValidatedProjectsCount().then(setValidatedProjectsCount);
+  const fetchValidationCounts = useCallback(async () => {
+    try {
+      const counts = await getXrapperValidatedProjectsCount();
+      setValidationInitiatedCount(counts.validation_initiated_count ?? 0);
+      setValidatedProjectsCount(counts.validated_projects_count ?? 0);
+    } finally {
+      setIsCountsLoading(false)
     }
-  };
+  }, []);
+
+  const refreshProjectsData = useCallback(async () => {
+    await Promise.all([fetchProjectsPage(), fetchStatsProjects(), fetchValidationCounts()])
+  }, [fetchProjectsPage, fetchStatsProjects, fetchValidationCounts])
+
+  const handleBroadcastMessage = useCallback((event: MessageEvent) => {
+    if (event.data.type === 'PROJECT_STATUS_UPDATED') {
+      refreshProjectsData().catch(() => {})
+    }
+  }, [refreshProjectsData]);
 
   useEffect(() => {
-    fetchAndProcessProjects();
+    fetchProjectsPage().catch(() => {})
+  }, [fetchProjectsPage])
+
+  useEffect(() => {
+    fetchStatsProjects().catch(() => {})
     setCurrentMainStep("xrapper");
     setCurrentSubStep("run-xrapper");
-    // Fetch validated projects count
-    const fetchValidatedCount = async () => {
-      const count = await getXrapperValidatedProjectsCount();
-      setValidatedProjectsCount(count);
-    };
-    fetchValidatedCount();
-  }, []);
+    fetchValidationCounts().catch(() => {});
+  }, [fetchStatsProjects, fetchValidationCounts, setCurrentMainStep, setCurrentSubStep]);
 
   // Separate effect for testing Python connection when validationApi is ready
   useEffect(() => {
@@ -237,7 +330,7 @@ export default function XrapperPage() {
       try {
         const isConnected = await validationApi.testConnection();
         setPythonServiceConnected(isConnected);
-        console.log('✅ Python service connection test result:', isConnected);
+        console.log(' Python service connection test result:', isConnected);
       } catch (error) {
         console.error('❌ Python service connection test failed:', error);
         setPythonServiceConnected(false);
@@ -255,7 +348,7 @@ export default function XrapperPage() {
     return () => {
       channel.close();
     };
-  }, []);
+  }, [handleBroadcastMessage]);
 
   // Cleanup refresh interval on unmount
   useEffect(() => {
@@ -266,196 +359,163 @@ export default function XrapperPage() {
     };
   }, [refreshInterval]);
 
-  const filteredAndSortedProjects = useMemo(() => {
-    let currentProjects = [...projects]
+  const uniqueIndustries = useMemo(() => {
+    const values = projects.map((p) => p.industry).filter((industry): industry is string => Boolean(industry))
+    if (filterIndustry) values.push(filterIndustry)
+    return [...new Set(values)]
+  }, [projects, filterIndustry])
+  const uniquePlatforms = useMemo(() => {
+    const values = projects.map((p) => p.platform).filter(Boolean)
+    if (filterPlatform) values.push(filterPlatform)
+    return [...new Set(values)]
+  }, [projects, filterPlatform])
+  const uniqueTools = useMemo(() => {
+    const values = projects.map((p) => p.analyticsTool).filter(Boolean)
+    if (filterTool) values.push(filterTool)
+    return [...new Set(values)]
+  }, [projects, filterTool])
+  const uniqueStages = PROJECT_STAGES
+  const uniqueStatuses = VALIDATE_STATUSES
 
-    // Apply search term
-    if (searchTerm) {
-      currentProjects = currentProjects.filter(
-        (project) =>
-          project.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-          project.domain.toLowerCase().includes(searchTerm.toLowerCase()) ||
-          project.analyticsTool.toLowerCase().includes(searchTerm.toLowerCase()),
-      )
-    }
+  const dashboardStats = useMemo(() => {
+    const now = new Date()
+    const monthStart = new Date(now.getFullYear(), now.getMonth(), 1)
 
-    // Apply filters
-    if (filterIndustry) {
-      currentProjects = currentProjects.filter((project) => project.industry === filterIndustry)
-    }
-    if (filterPlatform) {
-      currentProjects = currentProjects.filter((project) => project.platform === filterPlatform)
-    }
-    if (filterTool) {
-      currentProjects = currentProjects.filter((project) => project.analyticsTool === filterTool)
-    }
-    if (filterStage) {
-      currentProjects = currentProjects.filter((project) => project.stage === filterStage)
-    }
-    if (filterStatus) {
-      currentProjects = currentProjects.filter((project) => project.status === filterStatus)
-    }
+    const validated = statsProjects.filter((p) => getValidateStatus(p.validateStatus) === "Validated")
+    const inProgress = statsProjects.filter((p) => getValidateStatus(p.validateStatus) === "In Progress")
+    const actionNeeded = statsProjects.filter(
+      (p) => p.stage === "Validate" && getValidateStatus(p.validateStatus) === "In Progress"
+    )
 
-    // Apply sort
-    if (sortOrder === "newest") {
-      currentProjects.sort((a, b) => new Date(b.createdDate).getTime() - new Date(a.createdDate).getTime())
-    } else if (sortOrder === "oldest") {
-      currentProjects.sort((a, b) => new Date(a.createdDate).getTime() - new Date(b.createdDate).getTime())
+    const validatedThisMonth = validated.filter((p) => {
+      if (!p.createdDate) return false
+      return new Date(p.createdDate) >= monthStart
+    }).length
+
+    return {
+      validated: validated.length,
+      validatedThisMonth,
+      inProgress: inProgress.length,
+      actionNeeded: actionNeeded.length,
     }
+  }, [statsProjects])
 
-    return currentProjects
-  }, [projects, searchTerm, filterIndustry, filterPlatform, filterTool, filterStage, filterStatus, sortOrder])
+  const validateActionButtonClass =
+    "border-primary/30 text-primary hover:bg-primary/5 hover:text-primary disabled:opacity-50"
 
-  // Extract unique values for filter options
-  const uniqueIndustries = useMemo(() => [...new Set(projects.map((p) => p.industry).filter((industry): industry is string => Boolean(industry)))], [projects])
-  const uniquePlatforms = useMemo(() => [...new Set(projects.map((p) => p.platform))], [projects])
-  const uniqueTools = useMemo(() => [...new Set(projects.map((p) => p.analyticsTool))], [projects])
-  const uniqueStages = useMemo(() => [...new Set(projects.map((p) => p.stage))], [projects])
-  const uniqueStatuses = useMemo(() => [...new Set(projects.map((p) => p.status))], [projects])
-
-  // Find a project to use for the "Run Xrapper" button, e.g., the first one
-  const defaultProjectId = projects.length > 0 ? projects[0].id : null
-
-  const handleProceedXrapper = async () => {
-    if (defaultProjectId) {
-      try {
-        setValidationError(null)
-        setShowValidationResults(false)
-        setValidationResponse(null)
-        setValidationResults(null)
-        setValidationLogs(null)
-        // Store project info for results page
-        sessionStorage.setItem("xrapper_project_id", String(defaultProjectId));
-        sessionStorage.setItem("xrapper_project_name", domainInput || `Project ${defaultProjectId}`);
-        if (domainInput) {
-          sessionStorage.setItem("xrapper_project_domain", domainInput);
-        }
-        // Call the validation API (fire and forget)
-        const normalizedUrl = normalizeUrl(domainInput);
-        const validationPayload = {
-          project_id: defaultProjectId,
-          website_url: normalizedUrl || undefined,
-          headless: true
-        }
-        ValidationApi.validateSync(validationPayload)
-        router.push('/xrapper/results')
-        setIsRunXrapperModalOpen(false)
-      } catch (error) {
-        setValidationError(error instanceof Error ? error.message : 'Validation failed')
-      }
-    }
+  const toggleStatusFilter = (status: string) => {
+    setFilterStatus((prev) => (prev === status ? "" : status))
+    setCurrentPage(1)
   }
 
-  // Calculate paginated projects
-  const paginatedProjects = useMemo(() => {
-    const startIdx = (currentPage - 1) * pageSize;
-    return filteredAndSortedProjects.slice(startIdx, startIdx + pageSize);
-  }, [filteredAndSortedProjects, currentPage, pageSize]);
-
-  // Calculate total pages
-  const totalPages = Math.ceil(filteredAndSortedProjects.length / pageSize) || 1;
-
-  // Reset to first page if filters/search change and current page is out of range
-  useEffect(() => {
-    if (currentPage > totalPages) {
-      setCurrentPage(1);
-    }
-  }, [filteredAndSortedProjects, totalPages]);
-
   return (
-    <div className="flex-1 space-y-4 p-4 md:p-8 pt-6">
-      <div className="flex items-center justify-between space-y-2">
-      <div className="space-y-1">
-        <div className="flex items-center space-x-4">
-          <div>
-            <h2 className="text-3xl font-bold tracking-tight">Validate Dashboard</h2>
-          </div>
-          {pythonServiceConnected !== null && (
-            <div className="flex items-center space-x-2">
-              <div className={`w-2 h-2 rounded-full ${pythonServiceConnected ? 'bg-green-500' : 'bg-red-500'}`}></div>
-              <span className="text-sm text-muted-foreground">
-                Validation: {pythonServiceConnected ? 'Activated' : 'Deactivated'}
-              </span>
-            </div>
-          )}
-        </div>
-        <p className="text-sm text-muted-foreground">Ensure all tags fire correctly for clean, reliable data</p>
-        </div>
-        <div className="flex items-center space-x-2">
-          {defaultProjectId && (
-            <Dialog open={isRunXrapperModalOpen} onOpenChange={setIsRunXrapperModalOpen}>
-              <DialogTrigger asChild>
-                <Button>
-                  <Play className="mr-2 h-4 w-4" />
-                  Run Validation
-                </Button>
-              </DialogTrigger>
-              <DialogContent className="sm:max-w-[425px]">
-                <DialogHeader>
-                  <DialogTitle>Run Validate Process</DialogTitle>
-                  <DialogDescription>
-                    Upload your data layer and provide the domain to start the validation.
-                  </DialogDescription>
-                </DialogHeader>
-                <div className="grid gap-4 py-4">
-                  <div className="space-y-2">
-                    <Label htmlFor="dataLayerUpload">Upload Data Layer</Label>
-                    <Input
-                      id="dataLayerUpload"
-                      type="file"
-                      onChange={(e) => setDataLayerFile(e.target.files ? e.target.files[0] : null)}
-                    />
-                    {dataLayerFile && <p className="text-sm text-muted-foreground">Selected: {dataLayerFile.name}</p>}
-                  </div>
-                  <div className="space-y-2">
-                    <Label htmlFor="domainInput">Give Domain</Label>
-                    <Input
-                      id="domainInput"
-                      placeholder="xerabank.xerago.com or https://your-website.com"
-                      value={domainInput}
-                      onChange={(e) => setDomainInput(e.target.value)}
-                    />
-                    {domainInput && (
-                      <p className="text-sm text-muted-foreground">
-                        Will validate: <span className="font-mono text-blue-600">{getUrlPreview(domainInput)}</span>
-                      </p>
-                    )}
-                  </div>
-                </div>
-                <div className="flex justify-end">
-                  <Button 
-                    onClick={handleProceedXrapper} 
-                    disabled={pythonServiceConnected === false}
-                  >
-                    Validate
-                  </Button>
-                </div>
-              </DialogContent>
-            </Dialog>
-          )}
-        </div>
-      </div>
+    <div className="flex-1 space-y-6 overflow-x-hidden p-4 pt-6 md:p-8 max-w-full">
+      <h2 className="text-xl font-bold tracking-tight text-[#202124] md:text-2xl">
+        Validate Dashboard
+      </h2>
 
       {/* Stats Summary */}
-      <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">Projects Validated</CardTitle>
-            <CheckCircle className="h-7 w-7 text-[rgba(41,44,137,1)]" />
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold">
-              {validatedProjectsCount}
-            </div>
-          </CardContent>
-        </Card>
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-4">
+        <button
+          type="button"
+          className={cn(
+            "flex h-[130px] flex-col rounded-xl border border-transparent p-5 text-left transition-all hover:shadow-md",
+            "bg-[#E9F8EF]",
+            filterStatus === "Validated" && "ring-2 ring-[#198754]"
+          )}
+          onClick={() => toggleStatusFilter("Validated")}
+        >
+          <div className="flex items-center justify-between">
+            <span className="text-sm font-bold leading-5 text-[#202124]">Projects Validated</span>
+            <CheckCircle className="h-6 w-6 text-[#198754]" strokeWidth={1.5} />
+          </div>
+          <StatCardValue
+            isLoading={isCountsLoading}
+            value={validatedProjectsCount}
+            className="mt-3 text-3xl font-extrabold leading-tight text-[#202124]"
+          />
+          <p className="mt-1 text-xs font-medium text-[#198754]">
+            {dashboardStats.validatedThisMonth > 0
+              ? `+${dashboardStats.validatedThisMonth} this month`
+              : "this month"}
+          </p>
+        </button>
+
+        <div
+          className={cn(
+            "flex h-[130px] flex-col rounded-xl border border-transparent p-5 text-left",
+            "bg-[#EEF3FF]"
+          )}
+        >
+          <div className="flex items-center justify-between">
+            <span className="text-sm font-bold leading-5 text-[#202124]">Validation Initiated</span>
+            <Play className="h-6 w-6 text-[#4F7FFF]" strokeWidth={1.5} />
+          </div>
+          <StatCardValue
+            isLoading={isCountsLoading}
+            value={validationInitiatedCount}
+            className="mt-3 text-3xl font-extrabold leading-tight text-[#202124]"
+          />
+          <p className="mt-1 text-xs font-medium text-[#5F6368]">total runs</p>
+        </div>
+
+        <button
+          type="button"
+          className={cn(
+            "flex h-[130px] flex-col rounded-xl border border-transparent p-5 text-left transition-all hover:shadow-md",
+            "bg-[#F3F4F4]",
+            filterStatus === "In Progress" && "ring-2 ring-[#4F7FFF]"
+          )}
+          onClick={() => toggleStatusFilter("In Progress")}
+        >
+          <div className="flex items-center justify-between">
+            <span className="text-sm font-bold leading-5 text-[#202124]">Yet to Validate</span>
+            <Clock className="h-6 w-6 text-[#6B7280]" strokeWidth={1.5} />
+          </div>
+          <StatCardValue
+            isLoading={isStatsLoading}
+            value={dashboardStats.inProgress}
+            className="mt-3 text-3xl font-extrabold leading-tight text-[#202124]"
+          />
+          <p className="mt-1 text-xs font-medium text-[#5F6368]">in queue</p>
+        </button>
+
+        <button
+          type="button"
+          className={cn(
+            "flex h-[130px] flex-col rounded-xl border border-[#D1D5DB] bg-white p-5 text-left transition-all hover:shadow-md",
+            filterStage === "Validate" && filterStatus === "In Progress" && "ring-2 ring-[#DC3545]"
+          )}
+          onClick={() => {
+            const isActive = filterStage === "Validate" && filterStatus === "In Progress"
+            if (isActive) {
+              setFilterStage("")
+              setFilterStatus("")
+            } else {
+              setFilterStage("Validate")
+              setFilterStatus("In Progress")
+            }
+            setCurrentPage(1)
+          }}
+        >
+          <div className="flex items-center justify-between">
+            <span className="text-sm font-bold leading-5 text-[#202124]">Action Needed</span>
+            <AlertTriangle className="h-6 w-6 text-[#F59E0B]" strokeWidth={1.5} />
+          </div>
+          <StatCardValue
+            isLoading={isStatsLoading}
+            value={dashboardStats.actionNeeded}
+            className="mt-3 text-3xl font-extrabold leading-tight text-[#202124]"
+          />
+          <p className="mt-1 text-xs font-medium text-[#DC3545]">needs review</p>
+        </button>
       </div>
 
       {/* Validation Results Section */}
       {showValidationResults && (
         <div className="space-y-4">
           <div className="flex items-center justify-between">
-            <h3 className="text-2xl font-semibold tracking-tight">Validation Results</h3>
+            <h3 className="text-lg font-semibold tracking-tight">Validation Results</h3>
             <div className="flex items-center gap-2">
               <Button 
                 variant="outline" 
@@ -498,19 +558,19 @@ export default function XrapperPage() {
                     <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
                       <div className="space-y-2">
                         <p className="text-sm font-medium text-muted-foreground">Status</p>
-                        <p className="text-2xl font-bold">{validationResponse.validation_summary.status}</p>
+                        <p className="text-xl font-bold">{validationResponse.validation_summary.status}</p>
                       </div>
                       <div className="space-y-2">
                         <p className="text-sm font-medium text-muted-foreground">Total Pages</p>
-                        <p className="text-2xl font-bold">{validationResponse.validation_summary.total_pages}</p>
+                        <p className="text-xl font-bold">{validationResponse.validation_summary.total_pages}</p>
                       </div>
                       <div className="space-y-2">
                         <p className="text-sm font-medium text-muted-foreground">Scanned Pages</p>
-                        <p className="text-2xl font-bold">{validationResponse.validation_summary.scanned_pages}</p>
+                        <p className="text-xl font-bold">{validationResponse.validation_summary.scanned_pages}</p>
                       </div>
                       <div className="space-y-2">
                         <p className="text-sm font-medium text-muted-foreground">Execution Time</p>
-                        <p className="text-2xl font-bold">{validationResponse.validation_summary.execution_time}</p>
+                        <p className="text-xl font-bold">{validationResponse.validation_summary.execution_time}</p>
                       </div>
                     </div>
                   )}
@@ -600,20 +660,20 @@ export default function XrapperPage() {
                 <CardContent>
                   {validationResults ? (
                     <div className="space-y-4">
-                      {validationResults.results.summary && (
+                      {validationResults.summary && (
                         <div>
                           <h4 className="font-semibold mb-2">Summary</h4>
                           <pre className="bg-muted p-4 rounded-lg overflow-auto text-sm">
-                            {JSON.stringify(validationResults.results.summary, null, 2)}
+                            {JSON.stringify(validationResults.summary, null, 2)}
                           </pre>
                         </div>
                       )}
                       
-                      {validationResults.results.errors && (
+                      {validationResults.errors && (
                         <div>
                           <h4 className="font-semibold mb-2">Errors</h4>
                           <pre className="bg-muted p-4 rounded-lg overflow-auto text-sm">
-                            {JSON.stringify(validationResults.results.errors, null, 2)}
+                            {JSON.stringify(validationResults.errors, null, 2)}
                           </pre>
                         </div>
                       )}
@@ -687,7 +747,11 @@ export default function XrapperPage() {
             <Button 
               className="mt-4" 
               variant="outline"
-              onClick={() => setValidationError(null)}
+              onClick={() => {
+                console.info("Validation error dismiss: redirecting to validate log page")
+                setValidationError(null)
+                navigate("/validate/results")
+              }}
             >
               Dismiss
             </Button>
@@ -732,18 +796,19 @@ export default function XrapperPage() {
       )}
 
       {/* Projects List */}
-      <div className="space-y-4">
-        <div className="flex flex-col sm:flex-row items-center justify-between gap-2">
-          <div className="space-y-1">
-            <h3 className="text-2xl font-semibold tracking-tight">Projects</h3>
-          </div>
-          <div className="flex items-center gap-2 w-full sm:w-auto">
-            <div className="relative flex-1">
-              <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
+      <div className="website-list-panel space-y-4">
+        <div className="flex flex-col items-start justify-between gap-3 sm:flex-row sm:items-center">
+          <h3 className="text-base font-semibold text-[#202124]">Website Validation Results</h3>
+          <div className="flex w-full items-center gap-2 sm:w-auto">
+            <div className="relative min-w-[200px] flex-1 sm:w-[240px] sm:flex-none">
+              <Search
+                className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#9AA0A6]"
+                strokeWidth={1.5}
+              />
               <Input
                 type="search"
                 placeholder="Search projects..."
-                className="w-full rounded-lg bg-background pl-8"
+                className="h-10 w-full rounded-lg border-[#E8ECEF] bg-white pl-9 text-[13px] shadow-none placeholder:text-[#9AA0A6] focus-visible:ring-1 focus-visible:ring-primary/20"
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
               />
@@ -751,8 +816,12 @@ export default function XrapperPage() {
 
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <Button variant="outline" size="icon" className="shrink-0">
-                  <Filter className="h-4 w-4" />
+                <Button
+                  variant="outline"
+                  size="icon"
+                  className="h-10 w-10 shrink-0 rounded-lg border-[#E8ECEF] bg-white shadow-none"
+                >
+                  <Filter className="h-4 w-4 text-[#5F6368]" strokeWidth={1.5} />
                   <span className="sr-only">Filter projects</span>
                 </Button>
               </DropdownMenuTrigger>
@@ -797,7 +866,7 @@ export default function XrapperPage() {
                       <DropdownMenuRadioItem value="">All</DropdownMenuRadioItem>
                       {uniqueTools.map((tool) => (
                         <DropdownMenuRadioItem key={tool} value={tool}>
-                          {tool}
+                          {displayAnalyticsToolLabel(tool)}
                         </DropdownMenuRadioItem>
                       ))}
                     </DropdownMenuRadioGroup>
@@ -838,8 +907,12 @@ export default function XrapperPage() {
 
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <Button variant="outline" size="icon" className="shrink-0">
-                  <ArrowDownWideNarrow className="h-4 w-4" />
+                <Button
+                  variant="outline"
+                  size="icon"
+                  className="h-10 w-10 shrink-0 rounded-lg border-[#E8ECEF] bg-white shadow-none"
+                >
+                  <ArrowDownWideNarrow className="h-4 w-4 text-[#5F6368]" strokeWidth={1.5} />
                   <span className="sr-only">Sort projects</span>
                 </Button>
               </DropdownMenuTrigger>
@@ -854,35 +927,83 @@ export default function XrapperPage() {
             </DropdownMenu>
           </div>
         </div>
-        <div className="rounded-md border">
+        <div className="overflow-x-auto rounded-lg border border-[#D1D5DB] bg-white">
           <Table>
             <TableHeader>
-              <TableRow>
-                <TableHead>Project Name</TableHead>
-                <TableHead>Analytics Tool</TableHead>
-                <TableHead>Platform</TableHead>
-                <TableHead>Industry</TableHead>
-                <TableHead>Status</TableHead>
-                <TableHead>Created Date</TableHead>
-                <TableHead>Actions</TableHead>
+              <TableRow className="border-b border-[#D1D5DB] hover:bg-transparent">
+                <TableHead className="dashboard-table-head px-5 py-3.5 text-left font-semibold">Project Name</TableHead>
+                <TableHead className="dashboard-table-head px-5 py-3.5 text-left font-semibold">Analytics Tool</TableHead>
+                <TableHead className="dashboard-table-head px-5 py-3.5 text-left font-semibold">Platform</TableHead>
+                <TableHead className="dashboard-table-head px-5 py-3.5 text-left font-semibold">Industry</TableHead>
+                <TableHead className="dashboard-table-head px-5 py-3.5 text-left font-semibold">Status</TableHead>
+                <TableHead className="dashboard-table-head px-5 py-3.5 text-left font-semibold">Created Date</TableHead>
+                <TableHead className="dashboard-table-head px-5 py-3.5 text-center font-semibold">Result</TableHead>
+                <TableHead className="dashboard-table-head px-5 py-3.5 text-center font-semibold">Actions</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
-              {paginatedProjects.map((project) => (
-                <TableRow key={project.id}>
-                  <TableCell className="font-medium">{project.name}</TableCell>
-                  <TableCell>{project.analyticsTool}</TableCell>
-                  <TableCell>{project.platform}</TableCell>
-                  <TableCell>{project.industry}</TableCell>
-                  <TableCell>
-                    <Badge className={getStatusColor(project.status)}>{project.status}</Badge>
+              {isProjectsLoading && (
+                <TableRow>
+                  <TableCell colSpan={8} className="text-center py-8 text-muted-foreground">
+                    Loading projects...
                   </TableCell>
-                  <TableCell>{project.createdDate}</TableCell>
-                  <TableCell>
-                    <div className="flex items-center space-x-2">
+                </TableRow>
+              )}
+              {!isProjectsLoading && projects.length === 0 && (
+                <TableRow>
+                  <TableCell colSpan={8} className="text-center py-8 text-muted-foreground">
+                    No projects found
+                  </TableCell>
+                </TableRow>
+              )}
+              {!isProjectsLoading && projects.length > 0 &&
+                projects.map((project) => (
+                  <TableRow key={project.id} className="border-b border-[#E8ECEF] hover:bg-[#F8F9FA]">
+                    <TableCell className="px-5 py-3.5 font-medium text-[#202124]">{project.name}</TableCell>
+                    <TableCell className="px-5 py-3.5 text-left text-[13px] text-[#5F6368]">
+                      {displayAnalyticsToolLabel(project.analyticsTool)}
+                    </TableCell>
+                    <TableCell className="px-5 py-3.5 text-left text-[13px] text-[#5F6368]">{project.platform}</TableCell>
+                    <TableCell className="px-5 py-3.5 text-left text-[13px] text-[#5F6368]">{project.industry}</TableCell>
+                    <TableCell className="px-5 py-3.5 text-left">
+                      <Badge className={getStatusColor(getValidateStatus(project.validateStatus))}>
+                        {getValidateStatus(project.validateStatus)}
+                      </Badge>
+                    </TableCell>
+                    <TableCell className="px-5 py-3.5 text-left text-[13px] text-[#5F6368]">{project.createdDate}</TableCell>
+                    <TableCell className="px-5 py-3.5 text-center">
+                      {project.validateStatus === 100 ? (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          className="h-8 w-8 p-0 text-primary"
+                          title="View validation result"
+                          onClick={() => {
+                            setValidationError(null)
+                            sessionStorage.setItem("xrapper_project_id", asString(project.id))
+                            sessionStorage.setItem("xrapper_project_name", project.name)
+                            if (project.domain) {
+                              sessionStorage.setItem("xrapper_project_domain", project.domain)
+                            }
+                            sessionStorage.setItem("xrapper_view_only", "1")
+                            navigate("/validate/results")
+                          }}
+                        >
+                          <Eye className="h-4 w-4" />
+                          <span className="sr-only">View</span>
+                        </Button>
+                      ) : (
+                        <span className="text-sm text-muted-foreground">--</span>
+                      )}
+                    </TableCell>
+                    <TableCell className="px-5 py-3.5 text-center">
+                      {isViewerRole(getStoredUserRole()) ? (
+                        <span className="text-sm text-muted-foreground">--</span>
+                      ) : (
                       <Button
-                        variant="link"
-                        className="p-0 h-auto"
+                        size="sm"
+                        variant="outline"
+                        className={cn("w-[95px] justify-center", validateActionButtonClass)}
                         onClick={async () => {
                           try {
                             setValidationError(null)
@@ -890,48 +1011,51 @@ export default function XrapperPage() {
                             setValidationResponse(null)
                             setValidationResults(null)
                             setValidationLogs(null)
-                            // Store project info for results page
-                            sessionStorage.setItem("xrapper_project_id", String(project.id));
+                            sessionStorage.setItem("xrapper_project_id", asString(project.id));
                             sessionStorage.setItem("xrapper_project_name", project.name);
                             if (project.domain) {
                               sessionStorage.setItem("xrapper_project_domain", project.domain);
                             }
-                            // Call the validation API (fire and forget)
+                            sessionStorage.removeItem("xrapper_view_only")
                             const normalizedProjectUrl = normalizeUrl(project.domain || '');
                             const validationPayload = {
                               project_id: project.id,
                               website_url: normalizedProjectUrl || undefined,
-                              headless: true
+                              headless: false,
+                              validation_type: analyticsToolToValidationType(project.analyticsTool),
                             }
-                            ValidationApi.validateSync(validationPayload)
-                            router.push('/xrapper/results')
+                            if (!startValidationRequest(validationPayload)) return
+                            navigate('/validate/results')
                           } catch (error) {
                             setValidationError(error instanceof Error ? error.message : 'Validation failed')
                           }
                         }}
                         disabled={pythonServiceConnected === false}
                       >
+                        <Play className="mr-1 h-4 w-4" aria-hidden />
                         Validate
                       </Button>
-                    </div>
-                  </TableCell>
-                </TableRow>
-              ))}
+                      )}
+                    </TableCell>
+                  </TableRow>
+                ))}
             </TableBody>
           </Table>
         </div>
         {/* Pagination Controls */}
-        <ProjectPagination
-          currentPage={currentPage}
-          totalPages={totalPages}
-          totalCount={filteredAndSortedProjects.length}
-          pageSize={pageSize}
-          onPageChange={setCurrentPage}
-          onPageSizeChange={(size) => {
-            setPageSize(size);
-            setCurrentPage(1); // Reset to first page on page size change
-          }}
-        />
+        {!isProjectsLoading && totalCount > 0 && (
+          <ProjectPagination
+            currentPage={currentPage}
+            totalPages={totalPages}
+            totalCount={totalCount}
+            pageSize={pageSize}
+            onPageChange={setCurrentPage}
+            onPageSizeChange={(size) => {
+              setPageSize(size);
+              setCurrentPage(1); // Reset to first page on page size change
+            }}
+          />
+        )}
       </div>
     </div>
   )

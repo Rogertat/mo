@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { useParams, useSearchParams } from "next/navigation";
+import { useEffect, useMemo, useState } from "react";
+import { useRegionalTime } from "@/context/regional-time-context";
+import { Link, useParams, useSearchParams, useNavigate } from "react-router-dom";
 import {
   Card,
   CardContent,
@@ -10,8 +11,10 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Progress } from "@/components/ui/progress";
 import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
 import {
   CheckCircle,
   AlertTriangle,
@@ -20,14 +23,17 @@ import {
   Copy,
   ArrowLeft,
 } from "lucide-react";
-import { toast } from "@/hooks/use-toast";
+import { toast } from "@/components/ui/use-toast";
 import {
   getImplementationStatus,
   ImplementationStatus,
+  ImplementationStep,
   pollImplementationStatus,
   PollImplementationResponse,
+  fetchActiveImplementations,
 } from "@/lib/api/autotag-api";
-import Link from "next/link";
+import { isStepMocked, MOCK_BADGE_LABEL } from "@/lib/deploy-step-view";
+import { deployBannerState } from "@/lib/aep-preflight-banner";
 import { Label } from "@/components/ui/label";
 import {
   Dialog,
@@ -38,6 +44,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { useProgress } from "@/context/progress-context";
+import { updateProjectStatus } from "@/app/actions";
 
 interface ProcessStatus {
   status:
@@ -56,6 +63,8 @@ interface ProcessStatus {
   };
   logs: Log[];
   error?: string;
+  currentStep?: number;
+  totalSteps?: number;
 }
 
 interface Log {
@@ -65,9 +74,19 @@ interface Log {
 }
 
 export default function AutoTagProcessPage() {
+  const { formatTime } = useRegionalTime();
   const { id } = useParams();
-  const searchParams = useSearchParams();
+  const [searchParams] = useSearchParams();
+  const navigate = useNavigate();
   const implementationId = searchParams.get("implementationId");
+
+  const projectId = useMemo(() => {
+    if (typeof id === "string") {
+      const parsed = Number(id);
+      return Number.isFinite(parsed) ? parsed : null;
+    }
+    return null;
+  }, [id]);
 
   const [status, setStatus] = useState<ProcessStatus>({
     status: "pending",
@@ -87,6 +106,19 @@ export default function AutoTagProcessPage() {
   const [error, setError] = useState<string | null>(null);
   const [isCompleted, setIsCompleted] = useState(false);
   const [embedCode, setEmbedCode] = useState<string>("");
+  const [aepDatastreamDev, setAepDatastreamDev] = useState<string>(() => {
+    if (typeof window === "undefined") return "";
+    return sessionStorage.getItem("aep_datastream_dev") ?? "";
+  });
+  const [aepDatastreamStaging, setAepDatastreamStaging] = useState<string>(() => {
+    if (typeof window === "undefined") return "";
+    return sessionStorage.getItem("aep_datastream_staging") ?? "";
+  });
+  const [aepDatastreamProd, setAepDatastreamProd] = useState<string>(() => {
+    if (typeof window === "undefined") return "";
+    return sessionStorage.getItem("aep_datastream_prod") ?? "";
+  });
+  const [aepProceedToDatastream, setAepProceedToDatastream] = useState(false);
   const [pollData, setPollData] = useState<PollImplementationResponse | null>(
     null
   );
@@ -98,6 +130,29 @@ export default function AutoTagProcessPage() {
     setCurrentSubStep(isCompleted ? "paste-code" : "configure");
   }, [setCurrentMainStep, setCurrentSubStep, isCompleted]);
 
+  // Restore ?implementationId when user returns via /deploy/process/:id (e.g. configure "Create Deploy" or stale bookmark).
+  useEffect(() => {
+    if (implementationId || projectId == null) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const list = await fetchActiveImplementations();
+        const found = list.find((a) => a.project_id === projectId);
+        if (!cancelled && found) {
+          navigate(
+            `/deploy/process/${projectId}?implementationId=${encodeURIComponent(found.implementation_id)}`,
+            { replace: true }
+          );
+        }
+      } catch {
+        /* no-op: mock / empty flow below */
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [implementationId, projectId, navigate]);
+
   // Function to add logs
   const addLog = (level: string, message: string) => {
     const newLog: Log = {
@@ -105,7 +160,7 @@ export default function AutoTagProcessPage() {
       level,
       message,
     };
-    setLogs((prevLogs) => [...prevLogs, newLog]);
+    setLogs((prevLogs: Log[]) => [...prevLogs, newLog]);
   };
 
   // Helper function to check if a step is completed
@@ -114,7 +169,7 @@ export default function AutoTagProcessPage() {
       (step) =>
         step.name.toLowerCase().includes(stepName.toLowerCase()) &&
         step.status === "completed"
-    ) || false;
+    ) ?? false;
   };
 
   // Helper function to create process status
@@ -123,14 +178,75 @@ export default function AutoTagProcessPage() {
       status: response.status,
       error: response.error ?? "",
       progress: response.progress ?? 0,
+      currentStep: response.current_step ?? 0,
+      totalSteps: response.total_steps ?? 0,
       steps: {
         property_created: isStepCompleted(response.steps, "property"),
         extension_created: isStepCompleted(response.steps, "extension"),
         data_element_created: isStepCompleted(response.steps, "data element"),
         rules_created: isStepCompleted(response.steps, "rule"),
       },
-      logs: response.logs || [],
+      logs: response.logs ?? [],
     };
+  };
+
+  const renderBackendSteps = () => {
+    const steps = implementationStatus?.steps;
+    if (!steps || !Array.isArray(steps) || steps.length === 0) return null;
+
+    const banner = deployBannerState(undefined, steps);
+
+    return (
+      <>
+        {banner.show ? (
+          <Alert variant="warning" className="mb-3">
+            <AlertTriangle className="h-4 w-4" />
+            <AlertDescription>
+              <strong>{banner.title}.</strong> {banner.message}
+            </AlertDescription>
+          </Alert>
+        ) : null}
+        {steps.map((s) => {
+          const st = (s.status ?? "pending") as string;
+          const isDone = st === "completed";
+          const isErr = st === "error";
+          const Icon = (() => {
+            if (isDone) return CheckCircle
+            if (isErr) return AlertTriangle
+            return Clock
+          })()
+          const iconClass = (() => {
+            if (isDone) return "text-green-500"
+            if (isErr) return "text-red-500"
+            return "text-gray-400"
+          })()
+          return (
+            <div key={s.id || s.name} className="flex items-center gap-2">
+              <Icon className={`h-5 w-5 ${iconClass}`} />
+              <div className="flex-1">
+                <span className="inline-flex items-center gap-2">
+                  {s.name}
+                  {isStepMocked(s) ? (
+                    <Badge
+                      variant="inactive"
+                      size="sm"
+                      title="Simulated — AEP cloud step ran against the mock"
+                    >
+                      {MOCK_BADGE_LABEL}
+                    </Badge>
+                  ) : null}
+                </span>
+                {isErr && s.error ? (
+                  <div className="text-xs text-red-600 mt-1 break-words">
+                    {s.error}
+                  </div>
+                ) : null}
+              </div>
+            </div>
+          );
+        })}
+      </>
+    );
   };
 
   // Helper function to handle completion logic
@@ -144,6 +260,14 @@ export default function AutoTagProcessPage() {
       const headTagScripts = pollResponse.head_tag_scripts;
       if (headTagScripts?.development) {
         setEmbedCode(headTagScripts.development);
+      }
+
+      if (projectId !== null) {
+        try {
+          await updateProjectStatus(projectId, { tagxpert_status: 100 });
+        } catch (statusError) {
+          console.error("Failed to update TagXpert status:", statusError);
+        }
       }
     } catch (pollError) {
       console.warn("Could not poll for script data:", pollError);
@@ -206,6 +330,10 @@ export default function AutoTagProcessPage() {
   useEffect(() => {
     if (!implementationId || isCompleted || error) return;
 
+    // Run an immediate check so the UI updates right away,
+    // then continue polling every 3 seconds.
+    void monitorImplementation();
+
     const pollInterval = setInterval(monitorImplementation, 3000);
     return () => clearInterval(pollInterval);
   }, [implementationId, isCompleted, error]);
@@ -225,30 +353,30 @@ export default function AutoTagProcessPage() {
 
           // Simulate property creation
           await new Promise((resolve) => setTimeout(resolve, 3000));
-          addLog("SUCCESS", "✅ Property configuration ready (simulated)");
+          addLog("SUCCESS", " Property configuration ready (simulated)");
 
           // Simulate extension creation process
           addLog("INFO", "🔧 Simulating extension creation...");
           await new Promise((resolve) => setTimeout(resolve, 3000));
-          addLog("SUCCESS", "✅ Adobe Analytics Extension created (simulated)");
+          addLog("SUCCESS", " Adobe Analytics Extension created (simulated)");
           addLog(
             "SUCCESS",
-            "✅ Common Analytics Plugins Extension created (simulated)"
+            " Common Analytics Plugins Extension created (simulated)"
           );
           addLog(
             "SUCCESS",
-            "✅ Adobe Client Data Layer Extension created (simulated)"
+            " Adobe Client Data Layer Extension created (simulated)"
           );
 
           // Simulate data elements creation
           addLog("INFO", "📊 Simulating data elements creation...");
           await new Promise((resolve) => setTimeout(resolve, 3000));
-          addLog("SUCCESS", "✅ Data elements created (simulated)");
+          addLog("SUCCESS", " Data elements created (simulated)");
 
           // Simulate rules creation
           addLog("INFO", "📋 Simulating rules creation...");
           await new Promise((resolve) => setTimeout(resolve, 3000));
-          addLog("SUCCESS", "✅ Rules created (simulated)");
+          addLog("SUCCESS", " Rules created (simulated)");
 
           // Mark process as completed
           addLog(
@@ -297,11 +425,100 @@ export default function AutoTagProcessPage() {
   const handleProceedToXrapper = () => {
     setIsManualStepModalOpen(false);
     // Navigate to Xrapper page
-    window.location.href = "/xrapper";
+    window.location.href = "/validate";
   };
 
   // Function to render success screen
   const renderSuccessScreen = () => {
+    const isGtmImplementation =
+      typeof implementationId === "string" &&
+      implementationId.toLowerCase().startsWith("gtm_impl_");
+    const isAepWebSdkImplementation =
+      !!implementationStatus?.steps?.some((s: ImplementationStep) =>
+        String(s?.id ?? "")
+          .toLowerCase()
+          .includes("tenant_id")
+      ) ||
+      !!implementationStatus?.steps?.some((s: ImplementationStep) =>
+        String(s?.name ?? "").toLowerCase().includes("tenant id")
+      );
+
+    if (isGtmImplementation) {
+      const gtmResults = (implementationStatus as any)?.results ?? {};
+      const gtmDeployTypeLabel =
+        String(gtmResults?.deploy_type ?? "").toLowerCase() === "server"
+          ? "Server Side GTM Deploy"
+          : "Client Side GTM Deploy";
+      const tagsCreated = Number(gtmResults?.tags_count ?? 0);
+      const tagsUpdated = Number(gtmResults?.tags_updated ?? 0);
+      const triggersCreated = Number(gtmResults?.rules_count ?? 0);
+      const triggersUpdated = Number(gtmResults?.triggers_updated ?? 0);
+      const variablesCreated = Number(gtmResults?.data_elements_count ?? 0);
+      const variablesUpdated = Number(gtmResults?.variables_updated ?? 0);
+      const eventsCovered = Number(gtmResults?.events_covered ?? 0);
+      const isServerGtmSuccess =
+        String(gtmResults?.deploy_type ?? "").toLowerCase() === "server";
+
+      return (
+        <div className="flex flex-col items-center justify-center space-y-8 py-12">
+          <div className="flex flex-col items-center text-center space-y-4">
+            <CheckCircle className="h-16 w-16 text-green-500" />
+            <h2 className="text-2xl font-semibold text-green-500">
+              {gtmDeployTypeLabel} Completed Successfully
+            </h2>
+            <div className="text-gray-600 space-y-1">
+              {!isServerGtmSuccess ? (
+                <p className="text-lg">Events Covered: {eventsCovered}</p>
+              ) : (
+                <p className="text-lg">Server deploy: one custom trigger and one GA4 tag (sgtmgaaw).</p>
+              )}
+              <p className="text-lg">GA4 Tags - Created: {tagsCreated}, Updated: {tagsUpdated}</p>
+              <p className="text-lg">Triggers - Created: {triggersCreated}, Updated: {triggersUpdated}</p>
+              {isServerGtmSuccess ? (
+                <>
+                  <p className="text-lg">
+                    Custom variables - Created: {variablesCreated}, Updated: {variablesUpdated}
+                  </p>
+                  <p className="text-lg">
+                    Built-in variables enabled: Client Name, Visitor Region
+                  </p>
+                </>
+              ) : (
+                <p className="text-lg">Variables - Created: {variablesCreated}, Updated: {variablesUpdated}</p>
+              )}
+            </div>
+          </div>
+
+          <Card className="w-full max-w-3xl">
+            <CardHeader>
+              <CardTitle className="text-xl">Deployment Summary</CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-3 text-gray-700">
+              <p>Your {gtmDeployTypeLabel.toLowerCase()} flow has completed.</p>
+              <p>
+                {isServerGtmSuccess
+                  ? "Server container was verified (and tagging server URL applied when configured), then the server client, built-in variables (Client Name for the trigger filter, Visitor Region for the client region field), custom trigger, and a single Google Analytics: GA4 server tag; container version was created and published."
+                  : "Data layer variables, custom event triggers, an All Pages trigger, a Google Tag (googtag) base for your GA4 measurement ID, GA4 event tags (gaawe), and container version publish were applied per the configured GTM event contract."}
+              </p>
+            </CardContent>
+          </Card>
+
+          <div className="flex gap-4">
+            <Button asChild variant="outline">
+              <Link to={`/deploy`}>
+                <ArrowLeft className="mr-2 h-4 w-4" />
+                Back to Deploy
+              </Link>
+            </Button>
+            <Button onClick={() => navigate("/deploy")}>
+              <RefreshCw className="mr-2 h-4 w-4" />
+              Create New Deploy
+            </Button>
+          </div>
+        </div>
+      );
+    }
+
     // Get data elements and rules count from either poll data or implementation status
     const dataElementsCount = pollData?.data_elements_count ?? implementationStatus?.results?.data_elements_count ?? 0;
     const rulesCount = pollData?.rules_count ?? implementationStatus?.results?.rules_count ?? 0;
@@ -311,6 +528,153 @@ export default function AutoTagProcessPage() {
 
     // Only generate the script tag if a URL is available
     if (!minifiedScriptUrl) {
+      if (isAepWebSdkImplementation) {
+        const schemaStep = implementationStatus?.steps?.find(
+          (s: ImplementationStep) => String(s?.id ?? "").toLowerCase() === "schema"
+        );
+        const datasetStep = implementationStatus?.steps?.find(
+          (s: ImplementationStep) => String(s?.id ?? "").toLowerCase() === "dataset"
+        );
+        const schemaTitle = (schemaStep as any)?.result?.schema_title as string | undefined;
+        const datasetName = (datasetStep as any)?.result?.dataset_name as string | undefined;
+
+        if (!aepProceedToDatastream) {
+          return (
+            <div className="flex flex-col items-center justify-center space-y-8 py-12">
+              <div className="flex flex-col items-center text-center space-y-3">
+                <CheckCircle className="h-16 w-16 text-green-500" />
+                <h2 className="text-2xl font-semibold text-green-600">
+                  AEP Deploy Configured
+                </h2>
+                <p className="text-gray-600 max-w-2xl">
+                  Please configure datastreams manually in Adobe Experience Platform, then proceed to the next step to record your Dev/Staging/Prod datastream values here.
+                </p>
+              </div>
+
+              <Card className="w-full max-w-3xl">
+                <CardHeader>
+                  <CardTitle className="text-xl">Steps to Create Datastrem</CardTitle>
+                  <CardDescription>
+                    In AEP, create/verify datastreams for each environment and ensure they map to the Web Event dataset.
+                  </CardDescription>
+                </CardHeader>
+                <CardContent className="space-y-3 text-gray-700">
+                  <ul className="list-disc pl-5 space-y-1 text-sm">
+                    <li>Login to Adobe Experience Platform (AEP).</li>
+                    <li>Go to <span className="font-medium">Data Collection</span>.</li>
+                    <li>Open <span className="font-medium">Datastreams</span>.</li>
+                    <li>Click <span className="font-medium">New datastream</span>.</li>
+                  </ul>
+                </CardContent>
+              </Card>
+
+              <div className="flex gap-3">
+                <Button onClick={() => setAepProceedToDatastream(true)}>
+                  Proceed to next step
+                </Button>
+                <Button asChild variant="outline">
+                  <Link to={`/deploy`}>
+                    <ArrowLeft className="mr-2 h-4 w-4" />
+                    Back to Deploy
+                  </Link>
+                </Button>
+              </div>
+            </div>
+          );
+        }
+
+        const canSubmit =
+          aepDatastreamDev.trim() &&
+          aepDatastreamStaging.trim() &&
+          aepDatastreamProd.trim();
+
+        const handleContinueToLaunchConfiguration = () => {
+          sessionStorage.setItem("aep_datastream_dev", aepDatastreamDev.trim());
+          sessionStorage.setItem("aep_datastream_staging", aepDatastreamStaging.trim());
+          sessionStorage.setItem("aep_datastream_prod", aepDatastreamProd.trim());
+          toast({
+            title: "Datastreams Saved",
+            description: "Dev/Staging/Prod datastream values saved for this project.",
+          });
+        };
+
+        return (
+          <div className="flex flex-col items-center justify-center space-y-8 py-12">
+            <div className="flex flex-col items-center text-center space-y-3">
+              <CheckCircle className="h-16 w-16 text-green-500" />
+              <h2 className="text-2xl font-semibold text-green-600">
+                Web Event Schema & Web Event Dataset created
+              </h2>
+              <p className="text-gray-600 max-w-2xl">
+                {schemaTitle || datasetName
+                  ? "Confirm the created resources and enter the datastreams to be used for each environment."
+                  : "Please enter the datastreams to be used for each environment."}
+              </p>
+            </div>
+
+            <Card className="w-full max-w-3xl">
+              <CardHeader>
+                <CardTitle className="text-xl">Datastream Configuration</CardTitle>
+                <CardDescription>
+                  Required for the next steps of AEP implementation.
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                {schemaTitle ? (
+                  <div className="text-sm text-muted-foreground">
+                    <span className="font-medium text-gray-700">Schema</span>: {schemaTitle}
+                  </div>
+                ) : null}
+                {datasetName ? (
+                  <div className="text-sm text-muted-foreground">
+                    <span className="font-medium text-gray-700">Dataset</span>: {datasetName}
+                  </div>
+                ) : null}
+                <div className="space-y-2">
+                  <Label htmlFor="aepDsDev">Dev Datastream Suite</Label>
+                  <Input
+                    id="aepDsDev"
+                    value={aepDatastreamDev}
+                    onChange={(e) => setAepDatastreamDev(e.target.value)}
+                    placeholder="Enter Dev datastream"
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="aepDsStaging">Staging Datastream Suite</Label>
+                  <Input
+                    id="aepDsStaging"
+                    value={aepDatastreamStaging}
+                    onChange={(e) => setAepDatastreamStaging(e.target.value)}
+                    placeholder="Enter Staging datastream"
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="aepDsProd">Prod Datastream Suite</Label>
+                  <Input
+                    id="aepDsProd"
+                    value={aepDatastreamProd}
+                    onChange={(e) => setAepDatastreamProd(e.target.value)}
+                    placeholder="Enter Prod datastream"
+                  />
+                </div>
+
+                <div className="flex gap-3 pt-2">
+                  <Button onClick={handleContinueToLaunchConfiguration} disabled={!canSubmit}>
+                    Continue to Launch Configuration
+                  </Button>
+                  <Button asChild variant="outline">
+                    <Link to={`/deploy`}>
+                      <ArrowLeft className="mr-2 h-4 w-4" />
+                      Back to Deploy
+                    </Link>
+                  </Button>
+                </div>
+              </CardContent>
+            </Card>
+          </div>
+        );
+      }
+
       return (
         <div className="flex flex-col items-center justify-center space-y-4 py-12">
           <AlertTriangle className="h-16 w-16 text-yellow-500" />
@@ -322,7 +686,7 @@ export default function AutoTagProcessPage() {
             ensure the environment details are correctly configured.
           </p>
           <Button asChild variant="outline">
-            <Link href={`/auto-tag`}>
+            <Link to={`/deploy`}>
               <ArrowLeft className="mr-2 h-4 w-4" />
               Back to Deploy
             </Link>
@@ -406,20 +770,22 @@ export default function AutoTagProcessPage() {
                 Cloud Debugger extension.
               </p>
               <div className="flex gap-3">
-                <Link
+                <a
                   href="https://chrome.google.com/webstore/detail/adobe-experience-cloud-deb/ocdmogmohccmeicdhlhhgepeaijenapj"
                   target="_blank"
+                  rel="noopener noreferrer"
                   className="text-blue-600 hover:underline text-sm font-medium"
                 >
                   • Chrome Extension
-                </Link>
-                <Link
+                </a>
+                <a
                   href="https://addons.mozilla.org/en-US/firefox/addon/adobe-experience-platform-dbg/"
                   target="_blank"
+                  rel="noopener noreferrer"
                   className="text-blue-600 hover:underline text-sm font-medium"
                 >
                   • Firefox Extension
-                </Link>
+                </a>
               </div>
             </div>
           </CardContent>
@@ -429,12 +795,12 @@ export default function AutoTagProcessPage() {
         {/* Action Buttons */}
         <div className="flex gap-4">
           <Button asChild variant="outline">
-            <Link href={`/auto-tag`}>
+            <Link to={`/deploy`}>
               <ArrowLeft className="mr-2 h-4 w-4" />
               Back to Deploy
             </Link>
           </Button>
-          <Button onClick={() => window.location.reload()}>
+          <Button onClick={() => navigate("/deploy")}>
             <RefreshCw className="mr-2 h-4 w-4" />
             Create New Deploy
           </Button>
@@ -445,6 +811,52 @@ export default function AutoTagProcessPage() {
 
   // Function to render process screen
   const renderProcessScreen = () => {
+    const isGtmImplementation =
+      typeof implementationId === "string" &&
+      implementationId.toLowerCase().startsWith("gtm_impl_");
+    const hasServerStepIds = !!implementationStatus?.steps?.some((s: ImplementationStep) =>
+      [
+        "configure_server_container",
+        "ensure_server_client",
+        "create_builtin_variable",
+        "create_custom_trigger",
+        "create_server_ga4_tag",
+      ].includes(String(s?.id ?? ""))
+    );
+    const isServerGtmImplementation =
+      isGtmImplementation &&
+      (
+        String((implementationStatus as any)?.results?.deploy_type ?? "").toLowerCase() === "server" ||
+        hasServerStepIds
+      );
+
+    const currentStep = status.currentStep ?? 0;
+    const totalSteps = status.totalSteps ?? 0;
+    const progressPercent = Math.floor(status.progress);
+    const completedFromProgress =
+      totalSteps > 0
+        ? Math.max(
+            0,
+            Math.min(totalSteps, Math.floor((progressPercent / 100) * totalSteps))
+          )
+        : 0;
+    const completedSteps = Math.max(currentStep, completedFromProgress);
+
+    const gtmStagesFallback = [
+      "Authentication Validated",
+      "Workspace Verified",
+      "Data Layer Variables Created",
+      "Triggers Created",
+      "Base Google Tag Created",
+      "GA4 Event Tags Created",
+      "Version Created",
+      "Version Published",
+    ];
+    const gtmStepsFromApi =
+      isGtmImplementation &&
+      Array.isArray(implementationStatus?.steps) &&
+      implementationStatus.steps.length > 0;
+
     return (
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
         <Card>
@@ -456,31 +868,36 @@ export default function AutoTagProcessPage() {
           </CardHeader>
           <CardContent>
             <div className="h-[500px] overflow-y-auto font-mono text-sm bg-gray-50 p-4 rounded-lg">
-              {logs.map((log, index) => {
-                // Extract nested ternary operation for log level styling
-                let logLevelColor;
-                if (log.level === "ERROR") {
-                  logLevelColor = "text-red-600";
-                } else if (log.level === "WARNING") {
-                  logLevelColor = "text-yellow-600";
-                } else if (log.level === "SUCCESS") {
-                  logLevelColor = "text-green-600";
-                } else {
-                  logLevelColor = "text-blue-600";
-                }
+              {logs.length === 0 ? (
+                <p className="text-sm text-gray-500">
+                  Waiting for deployment logs...
+                </p>
+              ) : (
+                logs.map((log: Log, index: number) => {
+                  let logLevelColor;
+                  if (log.level === "ERROR") {
+                    logLevelColor = "text-red-600";
+                  } else if (log.level === "WARNING") {
+                    logLevelColor = "text-yellow-600";
+                  } else if (log.level === "SUCCESS") {
+                    logLevelColor = "text-green-600";
+                  } else {
+                    logLevelColor = "text-blue-600";
+                  }
 
-                return (
-                  <div key={`${log.timestamp}-${index}`} className="whitespace-pre-wrap">
-                    <span className="text-gray-500">
-                      [{new Date(log.timestamp).toLocaleTimeString()}]
-                    </span>{" "}
-                    <span className={`font-semibold ${logLevelColor}`}>
-                      {log.level}:
-                    </span>{" "}
-                    {log.message}
-                  </div>
-                );
-              })}
+                  return (
+                    <div key={`${log.timestamp}-${index}`} className="whitespace-pre-wrap">
+                      <span className="text-gray-500">
+                        [{formatTime(log.timestamp)}]
+                      </span>{" "}
+                      <span className={`font-semibold ${logLevelColor}`}>
+                        {log.level}:
+                      </span>{" "}
+                      {log.message}
+                    </div>
+                  );
+                })
+              )}
             </div>
           </CardContent>
         </Card>
@@ -511,45 +928,76 @@ export default function AutoTagProcessPage() {
             </div>
 
             <div className="space-y-4">
-              <div className="flex items-center gap-2">
-                {status.steps.property_created ? (
-                  <CheckCircle className="h-5 w-5 text-green-500" />
-                ) : (
-                  <Clock className="h-5 w-5 text-gray-400" />
-                )}
-                <span>Property Created</span>
-              </div>
+              {(() => {
+                if (!isGtmImplementation) {
+                  return (
+                    renderBackendSteps() || (
+                  <>
+                    <div className="flex items-center gap-2">
+                      {status.steps.property_created ? (
+                        <CheckCircle className="h-5 w-5 text-green-500" />
+                      ) : (
+                        <Clock className="h-5 w-5 text-gray-400" />
+                      )}
+                      <span>Property Created</span>
+                    </div>
 
-              <div className="flex items-center gap-2">
-                {status.steps.extension_created ? (
-                  <CheckCircle className="h-5 w-5 text-green-500" />
-                ) : (
-                  <Clock className="h-5 w-5 text-gray-400" />
-                )}
-                <span>Extension Created</span>
-              </div>
+                    <div className="flex items-center gap-2">
+                      {status.steps.extension_created ? (
+                        <CheckCircle className="h-5 w-5 text-green-500" />
+                      ) : (
+                        <Clock className="h-5 w-5 text-gray-400" />
+                      )}
+                      <span>Extension Created</span>
+                    </div>
 
-              <div className="flex items-center gap-2">
-                {status.steps.data_element_created ? (
-                  <CheckCircle className="h-5 w-5 text-green-500" />
-                ) : (
-                  <Clock className="h-5 w-5 text-gray-400" />
-                )}
-                <span>Data Element Created</span>
-              </div>
+                    <div className="flex items-center gap-2">
+                      {status.steps.data_element_created ? (
+                        <CheckCircle className="h-5 w-5 text-green-500" />
+                      ) : (
+                        <Clock className="h-5 w-5 text-gray-400" />
+                      )}
+                      <span>Data Element Created</span>
+                    </div>
 
-              <div className="flex items-center gap-2">
-                {status.steps.rules_created ? (
-                  <CheckCircle className="h-5 w-5 text-green-500" />
-                ) : (
-                  <Clock className="h-5 w-5 text-gray-400" />
-                )}
-                <span>Rules Created</span>
-              </div>
+                    <div className="flex items-center gap-2">
+                      {status.steps.rules_created ? (
+                        <CheckCircle className="h-5 w-5 text-green-500" />
+                      ) : (
+                        <Clock className="h-5 w-5 text-gray-400" />
+                      )}
+                      <span>Rules Created</span>
+                    </div>
+                  </>
+                    )
+                  )
+                }
+                if (gtmStepsFromApi) return renderBackendSteps()
+                if (isServerGtmImplementation) {
+                  return (
+                    renderBackendSteps() ?? (
+                      <p className="text-sm text-gray-500">Waiting for deployment steps...</p>
+                    )
+                  )
+                }
+                return gtmStagesFallback.map((label, idx) => {
+                  const done = completedSteps >= idx + 1;
+                  return (
+                    <div key={label} className="flex items-center gap-2">
+                      {done ? (
+                        <CheckCircle className="h-5 w-5 text-green-500" />
+                      ) : (
+                        <Clock className="h-5 w-5 text-gray-400" />
+                      )}
+                      <span>{label}</span>
+                    </div>
+                  );
+                })
+              })()}
             </div>
 
             {error && (
-              <Alert variant="destructive">
+              <Alert variant="error">
                 <AlertTriangle className="h-4 w-4" />
                 <AlertDescription>{error}</AlertDescription>
               </Alert>
@@ -563,7 +1011,7 @@ export default function AutoTagProcessPage() {
   return (
     <div className="container py-6 space-y-6">
       <div className="flex items-center gap-2">
-        <Link href="/auto-tag" className="hover:opacity-80">
+        <Link to="/deploy" className="hover:opacity-80">
           <ArrowLeft className="h-6 w-6" />
         </Link>
         <h1 className="text-2xl font-semibold">Deploy Process: {id}</h1>

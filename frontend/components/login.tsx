@@ -1,8 +1,10 @@
 "use client"
 
 import React, { useState, useEffect } from 'react';
-import { useRouter } from 'next/navigation';
+import { useNavigate } from 'react-router-dom';
 import { z } from 'zod';
+import { joinApiPath, resolveApiBaseUrl } from '@/lib/api-config';
+import { getAuthToken, persistAuthSession } from '@/lib/auth';
 
 const loginSchema = z.object({
   email: z.string().email('Please enter a valid email address'),
@@ -10,10 +12,16 @@ const loginSchema = z.object({
   rememberMe: z.boolean().optional(),
 });
 
+const getApiUrl = (): string => {
+  if (typeof window === 'undefined') return '/api';
+  return resolveApiBaseUrl();
+};
+
 const Login = () => {
-  const router = useRouter();
+  const navigate = useNavigate();
   const [showPassword, setShowPassword] = useState(false);
   const [loginError, setLoginError] = useState('');
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const [formData, setFormData] = useState({
     email: '',
     password: '',
@@ -21,13 +29,11 @@ const Login = () => {
   });
   const [errors, setErrors] = useState<{ email?: string; password?: string }>({});
 
-  // Check if already logged in
   useEffect(() => {
-    const authToken = localStorage.getItem('authToken');
-    if (authToken) {
-      router.push('/dashboard');
+    if (getAuthToken()) {
+      navigate('/');
     }
-  }, [router]);
+  }, [navigate]);
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const { name, value, type, checked } = e.target;
@@ -36,7 +42,6 @@ const Login = () => {
       [name]: type === 'checkbox' ? checked : value
     }));
 
-    // Clear error when typing
     if (errors[name as keyof typeof errors]) {
       setErrors(prev => ({ ...prev, [name]: '' }));
     }
@@ -46,106 +51,63 @@ const Login = () => {
     setShowPassword(!showPassword);
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoginError('');
-    
+    setIsSubmitting(true);
+
     try {
-      // Validate with Zod
       loginSchema.parse(formData);
-      
-      // Static login check - in a real app, this would be an API call
-      if (formData.email === 'sdr@xerago.com' && formData.password === '123456') {
-        // Store auth in sessionStorage for security
-        const sessionToken = `demo-token-${Date.now()}`;
-        sessionStorage.setItem('authToken', sessionToken);
-        sessionStorage.setItem('user', JSON.stringify({
-          name: 'Admin',
+
+      const response = await fetch(joinApiPath(getApiUrl(), '/login'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
           email: formData.email,
-          role: 'admin'
-        }));
-        sessionStorage.setItem('loginTime', new Date().toISOString());
-        
-        // Set session expiry (8 hours)
-        const expiryTime = new Date();
-        expiryTime.setHours(expiryTime.getHours() + 8);
-        sessionStorage.setItem('sessionExpiry', expiryTime.toISOString());
-        
-        // Only use localStorage if "remember me" is checked
-        if (formData.rememberMe) {
-          localStorage.setItem('authToken', sessionToken);
-          localStorage.setItem('user', JSON.stringify({
-            name: 'Admin',
-            email: formData.email,
-            role: 'admin'
-          }));
-        }
-        
-        // Redirect to dashboard
-        router.push('/');
-      } else if (formData.email === 'francis@xerago.com' && formData.password === 'Francis@123') {
-        // Store auth in sessionStorage for security
-        const sessionToken = `demo-token-${Date.now()}`;
-        sessionStorage.setItem('authToken', sessionToken);
-        sessionStorage.setItem('user', JSON.stringify({
-          name: 'Francis',
-          email: formData.email,
-          role: 'user'
-        }));
-        sessionStorage.setItem('loginTime', new Date().toISOString());
-        
-        // Set session expiry (8 hours)
-        const expiryTime = new Date();
-        expiryTime.setHours(expiryTime.getHours() + 8);
-        sessionStorage.setItem('sessionExpiry', expiryTime.toISOString());
-        
-        // Only use localStorage if "remember me" is checked
-        if (formData.rememberMe) {
-          localStorage.setItem('authToken', sessionToken);
-          localStorage.setItem('user', JSON.stringify({
-            name: 'Francis',
-            email: formData.email,
-            role: 'user'
-          }));
-        }
-        
-        // Redirect to dashboard
-        router.push('/');
-      } else {
-        setLoginError('Invalid email or password');
+          password: formData.password,
+        }),
+      });
+
+      if (!response.ok) {
+        const errorData = await response.json().catch(() => ({}));
+        setLoginError(errorData.detail || 'Invalid email or password');
+        return;
       }
+
+      const authResponse = await response.json();
+      persistAuthSession(authResponse, { rememberMe: formData.rememberMe });
+      navigate('/');
     } catch (error: any) {
-      console.error('Validation error:', error);
-      
-      // Set form errors
-      if (error.errors) {
+      if (error?.errors) {
         const newErrors: Record<string, string> = {};
         error.errors.forEach((err: any) => {
           const path = err.path[0];
           newErrors[path] = err.message;
         });
         setErrors(newErrors);
+      } else {
+        setLoginError('Login failed. Please try again.');
       }
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
   return (
     <div className="flex min-h-screen">
-      {/* Left Panel - Welcome Content */}
       <div className="hidden md:flex md:w-1/2 bg-indigo-800 justify-center items-center">
         <div className="text-white px-4 max-w-lg">
-          <h1 className="text-4xl font-bold mb-6">Welcome to TagKPI!</h1>
+          <h1 className="text-4xl font-bold mb-6">Welcome to Truemeasure!</h1>
           <p className="text-xl font-semibold mb-4">Tag Smarter. Validate Faster. Define Better.</p>
           <p className="text-lg mb-6 leading-relaxed">
             Get started with analytics the right way. Define KPIs, auto-deploy tags, and validate everything with built-in tools.
           </p>
           <p className="text-lg leading-relaxed">
-            TagKPI is your all-in-one workspace for digital tracking.
+            TrueMeasure is your all-in-one workspace for digital tracking.
           </p>
         </div>
       </div>
       
-      {/* Right Panel - Login Form */}
       <div className="w-full md:w-1/2 flex items-center justify-center p-6">
         <div className="w-full max-w-md">
           <h1 className="text-3xl font-bold text-gray-800 mb-4">Access Your Projects</h1>
@@ -160,7 +122,6 @@ const Login = () => {
           )}
           
           <form onSubmit={handleSubmit} className="space-y-6">
-            {/* Email Field */}
             <div>
               <input
                 type="email"
@@ -177,7 +138,6 @@ const Login = () => {
               )}
             </div>
             
-            {/* Password Field */}
             <div>
               <div className="relative">
                 <input
@@ -213,7 +173,6 @@ const Login = () => {
               )}
             </div>
             
-            {/* Remember Me and Forgot Password */}
             <div className="flex items-center justify-between">
               <div className="flex items-center">
                 <input
@@ -235,18 +194,17 @@ const Login = () => {
               </div>
             </div>
             
-            {/* Login Button */}
             <div>
               <button
                 type="submit"
-                className="w-full bg-emerald-600 text-white py-3 px-4 rounded-md hover:bg-emerald-700 focus:outline-none focus:ring-2 focus:ring-emerald-600 focus:ring-offset-2"
+                disabled={isSubmitting}
+                className="w-full bg-emerald-600 text-white py-3 px-4 rounded-md hover:bg-emerald-700 focus:outline-none focus:ring-2 focus:ring-emerald-600 focus:ring-offset-2 disabled:opacity-60"
               >
-                Login
+                {isSubmitting ? 'Logging in...' : 'Login'}
               </button>
             </div>
           </form>
           
-          {/* Sign Up Link (Disabled) */}
           <div className="text-center mt-6 text-gray-500">
             Don't have an account? <span className="text-gray-500 cursor-not-allowed">Sign up</span>
           </div>

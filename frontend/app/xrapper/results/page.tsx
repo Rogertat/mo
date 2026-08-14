@@ -1,18 +1,23 @@
 "use client"
 
 import { useEffect, useState, useRef } from "react"
-import { useRouter } from "next/navigation"
+import { useNavigate } from "react-router-dom"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
-import { ValidationApi } from "@/lib/api/validation-api"
-import { CheckCircle, RotateCcw, Play } from "lucide-react"
+import {
+  abortInflightValidateSyncFetch,
+  beginValidateSyncRequest,
+  ValidationApi,
+} from "@/lib/api/validation-api"
+import { ArrowLeft, CheckCircle, RotateCcw, Play, ExternalLink } from "lucide-react"
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion"
+import { updateProjectStatus } from "@/app/actions"
 // import { EnvironmentDebug } from "@/components/environment-debug"
 
 
 export default function XrapperResultsPage() {
-  const router = useRouter()
+  const navigate = useNavigate()
   const [logs, setLogs] = useState<string[]>([])
   const [results, setResults] = useState<any>(null)
   const [isProcessRunning, setIsProcessRunning] = useState(true)
@@ -25,8 +30,7 @@ export default function XrapperResultsPage() {
   const lastLogIndexRef = useRef(0);
   const [storedProjectId, setStoredProjectId] = useState<number | null>(null)
   const [projectDomainUrl, setProjectDomainUrl] = useState<string>("")
-  const [logsDisplayCompleted, setLogsDisplayCompleted] = useState(false)
-  const [pendingResults, setPendingResults] = useState<any>(null)
+  const [validationStartError, setValidationStartError] = useState<string | null>(null)
 
 
 
@@ -46,12 +50,18 @@ export default function XrapperResultsPage() {
     setLogs([])
     setResults(null)
     setShowCTAs(false)
-    setIsProcessRunning(true)
-    setValidationCompleted(false)
-    setLogsDisplayCompleted(false)
-    setPendingResults(null)
+    const viewOnly =
+      typeof window !== "undefined" && sessionStorage.getItem("xrapper_view_only") === "1"
+
+    setIsProcessRunning(!viewOnly)
+    setValidationCompleted(viewOnly)
     lastLogIndexRef.current = 0;
-    startPollingLogs()
+    if (viewOnly) {
+      setShowCTAs(true)
+      fetchResults()
+    } else {
+      startPollingLogs()
+    }
     return () => {
       if (pollingRef.current) clearInterval(pollingRef.current)
     }
@@ -80,10 +90,25 @@ export default function XrapperResultsPage() {
     
     // Add https:// if no protocol specified
     if (!trimmed.startsWith('http://') && !trimmed.startsWith('https://')) {
-      return `https://${trimmed}`;
+      trimmed = `https://${trimmed}`;
     }
-    
-    return trimmed;
+
+    try {
+      const u = new URL(trimmed);
+      const host = u.hostname.toLowerCase();
+      if (!host.startsWith('www.')) {
+        const labels = host.split('.');
+        const compoundSuffixes = new Set([
+          'co.uk','com.au','co.in','com.sg','com.hk','com.vn','com.kh','com.my','co.nz','com.ph','com.id'
+        ]);
+        if (labels.length === 2 || (labels.length === 3 && compoundSuffixes.has(`${labels[1]}.${labels[2]}`))) {
+          u.hostname = `www.${host}`;
+        }
+      }
+      return u.toString();
+    } catch {
+      return trimmed;
+    }
   };
 
   const startPollingLogs = () => {
@@ -98,38 +123,10 @@ export default function XrapperResultsPage() {
     fetchLogs() // initial fetch
   }
 
-  // Helper function to create delayed log update
-  const createDelayedLogUpdate = (logLine: string, delay: number) => {
-    setTimeout(() => {
-      if (!isAborted) {
-        setLogs(prevLogs => [...prevLogs, logLine])
-      }
-    }, delay)
-  }
-
-  // Helper function to add logs with streaming effect (reduces nesting)
-  const addLogsWithDelay = (newLogs: string[]) => {
-    if (newLogs.length === 0) return
-    
-    newLogs.forEach((logLine, index) => {
-      createDelayedLogUpdate(logLine, index * 300)
-    })
-    
-    // Set a timeout to mark logs as completed after all delays
-    const totalDelay = newLogs.length * 300
-    console.log('⏰ Setting timeout for logs completion, totalDelay:', totalDelay)
-    setTimeout(() => {
-      if (!isAborted) {
-        console.log('✅ addLogsWithDelay: Logs display completed')
-        // Don't interfere with the main flow - results will be fetched by the main completion handler
-      }
-    }, totalDelay + 500) // Add extra buffer
-  }
-
   // Helper function to check if validation is complete
   const isValidationComplete = (logLines: string[]) => {
     const completionLine = logLines.find(line =>
-      /SUCCESS: Analytics testing job completed successfully|SUCCESS: Both scripts completed successfully|validation completed successfully|Data validation completed successfully|✅ Data validation completed successfully|Data collection completed|Validator created with config path|Processing collected data|Starting data validation against expected configuration/i.test(line)
+      /SUCCESS: Analytics testing job completed successfully|SUCCESS: Both scripts completed successfully|validation completed successfully|Data validation completed successfully| Data validation completed successfully|Data collection completed|Validator created with config path|Processing collected data|Starting data validation against expected configuration/i.test(line)
     )
     
     const hasSubstantialLogs = logLines.length > 15
@@ -148,26 +145,28 @@ export default function XrapperResultsPage() {
       console.log('📋 Parsed log lines:', logLines)
       console.log('📊 Log lines length:', logLines.length)
       console.log('📈 Last log index:', lastLogIndexRef.current)
-      
-      if (logLines.length > lastLogIndexRef.current) {
-        const newLogs = logLines.slice(lastLogIndexRef.current)
-        console.log('🆕 New logs to display:', newLogs.length)
-        
-        addLogsWithDelay(newLogs)
-        lastLogIndexRef.current = logLines.length;
-      }
+      // Full snapshot each poll so mid-navigation joins show the whole buffer without stagger delay.
+      setLogs(logLines)
+      lastLogIndexRef.current = logLines.length
 
       if (isValidationComplete(logLines)) {
         setValidationCompleted(true)
-        setIsProcessRunning(false)
         if (pollingRef.current) clearInterval(pollingRef.current)
         
-        console.log('✅ Validation completed, waiting for logs to finish before fetching results')
+        console.log(' Validation completed, waiting for logs to finish before fetching results')
+        
+        // Update validate_status to 100 when validation completes
+        if (storedProjectId !== null) {
+          try {
+            await updateProjectStatus(storedProjectId, { validate_status: 100 });
+            console.log('✅ Updated validate_status to 100 for project:', storedProjectId);
+          } catch (statusError) {
+            console.error("Failed to update Validate status:", statusError);
+          }
+        }
         
         // Mark logs as completed after a short delay, then fetch results
         setTimeout(() => {
-          console.log('✅ Setting logsDisplayCompleted to true')
-          setLogsDisplayCompleted(true)
           // Add a small delay to ensure logs are fully displayed before fetching results
           setTimeout(() => {
             console.log('📊 Logs finished, now fetching results')
@@ -186,7 +185,18 @@ export default function XrapperResultsPage() {
 
   const fetchResults = async () => {
     try {
-      const resultsResponse = await ValidationApi.getResults()
+      let projId: number | undefined
+      let domain: string | undefined
+      if (typeof window !== "undefined") {
+        const sid = sessionStorage.getItem("xrapper_project_id")
+        projId = sid ? Number(sid) : undefined
+        domain = sessionStorage.getItem("xrapper_project_domain") ?? sessionStorage.getItem("xrapper_project_name") ?? undefined
+      }
+      const normalizedUrl = domain ? normalizeUrl(domain) : undefined
+      const params = projId || normalizedUrl
+        ? { project_id: projId, website_url: normalizedUrl }
+        : undefined
+      const resultsResponse = await ValidationApi.getResults(params)
       // Now the response directly contains summary and errors (no wrapper)
       const summaryArr = (resultsResponse as any).summary || []
       const summary = summaryArr[0] || {}
@@ -207,14 +217,29 @@ export default function XrapperResultsPage() {
         }
       }
       
-      // Since we're calling fetchResults after logs are completed, show results immediately
-      console.log('📊 Logs completed, showing results immediately')
+      console.log('Logs completed, showing results')
       setResults(resultsData)
       setShowCTAs(true)
-      setPendingResults(null) // Clear any pending results
+      setIsProcessRunning(false)
+
+      // Keep project validate status in sync once results are available.
+      // This makes status resilient even when log-based completion heuristics vary.
+      const resolvedProjectId =
+        typeof projId === "number" && Number.isFinite(projId)
+          ? projId
+          : storedProjectId
+      if (resolvedProjectId !== null && resolvedProjectId !== undefined) {
+        try {
+          await updateProjectStatus(resolvedProjectId, { validate_status: 100 })
+          console.log("✅ Synced validate_status=100 after fetching validation results", resolvedProjectId)
+        } catch (statusError) {
+          console.error("Failed to sync Validate status after results fetch:", statusError)
+        }
+      }
     } catch (error) {
       setShowCTAs(false)
       setResults(null)
+      setIsProcessRunning(false)
       console.error('Failed to fetch results:', error)
     }
   }
@@ -226,8 +251,7 @@ export default function XrapperResultsPage() {
     setIsProcessRunning(true)
     setShowCTAs(false)
     setValidationCompleted(false)
-    setLogsDisplayCompleted(false)
-    setPendingResults(null)
+    setIsAborted(false)
     lastLogIndexRef.current = 0;
     
     if (pollingRef.current) {
@@ -246,45 +270,50 @@ export default function XrapperResultsPage() {
     }
   }
 
-  const handleRerun = async () => {
-    console.log("storedProjectId:", storedProjectId);
+  const handleRerun = () => {
+    if (!storedProjectId) return
 
-    if (!storedProjectId) return;
+    const domain = projectDomainUrl ?? projectName
+    saveDomainToSession(domain)
+    const normalizedUrl = normalizeUrl(domain)
 
-    try { 
-      resetValidationState()
+    const validationPayload = {
+      project_id: storedProjectId ?? undefined,
+      website_url: normalizedUrl || undefined,
+      headless: false,
+    }
 
-      const domain = projectDomainUrl ?? projectName;
-      saveDomainToSession(domain)
-      const normalizedUrl = normalizeUrl(domain);
-
-      const validationPayload = {
-        project_id: storedProjectId ?? undefined,
-        website_url: normalizedUrl || undefined,
-        headless: true
-      }
-      
-      console.log("🚀 Starting validation with payload:", validationPayload)
-      
-      ValidationApi.validateSync(validationPayload)
-      startPollingLogs()
-      
-    } catch (error) {
-      console.error("❌ Validation failed:", error)
+    const pending = beginValidateSyncRequest(validationPayload)
+    if (pending === null) {
+      setValidationStartError("A validation is already running. Please wait until it finishes.")
+      return
+    }
+    setValidationStartError(null)
+    resetValidationState()
+    pending.catch((err: unknown) => {
+      const msg = err instanceof Error ? err.message : String(err)
+      const conflict =
+        msg.includes("409") || msg.toLowerCase().includes("already in progress")
+      setValidationStartError(
+        conflict
+          ? "A validation run is already in progress. Wait for it to finish before starting another."
+          : msg,
+      )
       setIsProcessRunning(false)
       setShowCTAs(true)
       if (pollingRef.current) {
         clearInterval(pollingRef.current)
         pollingRef.current = null
       }
-    }
+    })
+    startPollingLogs()
   }
 
     
 
 
 
-  const handleAbort = () => {
+  const handleAbort = async () => {
     setIsAborted(true)
     setIsProcessRunning(false)
     setValidationCompleted(false)
@@ -293,17 +322,33 @@ export default function XrapperResultsPage() {
       clearInterval(pollingRef.current)
       pollingRef.current = null
     }
+    abortInflightValidateSyncFetch()
+    try {
+      await ValidationApi.requestAbort()
+    } catch (err) {
+      console.error("Validation abort request failed:", err)
+    }
   }
 
   const handleBackToXrapper = () => {
-    router.push('/xrapper')
+    navigate('/validate')
   }
 
   return (
-    <div className="flex-1 space-y-4 p-4 md:p-8 pt-6">
-      <h2 className="text-3xl font-bold tracking-tight mb-2">
-        Validate Process{projectName ? `: ${projectName}` : ""}
-      </h2>
+    <div className="flex-1 space-y-4 p-4 md:p-8 pt-6 overflow-x-hidden max-w-full">
+      <div className="flex items-center gap-3 mb-2">
+        <Button
+          variant="ghost"
+          size="icon"
+          onClick={handleBackToXrapper}
+          aria-label="Back to Validate dashboard"
+        >
+          <ArrowLeft className="h-5 w-5" />
+        </Button>
+        <h2 className="text-3xl font-bold tracking-tight">
+          Validate Process{projectName ? `: ${projectName}` : ""}
+        </h2>
+      </div>
       
       {/* Environment Debug Info */}
       {/* <EnvironmentDebug /> */}
@@ -331,18 +376,10 @@ export default function XrapperResultsPage() {
         <Card className="flex flex-col">
                       <CardHeader>
               <div className="flex items-center justify-between">
-                <CardTitle>Live Website View</CardTitle>
+                <CardTitle>Validation Results</CardTitle>
                 <div className="flex gap-2">
-                  <a
-                    href="https://demovnc.xerago.com/vnc.html"
-                    target="_blank"
-                    rel="noopener"
-                    className="w-fit"
-                  >
-                    <Button variant="outline" size="sm">Open My Site</Button>
-                  </a>
                   {(showCTAs || !isProcessRunning) && (
-                    <Button onClick={handleRerun} disabled={isAborted} size="sm">
+                    <Button onClick={handleRerun} size="sm">
                       <RotateCcw className="mr-2 h-4 w-4" />
                       Rerun
                     </Button>
@@ -359,7 +396,12 @@ export default function XrapperResultsPage() {
                   )}
                 </div>
               </div>
-              <CardDescription>Live view of validation results</CardDescription>
+              <CardDescription>Summary and detailed issues from your latest validation run</CardDescription>
+              {validationStartError ? (
+                <p className="text-sm text-red-600 mt-2" role="alert">
+                  {validationStartError}
+                </p>
+              ) : null}
             </CardHeader>
           <CardContent className="flex-1 p-0 overflow-hidden relative">
             {/* Loader in right panel while waiting for results */}
@@ -388,21 +430,21 @@ export default function XrapperResultsPage() {
                     </CardDescription>
                   </CardHeader>
                   <CardContent className="space-y-4">
-                    <div className="grid grid-cols-4 gap-4">
-                      <div>
-                        <p className="text-sm text-muted-foreground">Total Pages</p>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-6 justify-items-center">
+                      <div className="flex flex-col items-center gap-1 min-w-0">
+                        <p className="text-xs sm:text-sm text-muted-foreground text-center leading-tight">Total Pages</p>
                         <p className="font-medium">{results.total_pages}</p>
                       </div>
-                      <div>
-                        <p className="text-sm text-muted-foreground">Scanned Pages</p>
+                      <div className="flex flex-col items-center gap-1 min-w-0">
+                        <p className="text-xs sm:text-sm text-muted-foreground text-center leading-tight">Scanned Pages</p>
                         <p className="font-medium">{results.scanned_pages}</p>
                       </div>
-                      <div>
-                        <p className="text-sm text-muted-foreground">Failed Pages</p>
+                      <div className="flex flex-col items-center gap-1 min-w-0">
+                        <p className="text-xs sm:text-sm text-muted-foreground text-center leading-tight">Failed Pages</p>
                         <p className="font-medium text-red-600">{results.failed_pages}</p>
                       </div>
-                      <div>
-                        <p className="text-sm text-muted-foreground">Passed Pages</p>
+                      <div className="flex flex-col items-center gap-1 min-w-0">
+                        <p className="text-xs sm:text-sm text-muted-foreground text-center leading-tight">Passed Pages</p>
                         <p className="font-medium text-green-600">{results.passed_pages}</p>
                       </div>
                     </div>
@@ -415,7 +457,20 @@ export default function XrapperResultsPage() {
                           console.log(url, issues);
                           return (
                             <AccordionItem value={url} key={url}>
-                              <AccordionTrigger>{url}</AccordionTrigger>
+                              <AccordionTrigger className="w-full">
+                                <span className="min-w-0 flex-1 text-left break-all whitespace-normal pr-2">
+                                  {url}
+                                </span>
+                                <a 
+                                  href={url} 
+                                  target="_blank" 
+                                  rel="noopener noreferrer"
+                                  className="shrink-0 text-blue-600 hover:text-blue-800 hover:underline cursor-pointer ml-2"
+                                  onClick={(e) => e.stopPropagation()}
+                                >
+                                  <ExternalLink className="h-4 w-4" />
+                                </a>
+                              </AccordionTrigger>
                               <AccordionContent>
                                 <ul className="list-disc list-inside text-sm text-red-600 ml-2">
                                   {(issues as any[]).map((issue, i) => (
@@ -455,7 +510,13 @@ export default function XrapperResultsPage() {
                 </Card>
               </div>
             )}
-            {!validationCompleted && !isProcessRunning && (
+            {isAborted && !validationCompleted && !isProcessRunning && (
+              <div className="flex flex-col items-center justify-center h-full text-muted-foreground px-4 text-center">
+                <p className="font-medium text-foreground">Validation aborted</p>
+                <p className="mt-2 text-sm">The run was stopped in the UI and a cancel signal was sent to the server.</p>
+              </div>
+            )}
+            {!isAborted && !validationCompleted && !isProcessRunning && (
               <div className="flex flex-col items-center justify-center h-full text-muted-foreground">
                 <Play className="h-8 w-8 mb-2" />
                 <p>Process not started. Click "Rerun" to begin Validate process.</p>

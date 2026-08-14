@@ -2,6 +2,7 @@
 import { ProjectsApi, ReferenceDataApi } from "@/lib/api/projects-api"
 import { AnalyticsApi } from "@/lib/api/analytics-api"
 import { KpiApi } from "@/lib/api/kpi-api"
+import { getAuthToken } from "@/lib/auth"
 
 // This is a mock database for demonstration purposes.
 // In a real application, you would use a proper database.
@@ -14,8 +15,12 @@ export interface Project {
   platform: string
   domain: string
   analyticsTool: string
+  detectedTools?: string
   stage: ProjectStage
   status: ProjectStatus
+  xdrStatus: number
+  tagxpertStatus: number
+  validateStatus: number
   createdDate: string
   description?: string
   industry?: string
@@ -36,6 +41,15 @@ export interface Project {
     reportSuiteName2?: string // Changed from property2
     reportSuiteName3?: string // New field
     dataLayerName?: string
+    // GTM-specific fields
+    gtmAccountId?: string
+    gtmContainerId?: string
+    gtmWorkspaceId?: string
+    gtmWorkspaceName?: string
+    gtmClientId?: string
+    gtmClientSecret?: string
+    gtmRefreshToken?: string
+    gtmMeasurementId?: string
   }
   // Analytics Tool Credentials
   analyticsToolCredentials?: {
@@ -129,7 +143,7 @@ class SecureIdGenerator {
   // Generate secure numeric ID
   static generateNumericId(): number {
     const timestamp = Date.now();
-    // ✅ SECURE: Use cryptographically secure random component
+    //  SECURE: Use cryptographically secure random component
     const randomComponent = this.secureRandomInt(0, 1000);
     return timestamp * 1000 + randomComponent;
   }
@@ -178,56 +192,122 @@ class SecureIdGenerator {
 }
 
 // Convert server actions to client-side functions
-export async function getProjects(): Promise<Project[]> {
+export async function getProjects(owner?: string): Promise<Project[]> {
   try {
-    console.log('🔄 Fetching all projects...');
-    const apiProjects = await ProjectsApi.getProjects()
-    console.log('📋 Raw API projects:', apiProjects.map(p => ({ 
-      id: p.id, 
-      name: p.project_name || p.name, 
-      xdr_status: p.xdr_status, 
-      tagxpert_status: p.tagxpert_status 
-    })));
-    
+    let resolvedOwner = owner
+    if (!resolvedOwner && typeof window !== "undefined") {
+      try {
+        const rawUser = sessionStorage.getItem("user") ?? localStorage.getItem("user")
+        if (rawUser) {
+          const parsed = JSON.parse(rawUser) as { role?: string; email?: string }
+          const role = String(parsed?.role ?? "").toLowerCase()
+          // Approval gate: viewers observe EVERY project (read-only) — only
+          // editors (and other non-admin roles) are owner-scoped.
+          if (role !== "admin" && role !== "viewer" && parsed?.email) {
+            resolvedOwner = parsed.email
+          }
+        }
+      } catch {
+        // Ignore invalid storage payload and continue without owner filter.
+      }
+    }
+
+    const apiProjects = await ProjectsApi.getProjects(resolvedOwner)
     const transformedProjects = apiProjects.map(transformApiProject)
-    console.log('✅ Transformed projects:', transformedProjects.map(p => ({ 
-      id: p.id, 
-      name: p.name, 
-      stage: p.stage, 
-      status: p.status 
-    })));
     
     return transformedProjects
   } catch (error) {
-    console.error('❌ Error fetching projects:', error)
+    console.error('[actions] Error fetching projects:', error)
     return []
+  }
+}
+
+export type GetProjectsPageParams = {
+  owner?: string
+  q?: string
+  industry?: string
+  platform?: string
+  analyticsTool?: string
+  stage?: string
+  excludeStages?: string
+  includeStages?: string
+  xdrGoalStatus?: string
+  sort?: "newest" | "oldest" | string
+  page?: number
+  pageSize?: number
+}
+
+export async function getProjectsPage(params: GetProjectsPageParams = {}): Promise<{
+  projects: Project[]
+  count: number
+  page: number
+  pageSize: number
+  totalPages: number
+}> {
+  try {
+    let resolvedOwner = params.owner
+    if (!resolvedOwner && typeof window !== "undefined") {
+      try {
+        const rawUser = sessionStorage.getItem("user") ?? localStorage.getItem("user")
+        if (rawUser) {
+          const parsed = JSON.parse(rawUser) as { role?: string; email?: string }
+          const role = String(parsed?.role ?? "").toLowerCase()
+          if (role !== "admin" && role !== "viewer" && parsed?.email) {
+            resolvedOwner = parsed.email
+          }
+        }
+      } catch {
+        // ignore
+      }
+    }
+
+    const result = await ProjectsApi.getProjectsPaginated({
+      owner: resolvedOwner,
+      q: params.q ?? undefined,
+      industry: params.industry ?? undefined,
+      platform: params.platform ?? undefined,
+      analytics_tool: params.analyticsTool ?? undefined,
+      stage: params.stage ?? undefined,
+      exclude_stages: params.excludeStages ?? undefined,
+      include_stages: params.includeStages ?? undefined,
+      xdr_goal_status: params.xdrGoalStatus ?? undefined,
+      sort: params.sort ?? "newest",
+      page: params.page ?? 1,
+      page_size: params.pageSize ?? 10,
+    })
+
+    return {
+      projects: result.projects.map(transformApiProject),
+      count: result.count,
+      page: result.page,
+      pageSize: result.pageSize,
+      totalPages: result.totalPages,
+    }
+  } catch (error) {
+    console.error("[actions] Error fetching paginated projects:", error)
+    return {
+      projects: [],
+      count: 0,
+      page: params.page ?? 1,
+      pageSize: params.pageSize ?? 10,
+      totalPages: 1,
+    }
   }
 }
 
 export async function getProjectById(id: number): Promise<Project | undefined> {
   try {
-    console.log('=== FETCHING PROJECT ===');
-    console.log('Fetching project with ID:', id);
-    
     const apiProject = await ProjectsApi.getProjectById(id);
-    console.log('Raw API response for individual project:', JSON.stringify(apiProject, null, 2));
-    
+
     if (!apiProject.project_industry_id || apiProject.project_industry_id === null) {
-      console.log('Individual project missing industry ID, fetching from list...');
-      
       const allProjects = await ProjectsApi.getProjects();
       const projectFromList = allProjects.find(p => p.id === id);
-      
       if (projectFromList?.project_industry_id) {
-        console.log('Found project in list with industry ID:', projectFromList.project_industry_id);
         apiProject.project_industry_id = projectFromList.project_industry_id;
-      } else {
-        console.log('Project not found in list or missing industry ID');
       }
     }
-    
+
     const transformedProject = transformApiProject(apiProject);
-    console.log('=== END FETCHING PROJECT ===');
     
     return transformedProject;
   } catch (error) {
@@ -262,25 +342,53 @@ export async function addUser(userData: {
       };
     }
     
-    // This would need to be implemented with your API
-    // For now, return mock response with SECURE ID generation
-    const newUser: User = {
-      id: SecureIdGenerator.generateUUID(), // ✅ SECURE: Cryptographically secure UUID
-      name: userData.name.trim(),
-      email: userData.email.trim().toLowerCase(),
-      role: userData.role as UserRole,
-      status: userData.status as "active" | "inactive",
-      features: userData.features as UserFeature[],
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString()
-    };
-    
-    // Log for security auditing (without sensitive data)
-    console.log('✅ User created with secure ID:', {
-      id: newUser.id,
-      isSecureId: SecureIdGenerator.isSecureId(newUser.id),
-      email: userData.email.substring(0, 3) + '***' // Partial email for logging
+    // Backend user creation requires password; use provided password if included in features payload.
+    // In the UI we pass password separately; accept it here via a dynamic field for backwards compatibility.
+    const anyData = userData as any;
+    const password: string | undefined = typeof anyData.password === "string" ? anyData.password : undefined;
+    if (!password || password.length < 8) {
+      return {
+        success: false,
+        message: "Password must be at least 8 characters long",
+        error: "VALIDATION_ERROR"
+      };
+    }
+
+    const { API_CONFIG } = await import("@/lib/api-config");
+    const token = getStoredAuthToken();
+    if (!token) {
+      return { success: false, message: "Not authenticated", error: "UNAUTHORIZED" };
+    }
+
+    const res = await fetch(`${API_CONFIG.BASE_URL}/users`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        name: userData.name.trim(),
+        email: userData.email.trim().toLowerCase(),
+        // Honor the dialog's Role select (admin | editor | viewer) — the
+        // backend validates and no longer forces admin.
+        role: String(userData.role ?? "admin").trim().toLowerCase(),
+        password,
+      }),
     });
+
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      return {
+        success: false,
+        message: err?.detail ?? err?.message ?? `Failed to create user (HTTP ${res.status})`,
+        error: "API_ERROR",
+      };
+    }
+
+    const created = await res.json();
+
+    // Map backend user -> frontend User type (status/features are UI fields)
+    const newUser: User = mapBackendUserToFrontend(created);
     
     return {
       success: true,
@@ -288,7 +396,7 @@ export async function addUser(userData: {
       user: newUser
     };
   } catch (error) {
-    console.error('❌ Error adding user:', error);
+    console.error('[actions] Error adding user:', error);
     return {
       success: false,
       message: "Failed to add user due to server error",
@@ -307,7 +415,7 @@ export async function addUserWithNumericId(userData: {
 }) {
   try {
     const newUser: User = {
-      id: SecureIdGenerator.generateNumericId(), // ✅ SECURE: Timestamp-based numeric ID
+      id: SecureIdGenerator.generateNumericId(), //  SECURE: Timestamp-based numeric ID
       ...userData,
       role: userData.role as UserRole,
       status: userData.status as "active" | "inactive",
@@ -322,7 +430,7 @@ export async function addUserWithNumericId(userData: {
       user: newUser
     };
   } catch (error) {
-    console.error('❌ Error adding user:', error);
+    console.error('[actions] Error adding user:', error);
     return {
       success: false,
       message: "Failed to add user",
@@ -337,19 +445,407 @@ function isValidEmail(email: string): boolean {
   return emailRegex.test(email) && email.length <= 254; // RFC 5321 limit
 }
 
-export async function getUsers(): Promise<User[]> {
- 
-  return [];
+export async function getUsers(params?: {
+  q?: string
+  role?: string
+  status?: string
+  page?: number
+  pageSize?: number
+}): Promise<{ users: User[]; count: number; page: number; pageSize: number; totalPages: number }> {
+  try {
+    const { API_CONFIG } = await import("@/lib/api-config");
+    const token = getStoredAuthToken();
+    const empty = {
+      users: [] as User[],
+      count: 0,
+      page: params?.page ?? 1,
+      pageSize: params?.pageSize ?? 10,
+      totalPages: 1,
+    }
+    if (!token) return empty;
+
+    const page = params?.page ?? 1
+    const pageSize = params?.pageSize ?? 10
+    const searchParams = new URLSearchParams()
+    searchParams.set("page", String(page))
+    searchParams.set("page_size", String(pageSize))
+    if (params?.q) searchParams.set("q", params.q)
+    if (params?.role && params.role !== "all") searchParams.set("role", params.role)
+    if (params?.status && params.status !== "all") searchParams.set("status", params.status)
+
+    const res = await fetch(`${API_CONFIG.BASE_URL}/users?${searchParams.toString()}`, {
+      headers: {
+        Authorization: `Bearer ${token}`,
+      },
+    });
+    if (!res.ok) return empty;
+    const body = await res.json();
+    if (Array.isArray(body)) {
+      return {
+        users: body.map(mapBackendUserToFrontend),
+        count: body.length,
+        page: 1,
+        pageSize: body.length || pageSize,
+        totalPages: 1,
+      }
+    }
+    const users = Array.isArray(body?.users) ? body.users.map(mapBackendUserToFrontend) : []
+    const count = Number(body?.count ?? users.length)
+    const resolvedPageSize = Number(body?.page_size ?? pageSize) || pageSize
+    return {
+      users,
+      count,
+      page: Number(body?.page ?? page) || page,
+      pageSize: resolvedPageSize,
+      totalPages: Number(body?.total_pages) || Math.max(1, Math.ceil(count / resolvedPageSize)),
+    }
+  } catch (error) {
+    console.error("[actions] Error fetching users:", error);
+    return {
+      users: [],
+      count: 0,
+      page: params?.page ?? 1,
+      pageSize: params?.pageSize ?? 10,
+      totalPages: 1,
+    };
+  }
+}
+
+export async function updateUser(
+  userId: string | number,
+  userData: {
+    name?: string;
+    email?: string;
+    password?: string;
+    role?: string;
+  }
+): Promise<{ success: boolean; message?: string; user?: User }> {
+  try {
+    const { API_CONFIG } = await import("@/lib/api-config");
+    const token = getStoredAuthToken();
+    if (!token) return { success: false, message: "Not authenticated" };
+
+    const payload: Record<string, any> = {};
+    if (typeof userData.name === "string") payload.name = userData.name.trim();
+    if (typeof userData.email === "string") payload.email = userData.email.trim().toLowerCase();
+    if (typeof userData.role === "string" && userData.role.trim().length > 0) {
+      payload.role = userData.role.trim().toLowerCase();
+    }
+    if (typeof userData.password === "string" && userData.password.trim().length > 0) {
+      if (userData.password.trim().length < 8) {
+        return { success: false, message: "Password must be at least 8 characters long" };
+      }
+      payload.password = userData.password;
+    }
+
+    const res = await fetch(`${API_CONFIG.BASE_URL}/users/${userId}`, {
+      method: "PUT",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify(payload),
+    });
+
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      return {
+        success: false,
+        message: err?.detail ?? err?.message ?? `Failed to update user (HTTP ${res.status})`,
+      };
+    }
+
+    const updated = await res.json();
+    return { success: true, user: mapBackendUserToFrontend(updated) };
+  } catch (error) {
+    console.error("[actions] Error updating user:", error);
+    return { success: false, message: "Failed to update user due to server error" };
+  }
+}
+
+export async function setUserStatus(
+  userId: string | number,
+  isActive: boolean
+): Promise<{ success: boolean; message?: string; user?: User }> {
+  try {
+    const { API_CONFIG } = await import("@/lib/api-config");
+    const token = getStoredAuthToken();
+    if (!token) return { success: false, message: "Not authenticated" };
+
+    const res = await fetch(`${API_CONFIG.BASE_URL}/users/${userId}/status`, {
+      method: "PATCH",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ is_active: isActive }),
+    });
+
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      return {
+        success: false,
+        message: err?.detail ?? err?.message ?? `Failed to update status (HTTP ${res.status})`,
+      };
+    }
+
+    const updated = await res.json();
+    return { success: true, user: mapBackendUserToFrontend(updated) };
+  } catch (error) {
+    console.error("[actions] Error updating user status:", error);
+    return { success: false, message: "Failed to update status due to server error" };
+  }
+}
+
+export async function deleteUser(
+  userId: string | number
+): Promise<{ success: boolean; message?: string }> {
+  try {
+    const { API_CONFIG } = await import("@/lib/api-config");
+    const token = getStoredAuthToken();
+    if (!token) return { success: false, message: "Not authenticated" };
+
+    const res = await fetch(`${API_CONFIG.BASE_URL}/users/${userId}`, {
+      method: "DELETE",
+      headers: {
+        Authorization: `Bearer ${token}`,
+      },
+    });
+
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      return {
+        success: false,
+        message: err?.detail ?? err?.message ?? `Failed to delete user (HTTP ${res.status})`,
+      };
+    }
+
+    return { success: true };
+  } catch (error) {
+    console.error("[actions] Error deleting user:", error);
+    return { success: false, message: "Failed to delete user due to server error" };
+  }
+}
+
+export async function changeOwnPassword(
+  currentPassword: string,
+  newPassword: string
+): Promise<{ success: boolean; message?: string }> {
+  try {
+    const { API_CONFIG } = await import("@/lib/api-config");
+    const token = getStoredAuthToken();
+    if (!token) return { success: false, message: "Not authenticated" };
+    if (!currentPassword.trim()) return { success: false, message: "Current password is required" };
+    if (newPassword.trim().length < 8) {
+      return { success: false, message: "New password must be at least 8 characters long" };
+    }
+
+    const res = await fetch(`${API_CONFIG.BASE_URL}/users/change-password`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        current_password: currentPassword,
+        new_password: newPassword,
+      }),
+    });
+
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      return {
+        success: false,
+        message: err?.detail ?? err?.message ?? `Failed to change password (HTTP ${res.status})`,
+      };
+    }
+
+    const data = await res.json().catch(() => ({}));
+    return { success: true, message: data?.message ?? "Password changed successfully" };
+  } catch (error) {
+    console.error("[actions] Error changing own password:", error);
+    return { success: false, message: "Failed to change password due to server error" };
+  }
+}
+
+function getStoredAuthToken(): string | null {
+  return getAuthToken();
+}
+
+export type WebProxyIntegrationSettings = {
+  integration: "web_proxy";
+  enabled: boolean;
+  proxy_entries?: string;
+  source?: "database";
+  updated_at?: string | null;
+  updated_by_email?: string | null;
+};
+
+export type InactivePixelArchiveSettings = {
+  integration: "inactive_pixel_archive";
+  enabled: boolean;
+  inactive_days: number;
+  source?: "database";
+  updated_at?: string | null;
+  updated_by_email?: string | null;
+};
+
+export async function getWebProxyIntegrationSettings(): Promise<{
+  success: boolean;
+  data?: WebProxyIntegrationSettings;
+  message?: string;
+}> {
+  try {
+    const { API_CONFIG } = await import("@/lib/api-config");
+    const token = getStoredAuthToken();
+    if (!token) return { success: false, message: "Not authenticated" };
+
+    const res = await fetch(`${API_CONFIG.BASE_URL}/settings/integrations/web-proxy`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      return {
+        success: false,
+        message: err?.detail ?? err?.message ?? `Failed to fetch web proxy settings (HTTP ${res.status})`,
+      };
+    }
+    const data = (await res.json()) as WebProxyIntegrationSettings;
+    return { success: true, data };
+  } catch (error) {
+    console.error("[actions] Error fetching web proxy settings:", error);
+    return { success: false, message: "Failed to fetch web proxy settings due to server error" };
+  }
+}
+
+export async function updateWebProxyIntegrationSettings(
+  enabled: boolean,
+  proxyEntries: string
+): Promise<{ success: boolean; data?: WebProxyIntegrationSettings; message?: string }> {
+  try {
+    const { API_CONFIG } = await import("@/lib/api-config");
+    const token = getStoredAuthToken();
+    if (!token) return { success: false, message: "Not authenticated" };
+
+    const res = await fetch(`${API_CONFIG.BASE_URL}/settings/integrations/web-proxy`, {
+      method: "PUT",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ enabled, proxy_entries: proxyEntries }),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      return {
+        success: false,
+        message: err?.detail ?? err?.message ?? `Failed to update web proxy settings (HTTP ${res.status})`,
+      };
+    }
+    const data = (await res.json()) as WebProxyIntegrationSettings;
+    return { success: true, data };
+  } catch (error) {
+    console.error("[actions] Error updating web proxy settings:", error);
+    return { success: false, message: "Failed to update web proxy settings due to server error" };
+  }
+}
+
+export async function getInactivePixelArchiveSettings(): Promise<{
+  success: boolean;
+  data?: InactivePixelArchiveSettings;
+  message?: string;
+}> {
+  try {
+    const { API_CONFIG } = await import("@/lib/api-config");
+    const token = getStoredAuthToken();
+    if (!token) return { success: false, message: "Not authenticated" };
+
+    const res = await fetch(`${API_CONFIG.BASE_URL}/settings/integrations/inactive-pixel-archive`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      return {
+        success: false,
+        message:
+          err?.detail ||
+          err?.message ||
+          `Failed to fetch inactive pixel archive settings (HTTP ${res.status})`,
+      };
+    }
+    const data = (await res.json()) as InactivePixelArchiveSettings;
+    return { success: true, data };
+  } catch (error) {
+    console.error("[actions] Error fetching inactive pixel archive settings:", error);
+    return { success: false, message: "Failed to fetch inactive pixel archive settings due to server error" };
+  }
+}
+
+export async function updateInactivePixelArchiveSettings(
+  enabled: boolean,
+  inactiveDays: number
+): Promise<{ success: boolean; data?: InactivePixelArchiveSettings; message?: string }> {
+  try {
+    const { API_CONFIG } = await import("@/lib/api-config");
+    const token = getStoredAuthToken();
+    if (!token) return { success: false, message: "Not authenticated" };
+
+    const res = await fetch(`${API_CONFIG.BASE_URL}/settings/integrations/inactive-pixel-archive`, {
+      method: "PUT",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ enabled, inactive_days: inactiveDays }),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      return {
+        success: false,
+        message:
+          err?.detail ||
+          err?.message ||
+          `Failed to update inactive pixel archive settings (HTTP ${res.status})`,
+      };
+    }
+    const data = (await res.json()) as InactivePixelArchiveSettings;
+    return { success: true, data };
+  } catch (error) {
+    console.error("[actions] Error updating inactive pixel archive settings:", error);
+    return { success: false, message: "Failed to update inactive pixel archive settings due to server error" };
+  }
+}
+
+function mapBackendUserToFrontend(u: any): User {
+  const id = u?.id ?? u?.user?.id;
+  const name = String(u?.name ?? u?.user?.name ?? "").trim();
+  const email = String(u?.email ?? u?.user?.email ?? "").trim().toLowerCase();
+  const role = (String(u?.role ?? u?.user?.role ?? "admin") as UserRole);
+  const isActive = u?.is_active ?? u?.isActive ?? true;
+  const createdDate = u?.created_date ?? u?.createdDate;
+
+  return {
+    id,
+    name,
+    email,
+    role,
+    status: isActive ? "active" : "inactive",
+    features: [],
+    createdAt: typeof createdDate === "string" ? createdDate : undefined,
+    updatedAt: undefined,
+  };
 }
 
 export async function addProject(projectData: {
   projectName: string;
   platform: string;
-  domainUrl: string;
+  prodUrl: string;  // Production URL (renamed from domainUrl)
+  devUrl?: string;  // Dev URL (new)
+  qaUrl?: string;   // QA URL (new)
   analyticsTool: string;
   description?: string;
   industry?: string;
-  environment?: string;
+  industryId?: number;
 }) {
   try {
     const createdProject = await ProjectsApi.createProject(projectData)
@@ -428,6 +924,7 @@ export async function getProps() {
 // Keep all KPI functions
 export async function getGoals(industryId: number) {
   try {
+    // Backend now handles fallback curation when an industry has no mappings.
     return await KpiApi.getGoals(industryId)
   } catch (error) {
     console.error('Error fetching goals:', error)
@@ -464,15 +961,6 @@ export async function getKpiRelationships(kpiIds: number | number[]) {
 
 // Keep all the helper functions
 function transformApiProject(apiProject: any): Project {
-  // Add comprehensive debugging
-  console.log('=== TRANSFORM DEBUG ===');
-  console.log('Raw API project data:', JSON.stringify(apiProject, null, 2));
-  console.log('project_industry_id value:', apiProject.project_industry_id);
-  console.log('project_industry_id type:', typeof apiProject.project_industry_id);
-  console.log('has_details value:', apiProject.has_details);
-  console.log('xdr_status value:', apiProject.xdr_status, 'type:', typeof apiProject.xdr_status);
-  console.log('tagxpert_status value:', apiProject.tagxpert_status, 'type:', typeof apiProject.tagxpert_status);
-  
   // Handle the industry ID more robustly
   let industryId: number | undefined;
   
@@ -491,20 +979,34 @@ function transformApiProject(apiProject: any): Project {
   } else {
     industryId = undefined;
   }
+
+  const normalizedXdrStatus =
+    typeof apiProject.xdr_status === "number"
+      ? apiProject.xdr_status
+      : Number(apiProject.xdr_status ?? 0);
+  const normalizedTagxpertStatus =
+    typeof apiProject.tagxpert_status === "number"
+      ? apiProject.tagxpert_status
+      : Number(apiProject.tagxpert_status ?? 0);
+  const normalizedValidateStatus =
+    typeof apiProject.validate_status === "number"
+      ? apiProject.validate_status
+      : Number(apiProject.validate_status ?? 0);
   
-  console.log('Processed industryId:', industryId);
-  
-  const mappedStage = mapStatusToStage(apiProject.xdr_status, apiProject.tagxpert_status);
-  const mappedStatus = mapStatusToProjectStatus(apiProject.xdr_status, apiProject.tagxpert_status);
-  
-  console.log('Mapped stage:', mappedStage, 'Mapped status:', mappedStatus);
-  
+  const mappedStage = mapStatusToStage(normalizedXdrStatus, normalizedTagxpertStatus, normalizedValidateStatus);
+  const mappedStatus = mapStatusToProjectStatus(
+    normalizedXdrStatus,
+    normalizedTagxpertStatus,
+    normalizedValidateStatus
+  );
+
   const transformedProject: Project = {
     id: apiProject.id,
     name: apiProject.project_name || apiProject.name || apiProject.title,
     platform: apiProject.project_platform || apiProject.platform,
     domain: apiProject.project_domain_url || apiProject.domain,
     analyticsTool: apiProject.project_analytics_tool || apiProject.analyticsTool,
+    detectedTools: apiProject.project_detected_tools || apiProject.detectedTools,
     stage: mappedStage,
     status: mappedStatus,
     createdDate: apiProject.created_date || apiProject.createdDate,
@@ -514,6 +1016,9 @@ function transformApiProject(apiProject: any): Project {
     environment: apiProject.project_environment || apiProject.environment,
     has_details: apiProject.has_details,
     industry_name: apiProject.industry_name,
+    xdrStatus: normalizedXdrStatus,
+    tagxpertStatus: normalizedTagxpertStatus,
+    validateStatus: normalizedValidateStatus,
     goals: [],
     tagConfig: {},
     validationResults: {
@@ -523,92 +1028,74 @@ function transformApiProject(apiProject: any): Project {
       breakdown: []
     }
   };
-  
-  console.log('Final transformed project:', JSON.stringify(transformedProject, null, 2));
-  console.log('=== END TRANSFORM DEBUG ===');
-  
+
   return transformedProject;
 }
 
-function mapStatusToStage(xdrStatus: number, tagxpertStatus: number): ProjectStage {
-  console.log(`🔍 Mapping stage - XDR: ${xdrStatus}, TagXpert: ${tagxpertStatus}`);
-  
-  // If both are complete, project is complete
-  if (xdrStatus >= 100 && tagxpertStatus >= 100) {
-    console.log('✅ Both complete -> Complete stage');
+function mapStatusToStage(xdrStatus: number, tagxpertStatus: number, validateStatus: number): ProjectStage {
+  const normalizedXdr = Number.isFinite(xdrStatus) ? xdrStatus : 0;
+  const normalizedTagxpert = Number.isFinite(tagxpertStatus) ? tagxpertStatus : 0;
+  const normalizedValidate = Number.isFinite(validateStatus) ? validateStatus : 0;
+
+  // 4. Complete -> when xdr_status is 100 and tagxpert_status is 100 and validate_status is 100
+  if (normalizedXdr === 100 && normalizedTagxpert === 100 && normalizedValidate === 100) {
     return "Complete"
   }
-  // If XDR is complete but Auto-Tag is not complete, we're in Deploy stage
-  if (xdrStatus >= 100 && tagxpertStatus >= 25 && tagxpertStatus < 100) {
-    console.log('🔄 XDR complete, Auto-Tag in progress -> Deploy stage');
+  
+  // 3. Validate -> when xdr_status is 100 and tagxpert_status is 100 and validate_status is less than 100
+  if (normalizedXdr === 100 && normalizedTagxpert === 100 && normalizedValidate < 100) {
+    return "Validate"
+  }
+  
+  // 2. Deploy -> when xdr_status is 100 and tagxpert_status is less than 100
+  if (normalizedXdr === 100 && normalizedTagxpert < 100) {
     return "Deploy"
   }
-  // If XDR is not complete, we're in Design stage
-  console.log('📝 XDR in progress -> Design stage');
+  
+  // 1. Design -> when xdr_status is less than 100
   return "Design"
 }
 
-function mapStatusToProjectStatus(xdrStatus: number, tagxpertStatus: number): ProjectStatus {
-  console.log(`🔍 Mapping status - XDR: ${xdrStatus}, TagXpert: ${tagxpertStatus}`);
-  
-  // If both are complete, project is validated
-  if (xdrStatus >= 100 && tagxpertStatus >= 100) {
-    console.log('✅ Both complete -> Validated status');
-    return "Validated"
-  }
-  // If XDR is complete but Auto-Tag is in progress, show completed for XDR
-  if (xdrStatus >= 100 && tagxpertStatus >= 25 && tagxpertStatus < 100) {
-    console.log('✅ XDR complete, Auto-Tag in progress -> Completed status');
-    return "Completed"
-  }
-  // If XDR is in progress, show in progress
-  if (xdrStatus >= 25) {
-    console.log('🔄 XDR in progress -> In Progress status');
-    return "In Progress"
-  }
-  // Default to issue if nothing has been started
-  console.log('❌ Nothing started -> Issue status');
-  return "Issue"
+function mapStatusToProjectStatus(
+  xdrStatus: number,
+  tagxpertStatus: number,
+  validateStatus: number
+): ProjectStatus {
+  const normalizedXdr = Number.isFinite(xdrStatus) ? xdrStatus : 0;
+  const normalizedTagxpert = Number.isFinite(tagxpertStatus) ? tagxpertStatus : 0;
+  const normalizedValidate = Number.isFinite(validateStatus) ? validateStatus : 0;
+
+  if (normalizedValidate === 100) return "Validated";
+  if (normalizedXdr === 100 && normalizedTagxpert === 100) return "Completed";
+  if (normalizedXdr === 100) return "Completed";
+  if (normalizedXdr >= 25 || normalizedTagxpert >= 25) return "In Progress";
+  return "Issue";
 }
 
 export async function getProjectCompleteDetailsAction(projectId: number) {
   try {
-    console.log(`Fetching complete details for project ${projectId}...`);
     const details = await ProjectsApi.getProjectCompleteDetails(projectId);
-    console.log('Raw complete details response:', JSON.stringify(details, null, 2));
-    
-    if (!details) {
-      console.log('No details returned from API');
-      return { success: true, data: null };
-    }
-    
-    if (details.detail || details.error || details.message) {
-      console.log('API returned error:', details);
-      return { success: true, data: null };
-    }
-    
+    if (!details) return { success: true, data: null };
+    if (details.detail || details.error || details.message) return { success: true, data: null };
+
     if (details.details?.goals && Array.isArray(details.details.goals)) {
-      console.log('Valid complete details found with', details.details.goals.length, 'goals');
-      
       const transformedData = {
         project_title: details.project_title || details.details.project_title,
         goals: details.details.goals
       };
-      
-      console.log('Transformed data:', transformedData);
       return { success: true, data: transformedData };
     }
-    
     if (details.goals && Array.isArray(details.goals)) {
-      console.log('Valid complete details found (direct structure)');
       return { success: true, data: details };
     }
-    
-    console.log('Unexpected response structure:', Object.keys(details));
     return { success: true, data: null };
+  } catch (error: any) {
+    if (error?.status === 404 || error?.message?.includes("No complete details found") || error?.message?.includes("not found")) {
+      return { success: true, data: null };
+    }
     
-  } catch (error) {
-    console.error(`Fetching complete details for project ${projectId} failed:`, error);
+    // Log unexpected errors for debugging
+    console.error(`Unexpected error fetching complete details for project ${projectId}:`, error);
     return { success: true, data: null };
   }
 }
@@ -618,13 +1105,7 @@ export async function checkProjectHasDetails(projectId: number): Promise<boolean
     const projects = await ProjectsApi.getProjects();
     const project = projects.find(p => p.id === projectId);
     
-    if (project?.has_details) {
-      console.log(`Project ${projectId} has details:`, project.has_details);
-      return true;
-    }
-    
-    console.log(`Project ${projectId} does not have details`);
-    return false;
+    return !!project?.has_details;
   } catch (error) {
     console.error(`Error checking if project ${projectId} has details:`, error);
     return false;
@@ -644,7 +1125,6 @@ export async function saveProjectCompleteDetailsAction(projectId: number, detail
 
 export async function resetProjectAction(projectId: number) {
   try {
-    console.log(`Resetting project ${projectId}...`);
     const response = await ProjectsApi.resetProject(projectId);
     
     if (response.success) {
@@ -711,38 +1191,8 @@ export async function getAutotagStats() {
 }
 
 // Add the missing updateProjectTagConfig function
-export async function updateProjectTagConfig(projectId: number, formData: FormData) {
+export async function updateProjectTagConfig(_projectId: number, _formData: FormData) {
   try {
-    // Extract form data
-    const bearerToken = formData.get('bearerToken') as string;
-    const organizationId = formData.get('organizationId') as string;
-    const companyId = formData.get('companyId') as string;
-    const secretKey = formData.get('secretKey') as string;
-    const propertyName = formData.get('propertyName') as string;
-    const reportSuiteName1 = formData.get('reportSuiteName1') as string;
-    const reportSuiteName2 = formData.get('reportSuiteName2') as string;
-    const dataLayerName = formData.get('dataLayerName') as string;
-
-    // Create the update data object
-    const updateData = {
-      analyticsToolCredentials: {
-        bearerToken,
-        organizationId,
-        companyId,
-        secretKey,
-      },
-      tagConfig: {
-        propertyName,
-        reportSuiteName1,
-        reportSuiteName2,
-        dataLayerName,
-      },
-    };
-
-    // For now, we'll just return success since the backend API for updating tag config
-    // might not be implemented yet. In a real implementation, you would call the backend API.
-    console.log('Updating project tag config:', { projectId, updateData });
-
     return {
       success: true,
       message: "Project tag configuration updated successfully!",
@@ -770,13 +1220,12 @@ function broadcastStatusUpdate(projectId: number, statusUpdate: { xdr_status?: n
     });
     channel.close();
   } catch (broadcastError) {
-    console.warn('⚠️ Failed to broadcast status update:', broadcastError);
+    if (import.meta.env.DEV) console.warn('[actions] Failed to broadcast status update:', broadcastError);
   }
 }
 
 // Helper function to handle fallback API call
 async function attemptFallbackStatusUpdate(projectId: number, statusUpdate: { xdr_status?: number; tagxpert_status?: number }) {
-  console.log('🔄 Trying fallback direct fetch...');
   const { API_CONFIG } = await import('@/lib/api-config');
   
   const response = await fetch(`${API_CONFIG.BASE_URL}/projects/${projectId}/status`, {
@@ -793,8 +1242,6 @@ async function attemptFallbackStatusUpdate(projectId: number, statusUpdate: { xd
   }
 
   const result = await response.json();
-  console.log('✅ Fallback status update successful:', result);
-  
   broadcastStatusUpdate(projectId, statusUpdate);
   return { success: true, data: result };
 }
@@ -810,24 +1257,20 @@ function formatErrorResponse(error: unknown): { success: false; message: string 
   }
 }
 
-export async function updateProjectStatus(projectId: number, statusUpdate: { xdr_status?: number; tagxpert_status?: number }) {
+export async function updateProjectStatus(projectId: number, statusUpdate: { xdr_status?: number; tagxpert_status?: number; validate_status?: number }) {
   try {
-    console.log(`🔄 Updating project ${projectId} status:`, statusUpdate);
-    
     const { ApiClient } = await import('@/lib/api-config');
     const result = await ApiClient.put(`/projects/${projectId}/status`, statusUpdate);
-    
-    console.log('✅ Status update successful:', result);
     broadcastStatusUpdate(projectId, statusUpdate);
     
     return { success: true, data: result };
   } catch (error) {
-    console.error('❌ Error updating project status:', error);
+    console.error('[actions] Error updating project status:', error);
     
     try {
       return await attemptFallbackStatusUpdate(projectId, statusUpdate);
     } catch (fallbackError) {
-      console.error('❌ Fallback also failed:', fallbackError);
+      console.error('[actions] Fallback also failed:', fallbackError);
       return formatErrorResponse(error);
     }
   }
@@ -835,11 +1278,13 @@ export async function updateProjectStatus(projectId: number, statusUpdate: { xdr
 
 export async function getXrapperValidatedProjectsCount() {
   try {
-    const response = await ProjectsApi.getXrapperValidatedProjectsCount();
-    return response.validated_projects_count;
+    return await ProjectsApi.getXrapperValidatedProjectsCount();
   } catch (error) {
     console.error('Error fetching xrapper validated projects count:', error);
-    return 0;
+    return {
+      validated_projects_count: 0,
+      validation_initiated_count: 0,
+    };
   }
 }
 
@@ -859,9 +1304,9 @@ export function auditIdGeneration(): {
   // This would ideally scan the codebase for Math.random() usage
   // For now, we provide a manual audit result
   
-  recommendedActions.push("✅ User ID generation updated to use cryptographically secure UUIDs");
-  recommendedActions.push("✅ SecureIdGenerator class implemented with multiple secure methods");
-  recommendedActions.push("✅ ID validation functions added for security auditing");
+  recommendedActions.push(" User ID generation updated to use cryptographically secure UUIDs");
+  recommendedActions.push(" SecureIdGenerator class implemented with multiple secure methods");
+  recommendedActions.push(" ID validation functions added for security auditing");
   recommendedActions.push("📋 Review other areas of the codebase for Math.random() usage");
   recommendedActions.push("📋 Consider implementing server-side ID generation for additional security");
   

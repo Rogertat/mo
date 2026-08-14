@@ -1,0 +1,951 @@
+{
+  "info": {
+    "_postman_id": "7b121d7f-4734-4af8-a0b3-0e066305e071",
+    "name": "AEP Wed SDK API Collection",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "_exporter_id": "39626475",
+    "_collection_link": "https://go.postman.co/collection/39626475-7b121d7f-4734-4af8-a0b3-0e066305e071?source=collection_link"
+  },
+  "item": [
+    {
+      "name": "Token Generation",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "var response = pm.response.json();\r",
+              "pm.environment.set(\"Adobe_access_token\", response.access_token);\r",
+              ""
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        }
+      ],
+      "request": {
+        "auth": {
+          "type": "noauth"
+        },
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/x-www-form-urlencoded"
+          }
+        ],
+        "body": {
+          "mode": "urlencoded",
+          "urlencoded": [
+            {
+              "type": "text",
+              "key": "grant_type",
+              "value": "client_credentials"
+            },
+            {
+              "type": "text",
+              "key": "client_id",
+              "value": "{{adobe_client_id}}"
+            },
+            {
+              "type": "text",
+              "key": "client_secret",
+              "value": "{{adobe_client_secret}}"
+            },
+            {
+              "type": "text",
+              "key": "scope",
+              "value": "cjm.suppression_service.client.delete,cjm.suppression_service.client.all,openid,session,AdobeID,read_organizations,additional_info.projectedProductContext"
+            }
+          ]
+        },
+        "url": {
+          "raw": "https://ims-na1.adobelogin.com/ims/token/v3",
+          "protocol": "https",
+          "host": [
+            "ims-na1",
+            "adobelogin",
+            "com"
+          ],
+          "path": [
+            "ims",
+            "token",
+            "v3"
+          ]
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "Retrieve Sandbox Name",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              ""
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              ""
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "disableBodyPruning": true
+      },
+      "request": {
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{adobe_access_token}}",
+              "type": "string"
+            }
+          ]
+        },
+        "method": "GET",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "x-api-key",
+            "value": "b514d98737f6466193b483a7e146c0c6",
+            "description": "The API key which can be copied from your Experience Platform integration. For more information on how to obtain this value, visit the [authentication tutorial](http://www.adobe.com/go/platform-api-authentication-en).",
+            "type": "string"
+          },
+          {
+            "key": "x-gw-ims-org-id",
+            "value": "{{IMS_ORG}}",
+            "description": "The IMS Organization ID which can be copied from your Experience Platform integration. For more information on how to obtain this value, visit the [authentication tutorial](http://www.adobe.com/go/platform-api-authentication-en).",
+            "type": "string"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n    \"meta:resourceType\": \"schemas\",\n    \"title\": \"Web Events Schema - API2\",\n    \"type\": \"object\",\n    \"description\": \"\",\n    \"allOf\": [\n        {\n            \"$ref\": \"https://ns.adobe.com/xdm/context/experienceevent\",\n            \"type\": \"object\",\n            \"meta:xdmType\": \"object\"\n        },\n        {\n            \"$ref\": \"https://ns.adobe.com/experience/aep-web-sdk-experienceevent\",\n            \"type\": \"object\",\n            \"meta:xdmType\": \"object\"\n        },\n        {\n            \"$ref\": \"https://ns.adobe.com/xdm/mixins/events/formfilledout\",\n            \"type\": \"object\",\n            \"meta:xdmType\": \"object\"\n        },\n        {\n            \"$ref\": \"https://ns.adobe.com/xdm/context/experienceevent-search\",\n            \"type\": \"object\",\n            \"meta:xdmType\": \"object\"\n        },\n        {\n            \"$ref\": \"https://ns.adobe.com/aeppsemea/mixins/7afb6ddeb29cfe6c212371d51111d8ed2de2270c2b775fe0\",//input\n            \"type\": \"object\",\n            \"meta:xdmType\": \"object\"\n        }\n    ],\n    \"meta:extensible\": false,\n    \"meta:abstract\": false,\n    \"meta:extends\": [\n        \"https://ns.adobe.com/xdm/data/time-series\",\n        \"https://ns.adobe.com/xdm/context/experienceevent\",\n        \"https://ns.adobe.com/experience/aep-web-sdk-experienceevent\",\n        \"https://ns.adobe.com/xdm/context/experienceevent-consumer\"\n    ],\n    \"meta:xdmType\": \"object\",\n    \"meta:class\": \"https://ns.adobe.com/xdm/context/experienceevent\"\n}"
+        },
+        "url": {
+          "raw": "https://platform.adobe.io/data/foundation/sandbox-management/sandboxes?&limit=4&offset=1",
+          "protocol": "https",
+          "host": [
+            "platform",
+            "adobe",
+            "io"
+          ],
+          "path": [
+            "data",
+            "foundation",
+            "sandbox-management",
+            "sandboxes"
+          ],
+          "query": [
+            {
+              "key": null,
+              "value": null
+            },
+            {
+              "key": "limit",
+              "value": "4"
+            },
+            {
+              "key": "offset",
+              "value": "1"
+            }
+          ]
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "Retrieve Tenant ID",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              "/** Begin Adobe-provided Pre-Request Scripts **/",
+              "// Do not send HTTP Headers with empty variables, as Postman will send the literal variable name",
+              "pm.request.headers.each(header => {",
+              "    if (header.value.startsWith(\"{{\") && header.value.endsWith(\"}}\")) {",
+              "        if (!pm.variables.get(header.value.substring(2, header.value.length - 2))) { pm.request.headers.remove(header.key); }",
+              "    }",
+              "});",
+              "",
+              "// Do not send HTTP URL Query Parameters with empty variables, as Postman will send the literal variable name",
+              "pm.request.url.query.remove(q => { ",
+              "    if (q.value.startsWith(\"{{\") && q.value.endsWith(\"}}\")) {",
+              "        return !pm.variables.get(q.value.substring(2, q.value.length - 2));",
+              "    } ",
+              "});",
+              "/** End Adobe-provided Pre-Request Scripts **/"
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test(\"Status test\", function(){",
+              "    pm.response.to.have.status(201)",
+              "})",
+              "var jsonData = JSON.parse(responseBody);",
+              "postman.setEnvironmentVariable(\"luma_web_events_schema_id\", jsonData[\"$id\"]);",
+              "postman.setEnvironmentVariable(\"luma_web_events_schema_altId\", jsonData[\"meta:altId\"]);"
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "disableBodyPruning": true
+      },
+      "request": {
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{adobe_access_token}}",
+              "type": "string"
+            }
+          ]
+        },
+        "method": "GET",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "x-api-key",
+            "value": "b514d98737f6466193b483a7e146c0c6",
+            "description": "The API key which can be copied from your Experience Platform integration. For more information on how to obtain this value, visit the [authentication tutorial](http://www.adobe.com/go/platform-api-authentication-en).",
+            "type": "string"
+          },
+          {
+            "key": "x-gw-ims-org-id",
+            "value": "{{IMS_ORG}}",
+            "description": "The IMS Organization ID which can be copied from your Experience Platform integration. For more information on how to obtain this value, visit the [authentication tutorial](http://www.adobe.com/go/platform-api-authentication-en).",
+            "type": "string"
+          },
+          {
+            "key": "x-sandbox-name",
+            "value": "xerago3",
+            "type": "text"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n    \"meta:resourceType\": \"schemas\",\n    \"title\": \"Web Events Schema - API2\",\n    \"type\": \"object\",\n    \"description\": \"\",\n    \"allOf\": [\n        {\n            \"$ref\": \"https://ns.adobe.com/xdm/context/experienceevent\",\n            \"type\": \"object\",\n            \"meta:xdmType\": \"object\"\n        },\n        {\n            \"$ref\": \"https://ns.adobe.com/experience/aep-web-sdk-experienceevent\",\n            \"type\": \"object\",\n            \"meta:xdmType\": \"object\"\n        },\n        {\n            \"$ref\": \"https://ns.adobe.com/xdm/mixins/events/formfilledout\",\n            \"type\": \"object\",\n            \"meta:xdmType\": \"object\"\n        },\n        {\n            \"$ref\": \"https://ns.adobe.com/xdm/context/experienceevent-search\",\n            \"type\": \"object\",\n            \"meta:xdmType\": \"object\"\n        },\n        {\n            \"$ref\": \"https://ns.adobe.com/aeppsemea/mixins/7afb6ddeb29cfe6c212371d51111d8ed2de2270c2b775fe0\",//input\n            \"type\": \"object\",\n            \"meta:xdmType\": \"object\"\n        }\n    ],\n    \"meta:extensible\": false,\n    \"meta:abstract\": false,\n    \"meta:extends\": [\n        \"https://ns.adobe.com/xdm/data/time-series\",\n        \"https://ns.adobe.com/xdm/context/experienceevent\",\n        \"https://ns.adobe.com/experience/aep-web-sdk-experienceevent\",\n        \"https://ns.adobe.com/xdm/context/experienceevent-consumer\"\n    ],\n    \"meta:xdmType\": \"object\",\n    \"meta:class\": \"https://ns.adobe.com/xdm/context/experienceevent\"\n}"
+        },
+        "url": {
+          "raw": "https://platform.adobe.io/data/foundation/schemaregistry/stats",
+          "protocol": "https",
+          "host": [
+            "platform",
+            "adobe",
+            "io"
+          ],
+          "path": [
+            "data",
+            "foundation",
+            "schemaregistry",
+            "stats"
+          ]
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "Create Form Details Datatype - Final One",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              "/** Begin Adobe-provided Pre-Request Scripts **/",
+              "// Do not send HTTP Headers with empty variables, as Postman will send the literal variable name",
+              "pm.request.headers.each(header => {",
+              "    if (header.value.startsWith(\"{{\") && header.value.endsWith(\"}}\")) {",
+              "        if (!pm.variables.get(header.value.substring(2, header.value.length - 2))) { pm.request.headers.remove(header.key); }",
+              "    }",
+              "});",
+              "",
+              "// Do not send HTTP URL Query Parameters with empty variables, as Postman will send the literal variable name",
+              "pm.request.url.query.remove(q => { ",
+              "    if (q.value.startsWith(\"{{\") && q.value.endsWith(\"}}\")) {",
+              "        return !pm.variables.get(q.value.substring(2, q.value.length - 2));",
+              "    } ",
+              "});",
+              "/** End Adobe-provided Pre-Request Scripts **/"
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test(\"Status test\", function(){",
+              "    pm.response.to.have.status(201)",
+              "})",
+              "var jsonData = JSON.parse(responseBody);",
+              "//postman.setEnvironmentVariable(\"system_identifier_dataype_id\", jsonData[\"meta:altId\"]);",
+              "postman.setEnvironmentVariable(\"system_identifier_dataype_id\", jsonData[\"$id\"]);"
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        }
+      ],
+      "request": {
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{adobe_access_token}}",
+              "type": "string"
+            }
+          ]
+        },
+        "method": "POST",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "x-api-key",
+            "value": "b514d98737f6466193b483a7e146c0c6",
+            "description": "The API key which can be copied from your Experience Platform integration. For more information on how to obtain this value, visit the [authentication tutorial](http://www.adobe.com/go/platform-api-authentication-en).",
+            "type": "string"
+          },
+          {
+            "key": "x-gw-ims-org-id",
+            "value": "{{IMS_ORG}}",
+            "description": "The IMS Organization ID which can be copied from your Experience Platform integration. For more information on how to obtain this value, visit the [authentication tutorial](http://www.adobe.com/go/platform-api-authentication-en).",
+            "type": "string"
+          },
+          {
+            "key": "x-sandbox-name",
+            "value": "xerago3",
+            "description": "The name of the sandbox in which the operation will take place. See the [sandboxes overview](https://adobe.com/go/sandbox-overview-en) for more information.",
+            "type": "string"
+          },
+          {
+            "key": "Accept",
+            "value": "*/*",
+            "description": "The desired response format (eg. application/vnd.adobe.xed-full+json; version=1). \"Version\" is required.",
+            "type": "string"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n    \"meta:resourceType\": \"datatypes\",\n    \"version\": \"1.0\",\n    \"title\": \"Form Details\",\n    \"type\": \"object\",\n    \"description\": \"\",\n    \"properties\": {\n        \"formType\": {\n            \"title\": \"formType\",\n            \"description\": \"\",\n            \"type\": \"string\",\n            \"meta:xdmType\": \"string\"\n        },\n        \"formLoad\": {\n\t\t\t\"title\": \"formName\",\n\t\t\t\"description\": \"\",\n\t\t\t\"type\": \"object\",\n\t\t\t\"isRequired\": false,\n\t\t\t\"$ref\": \"https://ns.adobe.com/xdm/data/measure\",\n\t\t\t\"meta:xdmType\": \"object\"\n\t\t},\n        \"formStart\": {\n\t\t\t\"title\": \"formStart\",\n\t\t\t\"description\": \"\",\n\t\t\t\"type\": \"object\",\n\t\t\t\"isRequired\": false,\n\t\t\t\"$ref\": \"https://ns.adobe.com/xdm/data/measure\",\n\t\t\t\"meta:xdmType\": \"object\"\n\t\t},\n        \"formComplete\": {\n\t\t\t\"title\": \"formComplete\",\n\t\t\t\"description\": \"\",\n\t\t\t\"type\": \"object\",\n\t\t\t\"isRequired\": false,\n\t\t\t\"$ref\": \"https://ns.adobe.com/xdm/data/measure\",\n\t\t\t\"meta:xdmType\": \"object\"\n\t\t},\n        \"formStepsComplete\": {\n\t\t\t\"title\": \"formStepsComplete\",\n\t\t\t\"description\": \"\",\n\t\t\t\"type\": \"object\",\n\t\t\t\"isRequired\": false,\n\t\t\t\"$ref\": \"https://ns.adobe.com/xdm/data/measure\",\n\t\t\t\"meta:xdmType\": \"object\"\n\t\t},\n        \"formAbandonment\": {\n\t\t\t\"title\": \"formAbandonment\",\n\t\t\t\"description\": \"\",\n\t\t\t\"type\": \"object\",\n\t\t\t\"isRequired\": false,\n\t\t\t\"$ref\": \"https://ns.adobe.com/xdm/data/measure\",\n\t\t\t\"meta:xdmType\": \"object\"\n\t\t},\n        \"formCompletionTime\": {\n\t\t\t\"title\": \"formCompletionTime\",\n\t\t\t\"description\": \"\",\n\t\t\t\"type\": \"object\",\n\t\t\t\"isRequired\": false,\n\t\t\t\"$ref\": \"https://ns.adobe.com/xdm/data/measure\",\n\t\t\t\"meta:xdmType\": \"object\"\n\t\t},\n        \"formValidation\": {\n\t\t\t\"title\": \"formValidation\",\n\t\t\t\"description\": \"\",\n\t\t\t\"type\": \"object\",\n\t\t\t\"isRequired\": false,\n\t\t\t\"$ref\": \"https://ns.adobe.com/xdm/data/measure\",\n\t\t\t\"meta:xdmType\": \"object\"\n\t\t},\n        \"adandonmentFieldName\": {\n            \"title\": \"adandonmentFieldName\",\n            \"description\": \"\",\n            \"type\": \"string\",\n            \"meta:xdmType\": \"string\"\n        },\n        \"errorMessage\": {\n            \"title\": \"errorMessage\",\n            \"description\": \"\",\n            \"type\": \"string\",\n            \"meta:xdmType\": \"string\"\n        }\n    },\n    \"meta:xdmType\": \"object\"\n}"
+        },
+        "url": {
+          "raw": "https://platform.adobe.io/data/foundation/schemaregistry/tenant/datatypes",
+          "protocol": "https",
+          "host": [
+            "platform",
+            "adobe",
+            "io"
+          ],
+          "path": [
+            "data",
+            "foundation",
+            "schemaregistry",
+            "tenant",
+            "datatypes"
+          ]
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "Create Search Datatype - Final One",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              "/** Begin Adobe-provided Pre-Request Scripts **/",
+              "// Do not send HTTP Headers with empty variables, as Postman will send the literal variable name",
+              "pm.request.headers.each(header => {",
+              "    if (header.value.startsWith(\"{{\") && header.value.endsWith(\"}}\")) {",
+              "        if (!pm.variables.get(header.value.substring(2, header.value.length - 2))) { pm.request.headers.remove(header.key); }",
+              "    }",
+              "});",
+              "",
+              "// Do not send HTTP URL Query Parameters with empty variables, as Postman will send the literal variable name",
+              "pm.request.url.query.remove(q => { ",
+              "    if (q.value.startsWith(\"{{\") && q.value.endsWith(\"}}\")) {",
+              "        return !pm.variables.get(q.value.substring(2, q.value.length - 2));",
+              "    } ",
+              "});",
+              "/** End Adobe-provided Pre-Request Scripts **/"
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test(\"Status test\", function(){",
+              "    pm.response.to.have.status(201)",
+              "})",
+              "var jsonData = JSON.parse(responseBody);",
+              "//postman.setEnvironmentVariable(\"system_identifier_dataype_id\", jsonData[\"meta:altId\"]);",
+              "postman.setEnvironmentVariable(\"system_identifier_dataype_id\", jsonData[\"$id\"]);"
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        }
+      ],
+      "request": {
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{adobe_access_token}}",
+              "type": "string"
+            }
+          ]
+        },
+        "method": "POST",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "x-api-key",
+            "value": "b514d98737f6466193b483a7e146c0c6",
+            "description": "The API key which can be copied from your Experience Platform integration. For more information on how to obtain this value, visit the [authentication tutorial](http://www.adobe.com/go/platform-api-authentication-en).",
+            "type": "string"
+          },
+          {
+            "key": "x-gw-ims-org-id",
+            "value": "{{IMS_ORG}}",
+            "description": "The IMS Organization ID which can be copied from your Experience Platform integration. For more information on how to obtain this value, visit the [authentication tutorial](http://www.adobe.com/go/platform-api-authentication-en).",
+            "type": "string"
+          },
+          {
+            "key": "x-sandbox-name",
+            "value": "xerago3",
+            "description": "The name of the sandbox in which the operation will take place. See the [sandboxes overview](https://adobe.com/go/sandbox-overview-en) for more information.",
+            "type": "string"
+          },
+          {
+            "key": "Accept",
+            "value": "*/*",
+            "description": "The desired response format (eg. application/vnd.adobe.xed-full+json; version=1). \"Version\" is required.",
+            "type": "string"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n    \"meta:resourceType\": \"datatypes\",\n    \"version\": \"1.0\",\n    \"title\": \"Search Details\",\n    \"type\": \"object\",\n    \"description\": \"\",\n    \"properties\": {\n        \"withResult\": {\n\t\t\t\"title\": \"withResult\",\n\t\t\t\"description\": \"\",\n\t\t\t\"type\": \"object\",\n\t\t\t\"isRequired\": false,\n\t\t\t\"$ref\": \"https://ns.adobe.com/xdm/data/measure\",\n\t\t\t\"meta:xdmType\": \"object\"\n\t\t},\n        \"withOutResult\": {\n\t\t\t\"title\": \"withOutResult\",\n\t\t\t\"description\": \"\",\n\t\t\t\"type\": \"object\",\n\t\t\t\"isRequired\": false,\n\t\t\t\"$ref\": \"https://ns.adobe.com/xdm/data/measure\",\n\t\t\t\"meta:xdmType\": \"object\"\n\t\t}\n    },\n    \"meta:xdmType\": \"object\"\n}"
+        },
+        "url": {
+          "raw": "https://platform.adobe.io/data/foundation/schemaregistry/tenant/datatypes",
+          "protocol": "https",
+          "host": [
+            "platform",
+            "adobe",
+            "io"
+          ],
+          "path": [
+            "data",
+            "foundation",
+            "schemaregistry",
+            "tenant",
+            "datatypes"
+          ]
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "Create WebInteraction Datatype - Final One",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              "/** Begin Adobe-provided Pre-Request Scripts **/",
+              "// Do not send HTTP Headers with empty variables, as Postman will send the literal variable name",
+              "pm.request.headers.each(header => {",
+              "    if (header.value.startsWith(\"{{\") && header.value.endsWith(\"}}\")) {",
+              "        if (!pm.variables.get(header.value.substring(2, header.value.length - 2))) { pm.request.headers.remove(header.key); }",
+              "    }",
+              "});",
+              "",
+              "// Do not send HTTP URL Query Parameters with empty variables, as Postman will send the literal variable name",
+              "pm.request.url.query.remove(q => { ",
+              "    if (q.value.startsWith(\"{{\") && q.value.endsWith(\"}}\")) {",
+              "        return !pm.variables.get(q.value.substring(2, q.value.length - 2));",
+              "    } ",
+              "});",
+              "/** End Adobe-provided Pre-Request Scripts **/"
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test(\"Status test\", function(){",
+              "    pm.response.to.have.status(201)",
+              "})",
+              "var jsonData = JSON.parse(responseBody);",
+              "//postman.setEnvironmentVariable(\"system_identifier_dataype_id\", jsonData[\"meta:altId\"]);",
+              "postman.setEnvironmentVariable(\"system_identifier_dataype_id\", jsonData[\"$id\"]);"
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        }
+      ],
+      "request": {
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{adobe_access_token}}",
+              "type": "string"
+            }
+          ]
+        },
+        "method": "POST",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "x-api-key",
+            "value": "b514d98737f6466193b483a7e146c0c6",
+            "description": "The API key which can be copied from your Experience Platform integration. For more information on how to obtain this value, visit the [authentication tutorial](http://www.adobe.com/go/platform-api-authentication-en).",
+            "type": "string"
+          },
+          {
+            "key": "x-gw-ims-org-id",
+            "value": "{{IMS_ORG}}",
+            "description": "The IMS Organization ID which can be copied from your Experience Platform integration. For more information on how to obtain this value, visit the [authentication tutorial](http://www.adobe.com/go/platform-api-authentication-en).",
+            "type": "string"
+          },
+          {
+            "key": "x-sandbox-name",
+            "value": "xerago3",
+            "description": "The name of the sandbox in which the operation will take place. See the [sandboxes overview](https://adobe.com/go/sandbox-overview-en) for more information.",
+            "type": "string"
+          },
+          {
+            "key": "Accept",
+            "value": "*/*",
+            "description": "The desired response format (eg. application/vnd.adobe.xed-full+json; version=1). \"Version\" is required.",
+            "type": "string"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n    \"meta:resourceType\": \"datatypes\",\n    \"version\": \"1.0\",\n    \"title\": \"Web Interaction\",\n    \"type\": \"object\",\n    \"description\": \"\",\n    \"properties\": {\n        \"slot\": {\n            \"title\": \"slot\",\n            \"description\": \"\",\n            \"type\": \"string\",\n            \"meta:xdmType\": \"string\"\n        },\n        \"title\": {\n            \"title\": \"title\",\n            \"description\": \"\",\n            \"type\": \"string\",\n            \"meta:xdmType\": \"string\"\n        }\n    },\n    \"meta:xdmType\": \"object\"\n}"
+        },
+        "url": {
+          "raw": "https://platform.adobe.io/data/foundation/schemaregistry/tenant/datatypes",
+          "protocol": "https",
+          "host": [
+            "platform",
+            "adobe",
+            "io"
+          ],
+          "path": [
+            "data",
+            "foundation",
+            "schemaregistry",
+            "tenant",
+            "datatypes"
+          ]
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "Create Field Group - Final One",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              "/** Begin Adobe-provided Pre-Request Scripts **/",
+              "// Do not send HTTP Headers with empty variables, as Postman will send the literal variable name",
+              "pm.request.headers.each(header => {",
+              "    if (header.value.startsWith(\"{{\") && header.value.endsWith(\"}}\")) {",
+              "        if (!pm.variables.get(header.value.substring(2, header.value.length - 2))) { pm.request.headers.remove(header.key); }",
+              "    }",
+              "});",
+              "",
+              "// Do not send HTTP URL Query Parameters with empty variables, as Postman will send the literal variable name",
+              "pm.request.url.query.remove(q => { ",
+              "    if (q.value.startsWith(\"{{\") && q.value.endsWith(\"}}\")) {",
+              "        return !pm.variables.get(q.value.substring(2, q.value.length - 2));",
+              "    } ",
+              "});",
+              "/** End Adobe-provided Pre-Request Scripts **/"
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test(\"Status test\", function(){",
+              "    pm.response.to.have.status(201)",
+              "})",
+              "var jsonData = JSON.parse(responseBody);",
+              "postman.setEnvironmentVariable(\"luma_identity_profile_fieldgroup_id\", jsonData[\"$id\"]);"
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        }
+      ],
+      "request": {
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{adobe_access_token}}",
+              "type": "string"
+            }
+          ]
+        },
+        "method": "POST",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "x-api-key",
+            "value": "{{API_KEY}}",
+            "description": "The API key which can be copied from your Experience Platform integration. For more information on how to obtain this value, visit the [authentication tutorial](http://www.adobe.com/go/platform-api-authentication-en).",
+            "type": "string"
+          },
+          {
+            "key": "x-gw-ims-org-id",
+            "value": "{{IMS_ORG}}",
+            "description": "The IMS Organization ID which can be copied from your Experience Platform integration. For more information on how to obtain this value, visit the [authentication tutorial](http://www.adobe.com/go/platform-api-authentication-en).",
+            "type": "string"
+          },
+          {
+            "key": "x-sandbox-name",
+            "value": "xerago3",
+            "description": "The name of the sandbox in which the operation will take place. See the [sandboxes overview](https://adobe.com/go/sandbox-overview-en) for more information.",
+            "type": "string"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n    \"title\": \"Implementation Details\",//input\n    \"description\": \"Implementation Details\",//input\n    \"type\": \"object\",\n    \"meta:intendedToExtend\": [\n        \"https://ns.adobe.com/xdm/context/experienceevent\"\n    ],\n    \"definitions\": {\n        \"property\": {\n            \"properties\": {\n                \"_aeppsemea\": {\n                    \"type\": \"object\",\n                    \"properties\": {\n                        \"fillOutForm\": {\n                            \"type\": \"object\",\n                            \"title\":\"fillOutForm\",\n                            \"$ref\": \"https://ns.adobe.com/aeppsemea/datatypes/8ecd05d525e56aed7b254deaa3f40c4fc323ba34fb163d37\"\n                        },\n                        \"webInteraction\": {\n                            \"type\": \"object\",\n                            \"title\":\"webInteraction\",\n                            \"$ref\": \"https://ns.adobe.com/aeppsemea/datatypes/490ad8f5ecf709d458ba4ff70184393ec08e212f31b9c62a\"\n                        },\n                        \"search\": {\n                            \"type\": \"object\",\n                            \"title\":\"search\",\n                            \"$ref\": \"https://ns.adobe.com/aeppsemea/datatypes/5cd149d2a63ec44613e963ca4e6d227943cba019a3a1509e\"\n                        }\n                    }\n                }\n            }\n        }\n    },\n    \"allOf\": [\n        {\n            \"$ref\": \"#/definitions/property\"\n        }\n    ]\n}"
+        },
+        "url": {
+          "raw": "https://platform.adobe.io/data/foundation/schemaregistry/tenant/fieldgroups",
+          "protocol": "https",
+          "host": [
+            "platform",
+            "adobe",
+            "io"
+          ],
+          "path": [
+            "data",
+            "foundation",
+            "schemaregistry",
+            "tenant",
+            "fieldgroups"
+          ]
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "Create Web Events Schema",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              "/** Begin Adobe-provided Pre-Request Scripts **/",
+              "// Do not send HTTP Headers with empty variables, as Postman will send the literal variable name",
+              "pm.request.headers.each(header => {",
+              "    if (header.value.startsWith(\"{{\") && header.value.endsWith(\"}}\")) {",
+              "        if (!pm.variables.get(header.value.substring(2, header.value.length - 2))) { pm.request.headers.remove(header.key); }",
+              "    }",
+              "});",
+              "",
+              "// Do not send HTTP URL Query Parameters with empty variables, as Postman will send the literal variable name",
+              "pm.request.url.query.remove(q => { ",
+              "    if (q.value.startsWith(\"{{\") && q.value.endsWith(\"}}\")) {",
+              "        return !pm.variables.get(q.value.substring(2, q.value.length - 2));",
+              "    } ",
+              "});",
+              "/** End Adobe-provided Pre-Request Scripts **/"
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test(\"Status test\", function(){",
+              "    pm.response.to.have.status(201)",
+              "})",
+              "var jsonData = JSON.parse(responseBody);",
+              "postman.setEnvironmentVariable(\"luma_web_events_schema_id\", jsonData[\"$id\"]);",
+              "postman.setEnvironmentVariable(\"luma_web_events_schema_altId\", jsonData[\"meta:altId\"]);"
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        }
+      ],
+      "request": {
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{adobe_access_token}}",
+              "type": "string"
+            }
+          ]
+        },
+        "method": "POST",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "x-api-key",
+            "value": "b514d98737f6466193b483a7e146c0c6",
+            "description": "The API key which can be copied from your Experience Platform integration. For more information on how to obtain this value, visit the [authentication tutorial](http://www.adobe.com/go/platform-api-authentication-en).",
+            "type": "string"
+          },
+          {
+            "key": "x-gw-ims-org-id",
+            "value": "{{IMS_ORG}}",
+            "description": "The IMS Organization ID which can be copied from your Experience Platform integration. For more information on how to obtain this value, visit the [authentication tutorial](http://www.adobe.com/go/platform-api-authentication-en).",
+            "type": "string"
+          },
+          {
+            "key": "x-sandbox-name",
+            "value": "xerago3",
+            "type": "text"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n    \"meta:resourceType\": \"schemas\",\n    \"title\": \"Web Events Schema - API2\",\n    \"type\": \"object\",\n    \"description\": \"\",\n    \"allOf\": [\n        {\n            \"$ref\": \"https://ns.adobe.com/xdm/context/experienceevent\",\n            \"type\": \"object\",\n            \"meta:xdmType\": \"object\"\n        },\n        {\n            \"$ref\": \"https://ns.adobe.com/experience/aep-web-sdk-experienceevent\",\n            \"type\": \"object\",\n            \"meta:xdmType\": \"object\"\n        },\n        {\n            \"$ref\": \"https://ns.adobe.com/xdm/mixins/events/formfilledout\",\n            \"type\": \"object\",\n            \"meta:xdmType\": \"object\"\n        },\n        {\n            \"$ref\": \"https://ns.adobe.com/xdm/context/experienceevent-search\",\n            \"type\": \"object\",\n            \"meta:xdmType\": \"object\"\n        },\n        {\n            \"$ref\": \"https://ns.adobe.com/aeppsemea/mixins/7afb6ddeb29cfe6c212371d51111d8ed2de2270c2b775fe0\",//input\n            \"type\": \"object\",\n            \"meta:xdmType\": \"object\"\n        }\n    ],\n    \"meta:extensible\": false,\n    \"meta:abstract\": false,\n    \"meta:extends\": [\n        \"https://ns.adobe.com/xdm/data/time-series\",\n        \"https://ns.adobe.com/xdm/context/experienceevent\",\n        \"https://ns.adobe.com/experience/aep-web-sdk-experienceevent\",\n        \"https://ns.adobe.com/xdm/context/experienceevent-consumer\"\n    ],\n    \"meta:xdmType\": \"object\",\n    \"meta:class\": \"https://ns.adobe.com/xdm/context/experienceevent\"\n}"
+        },
+        "url": {
+          "raw": "https://platform.adobe.io/data/foundation/schemaregistry/tenant/schemas",
+          "protocol": "https",
+          "host": [
+            "platform",
+            "adobe",
+            "io"
+          ],
+          "path": [
+            "data",
+            "foundation",
+            "schemaregistry",
+            "tenant",
+            "schemas"
+          ]
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "Create Web Events Dataset",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              "/** Begin Adobe-provided Pre-Request Scripts **/",
+              "// Do not send HTTP Headers with empty variables, as Postman will send the literal variable name",
+              "pm.request.headers.each(header => {",
+              "    if (header.value.startsWith(\"{{\") && header.value.endsWith(\"}}\")) {",
+              "        if (!pm.variables.get(header.value.substring(2, header.value.length - 2))) { pm.request.headers.remove(header.key); }",
+              "    }",
+              "});",
+              "",
+              "// Do not send HTTP URL Query Parameters with empty variables, as Postman will send the literal variable name",
+              "pm.request.url.query.remove(q => { ",
+              "    if (q.value.startsWith(\"{{\") && q.value.endsWith(\"}}\")) {",
+              "        return !pm.variables.get(q.value.substring(2, q.value.length - 2));",
+              "    } ",
+              "});",
+              "/** End Adobe-provided Pre-Request Scripts **/"
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test(\"Status test\", function(){",
+              "    pm.response.to.have.status(201)",
+              "})",
+              "var jsonData = JSON.parse(responseBody);",
+              "postman.setEnvironmentVariable(\"luma_web_events_schema_id\", jsonData[\"$id\"]);",
+              "postman.setEnvironmentVariable(\"luma_web_events_schema_altId\", jsonData[\"meta:altId\"]);"
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        }
+      ],
+      "request": {
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{adobe_access_token}}",
+              "type": "string"
+            }
+          ]
+        },
+        "method": "POST",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "x-api-key",
+            "value": "b514d98737f6466193b483a7e146c0c6",
+            "description": "The API key which can be copied from your Experience Platform integration. For more information on how to obtain this value, visit the [authentication tutorial](http://www.adobe.com/go/platform-api-authentication-en).",
+            "type": "string"
+          },
+          {
+            "key": "x-gw-ims-org-id",
+            "value": "{{IMS_ORG}}",
+            "description": "The IMS Organization ID which can be copied from your Experience Platform integration. For more information on how to obtain this value, visit the [authentication tutorial](http://www.adobe.com/go/platform-api-authentication-en).",
+            "type": "string"
+          },
+          {
+            "key": "x-sandbox-name",
+            "value": "xerago3",
+            "type": "text"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n    \"name\": \"Web Event Dataset\",\n    \"schemaRef\": {\n        \"id\": \"https://ns.adobe.com/aeppsemea/schemas/706c9a66dc9c21f874ff65bc30f52a4dbce9c50898230700\",\n        \"contentType\": \"application/vnd.adobe.xed-full-notext+json; version=1\"\n    },\n    \"fileDescription\": {\n        \"persisted\": true,\n        \"containerFormat\": \"parquet\",\n        \"format\": \"parquet\"\n    },\n    \"enableErrorDiagnostics\": true\n}"
+        },
+        "url": {
+          "raw": "https://platform.adobe.io/data/foundation/catalog/dataSet",
+          "protocol": "https",
+          "host": [
+            "platform",
+            "adobe",
+            "io"
+          ],
+          "path": [
+            "data",
+            "foundation",
+            "catalog",
+            "dataSet"
+          ]
+        }
+      },
+      "response": []
+    }
+  ]
+}

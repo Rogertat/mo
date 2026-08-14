@@ -1,0 +1,8 @@
+MAPPING_KIND_SCENARIO_FILTER_KEY = "scenario_filter_key"
+MAPPING_KIND_SCENARIO_FILTER_KEY_PREFIX = "scenario_filter_key_prefix"
+MAPPING_KIND_LINK_KIND_FILTER_KEY = "link_kind_filter_key"
+MAPPING_KIND_PLACEMENT_FILTER_KEY = "placement_filter_key"
+MAPPING_KIND_INTERACTION_KIND_FILTER_KEY = "interaction_kind_filter_key"
+MAPPING_KIND_LOGO_HOME_RULE = "logo_home_rule"
+MAPPING_KIND_DEFAULT_CLICK_FILTER_KEY = "default_click_filter_key"
+MAPPING_KIND_FILTER_KEY_TO_ISSUE_TYPE = "filter_key_to_issue_type"

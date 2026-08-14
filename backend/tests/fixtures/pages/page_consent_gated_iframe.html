@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Fixture — Consent iframe</title>
+  <meta name="fixture-id" content="page_consent_gated_iframe" />
+</head>
+<body>
+  <div id="onetrust-banner-sdk" role="dialog" aria-label="Iframe cookie consent">
+    <span>Iframe CMP accept control</span>
+    <button id="onetrust-accept-btn-handler" type="button">Accept All</button>
+  </div>
+  <script>
+    document.getElementById("onetrust-accept-btn-handler").addEventListener("click", function () {
+      try {
+        if (window.parent && window.parent.__fixtureAcceptConsent) {
+          window.parent.__fixtureAcceptConsent("iframe");
+        }
+      } catch (e) {
+        // cross-origin would fail; same-origin fixture server is fine
+      }
+    });
+  </script>
+</body>
+</html>

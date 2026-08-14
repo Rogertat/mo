@@ -1,0 +1,76 @@
+version: '3.9'
+
+services:
+  backend:
+    image: registry.xerago.com/x-dr/x-dr-backend:dev
+    ports:
+      - "8013:8000"
+      - "5900:5900"
+      - "6080:6080"
+    deploy:
+      replicas: 1
+      restart_policy:
+        condition: on-failure
+      placement:
+        constraints: [node.role == worker]
+        max_replicas_per_node: 1
+        preferences:
+          - spread: node.id
+      resources:
+        limits:
+          cpus: "6.0"        # Max 1 CPU core per container
+          memory: 4G         # Max 1 GB memory per container
+        reservations:
+          cpus: "2.0"        # Reserve 0.5 CPU
+          memory: 2G       # Reserve 512 MB memory
+ #   networks:
+ #     - dev_network
+
+
+  frontend:
+    image: registry.xerago.com/x-dr/x-dr-frontend:dev
+    build:
+      context: ./frontend/
+    ports:
+      - "8012:80"
+    environment:
+      - API_URL=https://truemeasuredev.xerago.com/api
+    deploy:
+      replicas: 1
+      restart_policy:
+        condition: on-failure
+      placement:
+        constraints: [node.role == worker]
+        max_replicas_per_node: 1
+        preferences:
+          - spread: node.id
+#    networks:
+#      - dev_network
+
+#  nginx:
+#    image: nginx:latest
+#    ports:
+#      - "8019:80"
+#    configs:
+#      - source: nginx_config
+#        target: /etc/nginx/nginx.conf
+#    deploy:
+#      replicas: 2
+#      restart_policy:
+#        condition: on-failure
+#      placement:
+#        constraints: [node.role == worker]
+#        max_replicas_per_node: 1
+#        preferences:
+#          - spread: node.id
+
+#    networks:
+#      - dev_network
+
+#networks:
+#  dev_network:
+#    external: true
+
+#configs:
+#  nginx_config:
+#    file: ./nginx.conf

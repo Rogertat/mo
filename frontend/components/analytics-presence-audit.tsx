@@ -6,7 +6,6 @@ import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Progress } from "@/components/ui/progress"
@@ -18,27 +17,27 @@ import {
   AlertTriangle, 
   Info, 
   RefreshCw,
-  Download,
   Eye,
   Trash2
 } from "lucide-react"
 import { 
-  AuditApiService, 
+  AuditApiService,
+  primaryAuditRunSlot,
   AnalyticsPresenceScenario,
   formatAuditDate,
   getHealthScoreColor,
-  getHealthScoreBadge,
   getStatusColor
 } from "@/lib/audit-api"
 import type { AnalyticsPresenceAudit } from "@/lib/audit-api"
+import { saveActiveAuditSession } from "@/lib/active-audit-session"
 import { auditWebSocket } from '@/services/audit-websocket';
 
 // Types are now imported from audit-api.ts
 
-interface AnalyticsPresenceAuditProps {
+type AnalyticsPresenceAuditProps = Readonly<{
   projectId: number
   projectName: string
-}
+}>
 
 export function AnalyticsPresenceAudit({ projectId, projectName }: AnalyticsPresenceAuditProps) {
   const [audits, setAudits] = useState<AnalyticsPresenceAudit[]>([])
@@ -88,12 +87,24 @@ export function AnalyticsPresenceAudit({ projectId, projectName }: AnalyticsPres
       setRunningAudit(true)
       setError(null)
 
-      const result = await AuditApiService.runAnalyticsPresenceAudit({
+      const result = await AuditApiService.runAuditPage({
         project_id: projectId,
         url: newAuditUrl,
         enable_proxy_rotation: true,
-        max_concurrent: 3
+        max_concurrent: 3,
+        audit_types: ["launch"],
       })
+      const primary = primaryAuditRunSlot(result)
+
+      if (primary.audit_session_id) {
+        saveActiveAuditSession({
+          auditSessionId: primary.audit_session_id,
+          auditId: primary.audit_id ?? null,
+          projectId,
+          auditDepth: "single",
+          auditType: "launch",
+        })
+      }
 
       setNewAuditUrl("")
       
@@ -101,8 +112,8 @@ export function AnalyticsPresenceAudit({ projectId, projectName }: AnalyticsPres
       await loadAudits()
       
       // Auto-select the new audit and connect WebSocket
-      if (result.audit_id) {
-        const newAudit = audits.find(a => a.id === result.audit_id)
+      if (primary.audit_id) {
+        const newAudit = audits.find(a => a.id === primary.audit_id)
         if (newAudit) {
           setSelectedAudit(newAudit)
           loadScenarios(newAudit.id)
@@ -243,7 +254,7 @@ export function AnalyticsPresenceAudit({ projectId, projectName }: AnalyticsPres
 
       {/* Error Alert */}
       {error && (
-        <Alert variant="destructive">
+        <Alert variant="error">
           <AlertTriangle className="h-4 w-4" />
           <AlertDescription>{error}</AlertDescription>
         </Alert>
@@ -308,16 +319,18 @@ export function AnalyticsPresenceAudit({ projectId, projectName }: AnalyticsPres
           </CardDescription>
         </CardHeader>
         <CardContent>
-          {loading ? (
+          {loading && (
             <div className="flex items-center justify-center py-8">
               <RefreshCw className="h-6 w-6 animate-spin mr-2" />
               Loading audits...
             </div>
-          ) : audits.length === 0 ? (
+          )}
+          {!loading && audits.length === 0 && (
             <div className="text-center py-8 text-gray-500">
               No audits found. Run your first audit above.
             </div>
-          ) : (
+          )}
+          {!loading && audits.length > 0 && (
             <Table>
               <TableHeader>
                 <TableRow>

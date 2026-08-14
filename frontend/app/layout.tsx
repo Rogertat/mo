@@ -2,12 +2,22 @@ import type React from "react"
 import type { Metadata } from "next"
 import { Inter } from "next/font/google"
 import "./globals.css"
-import { Toaster } from "@/components/ui/toaster"
-import { QueryProvider } from "@/components/query-provider"
-import { LayoutWrapper } from "@/components/layout-wrapper"
-import AuthGuard from "@/components/AuthGuard"
 
-const inter = Inter({ subsets: ["latin"] })
+// Conditionally load heavy components only on non-login pages
+import ConditionalProviders from "@/components/conditional-layout"
+
+const inter = Inter({ 
+  subsets: ["latin"],
+  display: 'swap', // Prevent FOIT (Flash of Invisible Text)
+  preload: true,
+  fallback: ['system-ui', 'arial'],
+  variable: '--font-inter',
+  // Optimize font loading - reduce layout shift
+  adjustFontFallback: true,
+  // Only preload critical font weights to reduce TBT
+  // Defer non-critical weights (500, 600, 700) until after initial render
+  weight: ['400'], // Only preload base weight, others load on demand
+})
 
 interface RootLayoutProps {
   readonly children: React.ReactNode;
@@ -15,24 +25,32 @@ interface RootLayoutProps {
 
 export default function RootLayout({ children }: RootLayoutProps) {
   return (
-    <html lang="en" suppressHydrationWarning>
-      <body className={inter.className} suppressHydrationWarning>
-        <QueryProvider>
-          <AuthGuard>
-            <LayoutWrapper>
+    <html lang="en" suppressHydrationWarning className="overflow-x-hidden overflow-y-hidden max-w-full h-full">
+      <head>
+        {/* Preconnect to API for faster requests - Critical for LCP */}
+        <link rel="preconnect" href="https://tagkpitest-api.xerago.com" crossOrigin="anonymous" />
+        <link rel="dns-prefetch" href="https://tagkpitest-api.xerago.com" />
+        
+        {/* Resource hints for fonts - Optimize font loading */}
+        <link rel="preconnect" href="https://fonts.googleapis.com" crossOrigin="anonymous" />
+        <link rel="dns-prefetch" href="https://fonts.gstatic.com" />
+        
+        {/* DNS prefetch for external resources - reduces connection time */}
+        <link rel="dns-prefetch" href="https://fonts.googleapis.com" />
+      </head>
+      <body className={`${inter.variable} font-sans overflow-x-hidden overflow-y-hidden max-w-full h-full`} suppressHydrationWarning>
+        {/* ConditionalProviders only loads heavy components on non-login pages */}
+        <ConditionalProviders>
               {children}
-            </LayoutWrapper>
-          </AuthGuard>
-          <Toaster />
-        </QueryProvider>
+        </ConditionalProviders>
       </body>
     </html>
   )
 }
 
 export const metadata: Metadata = {
-  title: "TagKPI - Analytics Tag Manager",
-  description: "TagKPI - Web analytics and tag management platform",
+  title: "TrueMeasure - Analytics Tag Manager",
+  description: "TrueMeasure - Web analytics and tag management platform",
   generator: 'v0.dev',
   icons: {
     icon: '/xerago-fav-icon.png',

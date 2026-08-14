@@ -1,8 +1,7 @@
 "use client";
 
-import { Button } from "@/components/ui/button";
-import { Plus, Activity, TrendingUp, Users } from "lucide-react";
-import Link from "next/link";
+import { Activity, TrendingUp, Upload, CheckCircle } from "lucide-react";
+import { StatCardValue } from "@/components/stat-card-value";
 
 interface WelcomeCardProps {
   readonly dashboardCounts: {
@@ -10,80 +9,72 @@ interface WelcomeCardProps {
     readonly total_projects: number;
     readonly total_goals: number;
   };
-  readonly onCreateProject?: () => void;
+  readonly deployCount?: number;
+  readonly validatedCount?: number;
+  readonly isLoading?: boolean;
 }
 
-export function WelcomeCard({ dashboardCounts, onCreateProject }: WelcomeCardProps) {
+export function WelcomeCard({
+  dashboardCounts,
+  deployCount = 0,
+  validatedCount = 0,
+  isLoading = false,
+}: WelcomeCardProps) {
+  const counts = dashboardCounts || { total_projects: 0, total_goals: 0, total_websites: 0 };
+
+  const cards = [
+    {
+      label: "Active Websites",
+      value: counts.total_projects,
+      icon: Activity,
+      iconBg: "bg-[#EEF3FF]",
+      iconColor: "text-[#4F7FFF]",
+    },
+    {
+      label: "Goals Tracked",
+      value: counts.total_goals,
+      icon: TrendingUp,
+      iconBg: "bg-[#E9F8EF]",
+      iconColor: "text-primary",
+    },
+    {
+      label: "Deploys Initiated",
+      value: deployCount ?? 0,
+      icon: Upload,
+      iconBg: "bg-[#E9F8EF]",
+      iconColor: "text-primary",
+    },
+    {
+      label: "Validates Performed",
+      value: validatedCount ?? 0,
+      icon: CheckCircle,
+      iconBg: "bg-[#EEF3FF]",
+      iconColor: "text-[#4F7FFF]",
+    },
+  ];
+
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col space-y-2">
-        <h2 className="text-2xl font-bold tracking-tight">Welcome to TagKPI</h2>
-        <p className="text-muted-foreground">
-          Overview of your projects and recent activities. Manage your entire data strategy from one unified dashboard.
-        </p>
-      </div>
-
-      <div className="grid gap-4 md:grid-cols-3">
-        <div className="flex items-center space-x-4 rounded-lg border p-4">
-          <div className="rounded-full bg-blue-100 p-2">
-            <Activity className="h-6 w-6 text-blue-600" />
+    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      {cards.map((card) => {
+        const Icon = card.icon;
+        return (
+          <div
+            key={card.label}
+            className="dashboard-card p-6 transition-shadow hover:shadow-card-hover"
+            data-testid={`metric-card-${card.label.toLowerCase().replace(/\s+/g, "-")}`}
+          >
+            <div className={`mb-4 inline-flex rounded-lg p-2.5 ${card.iconBg}`}>
+              <Icon className={`h-5 w-5 ${card.iconColor}`} strokeWidth={1.5} />
+            </div>
+            <p className="text-[13px] font-medium text-gray-500">{card.label}</p>
+            <StatCardValue
+              isLoading={isLoading}
+              value={card.value}
+              className="mt-1 text-[32px] font-bold leading-tight text-[#202124]"
+            />
           </div>
-          <div>
-            <p className="text-sm font-medium text-muted-foreground">Active Projects</p>
-            <h3 className="text-2xl font-bold">{dashboardCounts.total_projects}</h3>
-          </div>
-        </div>
-
-        <div className="flex items-center space-x-4 rounded-lg border p-4">
-          <div className="rounded-full bg-green-100 p-2">
-            <TrendingUp className="h-6 w-6 text-green-600" />
-          </div>
-          <div>
-            <p className="text-sm font-medium text-muted-foreground">Goals Tracked</p>
-            <h3 className="text-2xl font-bold">{dashboardCounts.total_goals}</h3>
-          </div>
-        </div>
-
-        <div className="flex items-center space-x-4 rounded-lg border p-4">
-          <div className="rounded-full bg-purple-100 p-2">
-            <Users className="h-6 w-6 text-purple-600" />
-          </div>
-          <div>
-            <p className="text-sm font-medium text-muted-foreground">Websites</p>
-            <h3 className="text-2xl font-bold">{dashboardCounts.total_websites}</h3>
-          </div>
-        </div>
-      </div>
-
-      <div className="flex flex-wrap gap-3">
-        <Button onClick={onCreateProject} className="gap-2">
-          <Plus className="h-4 w-4" />
-          Create New Project
-        </Button>
-        <Link href="/xdr">
-          <Button variant="outline">
-           Design
-          </Button>
-        </Link>
-        <Link href="/auto-tag">
-          <Button variant="outline">
-            Deploy
-          </Button>
-        </Link>
-        <Link href="/xrapper">
-          <Button variant="outline">
-            Validate
-          </Button>
-        </Link>
-      </div>
-
-      <div className="rounded-lg bg-muted/50 p-4">
-        <h4 className="text-sm font-medium mb-2">Quick Start</h4>
-        <p className="text-sm text-muted-foreground">
-          Begin by creating a new project, defining your goals, and implementing tracking. 
-          Use our automated tools to streamline your analytics implementation process.
-        </p>
-      </div>
+        );
+      })}
     </div>
   );
-} 
+}

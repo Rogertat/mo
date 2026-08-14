@@ -1,9 +1,13 @@
 "use client"
 
-import { FileText, Settings, Tag, CheckCircle, Home, Menu, FileSearch } from "lucide-react"
-import Link from "next/link"
-import { usePathname } from "next/navigation"
-import { useState, useEffect } from "react"
+import { Settings, Home, FileSearch, ClipboardCheck, Blocks, CalendarDays } from "lucide-react"
+import { Link, useLocation } from "react-router-dom"
+import { useState, useEffect, useCallback } from "react"
+
+import { listDeployRequests } from "@/lib/api/approvals-api"
+import { approvalsNavForRole } from "@/lib/approvals-nav"
+import { isApprovalEnabled, loadApprovalMode } from "@/lib/approval-mode"
+import { useVisibleInterval } from "@/hooks/use-visible-interval"
 
 import {
   Sidebar,
@@ -15,10 +19,9 @@ import {
   SidebarMenuButton,
   SidebarMenuItem,
   SidebarFooter,
-  useSidebar,
 } from "@/components/ui/sidebar"
-import { Button } from "@/components/ui/button"
-import Logout from "@/components/logout" // Import your Logout component
+import Logout from "@/components/logout"
+import { TrueMeasureBrandLockup } from "@/components/true-measure-brand-lockup"
 
 interface User {
   name: string
@@ -26,130 +29,132 @@ interface User {
   role: string
 }
 
-const menuItems = [
-  {
-    title: "Dashboard",
-    url: "/",
-    icon: Home,
-    matchPaths: ["/"] // Exact match for dashboard
-  },
-  {
-    title: "Design",
-    url: "/xdr",
-    icon: FileText,
-    matchPaths: ["/xdr", "/xdr/goals"] // Match XDR and goals pages
-  },
-  {
-    title: "Deploy",
-    url: "/auto-tag",
-    icon: Tag,
-    matchPaths: ["/auto-tag"] // Match auto-tag pages
-  },
-  {
-    title: "Validate",
-    url: "/xrapper",
-    icon: CheckCircle,
-    matchPaths: ["/xrapper"] // Match xrapper pages
-  },
-  {
-    title: "Audit",
-    url: "/audit",
-    icon: FileSearch,
-    matchPaths: ["/audit"] // Match audit pages
-  },
-  {
-    title: "Settings",
-    url: "https://demoadmin.xerago.com/admin/login",
-    icon: Settings,
-    matchPaths: ["https://demoadmin.xerago.com/admin/login"] // Internal settings page
-  },
-]
+type SidebarNavItem = {
+  title: string
+  url: string
+  icon: typeof Home
+  matchPaths: string[]
+  badgeCount?: number
+}
 
 export function AppSidebar() {
-  const pathname = usePathname()
-  const { toggleSidebar, state, setOpen } = useSidebar()
+  const pathname = useLocation().pathname
   const [user, setUser] = useState<User | null>(null)
-  
-  // Check if sidebar is collapsed
-  const collapsed = state === "collapsed"
 
-  // Handle navigation item click - auto expand/collapse based on item
-  const handleNavItemClick = (item: typeof menuItems[0]) => {
-    // Skip sidebar behavior for external links (Settings)
-    if (item.url.startsWith('http')) {
-      return
-    }
-
-    if (item.url === "/" && collapsed) {
-      setOpen(true)
-    } else if (!collapsed) {
-      setOpen(false)
-    }
-  }
-
-  // Get user data from localStorage
   useEffect(() => {
-    const userData = localStorage.getItem('user')
+    const userData = sessionStorage.getItem("user") ?? localStorage.getItem("user")
     if (userData) {
       try {
         const parsedUser = JSON.parse(userData)
         setUser(parsedUser)
       } catch (error) {
-        console.error('Error parsing user data:', error)
+        console.error("Error parsing user data:", error)
       }
     }
-  }, [])
+  }, [pathname])
 
-  // Function to check if a menu item should be active
-  const isMenuItemActive = (item: typeof menuItems[0]) => {
-    // For dashboard, exact match only
+  const normalizedRole = String(user?.role ?? "").trim().toLowerCase()
+  const roleDisplayName = (() => {
+    if (normalizedRole === "admin") return "Admin"
+    if (normalizedRole === "editor") return "Editor"
+    if (normalizedRole === "viewer") return "Viewer"
+    return user?.role ?? "User"
+  })()
+
+  const isAdmin = normalizedRole === "admin"
+  const [pendingApprovals, setPendingApprovals] = useState(0)
+  const [approvalGateOn, setApprovalGateOn] = useState(isApprovalEnabled)
+  useEffect(() => {
+    void loadApprovalMode().then((enabled) => setApprovalGateOn(enabled))
+  }, [pathname])
+  const refreshPendingApprovals = useCallback(async () => {
+    if (!isAdmin || !approvalGateOn) return
+    try {
+      const rows = await listDeployRequests({ status: "pending" })
+      setPendingApprovals(rows.length)
+    } catch {
+      // Badge is best-effort; the next tick retries.
+    }
+  }, [isAdmin, approvalGateOn])
+  useVisibleInterval(refreshPendingApprovals, 30_000)
+
+  const approvalsNav = approvalGateOn
+    ? approvalsNavForRole(normalizedRole, pendingApprovals)
+    : null
+
+  const menuItems: SidebarNavItem[] = [
+    {
+      title: "Dashboard",
+      url: "/",
+      icon: Home,
+      matchPaths: ["/"],
+    },
+    {
+      title: "Audit",
+      url: "/audit",
+      icon: FileSearch,
+      matchPaths: ["/audit"],
+    },
+    {
+      title: "Schedule",
+      url: "/schedule",
+      icon: CalendarDays,
+      matchPaths: ["/schedule"],
+    },
+    ...(approvalsNav
+      ? [
+          {
+            title: approvalsNav.title,
+            url: approvalsNav.url,
+            icon: ClipboardCheck,
+            matchPaths: ["/approvals"],
+            badgeCount: approvalsNav.badgeCount,
+          },
+        ]
+      : []),
+    {
+      title: "Configuration",
+      url: "/configuration/integrations",
+      icon: Blocks,
+      matchPaths: ["/configuration"],
+    },
+    {
+      title: "Settings",
+      url: "/settings",
+      icon: Settings,
+      matchPaths: ["/settings"],
+    },
+  ]
+
+  const isMenuItemActive = (item: SidebarNavItem) => {
     if (item.url === "/" && pathname === "/") {
       return true
     }
-
-    // For other items, check if pathname starts with any of the match paths
-    return item.matchPaths.some(matchPath => {
+    // Keep Audit inactive on Schedule (and other sibling routes).
+    if (item.url === "/audit" && pathname.startsWith("/schedule")) {
+      return false
+    }
+    return item.matchPaths.some((matchPath) => {
       if (matchPath === "/") {
-        return pathname === "/" // Exact match for root
+        return pathname === "/"
       }
       return pathname.startsWith(matchPath)
     })
   }
 
   return (
-    <Sidebar collapsible="icon">
+    <Sidebar collapsible="none" className="border-r border-sidebar-border">
       <SidebarHeader>
-        {collapsed ? (
-          // Collapsed state - centered logo as toggle button
-          <div className="flex items-center justify-center py-3 border-b border-border/40">
-            <Button variant="ghost" size="icon" onClick={toggleSidebar} className="h-8 w-8 hover:bg-accent p-1">
-              <img 
-                src="/tagkpi_logo_mini.png" 
-                alt="TagKPI Logo" 
-                className="h-6 w-6 rounded object-contain"
-              />
-              <span className="sr-only">Toggle Sidebar</span>
-            </Button>
-          </div>
-        ) : (
-          // Expanded state - menu button and logo
-          <div className="flex items-center gap-3 px-2 py-4 border-b border-border/40">
-            <Button variant="ghost" size="icon" onClick={toggleSidebar} className="h-8 w-8 hover:bg-accent">
-              <Menu className="h-4 w-4" />
-              <span className="sr-only">Toggle Sidebar</span>
-            </Button>
-            <div className="flex items-center gap-2">
-              <img 
-                src="/tagkpi_logo.png" 
-                alt="TagKPI Logo" 
-                className="rounded-lg object-contain"
-              />
-            </div>
-          </div>
-        )}
+        <div className="flex items-center gap-3 px-2 py-4 border-b border-border/40">
+          <Link
+            to="/"
+            className="flex min-w-0 flex-1 items-center hover:opacity-80 transition-opacity cursor-pointer"
+          >
+            <TrueMeasureBrandLockup variant="sidebar-expanded" className="max-w-full" />
+          </Link>
+        </div>
       </SidebarHeader>
-      
-      
+
       <SidebarContent className="px-2 py-4">
         <SidebarGroup>
           <SidebarGroupContent>
@@ -159,16 +164,26 @@ export function AppSidebar() {
                   <SidebarMenuButton
                     asChild
                     isActive={isMenuItemActive(item)}
-                    className="data-[active=true]:text-green-600 hover:bg-transparent transition-colors duration-200 rounded-lg h-11 px-3"
+                    className="hover:bg-transparent transition-colors duration-200 rounded-sm h-11 px-3 data-[active=true]:bg-primary data-[active=true]:text-white data-[active=true]:hover:bg-primary data-[active=true]:hover:text-white"
                   >
-                    <Link 
-                      href={item.url} 
-                      onClick={() => handleNavItemClick(item)}
-                      target={item.title === "Settings" ? "_blank" : undefined}
-                      rel={item.title === "Settings" ? "noopener noreferrer" : undefined}
-                    >
-                      <item.icon className={`h-4 w-4 ${isMenuItemActive(item) ? 'text-green-600' : ''}`} />
-                      <span className={`text-sm font-medium ${isMenuItemActive(item) ? 'text-green-600' : ''}`}>{item.title}</span>
+                    <Link to={item.url}>
+                      <span className="inline-flex size-4 shrink-0 items-center justify-center">
+                        <item.icon
+                          className={`size-4 ${isMenuItemActive(item) ? "text-white" : ""}`}
+                        />
+                      </span>
+                      <span
+                        className={`text-sm font-medium ${
+                          isMenuItemActive(item) ? "text-white" : ""
+                        }`}
+                      >
+                        {item.title}
+                      </span>
+                      {typeof item.badgeCount === "number" && item.badgeCount > 0 ? (
+                        <span className="ml-auto inline-flex min-w-5 items-center justify-center rounded-full bg-amber-500 px-1.5 text-[0.65rem] font-semibold text-white">
+                          {item.badgeCount}
+                        </span>
+                      ) : null}
                     </Link>
                   </SidebarMenuButton>
                 </SidebarMenuItem>
@@ -179,28 +194,22 @@ export function AppSidebar() {
       </SidebarContent>
 
       <SidebarFooter>
-        <div className={`border-t border-border/40 ${collapsed ? 'py-3 px-2' : 'p-3'}`}>
-          <div className={`flex items-center ${collapsed ? 'justify-center' : 'gap-3'}`}>
-            <div className={`${collapsed ? 'w-6 h-6' : 'w-8 h-8'} rounded-full bg-primary/10 flex items-center justify-center flex-shrink-0 border border-primary/20`}>
-              <span className={`text-primary font-semibold ${collapsed ? 'text-xs' : 'text-sm'}`}>
-                {user?.name ? user.name.charAt(0).toUpperCase() : 'A'}
+        <div className="border-t border-border/40 p-3">
+          <div className="flex items-center gap-3">
+            <div className="w-8 h-8 rounded-full bg-primary/10 flex items-center justify-center flex-shrink-0 border border-primary/20">
+              <span className="text-primary font-semibold text-sm">
+                {(user?.name ?? user?.email ?? "U").charAt(0).toUpperCase()}
               </span>
             </div>
-            {!collapsed && (
-              <>
-                <div className="flex-1 min-w-0">
-                  <div className="text-sm font-medium text-foreground truncate">
-                    {user?.name || 'Admin'}
-                  </div>
-                  <div className="text-xs text-muted-foreground truncate">
-                    {user?.role || 'Employee'}
-                  </div>
-                </div>
-                <div className="flex-shrink-0">
-                  <Logout />
-                </div>
-              </>
-            )}
+            <div className="flex-1 min-w-0">
+              <div className="text-sm font-medium text-foreground truncate">
+                {user?.name ?? user?.email ?? "User"}
+              </div>
+              <div className="text-xs text-muted-foreground truncate">{roleDisplayName}</div>
+            </div>
+            <div className="flex-shrink-0">
+              <Logout />
+            </div>
           </div>
         </div>
       </SidebarFooter>

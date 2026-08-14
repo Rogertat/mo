@@ -1,0 +1,1382 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>TrueMeasure — Onboarding Wireframe</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <style>
+      :root {
+        --bg: #f3f4f6;
+        --surface: #ffffff;
+        --text: #0d0d0d;
+        --text-secondary: #5f6368;
+        --text-muted: #9ca3af;
+        --border: #e5e7eb;
+        --border-strong: #d1d5db;
+        --brand: #3fa266;
+        --brand-hover: #358f59;
+        --brand-light: #e8f5ee;
+        --active: #2563eb;
+        --active-light: #eff6ff;
+        --warn-bg: #fffbeb;
+        --warn-border: #fde68a;
+        --info-bg: #eff6ff;
+        --info-border: #bfdbfe;
+        --success-bg: #ecfdf5;
+        --success-border: #a7f3d0;
+        --radius: 12px;
+        --radius-sm: 8px;
+        --shadow: 0 1px 3px rgba(15, 23, 42, 0.06), 0 8px 24px rgba(15, 23, 42, 0.04);
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      body {
+        margin: 0;
+        font-family: Inter, system-ui, sans-serif;
+        background: var(--bg);
+        color: var(--text);
+        line-height: 1.5;
+      }
+
+      .page {
+        max-width: 1080px;
+        margin: 0 auto;
+        padding: 32px 20px 64px;
+      }
+
+      .page-header {
+        margin-bottom: 24px;
+      }
+
+      .page-header h1 {
+        margin: 0 0 6px;
+        font-family: "Space Grotesk", Inter, sans-serif;
+        font-size: 28px;
+        font-weight: 700;
+      }
+
+      .page-header p {
+        margin: 0;
+        color: var(--text-secondary);
+        font-size: 15px;
+      }
+
+      .step-tabs {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin-bottom: 20px;
+      }
+
+      .step-tab {
+        border: 1px solid var(--border);
+        background: var(--surface);
+        color: var(--text-secondary);
+        border-radius: 999px;
+        padding: 8px 14px;
+        font-size: 13px;
+        font-weight: 500;
+        cursor: pointer;
+      }
+
+      .step-tab.active {
+        background: var(--brand);
+        border-color: var(--brand);
+        color: #fff;
+      }
+
+      .entry-card {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        margin-bottom: 24px;
+        overflow: hidden;
+      }
+
+      .entry-card-header {
+        padding: 14px 20px;
+        border-bottom: 1px solid var(--border);
+        font-size: 13px;
+        font-weight: 600;
+        color: var(--text-secondary);
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+      }
+
+      .entry-split {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        min-height: 180px;
+      }
+
+      .entry-brand {
+        background: #eef8f3;
+        border-right: 1px solid var(--border);
+        padding: 24px;
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+        gap: 10px;
+      }
+
+      .entry-brand .logo-placeholder {
+        width: 160px;
+        height: 28px;
+        border-radius: 6px;
+        background: rgba(63, 162, 102, 0.2);
+      }
+
+      .entry-login {
+        padding: 24px;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+        justify-content: center;
+      }
+
+      .entry-footer {
+        padding: 14px 20px;
+        border-top: 1px solid var(--border);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 10px;
+        flex-wrap: wrap;
+        font-size: 14px;
+        color: var(--text-secondary);
+      }
+
+      .pill {
+        display: inline-flex;
+        align-items: center;
+        border-radius: 999px;
+        padding: 4px 10px;
+        font-size: 12px;
+        font-weight: 600;
+        background: var(--info-bg);
+        color: var(--active);
+        border: 1px solid var(--info-border);
+      }
+
+      .wizard-card {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        box-shadow: var(--shadow);
+        overflow: hidden;
+      }
+
+      .wizard-body {
+        padding: 28px 32px 24px;
+      }
+
+      .wizard-footer {
+        padding: 10px 32px;
+        border-top: 1px solid var(--border);
+        background: #fafafa;
+        font-size: 12px;
+        color: var(--text-muted);
+      }
+
+      /* Stepper */
+      .stepper {
+        display: flex;
+        align-items: flex-start;
+        justify-content: center;
+        gap: 0;
+        margin-bottom: 28px;
+      }
+
+      .stepper-item {
+        display: flex;
+        align-items: flex-start;
+        flex: 1;
+        max-width: 180px;
+      }
+
+      .stepper-item:last-child {
+        flex: 0;
+      }
+
+      .stepper-node {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 8px;
+        min-width: 88px;
+      }
+
+      .stepper-circle {
+        width: 32px;
+        height: 32px;
+        border-radius: 50%;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 13px;
+        font-weight: 700;
+        border: 1px solid var(--border-strong);
+        background: #f9fafb;
+        color: var(--text-muted);
+      }
+
+      .stepper-circle.done {
+        background: var(--brand);
+        border-color: var(--brand);
+        color: #fff;
+      }
+
+      .stepper-circle.active {
+        background: #fff;
+        border: 2px solid var(--active);
+        color: var(--active);
+      }
+
+      .stepper-label {
+        font-size: 12px;
+        font-weight: 600;
+        text-align: center;
+        color: var(--text-secondary);
+        line-height: 1.3;
+      }
+
+      .stepper-label.active {
+        color: var(--active);
+      }
+
+      .stepper-status {
+        font-size: 11px;
+        color: var(--text-muted);
+      }
+
+      .stepper-status.done {
+        color: var(--brand);
+      }
+
+      .stepper-status.active {
+        color: var(--active);
+      }
+
+      .stepper-line {
+        flex: 1;
+        height: 2px;
+        background: var(--border);
+        margin: 15px 6px 0;
+        min-width: 24px;
+      }
+
+      .stepper-line.done {
+        background: var(--brand);
+      }
+
+      .stepper-line.active {
+        background: var(--active);
+      }
+
+      .screen {
+        display: none;
+      }
+
+      .screen.active {
+        display: block;
+      }
+
+      .screen-title {
+        text-align: center;
+        margin-bottom: 24px;
+      }
+
+      .screen-title h2 {
+        margin: 0 0 8px;
+        font-family: "Space Grotesk", Inter, sans-serif;
+        font-size: 26px;
+        font-weight: 700;
+      }
+
+      .screen-title p {
+        margin: 0 auto;
+        max-width: 560px;
+        color: var(--text-secondary);
+        font-size: 15px;
+      }
+
+      .section-heading {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        margin-bottom: 8px;
+      }
+
+      .section-heading h3 {
+        margin: 0;
+        font-size: 20px;
+        font-weight: 700;
+      }
+
+      .section-heading .dot {
+        width: 20px;
+        height: 20px;
+        border-radius: 4px;
+        background: var(--brand-light);
+      }
+
+      .section-desc {
+        margin: 0 0 20px;
+        color: var(--text-secondary);
+        font-size: 14px;
+      }
+
+      /* Feature grid */
+      .feature-grid {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 14px;
+      }
+
+      .feature-card {
+        border: 1px solid var(--border);
+        border-radius: var(--radius-sm);
+        padding: 16px;
+        background: #fff;
+      }
+
+      .feature-card h4 {
+        margin: 0 0 8px;
+        font-size: 15px;
+        font-weight: 600;
+      }
+
+      .feature-card p {
+        margin: 0 0 12px;
+        font-size: 13px;
+        color: var(--text-secondary);
+        line-height: 1.45;
+      }
+
+      .tags {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+      }
+
+      .tag {
+        font-size: 11px;
+        padding: 3px 8px;
+        border-radius: 999px;
+        background: #f3f4f6;
+        color: var(--text-secondary);
+        border: 1px solid var(--border);
+      }
+
+      /* Forms */
+      .form-grid {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 16px;
+      }
+
+      .form-grid .full {
+        grid-column: 1 / -1;
+      }
+
+      .field label {
+        display: block;
+        margin-bottom: 6px;
+        font-size: 14px;
+        font-weight: 500;
+      }
+
+      .field label .req {
+        color: #dc2626;
+      }
+
+      .wire-input {
+        width: 100%;
+        height: 44px;
+        border: 1px dashed var(--border-strong);
+        border-radius: var(--radius-sm);
+        background: #fafafa;
+        padding: 0 14px;
+        font-size: 14px;
+        color: var(--text-muted);
+        display: flex;
+        align-items: center;
+      }
+
+      .wire-input.solid {
+        border-style: solid;
+        background: #fff;
+        color: var(--text);
+      }
+
+      .field-hint {
+        margin-top: 6px;
+        font-size: 12px;
+        color: var(--text-muted);
+      }
+
+      .accordion {
+        border: 1px solid var(--border);
+        border-radius: var(--radius-sm);
+        margin-bottom: 10px;
+        overflow: hidden;
+      }
+
+      .accordion summary {
+        list-style: none;
+        cursor: pointer;
+        padding: 14px 16px;
+        font-weight: 600;
+        font-size: 14px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        background: #fafafa;
+      }
+
+      .accordion summary::-webkit-details-marker {
+        display: none;
+      }
+
+      .accordion summary::after {
+        content: "›";
+        font-size: 18px;
+        color: var(--text-muted);
+        transform: rotate(90deg);
+      }
+
+      .accordion[open] summary::after {
+        transform: rotate(-90deg);
+      }
+
+      .accordion .accordion-sub {
+        font-weight: 400;
+        color: var(--text-muted);
+        font-size: 12px;
+        margin-left: 8px;
+      }
+
+      .accordion-body {
+        padding: 16px;
+        border-top: 1px solid var(--border);
+      }
+
+      .url-row {
+        display: flex;
+        gap: 10px;
+        align-items: center;
+      }
+
+      .url-row .wire-input {
+        flex: 1;
+      }
+
+      .email-row {
+        display: flex;
+        gap: 10px;
+        align-items: stretch;
+      }
+
+      .email-row .wire-input {
+        flex: 1;
+      }
+
+      .otp-row {
+        display: flex;
+        gap: 8px;
+      }
+
+      .otp-box {
+        width: 44px;
+        height: 44px;
+        border: 1px solid var(--border-strong);
+        border-radius: var(--radius-sm);
+        background: #fff;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 16px;
+        font-weight: 600;
+        color: var(--text);
+      }
+
+      .password-row {
+        position: relative;
+      }
+
+      .password-row .wire-input {
+        padding-right: 44px;
+      }
+
+      .password-toggle {
+        position: absolute;
+        right: 14px;
+        top: 50%;
+        transform: translateY(-50%);
+        font-size: 12px;
+        color: var(--text-muted);
+      }
+
+      .callout {
+        border-radius: var(--radius-sm);
+        padding: 12px 14px;
+        font-size: 13px;
+        margin-top: 14px;
+      }
+
+      .callout.info {
+        background: var(--info-bg);
+        border: 1px solid var(--info-border);
+        color: #1e40af;
+      }
+
+      .callout.success {
+        background: var(--success-bg);
+        border: 1px solid var(--success-border);
+        color: #047857;
+      }
+
+      .callout.warn {
+        background: var(--warn-bg);
+        border: 1px solid var(--warn-border);
+        color: #92400e;
+      }
+
+      /* Integration cards */
+      .integration-grid {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 12px;
+      }
+
+      .integration-card {
+        border: 1px solid var(--border);
+        border-radius: var(--radius-sm);
+        padding: 14px;
+        display: flex;
+        gap: 12px;
+      }
+
+      .integration-card.selected {
+        border: 2px solid var(--brand);
+        background: #fafffb;
+      }
+
+      .integration-logo {
+        width: 40px;
+        height: 40px;
+        border-radius: 8px;
+        background: #e5e7eb;
+        flex-shrink: 0;
+      }
+
+      .integration-meta {
+        flex: 1;
+        min-width: 0;
+      }
+
+      .integration-top {
+        display: flex;
+        justify-content: space-between;
+        align-items: flex-start;
+        gap: 8px;
+        margin-bottom: 4px;
+      }
+
+      .integration-top strong {
+        font-size: 14px;
+      }
+
+      .badge {
+        font-size: 11px;
+        font-weight: 600;
+        padding: 3px 8px;
+        border-radius: 999px;
+        white-space: nowrap;
+      }
+
+      .badge.selected {
+        background: var(--brand-light);
+        color: var(--brand);
+      }
+
+      .badge.available {
+        background: #f3f4f6;
+        color: var(--text-secondary);
+      }
+
+      .badge.connected {
+        background: var(--success-bg);
+        color: #047857;
+      }
+
+      .integration-auth {
+        font-size: 12px;
+        color: var(--text-muted);
+      }
+
+      .subview-toggle {
+        display: flex;
+        gap: 8px;
+        margin-bottom: 18px;
+      }
+
+      .subview-btn {
+        border: 1px solid var(--border);
+        background: #fff;
+        border-radius: 999px;
+        padding: 6px 12px;
+        font-size: 12px;
+        cursor: pointer;
+      }
+
+      .subview-btn.active {
+        border-color: var(--brand);
+        background: var(--brand-light);
+        color: var(--brand);
+        font-weight: 600;
+      }
+
+      .platform-subview {
+        display: none;
+      }
+
+      .platform-subview.active {
+        display: block;
+      }
+
+      /* Review */
+      .review-grid {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 16px;
+        margin-bottom: 16px;
+      }
+
+      .review-panel {
+        border: 1px solid var(--border);
+        border-radius: var(--radius-sm);
+        overflow: hidden;
+      }
+
+      .review-panel-header {
+        padding: 12px 16px;
+        background: #fafafa;
+        border-bottom: 1px solid var(--border);
+        font-size: 13px;
+        font-weight: 600;
+        color: var(--text-secondary);
+      }
+
+      .review-table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 13px;
+      }
+
+      .review-table th,
+      .review-table td {
+        padding: 10px 16px;
+        text-align: left;
+        border-bottom: 1px solid var(--border);
+      }
+
+      .review-table th {
+        font-weight: 600;
+        color: var(--text-secondary);
+        background: #fff;
+      }
+
+      .review-table tr:last-child td {
+        border-bottom: none;
+      }
+
+      .status-dot {
+        display: inline-block;
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        margin-right: 6px;
+      }
+
+      .status-dot.ok {
+        background: var(--brand);
+      }
+
+      .status-dot.pending {
+        background: #f59e0b;
+      }
+
+      .status-dot.skip {
+        background: var(--text-muted);
+      }
+
+      .next-step {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        border: 1px solid var(--border);
+        border-radius: var(--radius-sm);
+        padding: 16px;
+        margin-top: 16px;
+      }
+
+      .next-step-icon {
+        width: 40px;
+        height: 40px;
+        border-radius: 8px;
+        background: #f3f4f6;
+        flex-shrink: 0;
+      }
+
+      .next-step strong {
+        display: block;
+        margin-bottom: 4px;
+      }
+
+      .next-step span {
+        font-size: 13px;
+        color: var(--text-secondary);
+      }
+
+      /* Nav */
+      .nav-row {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        margin-top: 28px;
+        padding-top: 20px;
+        border-top: 1px solid var(--border);
+      }
+
+      .btn-back {
+        border: none;
+        background: none;
+        color: var(--text);
+        font-size: 14px;
+        font-weight: 500;
+        cursor: pointer;
+        padding: 8px 0;
+      }
+
+      .btn-back:disabled {
+        opacity: 0.35;
+        cursor: not-allowed;
+      }
+
+      .btn-primary {
+        border: none;
+        background: var(--brand);
+        color: #fff;
+        font-size: 15px;
+        font-weight: 600;
+        padding: 12px 22px;
+        border-radius: var(--radius-sm);
+        cursor: pointer;
+      }
+
+      .btn-primary:hover {
+        background: var(--brand-hover);
+      }
+
+      .btn-ghost {
+        border: 1px solid var(--border);
+        background: #fff;
+        color: var(--text);
+        font-size: 13px;
+        font-weight: 500;
+        padding: 8px 14px;
+        border-radius: var(--radius-sm);
+        cursor: pointer;
+      }
+
+      .btn-brand-sm {
+        border: none;
+        background: var(--brand);
+        color: #fff;
+        font-size: 13px;
+        font-weight: 600;
+        padding: 8px 14px;
+        border-radius: var(--radius-sm);
+        cursor: pointer;
+      }
+
+      .hidden {
+        display: none !important;
+      }
+
+      @media (max-width: 900px) {
+        .feature-grid,
+        .form-grid,
+        .integration-grid,
+        .review-grid,
+        .entry-split {
+          grid-template-columns: 1fr;
+        }
+
+        .entry-brand {
+          border-right: none;
+          border-bottom: 1px solid var(--border);
+        }
+
+        .stepper {
+          overflow-x: auto;
+          justify-content: flex-start;
+          padding-bottom: 8px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="page">
+      <header class="page-header">
+        <h1>TrueMeasure Onboarding Wireframe</h1>
+        <p>4-step guided setup · HTML prototype · open in browser to walk through screens</p>
+      </header>
+
+      <div class="step-tabs" role="tablist" aria-label="Onboarding steps">
+        <button class="step-tab active" data-goto="1">1. Introduction</button>
+        <button class="step-tab" data-goto="2">2. Account Setup</button>
+        <button class="step-tab" data-goto="3">3. Platform Configuration</button>
+        <button class="step-tab" data-goto="4">4. Review &amp; Redirect</button>
+      </div>
+
+      <!-- Entry point -->
+      <section class="entry-card" aria-label="Onboarding entry point">
+        <div class="entry-card-header">Entry point — where onboarding starts</div>
+        <div class="entry-split">
+          <div class="entry-brand">
+            <div class="logo-placeholder" aria-hidden="true"></div>
+            <p style="margin: 0; font-size: 13px; color: var(--text-secondary)">
+              TrueMeasure lockup + compliance badges (login left panel)
+            </p>
+          </div>
+          <div class="entry-login">
+            <div class="wire-input solid">Email / password</div>
+            <div class="wire-input solid">Password</div>
+            <div class="btn-primary" style="text-align: center; width: 100%">Sign in</div>
+            <p style="margin: 0; font-size: 12px; color: var(--active)">
+              New user? Start onboarding → create account in step 2
+            </p>
+          </div>
+        </div>
+        <div class="entry-footer">
+          <span>Login complete</span>
+          <span>→</span>
+          <span class="pill">/onboarding</span>
+          <span>→</span>
+          <strong>4-step wizard below</strong>
+        </div>
+      </section>
+
+      <!-- Wizard -->
+      <section class="wizard-card" aria-label="Onboarding wizard">
+        <div class="wizard-body">
+          <nav class="stepper" aria-label="Progress">
+            <div class="stepper-item">
+              <div class="stepper-node">
+                <div class="stepper-circle" data-step-circle="1">1</div>
+                <div class="stepper-label" data-step-label="1">Introduction</div>
+                <div class="stepper-status" data-step-status="1">Pending</div>
+              </div>
+              <div class="stepper-line" data-step-line="1"></div>
+            </div>
+            <div class="stepper-item">
+              <div class="stepper-node">
+                <div class="stepper-circle" data-step-circle="2">2</div>
+                <div class="stepper-label" data-step-label="2">Account Setup</div>
+                <div class="stepper-status" data-step-status="2">Pending</div>
+              </div>
+              <div class="stepper-line" data-step-line="2"></div>
+            </div>
+            <div class="stepper-item">
+              <div class="stepper-node">
+                <div class="stepper-circle" data-step-circle="3">3</div>
+                <div class="stepper-label" data-step-label="3">Platform Configuration</div>
+                <div class="stepper-status" data-step-status="3">Pending</div>
+              </div>
+              <div class="stepper-line" data-step-line="3"></div>
+            </div>
+            <div class="stepper-item">
+              <div class="stepper-node">
+                <div class="stepper-circle" data-step-circle="4">4</div>
+                <div class="stepper-label" data-step-label="4">Review &amp; Redirect</div>
+                <div class="stepper-status" data-step-status="4">Pending</div>
+              </div>
+            </div>
+          </nav>
+
+          <!-- Screen 1 -->
+          <div class="screen active" data-screen="1">
+            <div class="screen-title">
+              <h2>Welcome to TrueMeasure</h2>
+              <p>Digital measurement assurance — audit, heal, and govern your analytics implementations from one place.</p>
+            </div>
+
+            <div class="feature-grid">
+              <article class="feature-card">
+                <h4>Measurement Audit</h4>
+                <p>Scan pages and validate tags, data layer, and XDM mappings across your site.</p>
+                <div class="tags">
+                  <span class="tag">Multi-platform</span>
+                  <span class="tag">URL lists</span>
+                  <span class="tag">Depth controls</span>
+                </div>
+              </article>
+              <article class="feature-card">
+                <h4>Auto Heal &amp; Deploy</h4>
+                <p>Fix missing or broken implementations in Adobe Launch, GTM, or AEP.</p>
+                <div class="tags">
+                  <span class="tag">Adobe Launch</span>
+                  <span class="tag">GTM</span>
+                  <span class="tag">AEP</span>
+                </div>
+              </article>
+              <article class="feature-card">
+                <h4>Integrations Hub</h4>
+                <p>Connect tag managers once; reuse credentials across all projects.</p>
+                <div class="tags">
+                  <span class="tag">API key</span>
+                  <span class="tag">OAuth</span>
+                  <span class="tag">IMS</span>
+                </div>
+              </article>
+              <article class="feature-card">
+                <h4>Scheduled Audits</h4>
+                <p>Run recurring checks and catch regressions before production.</p>
+                <div class="tags">
+                  <span class="tag">Cron</span>
+                  <span class="tag">Alerts</span>
+                  <span class="tag">History</span>
+                </div>
+              </article>
+              <article class="feature-card">
+                <h4>Approvals Workflow</h4>
+                <p>Route deploy and heal requests through review before changes go live.</p>
+                <div class="tags">
+                  <span class="tag">Requests</span>
+                  <span class="tag">Approvals</span>
+                  <span class="tag">Audit trail</span>
+                </div>
+              </article>
+              <article class="feature-card">
+                <h4>Dashboard &amp; Insights</h4>
+                <p>Track project health, recent runs, and measurement coverage at a glance.</p>
+                <div class="tags">
+                  <span class="tag">Projects</span>
+                  <span class="tag">Scores</span>
+                  <span class="tag">Trends</span>
+                </div>
+              </article>
+            </div>
+          </div>
+
+          <!-- Screen 2 -->
+          <div class="screen" data-screen="2">
+            <div class="section-heading">
+              <span class="dot" aria-hidden="true"></span>
+              <h3>Create your account</h3>
+            </div>
+            <p class="section-desc">
+              Set up your admin credentials for first-time access. Use your work email and choose a secure password to continue.
+            </p>
+
+            <div class="form-grid">
+              <div class="field">
+                <label>Organization name <span class="req">*</span></label>
+                <div class="wire-input">Acme Marketing</div>
+              </div>
+              <div class="field">
+                <label>Your name <span class="req">*</span></label>
+                <div class="wire-input">Jane Smith</div>
+              </div>
+              <div class="field full">
+                <label>Work email <span class="req">*</span></label>
+                <div class="email-row">
+                  <div class="wire-input solid">jane@company.com</div>
+                  <button type="button" class="btn-brand-sm">Generate OTP</button>
+                </div>
+                <p class="field-hint">Business email required. Personal accounts are not allowed.</p>
+              </div>
+              <div class="field full">
+                <label>Verification code (OTP) <span class="req">*</span></label>
+                <div class="otp-row" aria-label="6-digit OTP">
+                  <div class="otp-box">1</div>
+                  <div class="otp-box">2</div>
+                  <div class="otp-box">3</div>
+                  <div class="otp-box">4</div>
+                  <div class="otp-box">5</div>
+                  <div class="otp-box">6</div>
+                </div>
+                <p class="field-hint" style="color: var(--brand); font-weight: 500">
+                  Verification code generated and sent to your email.
+                </p>
+              </div>
+              <div class="field full">
+                <label>Password <span class="req">*</span></label>
+                <div class="password-row">
+                  <div class="wire-input solid">Min. 8 characters</div>
+                  <span class="password-toggle" aria-hidden="true">Show</span>
+                </div>
+              </div>
+              <div class="field full">
+                <label>Confirm password <span class="req">*</span></label>
+                <div class="password-row">
+                  <div class="wire-input solid">Re-enter password</div>
+                  <span class="password-toggle" aria-hidden="true">Show</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="callout info" style="margin-top: 8px">
+              By creating an account, you agree to the TrueMeasure terms of use and privacy policy.
+            </div>
+          </div>
+
+          <!-- Screen 3 -->
+          <div class="screen" data-screen="3">
+            <div class="subview-toggle">
+              <button type="button" class="subview-btn active" data-platform-view="select">Select integrations</button>
+              <button type="button" class="subview-btn" data-platform-view="configure">Configure credentials</button>
+            </div>
+
+            <div class="platform-subview active" data-platform-panel="select">
+              <div class="section-heading">
+                <span class="dot" aria-hidden="true"></span>
+                <h3>Select integrations to configure</h3>
+              </div>
+              <p class="section-desc">
+                Choose from the same catalog as Configuration → Integrations. You'll enter credentials in the next view.
+              </p>
+
+              <p style="font-size: 13px; font-weight: 600; color: var(--text-secondary); margin-bottom: 12px">
+                Tag Management &amp; Data Collection
+              </p>
+              <div class="integration-grid">
+                <article class="integration-card selected">
+                  <div class="integration-logo" aria-hidden="true"></div>
+                  <div class="integration-meta">
+                    <div class="integration-top">
+                      <strong>Adobe Launch</strong>
+                      <span class="badge selected">Selected</span>
+                    </div>
+                    <div class="integration-auth">IMS credentials</div>
+                  </div>
+                </article>
+                <article class="integration-card selected">
+                  <div class="integration-logo" aria-hidden="true"></div>
+                  <div class="integration-meta">
+                    <div class="integration-top">
+                      <strong>Google Tag Manager</strong>
+                      <span class="badge selected">Selected</span>
+                    </div>
+                    <div class="integration-auth">Google OAuth</div>
+                  </div>
+                </article>
+                <article class="integration-card selected">
+                  <div class="integration-logo" aria-hidden="true"></div>
+                  <div class="integration-meta">
+                    <div class="integration-top">
+                      <strong>Adobe Experience Platform</strong>
+                      <span class="badge selected">Selected</span>
+                    </div>
+                    <div class="integration-auth">IMS + sandbox</div>
+                  </div>
+                </article>
+                <article class="integration-card">
+                  <div class="integration-logo" aria-hidden="true"></div>
+                  <div class="integration-meta">
+                    <div class="integration-top">
+                      <strong>Tealium iQ</strong>
+                      <span class="badge available">Available</span>
+                    </div>
+                    <div class="integration-auth">API key</div>
+                  </div>
+                </article>
+              </div>
+            </div>
+
+            <div class="platform-subview" data-platform-panel="configure">
+              <div class="section-heading">
+                <span class="dot" aria-hidden="true"></span>
+                <h3>Configure selected platforms</h3>
+              </div>
+              <p class="section-desc">
+                Provide connection details for each platform. Skip any integration and complete it later from Configuration.
+              </p>
+
+              <details class="accordion">
+                <summary>Adobe Launch <span class="accordion-sub">IMS + property name</span></summary>
+                <div class="accordion-body">
+                  <div class="form-grid">
+                    <div class="field">
+                      <label>Client ID <span class="req">*</span></label>
+                      <div class="wire-input"></div>
+                    </div>
+                    <div class="field">
+                      <label>Client Secret <span class="req">*</span></label>
+                      <div class="wire-input solid">••••••••</div>
+                    </div>
+                    <div class="field full">
+                      <label>Property Name <span class="req">*</span></label>
+                      <div class="wire-input">Exact Launch property name</div>
+                    </div>
+                  </div>
+                  <button type="button" class="btn-brand-sm" style="margin-top: 12px">Connect &amp; Save</button>
+                </div>
+              </details>
+
+              <details class="accordion" open>
+                <summary>Google Tag Manager <span class="accordion-sub">Google OAuth</span></summary>
+                <div class="accordion-body">
+                  <div class="form-grid">
+                    <div class="field">
+                      <label>Client ID <span class="req">*</span></label>
+                      <div class="wire-input solid">admin@company.com</div>
+                    </div>
+                    <div class="field">
+                      <label>Client Secret <span class="req">*</span></label>
+                      <div class="wire-input solid">••••••••</div>
+                    </div>
+                  </div>
+                  <button type="button" class="btn-brand-sm" style="margin-top: 12px">Authorize with Google</button>
+                </div>
+              </details>
+
+              <details class="accordion">
+                <summary>Adobe Experience Platform <span class="accordion-sub">IMS + sandbox</span></summary>
+                <div class="accordion-body">
+                  <div class="form-grid">
+                    <div class="field">
+                      <label>Organization ID <span class="req">*</span></label>
+                      <div class="wire-input"></div>
+                    </div>
+                    <div class="field">
+                      <label>Sandbox <span class="req">*</span></label>
+                      <div class="wire-input solid">prod</div>
+                    </div>
+                  </div>
+                  <button type="button" class="btn-brand-sm" style="margin-top: 12px">Connect &amp; Save</button>
+                </div>
+              </details>
+
+              <p style="margin-top: 12px; font-size: 13px; color: var(--text-secondary)">
+                <span class="badge connected">Google OAuth authorized</span>
+                &nbsp; GTM ready — Adobe Launch and AEP still need credentials
+              </p>
+            </div>
+          </div>
+
+          <!-- Screen 4 -->
+          <div class="screen" data-screen="4">
+            <div class="section-heading">
+              <span class="dot" aria-hidden="true"></span>
+              <h3>Review your setup</h3>
+            </div>
+            <p class="section-desc">
+              Confirm your account and platform settings before entering TrueMeasure.
+            </p>
+
+            <div class="review-grid">
+              <div class="review-panel">
+                <div class="review-panel-header">Account</div>
+                <table class="review-table">
+                  <tbody>
+                    <tr><th>Organization</th><td>Acme Marketing</td></tr>
+                    <tr><th>Name</th><td>Jane Smith</td></tr>
+                    <tr><th>Work email</th><td>jane@company.com</td></tr>
+                    <tr><th>Email verified</th><td><span class="status-dot ok"></span>Yes (OTP)</td></tr>
+                    <tr><th>Password</th><td>•••••••• (set)</td></tr>
+                    <tr><th>Role</th><td>Admin</td></tr>
+                  </tbody>
+                </table>
+              </div>
+              <div class="review-panel">
+                <div class="review-panel-header">Platform connections</div>
+                <table class="review-table">
+                  <tbody>
+                    <tr>
+                      <th>Google Tag Manager</th>
+                      <td><span class="status-dot ok"></span>Connected</td>
+                    </tr>
+                    <tr>
+                      <th>Adobe Launch</th>
+                      <td><span class="status-dot pending"></span>Pending — complete in Configuration</td>
+                    </tr>
+                    <tr>
+                      <th>Adobe Experience Platform</th>
+                      <td><span class="status-dot skip"></span>Skipped</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <div class="callout success">
+              Your account is ready. Connect platforms now or finish setup from Configuration after you reach the dashboard.
+            </div>
+
+            <div class="next-step">
+              <div class="next-step-icon" aria-hidden="true"></div>
+              <div style="flex: 1">
+                <strong>What happens next</strong>
+                <span>Redirect to Dashboard → connect integrations → run your first audit</span>
+              </div>
+              <span style="color: var(--active); font-weight: 600">→ /</span>
+            </div>
+          </div>
+
+          <div class="nav-row">
+            <button type="button" class="btn-back" id="btn-back" disabled>&lt; Back</button>
+            <button type="button" class="btn-primary" id="btn-next">Start guided setup</button>
+          </div>
+        </div>
+        <div class="wizard-footer" id="wizard-footer">Wireframe — TrueMeasure onboarding · Step 1 of 4</div>
+      </section>
+
+      <!-- Done state -->
+      <section class="wizard-card hidden" id="done-card" style="margin-top: 24px">
+        <div class="wizard-body" style="text-align: center; padding: 48px 32px">
+          <div
+            style="
+              width: 56px;
+              height: 56px;
+              border-radius: 50%;
+              background: var(--brand);
+              color: #fff;
+              display: flex;
+              align-items: center;
+              justify-content: center;
+              font-size: 24px;
+              margin: 0 auto 16px;
+            "
+          >
+            ✓
+          </div>
+          <h2 style="margin: 0 0 8px; font-family: 'Space Grotesk', Inter, sans-serif">Redirected to Dashboard</h2>
+          <p style="margin: 0 0 20px; color: var(--text-secondary)">
+            Wireframe complete. User lands on <code>/</code> as a signed-in admin and can start platform configuration.
+          </p>
+          <button type="button" class="btn-primary" id="btn-replay">Replay wireframe</button>
+        </div>
+      </section>
+    </div>
+
+    <script>
+      const TOTAL_STEPS = 4;
+      const NEXT_LABELS = {
+        1: "Start guided setup",
+        2: "Create account & continue",
+        3: "Continue",
+        4: "Go to Dashboard",
+      };
+
+      let currentStep = 1;
+
+      const screens = document.querySelectorAll("[data-screen]");
+      const tabs = document.querySelectorAll(".step-tab");
+      const btnBack = document.getElementById("btn-back");
+      const btnNext = document.getElementById("btn-next");
+      const btnReplay = document.getElementById("btn-replay");
+      const wizardCard = document.querySelector(".wizard-card");
+      const doneCard = document.getElementById("done-card");
+      const footer = document.getElementById("wizard-footer");
+
+      function updateStepper(step) {
+        for (let i = 1; i <= TOTAL_STEPS; i++) {
+          const circle = document.querySelector(`[data-step-circle="${i}"]`);
+          const label = document.querySelector(`[data-step-label="${i}"]`);
+          const status = document.querySelector(`[data-step-status="${i}"]`);
+          const line = document.querySelector(`[data-step-line="${i}"]`);
+
+          circle.classList.remove("done", "active");
+          label.classList.remove("active");
+          status.classList.remove("done", "active");
+          if (line) line.classList.remove("done", "active");
+
+          if (i < step) {
+            circle.classList.add("done");
+            circle.textContent = "✓";
+            status.textContent = "Completed";
+            status.classList.add("done");
+            if (line) line.classList.add("done");
+          } else if (i === step) {
+            circle.classList.add("active");
+            circle.textContent = String(i);
+            status.textContent = "In Progress";
+            status.classList.add("active");
+            label.classList.add("active");
+            if (line) line.classList.add("active");
+          } else {
+            circle.textContent = String(i);
+            status.textContent = "Pending";
+          }
+        }
+      }
+
+      function showStep(step) {
+        currentStep = step;
+        screens.forEach((el) => el.classList.toggle("active", Number(el.dataset.screen) === step));
+        tabs.forEach((tab) => tab.classList.toggle("active", Number(tab.dataset.goto) === step));
+        btnBack.disabled = step === 1;
+        btnNext.textContent = NEXT_LABELS[step];
+        footer.textContent = `Wireframe — TrueMeasure onboarding · Step ${step} of ${TOTAL_STEPS}`;
+        updateStepper(step);
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      }
+
+      function finish() {
+        wizardCard.classList.add("hidden");
+        doneCard.classList.remove("hidden");
+      }
+
+      function replay() {
+        doneCard.classList.add("hidden");
+        wizardCard.classList.remove("hidden");
+        showStep(1);
+      }
+
+      btnBack.addEventListener("click", () => {
+        if (currentStep > 1) showStep(currentStep - 1);
+      });
+
+      btnNext.addEventListener("click", () => {
+        if (currentStep < TOTAL_STEPS) {
+          showStep(currentStep + 1);
+          if (currentStep === 3) {
+            document.querySelector('[data-platform-view="select"]').click();
+          }
+        } else {
+          finish();
+        }
+      });
+
+      tabs.forEach((tab) => {
+        tab.addEventListener("click", () => showStep(Number(tab.dataset.goto)));
+      });
+
+      btnReplay.addEventListener("click", replay);
+
+      document.querySelectorAll("[data-platform-view]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const view = btn.dataset.platformView;
+          document.querySelectorAll("[data-platform-view]").forEach((b) => b.classList.toggle("active", b === btn));
+          document.querySelectorAll("[data-platform-panel]").forEach((panel) => {
+            panel.classList.toggle("active", panel.dataset.platformPanel === view);
+          });
+        });
+      });
+
+      showStep(1);
+    </script>
+  </body>
+</html>

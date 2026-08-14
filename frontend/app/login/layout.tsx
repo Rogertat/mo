@@ -1,0 +1,24 @@
+import type React from "react"
+import type { Metadata } from 'next';
+
+export const metadata: Metadata = {
+  title: 'Login - TrueMeasure',
+  description: 'Sign in to TrueMeasure',
+};
+
+export default function LoginLayout({
+  children,
+}: {
+  children: React.ReactNode;
+}) {
+  return (
+    <>
+      {/* Logo preload lives on the bundled login component (Vite `/assets/...` URL). */}
+      {/* Preconnect to API early - reduces connection time */}
+      <link rel="preconnect" href="https://tagkpitest-api.xerago.com" crossOrigin="anonymous" />
+      <link rel="dns-prefetch" href="https://tagkpitest-api.xerago.com" />
+      {children}
+    </>
+  );
+}
+

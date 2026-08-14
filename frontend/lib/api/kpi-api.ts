@@ -46,6 +46,8 @@ export interface Event {
   tech_spec_dimension: string;
   datalayer_trigger: string;
   datalayer_event_name: string;
+  /** Optional XDM path for AEP Web SDK; UI falls back to datalayer_event_name when empty. */
+  aep_xdm_path?: string | null;
   datalayer_path: string[];
   unique_event_recording: string;
   event_scope: string;
@@ -102,6 +104,27 @@ export interface Dimension {
 }
 
 export class KpiApi {
+  // Fetch all goals (fallback when industry mapping is missing)
+  static async getAllGoals(): Promise<Goal[]> {
+    try {
+      // ApiClient BASE_URL already includes `/api`, so use `/goals` here
+      const response = await ApiClient.get<any>(`/goals`);
+      const data = response?.data;
+      if (Array.isArray(data)) {
+        return data.map((g: any) => ({
+          id: g.id,
+          name: g.name,
+          goal_name: g.goal_name ?? g.name,
+          is_active: g.is_active ?? true,
+        }));
+      }
+      return [];
+    } catch (error) {
+      console.error("Error fetching all goals:", error);
+      return [];
+    }
+  }
+
   // Fetch goals by industry
   static async getGoals(industryId: number): Promise<Goal[]> {
     try {

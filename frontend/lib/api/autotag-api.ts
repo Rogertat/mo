@@ -1,4 +1,4 @@
-import { API_CONFIG } from "@/lib/api-config";
+import { API_CONFIG, getAuthRequestHeaders } from "@/lib/api-config";
 
 /**
  * Interface for autotag process status
@@ -77,17 +77,55 @@ export interface ImplementationStep {
     property_id?: string;
     environments_created?: number;
     environment_details?: any;
+    /** Set by the backend when this step ran against MockAEPClient (WBS 1.4). */
+    mock?: boolean;
+    simulated?: boolean;
   };
   error?: string | null;
 }
 
+/** In-flight deploy job for a project (resume process UI). */
+export interface ActiveImplementation {
+  project_id: number;
+  implementation_id: string;
+  config_id: number | null;
+}
+
+/**
+ * List deploy processes still running on the server (auto_tag_status = implementing).
+ */
+export async function fetchActiveImplementations(): Promise<
+  ActiveImplementation[]
+> {
+  const response = await fetch(
+    `${API_CONFIG.AUTOTAG_API_BASE}/active-implementations`,
+    {
+      method: "GET",
+      headers: getAuthRequestHeaders({
+        "Cache-Control": "no-cache",
+        Pragma: "no-cache",
+      }),
+    }
+  );
+  if (!response.ok) {
+    throw new Error(
+      `Failed to fetch active implementations: ${response.statusText}`
+    );
+  }
+  return response.json();
+}
+
 export interface ImplementationStatus {
   implementation_id: string;
-  status: "pending" | "running" | "completed" | "error";
+  status: "pending" | "running" | "cancelled" | "completed" | "error" | "failed";
   progress: number;
   current_step: number;
   total_steps: number;
   steps: ImplementationStep[];
+  implementation_finalized?: boolean;
+  cancel_requested?: boolean;
+  cancellable?: boolean;
+  publish_started?: boolean;
   started_at: string | null;
   completed_at: string | null;
   error?: string | null;
@@ -235,17 +273,22 @@ export async function getImplementationStatus(
 ): Promise<ImplementationStatus> {
   try {
     const response = await fetch(
-      `${API_CONFIG.BASE_URL}/autotag/implementation-status/${implementationId}`,
+      `${API_CONFIG.AUTOTAG_API_BASE}/implementation-status/${implementationId}`,
       {
         method: "GET",
-        headers: {
+        headers: getAuthRequestHeaders({
           "Cache-Control": "no-cache",
           Pragma: "no-cache",
-        },
+        }),
       }
     );
 
     if (!response.ok) {
+      if (response.status === 404) {
+        const notFound = new Error("Implementation not found")
+        ;(notFound as Error & { status?: number }).status = 404
+        throw notFound
+      }
       throw new Error(
         `Failed to get implementation status: ${response.statusText}`
       );
@@ -257,6 +300,34 @@ export async function getImplementationStatus(
     console.error("Error fetching implementation status:", error);
     throw error;
   }
+}
+
+export interface CancelImplementationResponse {
+  implementation_id: string;
+  status: "cancel_requested" | "cancelled";
+  message: string;
+}
+
+/** Request a cooperative stop before the deployment reaches its publish gate. */
+export async function cancelImplementation(
+  implementationId: string
+): Promise<CancelImplementationResponse> {
+  const response = await fetch(
+    `${API_CONFIG.AUTOTAG_API_BASE}/implementation-status/${implementationId}/cancel`,
+    {
+      method: "POST",
+      headers: getAuthRequestHeaders(),
+    }
+  );
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const detail =
+      typeof payload?.detail === "string"
+        ? payload.detail
+        : "Failed to cancel Auto Heal.";
+    throw new Error(detail);
+  }
+  return payload as CancelImplementationResponse;
 }
 
 /**
@@ -289,14 +360,14 @@ export async function triggerDynamicImplementation(request: {
       production: request.report_suite_prod
     });
 
-    const url = `${API_CONFIG.BASE_URL}/autotag/dynamic-implementations`;
+    const url = `${API_CONFIG.AUTOTAG_API_BASE}/dynamic-implementations`;
     console.log(`📡 Making request to: ${url}`);
 
     const response = await fetch(url, {
       method: "POST",
-      headers: {
+      headers: getAuthRequestHeaders({
         "Content-Type": "application/json",
-      },
+      }),
       body: JSON.stringify(request),
     });
 
@@ -311,7 +382,7 @@ export async function triggerDynamicImplementation(request: {
     }
 
     const result = await response.json();
-    console.log("✅ Dynamic implementation triggered successfully:", result);
+    console.log(" Dynamic implementation triggered successfully:", result);
 
     return result;
   } catch (error) {
@@ -325,19 +396,53 @@ export async function triggerDynamicImplementation(request: {
  * @param projectId The project ID
  * @returns Promise<any>
  */
+/**
+ * Disconnect GTM configuration for a project (removes saved GTM credentials).
+ */
+export async function disconnectGtmByProject(projectId: number): Promise<{
+  message: string
+  removed_configurations?: number
+}> {
+  const response = await fetch(
+    `${API_CONFIG.AUTOTAG_API_BASE}/gtm/disconnect/${projectId}`,
+    {
+      method: "DELETE",
+      headers: getAuthRequestHeaders({
+        "Content-Type": "application/json",
+      }),
+    }
+  )
+
+  if (!response.ok) {
+    const errorData = await response.json().catch(() => ({}))
+    throw new Error(
+      (errorData as { detail?: string }).detail ??
+        `Failed to disconnect GTM: ${response.status} ${response.statusText}`
+    )
+  }
+
+  return await response.json()
+}
+
 export async function getAutotagByProject(projectId: number): Promise<any> {
   try {
     const response = await fetch(
-      `${API_CONFIG.BASE_URL}/autotag/by-project/${projectId}`,
+      `${API_CONFIG.AUTOTAG_API_BASE}/by-project/${projectId}`,
       {
         method: "GET",
-        headers: {
+        headers: getAuthRequestHeaders({
           "Content-Type": "application/json",
-        },
+        }),
       }
     );
 
     if (!response.ok) {
+      // 404 is expected when a project doesn't have autotag configuration yet
+      if (response.status === 404) {
+        return null;
+      }
+      
+      // For other errors, throw as usual
       throw new Error(
         `Failed to get autotag configuration: ${response.status} ${response.statusText}`
       );
@@ -345,7 +450,10 @@ export async function getAutotagByProject(projectId: number): Promise<any> {
 
     return await response.json();
   } catch (error) {
-    console.error("Error getting autotag configuration:", error);
+    // Only log unexpected errors (not 404s which are handled above)
+    if (error instanceof Error && !error.message.includes('404')) {
+      console.error("Error getting autotag configuration:", error);
+    }
     throw error;
   }
 }
@@ -361,12 +469,12 @@ export async function updateConfigDirect(request: {
 }): Promise<any> {
   try {
     const response = await fetch(
-      `${API_CONFIG.BASE_URL}/autotag/update-config-direct`,
+      `${API_CONFIG.AUTOTAG_API_BASE}/update-config-direct`,
       {
         method: "POST",
-        headers: {
+        headers: getAuthRequestHeaders({
           "Content-Type": "application/json",
-        },
+        }),
         body: JSON.stringify(request),
       }
     );
@@ -374,7 +482,7 @@ export async function updateConfigDirect(request: {
     if (!response.ok) {
       const errorData = await response.json().catch(() => ({}));
       throw new Error(
-        errorData.detail || `Failed to update config: ${response.status}`
+        errorData.detail ?? `Failed to update config: ${response.status}`
       );
     }
 
@@ -396,18 +504,18 @@ export async function saveAutotagConfiguration(request: {
   auto_tag_project_details: any;
 }): Promise<any> {
   try {
-    const response = await fetch(`${API_CONFIG.BASE_URL}/autotag/configure`, {
+    const response = await fetch(`${API_CONFIG.AUTOTAG_API_BASE}/configure`, {
       method: "POST",
-      headers: {
+      headers: getAuthRequestHeaders({
         "Content-Type": "application/json",
-      },
+      }),
       body: JSON.stringify(request),
     });
 
     if (!response.ok) {
       const errorData = await response.json().catch(() => ({}));
       throw new Error(
-        errorData.detail || `Failed to save configuration: ${response.status}`
+        errorData.detail ?? `Failed to save configuration: ${response.status}`
       );
     }
 
@@ -428,12 +536,12 @@ export async function getAutotagProcessStatus(
 ): Promise<AutotagProcessStatus> {
   try {
     const response = await fetch(
-      `${API_CONFIG.BASE_URL}/autotag/autotag/${autotagId}/status`,
+      `${API_CONFIG.AUTOTAG_API_BASE}/autotag/${autotagId}/status`,
       {
         method: "GET",
-        headers: {
+        headers: getAuthRequestHeaders({
           "Content-Type": "application/json",
-        },
+        }),
       }
     );
 
@@ -472,12 +580,12 @@ export async function startAutotagProcess(
 ): Promise<any> {
   try {
     const response = await fetch(
-      `${API_CONFIG.BASE_URL}/autotag/${autotagId}/process`,
+      `${API_CONFIG.AUTOTAG_API_BASE}/${autotagId}/process`,
       {
         method: "POST",
-        headers: {
+        headers: getAuthRequestHeaders({
           "Content-Type": "application/json",
-        },
+        }),
         body: JSON.stringify(processData),
       }
     );
@@ -485,7 +593,7 @@ export async function startAutotagProcess(
     if (!response.ok) {
       const errorData = await response.json().catch(() => ({}));
       throw new Error(
-        errorData.detail || `Failed to start process: ${response.status}`
+        errorData.detail ?? `Failed to start process: ${response.status}`
       );
     }
 
@@ -511,24 +619,24 @@ export async function prepareNewAutotagProject(
 
     // 2. Verify and clean up any existing configurations
     const response = await fetch(
-      `${API_CONFIG.BASE_URL}/autotag/verify/${projectId}`,
+      `${API_CONFIG.AUTOTAG_API_BASE}/verify/${projectId}`,
       {
         method: "GET",
-        headers: {
+        headers: getAuthRequestHeaders({
           "Content-Type": "application/json",
-        },
+        }),
       }
     );
 
     if (!response.ok) {
       const errorData = await response.json().catch(() => ({}));
       throw new Error(
-        errorData.detail || `Failed to verify project: ${response.status}`
+        errorData.detail ?? `Failed to verify project: ${response.status}`
       );
     }
 
     const result = await response.json();
-    console.log("✅ Project verification result:", result);
+    console.log(" Project verification result:", result);
 
     // Store clean project ID
     sessionStorage.setItem("autotag_project_id", projectId.toString());
@@ -550,12 +658,12 @@ export async function getAutotagCompletionStatus(
 ): Promise<AutotagCompletionResponse> {
   try {
     const response = await fetch(
-      `${API_CONFIG.BASE_URL}/autotag/completion-status/${autotagId}`,
+      `${API_CONFIG.AUTOTAG_API_BASE}/completion-status/${autotagId}`,
       {
         method: "GET",
-        headers: {
+        headers: getAuthRequestHeaders({
           "Content-Type": "application/json",
-        },
+        }),
       }
     );
 
@@ -582,12 +690,12 @@ export async function pollImplementationStatus(
 ): Promise<PollImplementationResponse> {
   try {
     const response = await fetch(
-      `${API_CONFIG.BASE_URL}/autotag/poll-implementation-status/${implementationId}`,
+      `${API_CONFIG.AUTOTAG_API_BASE}/poll-implementation-status/${implementationId}`,
       {
         method: "POST",
-        headers: {
+        headers: getAuthRequestHeaders({
           "Content-Type": "application/json",
-        },
+        }),
       }
     );
 
@@ -616,12 +724,12 @@ export async function extractScriptData(
 ): Promise<any> {
   try {
     const response = await fetch(
-      `${API_CONFIG.BASE_URL}/autotag/extract-script-data/${autotagId}`,
+      `${API_CONFIG.AUTOTAG_API_BASE}/extract-script-data/${autotagId}`,
       {
         method: "POST",
-        headers: {
+        headers: getAuthRequestHeaders({
           "Content-Type": "application/json",
-        },
+        }),
         body: JSON.stringify(environmentData),
       }
     );
@@ -629,7 +737,7 @@ export async function extractScriptData(
     if (!response.ok) {
       const errorData = await response.json().catch(() => ({}));
       throw new Error(
-        errorData.detail || `Failed to extract script data: ${response.status}`
+        errorData.detail ?? `Failed to extract script data: ${response.status}`
       );
     }
 

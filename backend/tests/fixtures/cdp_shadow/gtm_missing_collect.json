@@ -1,0 +1,38 @@
+{
+  "platform": "gtm",
+  "url": "https://shop.example/cart",
+  "playwright": {
+    "requests": [
+      {
+        "url": "https://www.googletagmanager.com/gtm.js?id=GTM-ABC123",
+        "body": ""
+      },
+      {
+        "url": "https://www.google-analytics.com/g/collect?v=2&tid=G-XYZ&en=add_to_cart",
+        "body": ""
+      }
+    ],
+    "data_layers": {
+      "dataLayer": {"present": true, "value": [{"event": "add_to_cart"}]}
+    },
+    "frames": [{"frame_id": "main"}],
+    "errors": [],
+    "elapsed_ms": 180
+  },
+  "cdp": {
+    "requests": [
+      {
+        "url": "https://www.googletagmanager.com/gtm.js?id=GTM-ABC123",
+        "body": ""
+      }
+    ],
+    "data_layers": {
+      "dataLayer": {"present": true, "value": [{"event": "add_to_cart"}]}
+    },
+    "frames": [{"frame_id": "main"}],
+    "errors": [],
+    "elapsed_ms": 170
+  },
+  "expect_matched": false,
+  "expect_diff_fields": ["urls_missing_in_cdp"]
+}

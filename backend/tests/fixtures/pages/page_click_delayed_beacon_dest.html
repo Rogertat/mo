@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Fixture — Delayed click beacon destination</title>
+  <meta name="fixture-id" content="page_click_delayed_beacon_dest" />
+</head>
+<body>
+  <h1>Destination</h1>
+  <p>Page-view fires immediately; click (lnk_o) fires ~400ms later.</p>
+  <pre id="status">idle</pre>
+  <script>
+    (function () {
+      var BASE = "https://example.com/b/ss/examplersid/1/JS-2.22.0";
+      var PAGEVIEW_QS =
+        "?AQB=1&ndh=1&pageName=dest%3Aindex&g=https%3A%2F%2Fexample.com%2Fdest&AQE=1";
+      var CLICK_BODY =
+        "AQB=1&ndh=1&pe=lnk_o&pev2=ClickAction&events=event12&pageName=dest%3Aindex&g=https%3A%2F%2Fexample.com%2Fdest&AQE=1";
+
+      window.__fixtureBeaconSequence = [
+        { at_ms: 0, method: "GET", url: BASE + PAGEVIEW_QS, body: "", kind: "page_view" },
+        { at_ms: 400, method: "POST", url: BASE, body: CLICK_BODY, kind: "click" }
+      ];
+
+      function setStatus(msg) {
+        var el = document.getElementById("status");
+        if (el) el.textContent = msg;
+      }
+
+      function fireGet(url) {
+        // Image pixel keeps method GET-shaped for collectors.
+        var img = new Image();
+        img.src = url + (url.indexOf("?") >= 0 ? "&" : "?") + "_ts=" + Date.now();
+      }
+
+      function firePost(url, body) {
+        try {
+          if (navigator.sendBeacon) {
+            navigator.sendBeacon(url, new Blob([body], { type: "application/x-www-form-urlencoded" }));
+            return;
+          }
+        } catch (e) {}
+        fetch(url, {
+          method: "POST",
+          headers: { "content-type": "application/x-www-form-urlencoded" },
+          body: body,
+          mode: "no-cors",
+          keepalive: true
+        });
+      }
+
+      window.addEventListener("load", function () {
+        setStatus("page_view");
+        fireGet(BASE + PAGEVIEW_QS);
+        setTimeout(function () {
+          setStatus("click");
+          firePost(BASE, CLICK_BODY);
+        }, 400);
+      });
+    })();
+  </script>
+</body>
+</html>

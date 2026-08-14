@@ -1,0 +1,53 @@
+[run]
+source = .
+# Relative paths so Sonar/CI can resolve files (avoids absolute Windows paths → 0% coverage)
+relative_files = True
+omit = 
+    services/*
+    tests/*
+    __pycache__/*
+    venv/*
+    migrations/*
+    node_modules/*
+    utils/*
+    routers/*
+    har_logs/*
+    logs/*
+    output/*
+    venv/*
+    *.db
+    test_*.py
+    *_test.py
+    conftest.py
+    start_*.py
+    check_*.py
+    create_*.py
+    example_*.py
+    final_*.py
+    debug_*.py
+    run_migration.py
+    add_xrapper_*.py
+    windows_load_test.py
+    xdr*.json
+
+[report]
+precision = 2
+show_missing = True
+skip_covered = False
+exclude_lines =
+    pragma: no cover
+    def __repr__
+    raise AssertionError
+    raise NotImplementedError
+    if __name__ == .__main__.:
+    if self.debug:
+    if settings.DEBUG
+    pass
+    class .*\(Protocol\):
+
+[html]
+directory = htmlcov
+
+[xml]
+output = coverage.xml
+
