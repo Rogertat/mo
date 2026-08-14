@@ -250,7 +250,7 @@ export function withDisplayTierScope(
 
   const stored = technical.interaction_scope_by_tier
   const hasStored =
-    stored != null && Object.keys(stored).length > 0
+    stored != null && typeof stored === "object" && Object.keys(stored).length > 0
   const byTier = hasStored
     ? stored
     : liveByTier && Object.keys(liveByTier).length > 0
