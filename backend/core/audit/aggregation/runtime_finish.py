@@ -333,6 +333,12 @@ def apply_terminal_audit_fields(
     evidence["validation_layers"] = technical["validation_layers"]
     audit.evidence_summary = evidence
 
+    from models.base import utc_now
+    from core.audit.website_menu_results import stamp_audit_duration
+
+    setattr(audit, "last_progress_at", utc_now())
+    stamp_audit_duration(audit, scenarios=scenario_list)
+
     return {
         "overall_status": overall_status,
         "health_score": health_score,
@@ -1257,6 +1263,15 @@ async def finish_runtime_verification(
     # build_weighted_audit_snapshot / dashboard polling after the scan finished.
     evidence_out.pop("live_partial", None)
     technical_out.pop("live_partial", None)
+
+    for key in (
+        "interaction_scope_mode",
+        "interaction_scope_tier_keys",
+        "interaction_scope_by_tier",
+        "interaction_scope",
+    ):
+        if technical_out.get(key) is None and prior_technical.get(key) is not None:
+            technical_out[key] = prior_technical[key]
 
     scenario_rows = list(data.get("scenario_results") or [])
 

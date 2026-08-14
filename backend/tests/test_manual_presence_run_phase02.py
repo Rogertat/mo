@@ -50,6 +50,25 @@ def test_technical_details_multi_platform_group_fields():
     assert details["platforms"] == ["launch"]
 
 
+def test_technical_details_stamp_tier_scope_snapshot():
+    from core.audit.manual_presence_run import build_presence_audit_technical_details
+
+    req = _request(
+        interaction_scope=["page_load", "hover"],
+        interaction_scope_mode="tier",
+        interaction_scope_tier_keys=["tier_1", "not_applicable"],
+        interaction_scope_by_tier={
+            "tier_1": ["page_load"],
+            "not_applicable": ["hover"],
+        },
+    )
+    details = build_presence_audit_technical_details(req, platform="gtm")
+    assert details["interaction_scope_mode"] == "tier"
+    assert details["interaction_scope_tier_keys"] == ["tier_1", "not_applicable"]
+    assert details["interaction_scope_by_tier"]["tier_1"] == ["page_load"]
+    assert details["interaction_scope_by_tier"]["not_applicable"] == ["hover"]
+
+
 def test_validate_manual_run_ok_and_rejected(monkeypatch):
     from core.audit import manual_presence_run as mod
 

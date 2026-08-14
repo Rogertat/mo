@@ -742,7 +742,12 @@ export default function AuditPage() {
     interactionScope?: string[],
     showInfrastructureIssues = false,
     discoveryMode = resolveDiscoveryModeForApi(),
-    scanType?: string
+    scanType?: string,
+    tierScope?: {
+      mode?: string
+      tierKeys?: string[]
+      byTier?: Record<string, string[]>
+    }
   ) => {
     if (!selectedProject || auditTypes.length === 0) return
 
@@ -757,6 +762,9 @@ export default function AuditPage() {
         auditDepth: cleanDepth === "manual_entry" ? "single" : cleanDepth,
         auditTypes,
         interactionScope,
+        interactionScopeMode: tierScope?.mode,
+        interactionScopeTierKeys: tierScope?.tierKeys,
+        interactionScopeByTier: tierScope?.byTier,
         showInfrastructureIssues,
         discoveryMode: resolveDiscoveryModeForApi(discoveryMode),
         scanType,
@@ -782,7 +790,12 @@ export default function AuditPage() {
     interactionScope?: string[],
     showInfrastructureIssues = false,
     discoveryMode = resolveDiscoveryModeForApi(),
-    scanType?: string
+    scanType?: string,
+    tierScope?: {
+      mode?: string
+      tierKeys?: string[]
+      byTier?: Record<string, string[]>
+    }
   ) => {
     if (!selectedProject || urls.length === 0 || auditTypes.length === 0) return
     try {
@@ -796,6 +809,9 @@ export default function AuditPage() {
         auditDepth: cleanAuditDepth,
         auditTypes,
         interactionScope,
+        interactionScopeMode: tierScope?.mode,
+        interactionScopeTierKeys: tierScope?.tierKeys,
+        interactionScopeByTier: tierScope?.byTier,
         showInfrastructureIssues,
         discoveryMode: resolveDiscoveryModeForApi(discoveryMode),
         scanType,
@@ -856,7 +872,12 @@ export default function AuditPage() {
         payload.interactionScope,
         payload.showInfrastructureIssues,
         resolveDiscoveryModeForApi(payload.discoveryMode),
-        payload.scanType
+        payload.scanType,
+        {
+          mode: payload.interactionScopeMode,
+          tierKeys: payload.interactionScopeTierKeys,
+          byTier: payload.interactionScopeByTier,
+        }
       )
       return
     }
@@ -870,7 +891,12 @@ export default function AuditPage() {
       payload.interactionScope,
       payload.showInfrastructureIssues,
       resolveDiscoveryModeForApi(payload.discoveryMode),
-      payload.scanType
+      payload.scanType,
+      {
+        mode: payload.interactionScopeMode,
+        tierKeys: payload.interactionScopeTierKeys,
+        byTier: payload.interactionScopeByTier,
+      }
     )
   }
 

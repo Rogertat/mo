@@ -1112,7 +1112,12 @@ export default function Dashboard() {
       showInfrastructureIssues = false,
       urls?: string[],
       discoveryMode = resolveDiscoveryModeForApi(),
-      scanType?: string
+      scanType?: string,
+      tierScope?: {
+        mode?: string
+        tierKeys?: string[]
+        byTier?: Record<string, string[]>
+      }
     ): Promise<boolean> => {
       if (!createdProject) {
         toast({
@@ -1153,6 +1158,9 @@ export default function Dashboard() {
           auditDepth: cleanDepth,
           auditTypes,
           interactionScope,
+          interactionScopeMode: tierScope?.mode,
+          interactionScopeTierKeys: tierScope?.tierKeys,
+          interactionScopeByTier: tierScope?.byTier,
           showInfrastructureIssues,
           discoveryMode: resolveDiscoveryModeForApi(discoveryMode),
           scanType,
@@ -1334,7 +1342,12 @@ export default function Dashboard() {
       payload.showInfrastructureIssues,
       payload.urls,
       resolveDiscoveryModeForApi(payload.discoveryMode),
-      payload.scanType
+      payload.scanType,
+      {
+        mode: payload.interactionScopeMode,
+        tierKeys: payload.interactionScopeTierKeys,
+        byTier: payload.interactionScopeByTier,
+      }
     );
     if (ok) {
       setShowAuditDepthDialog(false);

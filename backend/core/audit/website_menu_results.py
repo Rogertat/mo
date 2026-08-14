@@ -416,14 +416,47 @@ def _as_aware_utc(value: Any) -> Optional[datetime]:
     return parsed.astimezone(timezone.utc)
 
 
-def resolve_audit_duration_seconds(audit: Any) -> Optional[float]:
-    """Wall-clock audit runtime for the Diagnosis On card."""
+def _first_aware_utc(*values: Any) -> Optional[datetime]:
+    for value in values:
+        parsed = _as_aware_utc(value)
+        if parsed is not None:
+            return parsed
+    return None
+
+
+def _scenario_created_at(scenario: Any) -> Optional[datetime]:
+    if isinstance(scenario, dict):
+        return _as_aware_utc(scenario.get("created_date"))
+    return _as_aware_utc(getattr(scenario, "created_date", None))
+
+
+def _latest_scenario_created(scenarios: Optional[Iterable[Any]]) -> Optional[datetime]:
+    latest: Optional[datetime] = None
+    for scenario in scenarios or []:
+        created = _scenario_created_at(scenario)
+        if created is None:
+            continue
+        if latest is None or created > latest:
+            latest = created
+    return latest
+
+
+def resolve_audit_duration_seconds(
+    audit: Any,
+    *,
+    scenarios: Optional[Iterable[Any]] = None,
+) -> Optional[float]:
+    """Wall-clock audit runtime for the Diagnosis On card (Adobe, GTM, and AEP)."""
     evidence = getattr(audit, "evidence_summary", None) or {}
     if not isinstance(evidence, dict):
         evidence = {}
     metrics = getattr(audit, "performance_metrics", None) or {}
     if not isinstance(metrics, dict):
         metrics = {}
+    technical = getattr(audit, "technical_details", None) or {}
+    if not isinstance(technical, dict):
+        technical = {}
+    total_metrics = metrics.get("total") if isinstance(metrics.get("total"), dict) else {}
 
     evidence_duration = evidence.get("duration_seconds")
     try:
@@ -432,11 +465,11 @@ def resolve_audit_duration_seconds(audit: Any) -> Optional[float]:
     except (TypeError, ValueError):
         pass
 
-    total = _stage_duration_seconds(metrics.get("total"))
+    total = _stage_duration_seconds(total_metrics)
     audit_sec = _stage_duration_seconds(metrics.get("audit")) or 0.0
     diagnosis_sec = _stage_duration_seconds(metrics.get("diagnosis")) or 0.0
     stage_sum = audit_sec + diagnosis_sec
-    if isinstance(metrics.get("total"), dict) and metrics["total"].get("includes_auto_heal") and stage_sum > 0:
+    if total_metrics.get("includes_auto_heal") and stage_sum > 0:
         return stage_sum
     if total:
         return total
@@ -447,14 +480,44 @@ def resolve_audit_duration_seconds(audit: Any) -> Optional[float]:
     if scanning:
         return scanning
 
-    start = _as_aware_utc(getattr(audit, "created_date", None))
-    end = _as_aware_utc(
-        getattr(audit, "last_progress_at", None) or getattr(audit, "updated_date", None)
+    start = _first_aware_utc(
+        technical.get("run_audit_started_at"),
+        total_metrics.get("started_at"),
+        metrics.get("workflow_started_at"),
+        getattr(audit, "created_date", None),
+    )
+    end = _first_aware_utc(
+        technical.get("run_audit_finished_at"),
+        technical.get("run_audit_last_progress_at"),
+        getattr(audit, "last_progress_at", None),
+        getattr(audit, "updated_date", None),
+        total_metrics.get("ended_at"),
+        _latest_scenario_created(scenarios),
     )
     if start and end and end >= start:
         delta = (end - start).total_seconds()
-        return delta if delta > 0 else None
+        return delta if delta > 0 else 1.0
     return None
+
+
+def stamp_audit_duration(
+    audit: Any,
+    *,
+    scenarios: Optional[Iterable[Any]] = None,
+) -> Optional[float]:
+    """Persist duration_seconds / scanning_time when missing (all platforms)."""
+    from core.audit.workflow_timing import format_duration_compact
+
+    duration = resolve_audit_duration_seconds(audit, scenarios=scenarios)
+    if duration is None:
+        return None
+    evidence = dict(getattr(audit, "evidence_summary", None) or {})
+    if not evidence.get("duration_seconds"):
+        evidence["duration_seconds"] = round(float(duration), 3)
+    if not evidence.get("scanning_time"):
+        evidence["scanning_time"] = format_duration_compact(duration)
+    audit.evidence_summary = evidence
+    return duration
 
 
 def _scenario_status(scenario: Any) -> str:
@@ -528,7 +591,7 @@ def build_diagnostic_boxes(
 
     created = getattr(audit, "created_date", None)
     diagnosis_on = created.isoformat() if created is not None and hasattr(created, "isoformat") else None
-    duration_seconds = resolve_audit_duration_seconds(audit)
+    duration_seconds = resolve_audit_duration_seconds(audit, scenarios=scenario_list)
     if duration_seconds is not None:
         duration_seconds = round(float(duration_seconds), 3)
 
@@ -548,6 +611,29 @@ def build_diagnostic_boxes(
         "dark_data": dark_data,
         "unutilized": unutilized,
     }
+
+
+def _tier_scope_snapshot(audit: Any) -> Dict[str, Any]:
+    technical = getattr(audit, "technical_details", None) or {}
+    if not isinstance(technical, dict):
+        technical = {}
+    out: Dict[str, Any] = {
+        "interaction_scope_mode": None,
+        "interaction_scope_tier_keys": None,
+        "interaction_scope_by_tier": None,
+    }
+    mode = str(technical.get("interaction_scope_mode") or "").strip().lower()
+    if mode:
+        out["interaction_scope_mode"] = mode
+    keys = technical.get("interaction_scope_tier_keys")
+    if isinstance(keys, list) and keys:
+        out["interaction_scope_tier_keys"] = [
+            str(key).strip() for key in keys if str(key).strip()
+        ]
+    by_tier = technical.get("interaction_scope_by_tier")
+    if isinstance(by_tier, dict) and by_tier:
+        out["interaction_scope_by_tier"] = by_tier
+    return out
 
 
 def build_website_menu_labels(
@@ -605,6 +691,7 @@ def build_website_menu_labels(
         },
     }
 
+    snapshot = _tier_scope_snapshot(audit_obj)
     return {
         "audit_id": tree["audit_id"],
         "audit_url": tree["audit_url"],
@@ -612,6 +699,9 @@ def build_website_menu_labels(
         "boxes": build_diagnostic_boxes(audit=audit_obj, scenarios=scenario_list),
         "totals": all_row,
         "labels": [_label_metrics_node(node) for node in tree["menu"]],
+        "interaction_scope_mode": snapshot["interaction_scope_mode"],
+        "interaction_scope_tier_keys": snapshot["interaction_scope_tier_keys"],
+        "interaction_scope_by_tier": snapshot["interaction_scope_by_tier"],
     }
 
 
@@ -701,6 +791,72 @@ def _nonempty_text(value: Any) -> str:
 def _is_raw_beacon_text(text: str) -> bool:
     lowered = str(text or "").strip().lower()
     return lowered.startswith("http://") or lowered.startswith("https://")
+
+
+def _looks_like_url(text: str) -> bool:
+    lowered = str(text or "").strip().lower()
+    if not lowered:
+        return False
+    return (
+        _is_raw_beacon_text(lowered)
+        or lowered.startswith("www.")
+        or "://" in lowered
+    )
+
+
+_FILTER_KEY_HINTS = (
+    "button_click",
+    "form_submit",
+    "page_load",
+    "page_view",
+    "click_phone",
+    "signup",
+    "scroll",
+    "hover",
+    "video",
+    "search",
+    "form",
+    "cta",
+)
+
+
+def _blob_has_token(blob: str, token: str) -> bool:
+    return re.search(
+        rf"(?:^|[^a-z0-9]){re.escape(token)}(?:[^a-z0-9]|$)",
+        blob,
+    ) is not None
+
+
+def _resolved_interaction_filter_key(row: Dict[str, Any]) -> str:
+    """Taxonomy key for Interaction Type / tier markers — never a page URL."""
+    for key in (
+        "interaction_filter_key",
+        "final_interaction_filter_key",
+        "detected_interaction_filter_key",
+        "runtime_interaction_filter_key",
+    ):
+        raw = str(row.get(key) or "").strip()
+        if raw and not _looks_like_url(raw):
+            return raw.lower()
+
+    blob = " ".join(
+        str(row.get(key) or "")
+        for key in (
+            "scenario_id",
+            "scenario_title",
+            "tracking_event",
+            "category",
+            "details",
+            "detail",
+            "ui_details",
+        )
+    ).lower().replace("-", "_")
+    for token in _FILTER_KEY_HINTS:
+        if _blob_has_token(blob, token):
+            return "page_load" if token == "page_view" else token
+    if "after load" in blob or "page view" in blob:
+        return "page_load"
+    return ""
 
 
 def _is_accurate_status(status: Any) -> bool:
@@ -827,31 +983,29 @@ def _detail_display(row: Dict[str, Any]) -> Optional[str]:
 
 
 def _interaction_type_label(row: Dict[str, Any]) -> str:
+    key = _resolved_interaction_filter_key(row)
+    if key:
+        return humanize_menu_label(key.replace("_", "-"))
+
     meta = row.get("element_metadata") if isinstance(row.get("element_metadata"), dict) else {}
-    for key in (
+    for field in (
         "interaction_label",
         "control_label",
         "display_label",
         "label",
         "cta_label",
     ):
-        value = meta.get(key)
-        if value is not None and str(value).strip():
-            return str(value).strip()
+        value = _nonempty_text(meta.get(field))
+        if value and not _looks_like_url(value):
+            return value
 
-    for key in (
-        "interaction_filter_key",
-        "final_interaction_filter_key",
-        "detected_interaction_filter_key",
-        "runtime_interaction_filter_key",
-    ):
-        raw = row.get(key)
-        if raw is not None and str(raw).strip():
-            return humanize_menu_label(str(raw).strip().replace("_", "-"))
+    category = _nonempty_text(row.get("category"))
+    if category and not _looks_like_url(category):
+        return humanize_menu_label(category.replace("_", "-"))
 
-    category = row.get("category")
-    if category is not None and str(category).strip():
-        return humanize_menu_label(str(category).strip().replace("_", "-"))
+    title = _nonempty_text(row.get("scenario_title"))
+    if title and not _looks_like_url(title):
+        return title
     return "—"
 
 
@@ -885,7 +1039,8 @@ def serialize_scenario_result(scenario: Any) -> Dict[str, Any]:
         "status": status or None,
         "issue_type": _ISSUE_TYPE_BY_STATUS.get(status, status or "—"),
         "interaction_type": _interaction_type_label(enriched),
-        "interaction_filter_key": enriched.get("interaction_filter_key")
+        "interaction_filter_key": _resolved_interaction_filter_key(enriched)
+        or enriched.get("interaction_filter_key")
         or enriched.get("final_interaction_filter_key"),
         "metadata": _metadata_display(enriched),
         "detail": details if details not in (None, "") else None,

@@ -1,6 +1,8 @@
 /** Format audit elapsed time for Diagnosis On (e.g. 15 sec, 1 min 12 sec). */
 export function formatAuditElapsedLabel(totalSeconds: number): string {
-  const secondsTotal = Math.max(0, Math.round(Number(totalSeconds)))
+  const raw = Number(totalSeconds)
+  const rounded = Math.round(raw)
+  const secondsTotal = raw > 0 ? Math.max(1, rounded) : Math.max(0, rounded)
   if (secondsTotal < 60) {
     return `${secondsTotal} sec`
   }
@@ -62,7 +64,15 @@ type AuditElapsedSource = {
       duration_seconds?: number | null
       duration_ms?: number | null
       includes_auto_heal?: boolean
+      started_at?: string | null
+      ended_at?: string | null
     } | null
+    workflow_started_at?: string | null
+  } | null
+  technical_details?: {
+    run_audit_started_at?: string | null
+    run_audit_finished_at?: string | null
+    run_audit_last_progress_at?: string | null
   } | null
 }
 
@@ -85,10 +95,22 @@ function resolveFromPerformanceTotal(audit: AuditElapsedSource): number | null {
 }
 
 function resolveFromWallClock(audit: AuditElapsedSource): number | null {
-  const start = parseIsoDate(audit.created_date)
-  const end = parseIsoDate(audit.updated_date ?? audit.last_progress_at)
+  const start = parseIsoDate(
+    audit.technical_details?.run_audit_started_at ??
+      audit.performance_metrics?.total?.started_at ??
+      audit.performance_metrics?.workflow_started_at ??
+      audit.created_date
+  )
+  const end = parseIsoDate(
+    audit.technical_details?.run_audit_finished_at ??
+      audit.technical_details?.run_audit_last_progress_at ??
+      audit.last_progress_at ??
+      audit.updated_date ??
+      audit.performance_metrics?.total?.ended_at
+  )
   if (start && end && end.getTime() >= start.getTime()) {
-    return (end.getTime() - start.getTime()) / 1000
+    const delta = (end.getTime() - start.getTime()) / 1000
+    return delta > 0 ? delta : 1
   }
   return null
 }
