@@ -203,7 +203,7 @@ export function OnboardingPlatformStep({ subview }: OnboardingPlatformStepProps)
   }
 
   const renderDialogs = () => {
-    const { integrationId, name, open } = marketingDialog
+    const { integrationId, open } = marketingDialog
     const isConnected = connectedByIntegration.get(integrationId) === "connected"
     const dialogProps = {
       open,

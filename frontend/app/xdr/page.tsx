@@ -4,17 +4,11 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
-import { Target, BarChart3, Plus, Search, Filter, ArrowDownWideNarrow, Play, CheckCircle } from "lucide-react"
+import { Search, Filter, ArrowDownWideNarrow, Play, CheckCircle } from "lucide-react"
 import { Link } from "react-router-dom"
 import { useEffect, useState, useMemo, useCallback } from "react"
 import { getProjectsPage, type Project, type ProjectStage, getXdrDashboardCounts } from "@/app/actions"
 import { asString } from "@/lib/as-string"
-import {
-  Dialog,
-  DialogContent,
-  DialogTrigger,
-} from "@/components/ui/dialog" // Added Dialog imports
-import { CreateProjectForm } from "@/components/create-project-form" // Added CreateProjectForm import
 import { Input } from "@/components/ui/input"
 import {
   DropdownMenu,
@@ -95,7 +89,6 @@ const GOAL_STATUSES = ["Goal Defined", "In Progress"] as const
 export default function DesignPage() {
   const [projects, setProjects] = useState<Project[]>([]) // State for projects
   const [isProjectsLoading, setIsProjectsLoading] = useState(true)
-  const [isCreateModalOpen, setIsCreateModalOpen] = useState(false) // State for modal visibility
   const [searchTerm, setSearchTerm] = useState("")
   const [debouncedSearch, setDebouncedSearch] = useState("")
   const [filterIndustry, setFilterIndustry] = useState("")
@@ -230,16 +223,6 @@ export default function DesignPage() {
   }, [projects, filterTool])
   const uniqueStages = PROJECT_STAGES
   const uniqueStatuses = GOAL_STATUSES
-
-  const handleProjectCreated = async () => {
-    setIsCreateModalOpen(false)
-    await fetchDashboardData()
-    
-    // Broadcast to other tabs/windows
-    const channel = new BroadcastChannel('project-updates');
-    channel.postMessage({ type: 'PROJECT_CREATED' });
-    channel.close();
-  }
 
   return (
     <div className="flex-1 space-y-4 p-4 md:p-8 pt-6 overflow-x-hidden max-w-full">

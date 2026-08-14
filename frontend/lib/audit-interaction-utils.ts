@@ -3,9 +3,8 @@
  * Technical Fix is built from Define Goals metrics/dimensions when a project is linked.
  */
 
-import { asString, firstString } from "@/lib/as-string"
+import { absentIfBlank, asString, fallbackText, firstString } from "@/lib/as-string"
 import {
-  findGoalMetricByInteractionType,
   findMatchingGoalMetricForHeal,
   healRowMatchesMetricSpec,
   type HealScenarioRow,
@@ -305,28 +304,28 @@ export function toPlainDisplayLabel(raw: string): string {
   if (!input) return ""
 
   // Prefer quoted text when present (CTA / Target Element format).
-  const quoted = input.match(/"([^"]+)"/)
+  const quoted = /"([^"]{1,200})"/.exec(input)
   if (quoted?.[1]?.trim()) {
     return quoted[1].trim().slice(0, 120)
   }
 
-  const attr = input.match(
-    /\[(?:aria-label|title|value|id|alt)="([^"]+)"\]/i
+  const attr = /\[(?:aria-label|title|value|id|alt)="([^"]{1,200})"\]/i.exec(
+    input
   )
   if (attr?.[1]?.trim()) {
     return attr[1].trim().slice(0, 120)
   }
 
   let plain = input
-    .replace(/<[^>]+>/g, " ")
-    .replace(/\[(?:section|placement)="[^"]*"\]/gi, " ")
-    .replace(/pos=\([^)]*\)/gi, " ")
-    .replace(/\[[^\]]*\]/g, " ")
-    .replace(/\s+/g, " ")
+    .replace(/<[^>]{1,200}>/g, " ")
+    .replace(/\[(?:section|placement)="[^"]{0,200}"\]/gi, " ")
+    .replace(/pos=\([^)]{0,80}\)/gi, " ")
+    .replace(/\[[^\]]{0,200}\]/g, " ")
+    .replace(/\s{1,100}/g, " ")
     .trim()
 
   // Tag-only placeholders such as <cta>
-  if (!plain && /^<[^>]+>$/.test(input)) {
+  if (!plain && /^<[^>]{1,200}>$/.test(input)) {
     plain = input.slice(1, -1).trim()
   }
 
@@ -334,19 +333,20 @@ export function toPlainDisplayLabel(raw: string): string {
 }
 
 function parseCtaLabelFromScenarioTitle(scenarioTitle?: string): string | undefined {
-  const match = asString(scenarioTitle).match(
-    /^(?:AEP|GTM)\s+Button\s+Click\s*-\s*(.+)$/i
+  const match = /^(?:AEP|GTM)\s{1,10}Button\s{1,10}Click\s{0,10}-\s{0,10}(.{1,200})$/i.exec(
+    asString(scenarioTitle)
   )
   if (match?.[1]?.trim()) {
-    return toPlainDisplayLabel(match[1].trim()).slice(0, 120) || undefined
+    return absentIfBlank(toPlainDisplayLabel(match[1].trim()).slice(0, 120))
   }
   return undefined
 }
 
 function parseFormLabelFromScenarioTitle(scenarioTitle?: string): string | undefined {
-  const match = asString(scenarioTitle).match(
-    /^AEP\s+Form\s+(?:Start|Submit|View|Abandon|Field Error)\s*-\s*"([^"]+)"/i
-  )
+  const match =
+    /^AEP\s{1,10}Form\s{1,10}(?:Start|Submit|View|Abandon|Field Error)\s{0,10}-\s{0,10}"([^"]{1,120})"/i.exec(
+      asString(scenarioTitle)
+    )
   if (match?.[1]?.trim()) return match[1].trim().slice(0, 120)
   return undefined
 }
@@ -364,11 +364,11 @@ function formatLabelWithSection(
   let prefix = "cta is"
   if (kind === "form") prefix = "form is"
   else if (kind === "tab") prefix = "tab is"
-  const around =
-    cleanSection ||
-    (cleanPlacement && cleanPlacement.toLowerCase() !== cleanLabel.toLowerCase()
+  const around = cleanSection
+    ? cleanSection
+    : cleanPlacement && cleanPlacement.toLowerCase() !== cleanLabel.toLowerCase()
       ? cleanPlacement
-      : "")
+      : ""
   if (around && cleanPlacement && cleanSection &&
       cleanPlacement.toLowerCase() !== cleanSection.toLowerCase()) {
     return `${prefix} ${cleanLabel ?? "Unknown"} section is ${cleanSection} placement is ${cleanPlacement}`
@@ -517,7 +517,7 @@ function resolveScopedMetadataRule(
 
 function parseCtaLabelFromEvidence(evidence?: string[]): string | undefined {
   for (const line of evidence ?? []) {
-    const match = asString(line).match(/^CTA:\s*"([^"]+)"/i)
+    const match = /^CTA:\s{0,10}"([^"]{1,120})"/i.exec(asString(line))
     if (match?.[1]?.trim()) return match[1].trim().slice(0, 120)
   }
   return undefined
@@ -554,11 +554,10 @@ function resolveFormMetadataLabel(row: AuditRowContext): string {
     row.element_metadata && typeof row.element_metadata === "object"
       ? row.element_metadata
       : {}
-  return (
-    firstString(meta.form_name, meta.control_label) ||
-    parseFormLabelFromScenarioTitle(row.scenario_title) ||
-    ""
-  )
+  const fromMeta = firstString(meta.form_name, meta.control_label)
+  return fromMeta
+    ? fromMeta
+    : parseFormLabelFromScenarioTitle(row.scenario_title) ?? ""
 }
 
 function resolveMetadataSection(row: AuditRowContext, meta: Record<string, unknown>): string {
@@ -712,8 +711,8 @@ const AEP_CLICK_FILTER_KEYS = new Set([
 
 function parseExpectedEventFromDetailText(...sources: string[]): string {
   for (const src of sources) {
-    const match = asString(src).match(
-      /Expected (?:GA4\/data layer )?event ['"]([^'"]+)['"]/i
+    const match = /Expected (?:GA4\/data layer )?event ['"]([^'"]{1,200})['"]/i.exec(
+      asString(src)
     )
     if (match?.[1]?.trim()) return match[1].trim()
   }
@@ -1095,10 +1094,10 @@ function simplifyPrescriptiveCtaDetail(
   if (!/prescriptive audit/i.test(det)) return undefined
 
   const meta = elementMetadata ?? {}
-  const label =
-    asString(meta.control_label) ||
-    parseCtaLabelFromScenarioTitle(scenarioTitle) ||
-    "this button"
+  const fromControl = asString(meta.control_label)
+  const label = fromControl
+    ? fromControl
+    : parseCtaLabelFromScenarioTitle(scenarioTitle) ?? "this button"
   const section = firstString(meta.section_heading, meta.nearest_heading)
   const target = section ? `"${label}" in "${section}"` : `"${label}"`
   const nouns = resolveCtaTrackingNouns(auditType ?? id)
@@ -1180,7 +1179,7 @@ function isScopedProbeRow(
   if (SCOPED_PROBE_SCENARIO_RE.test(id)) return true
   if (filterKey && SCOPED_PROBE_FILTER_KEYS.has(filterKey)) return true
   const label = firstString(elementMetadata?.control_label, elementMetadata?.text)
-  return Boolean(label && /Tracking calls after interaction:\s*\d+/i.test(asString(details)))
+  return Boolean(label && /Tracking calls after interaction:\s{0,10}\d{1,6}/i.test(asString(details)))
 }
 
 function resolveScopedInteractionActionPhrase(
@@ -1308,7 +1307,7 @@ function renderClickSimpleDetail(options: {
   }
   const whilePhrase = clickWhilePhrase(isScopedProbe, action, target)
 
-  const trackingMatch = details.match(/Tracking calls after interaction:\s*(\d+)/i)
+  const trackingMatch = /Tracking calls after interaction:\s{0,10}(\d{1,6})/i.exec(details)
   if (trackingMatch && st === "PASS") {
     const count = Number.parseInt(trackingMatch[1], 10)
     const callWord = count === 1 ? nouns.call : nouns.calls
@@ -1341,7 +1340,7 @@ function renderClickSimpleDetail(options: {
     return `${whilePhrase}, more than one ${nouns.call} was observed.`
   }
 
-  const ctaMatch = details.match(/\bCTA\s+"([^"]+)"/i)
+  const ctaMatch = /\bCTA\s{1,10}"([^"]{1,120})"/i.exec(details)
   if (ctaMatch?.[1]?.trim()) {
     const ctaTarget = `"${ctaMatch[1].trim()}"`
     return `${clickWhilePhrase(isScopedProbe, action, ctaTarget)}, no ${nouns.calls} were observed.`
@@ -1581,20 +1580,20 @@ export function parseInteractionLabel(
     scenarioTitle,
     elementMetadata
   )
-  return toPlainDisplayLabel(resolved) || resolved
+  return fallbackText(toPlainDisplayLabel(resolved), resolved)
 }
 
 function labelFromSourceText(src: string): string | undefined {
   // Probe telemetry ("Tracking calls after interaction: 0") must not be parsed as a label.
   if (/tracking calls after interaction/i.test(src)) return undefined
-  const cta = src.match(/\bCTA\s+"([^"]+)"/i)
+  const cta = /\bCTA\s{1,10}"([^"]{1,120})"/i.exec(src)
   if (cta?.[1]?.trim()) return cta[1].trim()
   // Probe rows carry their control label as a "Control: <label>" evidence line.
-  const control = src.match(/^Control:\s*(.+)$/im)
+  const control = /^Control:\s{0,10}(.{1,200})$/im.exec(src)
   if (control?.[1]?.trim()) return control[1].trim().slice(0, 120)
-  const quoted = src.match(/(?:^|[\n•]\s*)Interaction:\s*(.+)$/im)
+  const quoted = /(?:^|[\n•]\s{0,10})Interaction:\s{0,10}(.{1,200})$/im.exec(src)
   if (quoted?.[1]?.trim()) return quoted[1].trim().slice(0, 120)
-  const form = src.match(/\bform\s+"([^"]+)"/i)
+  const form = /\bform\s{1,10}"([^"]{1,120})"/i.exec(src)
   if (form?.[1]?.trim()) return form[1].trim()
   return undefined
 }
@@ -1620,7 +1619,7 @@ function resolveInteractionLabelRaw(
   }
 
   const det = asString(details)
-  const bullet = det.match(/^•\s*Interaction:\s*(.+)$/im)
+  const bullet = /^•\s{0,10}Interaction:\s{0,10}(.{1,200})$/im.exec(det)
   if (bullet?.[1]?.trim()) return bullet[1].trim().slice(0, 120)
 
   const title = asString(scenarioTitle)
@@ -1672,9 +1671,9 @@ export function deriveInteractionType(
 
 function parseHrefFromText(...parts: string[]): string | undefined {
   for (const p of parts) {
-    const m = asString(p).match(/href[=:]?\s*["']?([^"'\s,)]+)/i)
+    const m = /href[=:]?\s{0,10}["']?([^"'\s,)]{1,500})/i.exec(asString(p))
     if (m?.[1]) return m[1]
-    const url = asString(p).match(/https?:\/\/[^\s"')]+/i)
+    const url = /https?:\/\/[^\s"')]{1,500}/i.exec(asString(p))
     if (url?.[0]) return url[0]
   }
   return undefined
@@ -1682,7 +1681,7 @@ function parseHrefFromText(...parts: string[]): string | undefined {
 
 function parseElementClass(...parts: string[]): string | undefined {
   for (const p of parts) {
-    const m = asString(p).match(/class="([^"]+)"/i)
+    const m = /class="([^"]{1,200})"/i.exec(asString(p))
     if (m?.[1]) return m[1]
   }
   return undefined
@@ -1692,12 +1691,13 @@ function parseSectionHeading(...parts: string[]): string | undefined {
   for (const p of parts) {
     const s = asString(p)
     // From CTA engine button_info: [section="Grow with Confidence"]
-    const m = s.match(/\[section="([^"]+)"\]/i)
+    const m = /\[section="([^"]{1,120})"\]/i.exec(s)
     if (m?.[1]?.trim()) return m[1].trim().slice(0, 120)
-    const mSec = s.match(/Section:\s*"([^"]+)"/i)
+    const mSec = /Section:\s{0,10}"([^"]{1,120})"/i.exec(s)
     if (mSec?.[1]?.trim()) return mSec[1].trim().slice(0, 120)
-    const m2 = s.match(/section heading:\s*"?(.+?)"?\s*$/i)
-    if (m2?.[1]?.trim()) return m2[1].trim().slice(0, 120)
+    const m2 = /section heading:\s{0,10}(?:"([^"]{1,120})"|(\S.{0,119}))$/i.exec(s)
+    const heading = m2?.[1]?.trim() ? m2[1] : m2?.[2]?.trim() ? m2[2] : ""
+    if (heading) return heading.slice(0, 120)
   }
   return undefined
 }
@@ -1727,9 +1727,9 @@ function readClickMetadataFromElementMeta(
 function parsePlacement(...parts: string[]): string | undefined {
   for (const p of parts) {
     const s = asString(p)
-    const m = s.match(/Placement:\s*"([^"]+)"/i)
+    const m = /Placement:\s{0,10}"([^"]{1,80})"/i.exec(s)
     if (m?.[1]?.trim()) return m[1].trim().slice(0, 80)
-    const m2 = s.match(/\[placement="([^"]+)"\]/i)
+    const m2 = /\[placement="([^"]{1,80})"\]/i.exec(s)
     if (m2?.[1]?.trim()) return m2[1].trim().slice(0, 80)
   }
   return undefined
@@ -1744,11 +1744,11 @@ function parseCtaLabelFromRow(row: AuditRowContext): string | undefined {
     ...(row.evidence ?? []).map((e) => asString(e)),
   ]
   for (const src of sources) {
-    const cta = src.match(/\bCTA\s+"([^"]+)"/i)
+    const cta = /\bCTA\s{1,10}"([^"]{1,120})"/i.exec(src)
     if (cta?.[1]?.trim()) return cta[1].trim().slice(0, 120)
-    const target = src.match(/Target Element:\s*<[^>]+>\s*"([^"]+)"/i)
+    const target = /Target Element:\s{0,20}<[^>]{1,200}>\s{0,10}"([^"]{1,120})"/i.exec(src)
     if (target?.[1]?.trim()) return target[1].trim().slice(0, 120)
-    const target2 = src.match(/Target Element:\s*.*?"([^"]+)"/i)
+    const target2 = /Target Element:\s{0,20}.{0,200}"([^"]{1,120})"/i.exec(src)
     if (target2?.[1]?.trim()) return target2[1].trim().slice(0, 120)
   }
   return undefined
@@ -1820,9 +1820,9 @@ function clickMetadataFromElementObject(
   meta: Record<string, unknown>
 ): string {
   return formatClickMetadataParts({
-    placement: formatPlacementId(asString(meta.placement_id)) || undefined,
-    section: asString(meta.section_heading) || undefined,
-    cta: toPlainDisplayLabel(firstString(meta.control_label, meta.text)) || undefined,
+    placement: absentIfBlank(formatPlacementId(asString(meta.placement_id))),
+    section: absentIfBlank(asString(meta.section_heading)),
+    cta: absentIfBlank(toPlainDisplayLabel(firstString(meta.control_label, meta.text))),
   })
 }
 
@@ -1976,7 +1976,7 @@ function countBeaconEvidence(evidence: unknown[]): number {
 /** Strip legacy `[host/path]` prefix baked into backend details strings. */
 function stripBracketedPageLabel(details: string): string {
   return asString(details)
-    .replace(/^\[[^\]]+\]\s*/, "")
+    .replace(/^\[[^\]]{1,200}\]\s{0,10}/, "")
     .trim()
 }
 
@@ -2036,7 +2036,7 @@ function buildFormMetadataSummary(row: AuditRowContext): string {
   if (label) {
     return formatLabelWithSection(label, section, "form") ?? "Not Applicable"
   }
-  return buildStructuredElementMetadata(row) || "Not Applicable"
+  return fallbackText(buildStructuredElementMetadata(row), "Not Applicable")
 }
 
 function buildSearchMetadataSummary(row: AuditRowContext): string {
@@ -2057,7 +2057,7 @@ function buildSearchMetadataSummary(row: AuditRowContext): string {
     ...(row.evidence ?? [])
   )
   if (section) return `Section: "${section}"`
-  return buildStructuredElementMetadata(row) || "Not Applicable"
+  return fallbackText(buildStructuredElementMetadata(row), "Not Applicable")
 }
 
 function buildTabsMetadataSummary(row: AuditRowContext): string {
@@ -2070,13 +2070,13 @@ function buildTabsMetadataSummary(row: AuditRowContext): string {
   if (label) {
     return formatLabelWithSection(label, section, "tab") ?? "Not Applicable"
   }
-  return buildStructuredElementMetadata(row) || "Not Applicable"
+  return fallbackText(buildStructuredElementMetadata(row), "Not Applicable")
 }
 
 function buildDropdownMetadataSummary(row: AuditRowContext): string {
   const clickMeta = buildClickMetadataSummary(row)
   if (clickMeta && clickMeta !== "-") return clickMeta
-  return buildStructuredElementMetadata(row) || "Not Applicable"
+  return fallbackText(buildStructuredElementMetadata(row), "Not Applicable")
 }
 
 function isScopedMetadataFilterKey(filterKey: string): boolean {
@@ -2299,7 +2299,11 @@ function applyLinkTextFallbackProperties(
   substitutions: Record<string, string>,
   properties: Record<string, string>
 ): void {
-  const label = substitutions.link_text || substitutions.linkText || substitutions.ctatext
+  const label = firstString(
+    substitutions.link_text,
+    substitutions.linkText,
+    substitutions.ctatext
+  )
   if (!label) return
   properties.link_text = label
   properties.link_url = substitutions.link_url ?? substitutions.linkUrl ?? "<Click URL>"
@@ -2369,7 +2373,7 @@ function buildDefaultTechnicalFixDataLayerObject(
   }
 
   const pageLoad = buildFallbackDataLayerFromFilterKey("page_load", isGtm, options)
-  return pageLoad || { event: isGtm ? "page_view" : "pageLoad" }
+  return pageLoad ?? { event: isGtm ? "page_view" : "pageLoad" }
 }
 
 function technicalFixCodeForPlatform(
@@ -2630,8 +2634,8 @@ function appendRuntimeClassificationNote(
   const source = asString(meta?.classification_source).toLowerCase()
   if (!finalFilterKey || !detectedKey || finalFilterKey === detectedKey) return metadata
   if (source !== "runtime_beacon_override") return metadata
-  const finalLabel = getFilterKeyLabelSync(finalFilterKey) || finalFilterKey
-  const detectedLabel = getFilterKeyLabelSync(detectedKey) || detectedKey
+  const finalLabel = fallbackText(getFilterKeyLabelSync(finalFilterKey), finalFilterKey)
+  const detectedLabel = fallbackText(getFilterKeyLabelSync(detectedKey), detectedKey)
   const note = `Runtime classification: ${finalLabel} (detected as ${detectedLabel})`
   if (!metadata || metadata === "Not Applicable") return note
   return `${metadata} | ${note}`
@@ -2651,12 +2655,7 @@ function resolveEnrichInteractionLabel(
     row.element_metadata
   )
   if (parsed !== "—" && parsed.trim()) return parsed
-  return (
-    asString(row.scenario_title) ||
-    asString(row.scenario_id) ||
-    asString(row.category) ||
-    "Issue"
-  )
+  return firstString(row.scenario_title, row.scenario_id, row.category, "Issue")
 }
 
 function resolveEnrichTechnicalFix(

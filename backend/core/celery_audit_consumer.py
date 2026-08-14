@@ -432,6 +432,50 @@ def _append_move(
         logger.warning("run_audit move persist failed audit_id=%s move=%s err=%s", audit_id, move, exc)
 
 
+def _stamp_run_audit_page_progress(
+    *,
+    audit_id: Optional[int],
+    audit_session_id: Optional[str],
+    total_urls: int,
+    completed_urls: int,
+    discovered_urls: Optional[List[str]] = None,
+) -> None:
+    """Persist URL counters so /status can drive the Progress page card.
+
+    ``celery_audit_consumer`` historically only wrote ``run_audit_moves``; the
+    status poller reads ``evidence_summary.total_urls`` / ``completed_urls``.
+    Failures here must never abort the audit.
+    """
+    if not audit_id and not audit_session_id:
+        return
+    try:
+        total_n = max(1, int(total_urls or 0))
+        completed_n = max(0, min(int(completed_urls or 0), total_n))
+        if completed_n >= total_n:
+            activity = f"Completed {completed_n}/{total_n} pages"
+        elif completed_n <= 0:
+            activity = f"Checking page 1/{total_n}"
+        else:
+            activity = f"Checking pages {completed_n}/{total_n}"
+        from core.audit.coverage.stamp import stamp_live_progress_counters
+
+        stamp_live_progress_counters(
+            audit_id=audit_id,
+            audit_session_id=str(audit_session_id or ""),
+            total_urls=total_n,
+            completed_urls=completed_n,
+            current_activity=activity,
+            discovered_urls=discovered_urls,
+            discovery_source="celery_audit_consumer",
+        )
+    except Exception as exc:
+        logger.debug(
+            "run_audit progress stamp skipped audit_id=%s: %s",
+            audit_id,
+            exc,
+        )
+
+
 def _resolve_audit_type(raw: Any) -> str:
     """Normalize Launch / GTM / AEP so crawl files land in the right folder."""
     return normalize_platform_id(str(raw or "launch"))
@@ -1759,6 +1803,13 @@ async def visit(
         audit_id=audit_id,
     )
     try:
+        _stamp_run_audit_page_progress(
+            audit_id=audit_id,
+            audit_session_id=audit_session_id,
+            total_urls=1,
+            completed_urls=0,
+            discovered_urls=[url] if url else None,
+        )
         n, passed, _ = await visit_page(
             url,
             audit_id,
@@ -1768,6 +1819,12 @@ async def visit(
             audit_session_id=audit_session_id,
             url_index=1,
             total_urls=1,
+        )
+        _stamp_run_audit_page_progress(
+            audit_id=audit_id,
+            audit_session_id=audit_session_id,
+            total_urls=1,
+            completed_urls=1,
         )
         finalize_audit(
             audit_id,
@@ -1830,6 +1887,14 @@ async def run_multi(audit_id, req, *, audit_session_id: Optional[str] = None):
             headless=_headless_enabled(),
             urls=urls[:20],
         )
+        page_total = max(1, len(urls))
+        _stamp_run_audit_page_progress(
+            audit_id=audit_id,
+            audit_session_id=audit_session_id,
+            total_urls=page_total,
+            completed_urls=0,
+            discovered_urls=list(urls[:500]),
+        )
         scenario_offset = 0
         total_n = 0
         total_passed = 0
@@ -1842,10 +1907,16 @@ async def run_multi(audit_id, req, *, audit_session_id: Optional[str] = None):
                 scenario_offset,
                 audit_session_id=audit_session_id,
                 url_index=idx,
-                total_urls=len(urls),
+                total_urls=page_total,
             )
             total_n += n
             total_passed += passed
+            _stamp_run_audit_page_progress(
+                audit_id=audit_id,
+                audit_session_id=audit_session_id,
+                total_urls=page_total,
+                completed_urls=idx,
+            )
         finalize_audit(
             audit_id,
             total_n,

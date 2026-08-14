@@ -295,7 +295,7 @@ function buildEnvironmentBaseRows(project: {
 }): EnvironmentRow[] {
   const sharedMeta = {
     projectId: project.id,
-    projectName: project.title || project.project_name || "",
+    projectName: project.title ? project.title : project.project_name ?? "",
     projectAnalyticsTool: project.project_analytics_tool ?? "Not specified",
     projectPlatform: project.project_platform ?? "Web",
     projectCreatedDate: project.created_date ?? "",
@@ -382,7 +382,7 @@ export default function EnvironmentDetailsPage() {
   const [cancellingDiagnosis, setCancellingDiagnosis] = useState(false)
   const [reAuditType, setReAuditType] = useState<AuditType>("adobe_launch")
   const [reAuditAllowedTypes, setReAuditAllowedTypes] = useState<AuditType[]>(["adobe_launch"])
-  const [diagnosisInteractionScope, setDiagnosisInteractionScope] = useState<string[]>([])
+  const [diagnosisInteractionScope] = useState<string[]>([])
   const [wizardInitialManualUrls, setWizardInitialManualUrls] = useState<string[]>([])
   const [wizardInitialDepth, setWizardInitialDepth] = useState<string | undefined>(undefined)
   const [healthSort, setHealthSort] = useState<"none" | "asc" | "desc">("none")

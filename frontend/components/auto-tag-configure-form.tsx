@@ -28,10 +28,8 @@ import {
   hasGtmOAuthPendingForProject,
   peekGtmOAuthResumeStep2,
   saveGtmOAuthResumeStep2,
-  storeGtmOAuthAuditReturnUrl,
 } from "@/lib/audit-gtm-connection";
 import {
-  deployPlatformLabel,
   isDeployConfigurationSaved,
 } from "@/lib/audit-deploy-connection";
 import { getStoredUserRole, isViewerRole } from "@/lib/user-roles";
@@ -63,7 +61,6 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import {
   AlertDialog,
   AlertDialogAction,
-  AlertDialogContent,
   AlertDialogDescription,
   AlertDialogFooter,
   AlertDialogHeader,
@@ -73,7 +70,6 @@ import {
 } from "@/components/ui/alert-dialog";
 import * as AlertDialogPrimitive from "@radix-ui/react-alert-dialog";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
-import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
 import {
   AdobeLaunchConfigureSection,
@@ -577,6 +573,20 @@ interface GtmContainerOption {
   label: string;
 }
 
+function listHasContainerId(
+  list: ReadonlyArray<{ container_id: string }>,
+  id: string
+): boolean {
+  return list.some((c) => c.container_id === id);
+}
+
+function listHasPublicId(
+  list: ReadonlyArray<{ public_id?: string | null }>,
+  id: string
+): boolean {
+  return list.some((c) => Boolean(c.public_id && c.public_id === id));
+}
+
 export function AutoTagConfigureForm({
   projectId,
   onClose,
@@ -659,8 +669,7 @@ export function AutoTagConfigureForm({
   const [gtmMeasurementId, setGtmMeasurementId] = useState("");
   const [gtmWebContainerPublicId, setGtmWebContainerPublicId] = useState("");
   const [gtmServerTaggingUrl, setGtmServerTaggingUrl] = useState("");
-  const [isGtmOAuthLoading, setIsGtmOAuthLoading] = useState(false);
-  const [isGtmOAuthComplete, setIsGtmOAuthComplete] = useState(
+  const [, setIsGtmOAuthComplete] = useState(
     initialGtmConnect?.isGtmOAuthComplete ?? false
   );
   const [gtmAccountOptions, setGtmAccountOptions] = useState<GtmAccountOption[]>([]);
@@ -703,7 +712,7 @@ export function AutoTagConfigureForm({
   const [aepEnvironments, setAepEnvironments] = useState<AepEnvironmentOption[]>([]);
   const [selectedAepEnvironmentId, setSelectedAepEnvironmentId] = useState("");
   const [aepPropertyDatastreams, setAepPropertyDatastreams] = useState<AepPropertyDatastream[]>([]);
-  const [aepWebsdkInstalled, setAepWebsdkInstalled] = useState(false);
+  const [, setAepWebsdkInstalled] = useState(false);
   const [selectedAepDatastreamId, setSelectedAepDatastreamId] = useState("");
   const [aepDatastreamOptions, setAepDatastreamOptions] = useState<AepDatastreamOption[]>([]);
   const [aepDatastreamsLoading, setAepDatastreamsLoading] = useState(false);
@@ -711,7 +720,7 @@ export function AutoTagConfigureForm({
   const [aepCompanyOptions, setAepCompanyOptions] = useState<ReactorCompanyOption[]>([]);
   const [aepCredentialsReady, setAepCredentialsReady] = useState(false);
   const [aepSetupLoading, setAepSetupLoading] = useState(false);
-  const [aepSetupError, setAepSetupError] = useState<string | null>(null);
+  const [, setAepSetupError] = useState<string | null>(null);
   const [loadedAepSchema, setLoadedAepSchema] = useState<Record<string, unknown> | null>(
     null
   );
@@ -996,8 +1005,16 @@ export function AutoTagConfigureForm({
     const resumePayload = {
       project_id: projectId,
       refresh_token: parsed.refresh_token,
-      client_id: draft?.clientId || gtmClientId.trim() || undefined,
-      client_secret: draft?.clientSecret || gtmClientSecret.trim() || undefined,
+      client_id: draft?.clientId
+        ? draft.clientId
+        : gtmClientId.trim()
+          ? gtmClientId.trim()
+          : undefined,
+      client_secret: draft?.clientSecret
+        ? draft.clientSecret
+        : gtmClientSecret.trim()
+          ? gtmClientSecret.trim()
+          : undefined,
       gtm_deploy_side: draft?.gtmDeploySide ?? ("client" as const),
     };
     saveGtmOAuthResumeStep2(resumePayload);
@@ -1521,7 +1538,7 @@ export function AutoTagConfigureForm({
         if (!cancelled) {
           setGtmContainerOptions(list);
           setGtmContainerId((prev) =>
-            prev && !list.some((c) => c.container_id === prev) ? "" : prev
+            prev && !listHasContainerId(list, prev) ? "" : prev
           );
         }
       } catch (e) {
@@ -1587,7 +1604,7 @@ export function AutoTagConfigureForm({
         if (!cancelled) {
           setGtmWebContainerOptions(list);
           setGtmWebContainerPublicId((prev) =>
-            prev && !list.some((c) => c.public_id && c.public_id === prev) ? "" : prev
+            prev && !listHasPublicId(list, prev) ? "" : prev
           );
         }
       } catch (e) {
@@ -1605,72 +1622,6 @@ export function AutoTagConfigureForm({
       cancelled = true;
     };
   }, [step, isGtmDeployOption, gtmDeployType, gtmAccountId, gtmClientId, gtmClientSecret, gtmRefreshToken]);
-
-  /** Single fixed path so Google Cloud Console needs one redirect URI per environment, not per project. */
-  const getGtmOAuthRedirectUri = () =>
-    `${window.location.origin}/deploy/gtm-oauth-callback`;
-
-  const handleStartGtmOAuth = async () => {
-    if (isDeployLockedForUser) {
-      toast(deployLockedToastContent());
-      return;
-    }
-
-    if (!gtmClientId.trim() || !gtmClientSecret.trim()) {
-      toast({
-        title: "Missing Credentials",
-        description: "Enter GTM client ID and client secret before Google consent.",
-        variant: "destructive",
-      });
-      return;
-    }
-
-    setIsGtmOAuthLoading(true);
-    try {
-      sessionStorage.removeItem("gtm_oauth_pending_result");
-      if (oauthAuditReturnUrl?.trim()) {
-        storeGtmOAuthAuditReturnUrl(oauthAuditReturnUrl.trim());
-      }
-      sessionStorage.setItem("gtm_oauth_return_project_id", asString(projectId));
-      sessionStorage.setItem(
-        GTM_OAUTH_DRAFT_CREDS_KEY,
-        JSON.stringify({
-          project_id: projectId,
-          client_id: gtmClientId.trim(),
-          client_secret: gtmClientSecret.trim(),
-          deploy_option: "gtm",
-          gtm_deploy_side: gtmDeploySide,
-        })
-      );
-
-      const response = await fetch(`${API_CONFIG.AUTOTAG_API_BASE}/gtm/oauth/start`, {
-        method: "POST",
-        headers: getAuthRequestHeaders(),
-        body: JSON.stringify({
-          client_id: gtmClientId.trim(),
-          client_secret: gtmClientSecret.trim(),
-          redirect_uri: getGtmOAuthRedirectUri(),
-        }),
-      });
-
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok || !data.auth_url) {
-        sessionStorage.removeItem("gtm_oauth_return_project_id");
-        sessionStorage.removeItem(GTM_OAUTH_DRAFT_CREDS_KEY);
-        throw new Error(data.detail ?? "Failed to start Google OAuth consent.");
-      }
-
-      window.location.assign(data.auth_url);
-    } catch (error) {
-      toast({
-        title: "OAuth Error",
-        description: error instanceof Error ? error.message : "Failed to start Google OAuth consent.",
-        variant: "destructive",
-      });
-    } finally {
-      setIsGtmOAuthLoading(false);
-    }
-  };
 
   const advanceTealiumStep1 = async () => {
     const sessionToken = `mock_access_token_${Date.now()}`;

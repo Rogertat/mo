@@ -11,7 +11,7 @@ export function isRunningDbStatus(dbStatus: string | undefined | null): boolean 
 
 /** Dashboard UI statuses that already have a persisted terminal audit row. */
 export function isTerminalDashboardStatus(status: string | undefined | null): boolean {
-  const normalized = String(status || "").trim()
+  const normalized = String(status ?? "").trim()
   return (
     normalized === "Completed" ||
     normalized === "Failed" ||

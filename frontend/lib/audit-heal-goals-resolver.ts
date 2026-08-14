@@ -12,7 +12,6 @@ import {
   readDataLayerEventName,
   readDataLayerPaths,
   resolveGoalsConfiguredFromProjectData,
-  resolveProjectGoalsPayload,
   scopeProjectGoalsForHeal,
 } from "@/lib/define-goals-contract"
 import {
@@ -31,7 +30,7 @@ import {
   listAdobeDeployReadyGoalMetrics,
   listHealReadyGoalMetrics,
 } from "@/lib/define-goals-contract"
-import { KpiApi, type Kpi, type KpiCategory } from "@/lib/api/kpi-api"
+import { KpiApi, type Kpi } from "@/lib/api/kpi-api"
 import { ProjectsApi } from "@/lib/api/projects-api"
 import {
   extractContractsFromHealRows,
@@ -134,14 +133,6 @@ function buildKpiDetailsForHeal(
 ) {
   const kpi = kpis.find((entry) => entry.kpi_id === kpiId)
   if (!kpi) return null
-
-  const kpiName = String(kpi.kpi_name ?? "")
-  const kpiDimensions = dimensions
-    .filter((dimension) => dimension.kpi_id === kpiId)
-    .map((dimension) => ({
-      name: String(dimension.dimension_name ?? "").trim(),
-      datalayerPaths: (dimension.evars ?? []).flatMap((evar) => readDataLayerPaths(evar)),
-    }))
 
   const selectedMetrics = metrics
     .filter((metric) => metric.kpi_id === kpiId)

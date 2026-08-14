@@ -157,14 +157,16 @@ export function resolveAuditElapsedSeconds(
   return resolveFromWallClock(audit)
 }
 
-function matchDurationPart(value: string, pattern: RegExp): number | null {
-  const match = value.match(pattern)
-  return match ? Number(match[1]) : null
+function parseCompactSecondsOnly(value: string): number | null {
+  if (value.length < 2 || !value.endsWith("s")) return null
+  const num = Number(value.slice(0, -1))
+  return Number.isFinite(num) ? num : null
 }
 
-function parseCompactSecondsOnly(value: string): number | null {
-  if (!/^\d+(\.\d+)?s$/.test(value)) return null
-  return Number(value.replace(/s$/, ""))
+function durationUnitValue(token: string, unit: string): number | null {
+  if (!token.endsWith(unit) || token.length < 2) return null
+  const num = Number(token.slice(0, -unit.length))
+  return Number.isFinite(num) ? num : null
 }
 
 /** Parse compact labels like "30s", "2m 15s", "1h 2m 5s". */
@@ -172,17 +174,31 @@ export function parseScanningTimeToSeconds(raw: string): number | null {
   const value = String(raw ?? "").trim().toLowerCase()
   if (!value) return null
 
-  const secondsOnly = parseCompactSecondsOnly(value)
-  if (secondsOnly != null) return secondsOnly
+  const secondsOnly = parseCompactSecondsOnly(value.replace(/\s{1,20}/g, ""))
+  if (value.endsWith("s") && !value.includes("m") && !value.includes("h") && secondsOnly != null) {
+    return secondsOnly
+  }
 
-  const hours = matchDurationPart(value, /(\d+(?:\.\d+)?)\s*h(?:r|ours?)?/)
-  const minutes = matchDurationPart(value, /(\d+(?:\.\d+)?)\s*m(?:in(?:ute)?s?)?/)
-  const seconds = matchDurationPart(value, /(\d+(?:\.\d+)?)\s*s(?:ec(?:ond)?s?)?/)
-  if (hours == null && minutes == null && seconds == null) return null
-
-  const h = hours ?? 0
-  const m = minutes ?? 0
-  const s = seconds ?? 0
-  if (!Number.isFinite(h) || !Number.isFinite(m) || !Number.isFinite(s)) return null
-  return h * 3600 + m * 60 + s
+  let hours = 0
+  let minutes = 0
+  let seconds = 0
+  let seen = false
+  for (const token of value.split(" ")) {
+    if (!token) continue
+    const h = durationUnitValue(token, "h")
+    const m = durationUnitValue(token, "m")
+    const s = durationUnitValue(token, "s")
+    if (h != null) {
+      hours = h
+      seen = true
+    } else if (m != null) {
+      minutes = m
+      seen = true
+    } else if (s != null) {
+      seconds = s
+      seen = true
+    }
+  }
+  if (!seen) return null
+  return hours * 3600 + minutes * 60 + seconds
 }

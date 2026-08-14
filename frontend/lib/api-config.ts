@@ -1,4 +1,5 @@
 import { clearAuthSession, getAuthToken } from "./auth"
+import { stripTrailingSlashes } from "./safe-string"
 
 // API configuration and base URL with environment-specific settings
 type Environment = 'local' | 'development' | 'test' | 'production';
@@ -21,9 +22,9 @@ const getRuntimeApiUrl = (): string | undefined => {
 
 /** Normalize to `https://host/api` (no trailing slash). Handles `host/`, `host/api/`, etc. */
 export function normalizeApiBaseUrl(raw: string): string {
-  let url = String(raw || '').trim();
+  let url = String(raw ?? "").trim();
   if (!url) return '/api';
-  url = url.replace(/\/+$/, '');
+    url = stripTrailingSlashes(url)
   if (!url.endsWith('/api')) {
     url = `${url}/api`;
   }

@@ -2,6 +2,8 @@
 
 import { useEffect } from 'react'
 
+function ignoreError(): void {}
+
 /**
  * Global error handler for ChunkLoadError
  * Handles chunk loading errors from webpack, Next.js, and React Server Components
@@ -105,9 +107,9 @@ export function ChunkErrorHandler() {
         if ('caches' in globalThis) {
           caches.keys().then(names => {
             for (const name of names) {
-              caches.delete(name).catch(() => {})
+              caches.delete(name).catch(ignoreError)
             }
-          }).catch(() => {})
+          }).catch(ignoreError)
         }
         globalThis.location.reload()
       }, delay)
@@ -163,9 +165,9 @@ export function ChunkErrorHandler() {
         if ('caches' in globalThis) {
           caches.keys().then(names => {
             for (const name of names) {
-              caches.delete(name).catch(() => {})
+              caches.delete(name).catch(ignoreError)
             }
-          }).catch(() => {})
+          }).catch(ignoreError)
         }
         globalThis.location.reload()
       }, delay)

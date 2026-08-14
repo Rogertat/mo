@@ -287,19 +287,25 @@ async function installHealMocks(page: Page, options: HealMockOptions = {}) {
   const apiHandler = async (route: Route) => {
   const handlers: MockRouteHandler[] = [
     async ({ route, path, method, url, request }) => {
-      if (!(path.includes(".") && !path.includes("/api/"))) return false
+      if (!(path.includes(".") && !path.includes("/api/"))) {
+        return false
+      }
             await route.continue()
             return true
     
     },
     async ({ route, path, method, url, request }) => {
-      if (!(path.includes("/public/features") && method === "GET")) return false
+      if (!(path.includes("/public/features") && method === "GET")) {
+        return false
+      }
             await fulfill(route, { approval_enabled: approvalEnabled })
             return true
     
     },
     async ({ route, path, method, url, request }) => {
-      if (!(path.includes("/heal/interaction-mappings"))) return false
+      if (!(path.includes("/heal/interaction-mappings"))) {
+        return false
+      }
             await fulfill(route, {
               ...DEFAULT_HEAL_INTERACTION_MAPPINGS_API,
               launch_infrastructure_scenario_ids: [
@@ -311,7 +317,9 @@ async function installHealMocks(page: Page, options: HealMockOptions = {}) {
     
     },
     async ({ route, path, method, url, request }) => {
-      if (!(path.includes("/configuration/integrations/platform-status") && method === "GET")) return false
+      if (!(path.includes("/configuration/integrations/platform-status") && method === "GET")) {
+        return false
+      }
             await fulfill(route, {
               platforms: {
                 gtm: {
@@ -335,7 +343,9 @@ async function installHealMocks(page: Page, options: HealMockOptions = {}) {
     
     },
     async ({ route, path, method, url, request }) => {
-      if (!(path.includes("/complete-details") && method === "GET")) return false
+      if (!(path.includes("/complete-details") && method === "GET")) {
+        return false
+      }
             await fulfill(route, {
               project_id: PROJECT_ID,
               details: HEALABLE_GOALS,
@@ -344,7 +354,9 @@ async function installHealMocks(page: Page, options: HealMockOptions = {}) {
     
     },
     async ({ route, path, method, url, request }) => {
-      if (!(path.includes("/complete-details") && method === "POST")) return false
+      if (!(path.includes("/complete-details") && method === "POST")) {
+        return false
+      }
             await fulfill(route, {
               message: "saved",
               project_id: PROJECT_ID,
@@ -355,7 +367,9 @@ async function installHealMocks(page: Page, options: HealMockOptions = {}) {
     
     },
     async ({ route, path, method, url, request }) => {
-      if (!(path.includes("/autotag/by-project/") && method === "GET")) return false
+      if (!(path.includes("/autotag/by-project/") && method === "GET")) {
+        return false
+      }
             if (!deployConnected) {
               await fulfill(route, { detail: "not found" }, 404)
             return true
@@ -377,13 +391,17 @@ async function installHealMocks(page: Page, options: HealMockOptions = {}) {
     
     },
     async ({ route, path, method, url, request }) => {
-      if (!(path.endsWith("/deploy-requests") && method === "GET")) return false
+      if (!(path.endsWith("/deploy-requests") && method === "GET")) {
+        return false
+      }
             await fulfill(route, state.pendingRows)
             return true
     
     },
     async ({ route, path, method, url, request }) => {
-      if (!(path.endsWith("/deploy-requests") && method === "POST")) return false
+      if (!(path.endsWith("/deploy-requests") && method === "POST")) {
+        return false
+      }
             state.deployRequestPosts += 1
             state.lastDeployRequestBody = request.postDataJSON() as Record<string, unknown>
             const created = {
@@ -416,7 +434,9 @@ async function installHealMocks(page: Page, options: HealMockOptions = {}) {
     
     },
     async ({ route, path, method, url, request }) => {
-      if (!(path.includes("/gtm/trigger-implementation") && method === "POST")) return false
+      if (!(path.includes("/gtm/trigger-implementation") && method === "POST")) {
+        return false
+      }
             state.triggerPosts += 1
             state.lastTriggerBody = request.postDataJSON() as Record<string, unknown>
             if (options.triggerFail) {
@@ -432,7 +452,9 @@ async function installHealMocks(page: Page, options: HealMockOptions = {}) {
     
     },
     async ({ route, path, method, url, request }) => {
-      if (!(path.includes("/adobe/trigger-implementation") && method === "POST")) return false
+      if (!(path.includes("/adobe/trigger-implementation") && method === "POST")) {
+        return false
+      }
             state.triggerPosts += 1
             state.lastTriggerBody = request.postDataJSON() as Record<string, unknown>
             if (options.triggerFail) {
@@ -448,14 +470,18 @@ async function installHealMocks(page: Page, options: HealMockOptions = {}) {
     
     },
     async ({ route, path, method, url, request }) => {
-      if (!(path.match(/\/adobe\/rollback\/[^/]+\/cancel$/) && method === "POST")) return false
+      if (!(path.match(/\/adobe\/rollback\/[^/]+\/cancel$/) && method === "POST")) {
+        return false
+      }
             state.adobeCancelPosts += 1
             await fulfill(route, { status: "cancelling", message: "Cancel requested" })
             return true
     
     },
     async ({ route, path, method, url, request }) => {
-      if (!(path.includes("/adobe/rollback") && method === "POST")) return false
+      if (!(path.includes("/adobe/rollback") && method === "POST")) {
+        return false
+      }
             state.adobeRollbackPosts += 1
             const delay = options.adobeRollbackDelayMs ?? 0
             if (delay > 0) {
@@ -470,7 +496,9 @@ async function installHealMocks(page: Page, options: HealMockOptions = {}) {
     
     },
     async ({ route, path, method, url, request }) => {
-      if (!(path.includes("/gtm/rollback") && method === "POST")) return false
+      if (!(path.includes("/gtm/rollback") && method === "POST")) {
+        return false
+      }
             await fulfill(route, {
               status: "completed",
               gtm_rollback_status: "completed",
@@ -480,7 +508,9 @@ async function installHealMocks(page: Page, options: HealMockOptions = {}) {
     
     },
     async ({ route, path, method, url, request }) => {
-      if (!(path.includes("/analytics-presence-audit/dashboard") && method === "GET")) return false
+      if (!(path.includes("/analytics-presence-audit/dashboard") && method === "GET")) {
+        return false
+      }
             await fulfill(route, {
               count: 1,
               total_records: 1,
@@ -514,7 +544,9 @@ async function installHealMocks(page: Page, options: HealMockOptions = {}) {
     
     },
     async ({ route, path, method, url, request }) => {
-      if (!((path === "/api/projects" || path.endsWith("/projects")) && method === "GET")) return false
+      if (!((path === "/api/projects" || path.endsWith("/projects")) && method === "GET")) {
+        return false
+      }
             await fulfill(route, {
               projects: [
                 {
@@ -537,7 +569,9 @@ async function installHealMocks(page: Page, options: HealMockOptions = {}) {
     
     },
     async ({ route, path, method, url, request }) => {
-      if (!(/\/projects\/\d+$/.test(path) && method === "GET")) return false
+      if (!(/\/projects\/\d+$/.test(path) && method === "GET")) {
+        return false
+      }
             await fulfill(route, {
               id: PROJECT_ID,
               title: "Completed Site",
@@ -548,19 +582,25 @@ async function installHealMocks(page: Page, options: HealMockOptions = {}) {
     
     },
     async ({ route, path, method, url, request }) => {
-      if (!(path.includes("/analytics-presence-audit/by-id/") && method === "GET")) return false
+      if (!(path.includes("/analytics-presence-audit/by-id/") && method === "GET")) {
+        return false
+      }
             await fulfill(route, buildAudit(auditType))
             return true
     
     },
     async ({ route, path, method, url, request }) => {
-      if (!(/\/analytics-presence-audit\/[^/]+\/scenarios$/.test(path) && method === "GET")) return false
+      if (!(/\/analytics-presence-audit\/[^/]+\/scenarios$/.test(path) && method === "GET")) {
+        return false
+      }
             await fulfill(route, baseScenarios())
             return true
     
     },
     async ({ route, path, method, url, request }) => {
-      if (!(/\/analytics-presence-audit\/[^/]+\/(status|logs)$/.test(path) && method === "GET")) return false
+      if (!(/\/analytics-presence-audit\/[^/]+\/(status|logs)$/.test(path) && method === "GET")) {
+        return false
+      }
             if (path.endsWith("/logs")) {
               await fulfill(route, { logs: [] })
             return true
@@ -574,13 +614,17 @@ async function installHealMocks(page: Page, options: HealMockOptions = {}) {
     
     },
     async ({ route, path, method, url, request }) => {
-      if (!(/\/analytics-presence-audit\/[^/?]+$/.test(path) && method === "GET")) return false
+      if (!(/\/analytics-presence-audit\/[^/?]+$/.test(path) && method === "GET")) {
+        return false
+      }
             await fulfill(route, buildAudit(auditType))
             return true
     
     },
     async ({ route, path, method, url, request }) => {
-      if (!(path.includes("/audit/interaction-filters") && method === "GET")) return false
+      if (!(path.includes("/audit/interaction-filters") && method === "GET")) {
+        return false
+      }
             await fulfill(route, {
               filter_keys: [
                 {

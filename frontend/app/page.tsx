@@ -12,8 +12,6 @@ import {
   Square,
   Lock,
 } from "lucide-react";
-import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
-import { Label } from "@/components/ui/label";
 import {
   Dialog,
   DialogContent,
@@ -33,7 +31,6 @@ import {
 } from "@/components/ui/alert-dialog";
 import React, { useEffect, useState, useMemo, useCallback, useRef, Suspense } from "react";
 import {
-  getProjectById,
   type ProjectStage,
   type ProjectStatus,
   getIndustries,
@@ -43,7 +40,7 @@ import { useToast } from "@/components/ui/use-toast";
 import { getStoredUserFirstName } from "@/lib/dashboard-ui";
 import { AuditDepthDialog, type AuditDepthConfirmPayload } from "@/components/audit-depth-dialog";
 import { UrlListAuditDialog } from "@/components/url-list-audit-dialog";
-import { AuditApiService, resolveDiscoveryModeForApi, type AuditType } from "@/lib/audit-api";
+import { resolveDiscoveryModeForApi, type AuditType } from "@/lib/audit-api";
 import { ensureScanUrl, validateScanUrlInput } from "@/lib/audit-url-normalize";
 import {
   buildMultiPlatformAuditPageUrl,
@@ -55,7 +52,7 @@ import {
   isAepWebSdkDetectedFromScan,
   persistDetectedAuditTypesForProject,
 } from "@/lib/quick-scan-detected-tools";
-import { resolveReAuditDialogTypesFromProject, inferAuditTypeFromProjectTool } from "@/lib/audit-reaudit-dialog-types";
+import { resolveReAuditDialogTypesFromProject } from "@/lib/audit-reaudit-dialog-types";
 import {
   persistProjectSelectedTool,
   resolveProjectAnalyticsToolFromSelection,
@@ -69,10 +66,6 @@ import {
   isViewerRole,
 } from "@/lib/user-roles";
 import { useNavigate } from "react-router-dom";
-import { useForm } from "react-hook-form";
-import { zodResolver } from "@hookform/resolvers/zod";
-import * as z from "zod";
-
 const CreateProjectForm = React.lazy(() => import("@/components/create-project-form").then((mod) => ({ default: mod.CreateProjectForm })));
 
 const LoadingFallback = () => <div className="p-4 text-center text-muted-foreground"><div className="animate-pulse space-y-4"><div className="h-4 bg-gray-200 rounded w-32 mx-auto" /><div className="h-32 bg-gray-200 rounded" /></div></div>;
@@ -586,7 +579,7 @@ async function createDiagnoseProjectForUrl(options: {
 
 export default function Dashboard() {
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
-  const [projects, setProjects] = useState<Project[]>([]);
+  const [, setProjects] = useState<Project[]>([]);
   const [isProjectsLoading, setIsProjectsLoading] = useState(true);
   const [isDetailsModalOpen, setIsDetailsModalOpen] = useState(false);
   const [selectedProject, setSelectedProject] = useState<Project | null>(null);
@@ -609,12 +602,12 @@ export default function Dashboard() {
   
   const [domainUrl, setDomainUrl] = useState("");
   const [createdProject, setCreatedProject] = useState<{ id: number; name: string; url: string; analyticsTool?: string; detectedTools?: string } | null>(null);
-  const [selectedAnalyticsType, setSelectedAnalyticsType] = useState<"adobe_analytics" | "aep_websdk">("adobe_analytics");
+  const [, setSelectedAnalyticsType] = useState<"adobe_analytics" | "aep_websdk">("adobe_analytics");
   const [detectedAuditType, setDetectedAuditType] = useState<"adobe_launch" | "aep_websdk" | "gtm">("adobe_launch");
   const [scanResults, setScanResults] = useState<any>(null);
   const [isCreatingProject, setIsCreatingProject] = useState(false);
   const [industries, setIndustries] = useState<{ id: number; name: string }[]>([]);
-  const [isAnalyzingIndustry, setIsAnalyzingIndustry] = useState(false);
+  const [, setIsAnalyzingIndustry] = useState(false);
   const [isScanning, setIsScanning] = useState(false);
   const [scanProgress, setScanProgress] = useState(0);
   const [currentActivity, setCurrentActivity] = useState("");
@@ -627,7 +620,7 @@ export default function Dashboard() {
   const [showAuditDepthDialog, setShowAuditDepthDialog] = useState(false);
   const [showUrlListAuditDialog, setShowUrlListAuditDialog] = useState(false);
   const [urlListFromWizard, setUrlListFromWizard] = useState(false);
-  const [pendingWizardInfra, setPendingWizardInfra] = useState(false);
+  const [pendingWizardInfra] = useState(false);
   const [diagnosisInteractionScope, setDiagnosisInteractionScope] = useState<string[]>([]);
   const [userRole, setUserRole] = useState("");
   const canAuditAnySiteUser = canAuditAnySite(userRole);
@@ -666,30 +659,6 @@ export default function Dashboard() {
 
   useEffect(() => () => clearScanPoll(), [clearScanPoll]);
   
-  // Form schema for project creation
-  const projectFormSchema = z.object({
-    projectName: z.string()
-      .min(3, "Project name must be at least 3 characters")
-      .max(100, "Project name must be less than 100 characters")
-      .regex(/^[a-zA-Z0-9\s]+$/, "Project name can only contain letters, numbers, and spaces")
-      .refine((val) => !/^(\s+|\s+)$/.test(val), "Project name cannot start or end with spaces"),
-    industry: z.string().min(1, "Please select an industry"),
-    industryId: z.number().optional(),
-  });
-
-  type ProjectFormValues = z.infer<typeof projectFormSchema>;
-
-  // Form for project creation
-  const projectForm = useForm<ProjectFormValues>({
-    resolver: zodResolver(projectFormSchema),
-    mode: "onBlur",
-    defaultValues: {
-      projectName: "",
-      industry: "",
-      industryId: undefined,
-    },
-  });
-
   // Resolve role for diagnose permissions (website list lives on Audit dashboard).
   useEffect(() => {
     const rawUser = sessionStorage.getItem("user") ?? localStorage.getItem("user");
@@ -1402,25 +1371,6 @@ export default function Dashboard() {
   const refreshProjectsList = useCallback(async () => {
     broadcastProjectListChange("PROJECT_CREATED");
   }, [broadcastProjectListChange]);
-
-  const handleViewProject = useCallback(async (projectId: number) => {
-    setLoadingDetails(true);
-    setDetailsError(null);
-    try {
-      const projectDetails = await getProjectById(projectId);
-      if (projectDetails) {
-        setSelectedProject(projectDetails);
-        setIsDetailsModalOpen(true);
-      } else {
-        setDetailsError("Project not found.");
-      }
-    } catch (err) {
-      setDetailsError("Failed to load project details.");
-      console.error(err);
-    } finally {
-      setLoadingDetails(false);
-    }
-  }, []);
 
   const handleDeleteProject = useCallback((id: number) => {
     setProjectToDelete(id);
