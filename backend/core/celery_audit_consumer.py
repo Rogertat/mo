@@ -21,6 +21,7 @@ from nodriver import cdp
 
 from core.audit.cdp_slice import runtime as cdp_runtime
 from core.audit.cdp_slice.aep_catalog import launch_slice_keys
+from core.audit.cdp_slice.runner import _cdp_control_metadata, _finalize_cdp_element_metadata
 from core.deep_scan import resolve_url_list
 from core.tag_platforms.base import platform_slice
 from db.engine import get_db_session
@@ -292,15 +293,15 @@ async def visit_page(url, audit_id, scope, audit_type, scenario_offset):
                 passed=passed,
             )
             if spec.action in ("page_load", "observe"):
-                records.append({"key": key, "spec": spec, "t": loop.time()})
+                records.append({"key": key, "spec": spec, "t": loop.time(), "control": None})
             elif spec.action == "scroll":
                 interaction_t = loop.time()
                 await cdp_runtime.bounded_scroll(tab)
-                records.append({"key": key, "spec": spec, "t": interaction_t})
+                records.append({"key": key, "spec": spec, "t": interaction_t, "control": None})
             elif spec.action == "scroll_h":
                 interaction_t = loop.time()
                 await cdp_runtime.horizontal_scroll(tab, spec.selector)
-                records.append({"key": key, "spec": spec, "t": interaction_t})
+                records.append({"key": key, "spec": spec, "t": interaction_t, "control": None})
             else:
                 if key == "button_click":
                     controls = await cdp_runtime.discover_buttons(tab)
@@ -312,12 +313,12 @@ async def visit_page(url, audit_id, scope, audit_type, scenario_offset):
                         max_items=0,
                     )
                 if not controls:
-                    records.append({"key": key, "spec": spec, "t": None})
+                    records.append({"key": key, "spec": spec, "t": None, "control": None})
                 for control in controls:
                     interaction_t = loop.time()
                     selector = str(control.get("selector") or "")
                     await _perform_control(tab, spec, selector, url)
-                    records.append({"key": key, "spec": spec, "t": interaction_t})
+                    records.append({"key": key, "spec": spec, "t": interaction_t, "control": control})
                     await cdp_runtime.restore_url_if_needed(tab, url)
         await asyncio.sleep(_beacon_wait_s())
         t_end = loop.time()
@@ -335,6 +336,12 @@ async def visit_page(url, audit_id, scope, audit_type, scenario_offset):
                 if hits:
                     passed += 1
                 status = "PASS" if hits else "FAIL"
+                control = rec["control"]
+                element_metadata = _finalize_cdp_element_metadata(
+                    _cdp_control_metadata(control) if control else {"page_url": url, "control_label": url},
+                    filter_key=key,
+                    action=spec.action,
+                )
                 db.add(
                     AnalyticsPresenceScenarioDB(
                         audit_id=audit_id,
@@ -344,6 +351,7 @@ async def visit_page(url, audit_id, scope, audit_type, scenario_offset):
                         source_url=url,
                         interaction_filter_key=key,
                         evidence=hits[:3],
+                        element_metadata=element_metadata,
                     )
                 )
                 pending_commits += 1
