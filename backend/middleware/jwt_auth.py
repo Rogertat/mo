@@ -1,10 +1,10 @@
 import os
 from datetime import datetime, timedelta, timezone
 
+import jwt
 from dotenv import load_dotenv
 from fastapi import Depends, HTTPException
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from jose import jwt
 from sqlmodel import Session, select
 
 from db.engine import get_db
@@ -17,6 +17,8 @@ _bearer = HTTPBearer()
 
 def _jwt_secret() -> str:
     secret = os.getenv("JWT_SECRET") or os.getenv("SECRET_KEY")
+    if not secret or not str(secret).strip():
+        raise RuntimeError("JWT_SECRET or SECRET_KEY must be configured")
     return str(secret).strip()
 
 

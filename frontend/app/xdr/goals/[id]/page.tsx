@@ -86,7 +86,7 @@ import {
 } from "@/lib/api/analytics-api";
 import { saveAs } from "file-saver";
 import JSZip from "jszip";
-import * as XLSX from "xlsx";
+import { xlsxBlob, type SheetColumn } from "@/lib/xlsx-workbook";
 import {
   Document,
   Packer,
@@ -2223,7 +2223,7 @@ export default function GoalDefinition() {
       const exportProjectName = project.name;
 
       // 1. Generate SDR Excel file
-      const sdrExcelBlob = generateSdrExcel(data, exportProjectName, effectiveAnalyticsTool);
+      const sdrExcelBlob = await generateSdrExcel(data, exportProjectName, effectiveAnalyticsTool);
       const baseFileName = getExportFileName(exportProjectName);
       zip.file(`${baseFileName}_XDR.xlsx`, sdrExcelBlob);
 
@@ -4211,39 +4211,17 @@ function EditItemModal({
 
 // Helper functions for file generation
 
-const generateSdrExcel = (
+const generateSdrExcel = async (
   data: PreviewKpiData[],
   projectName: string,
   analyticsTool?: string
-): Blob => {
-  const wb = XLSX.utils.book_new();
+): Promise<Blob> => {
   const isGtm =
     typeof analyticsTool === "string" &&
     analyticsTool.toLowerCase().includes("google tag manager");
   const isAep = isAepAnalyticsTool(analyticsTool);
 
-
-
-  // Helper function to apply basic worksheet styles
-  const applyBasicStyles = (ws: any, dataLength: number) => {
-    // Apply header styling (row 1)
-    if (ws["A1"]) {
-      const headerRange = XLSX.utils.decode_range(ws["!ref"] ?? "A1");
-      for (let col = headerRange.s.c; col <= headerRange.e.c; col++) {
-        const cellAddress = XLSX.utils.encode_cell({ r: 0, c: col });
-        if (ws[cellAddress]) {
-          ws[cellAddress].s = {
-            font: { bold: true },
-            fill: { fgColor: { rgb: "366092" } },
-            alignment: { horizontal: "center" },
-          };
-        }
-      }
-    }
-  };
-
-  // Enhanced createEventsSheet function
-  const createEventsSheet = () => {
+  const createEventsSheet = (): { rows: unknown[][]; cols: SheetColumn[] } => {
     const headers = pickGtmAepAdobe(
       isGtm,
       isAep,
@@ -4419,12 +4397,7 @@ const generateSdrExcel = (
 
     // Rebuild worksheet data with sorted rows
     const sortedWorksheetData = [headers, ...dataRows];
-
-    // Create worksheet
-    const ws = XLSX.utils.aoa_to_sheet(sortedWorksheetData);
-
-    // Set column widths for better readability
-    ws["!cols"] = pickGtmAepAdobe(
+    const cols = pickGtmAepAdobe(
       isGtm,
       isAep,
       [
@@ -4458,14 +4431,11 @@ const generateSdrExcel = (
         ]
     );
 
-    // Apply basic styling
-    applyBasicStyles(ws, sortedWorksheetData.length);
-
-    return ws;
+    return { rows: sortedWorksheetData, cols };
   };
 
   // Enhanced createEvarsSheet function
-  const createEvarsSheet = () => {
+  const createEvarsSheet = (): { rows: unknown[][]; cols: SheetColumn[] } => {
     const headers = pickGtmAepAdobe(
       isGtm,
       isAep,
@@ -4632,12 +4602,7 @@ const generateSdrExcel = (
 
     // Rebuild worksheet data with sorted rows
     const sortedWorksheetData = [headers, ...dataRows];
-
-    // Create worksheet
-    const ws = XLSX.utils.aoa_to_sheet(sortedWorksheetData);
-
-    // Set column widths for better readability
-    ws["!cols"] = pickGtmAepAdobe(
+    const cols = pickGtmAepAdobe(
       isGtm,
       isAep,
       [
@@ -4671,18 +4636,12 @@ const generateSdrExcel = (
         ]
     );
 
-    // Apply basic styling
-    applyBasicStyles(ws, sortedWorksheetData.length);
-
-    return ws;
+    return { rows: sortedWorksheetData, cols };
   };
 
-  // Create both sheets
   try {
     const eventsSheet = createEventsSheet();
     const evarsSheet = createEvarsSheet();
-
-    // Add sheets to workbook
     const eventsSheetName = pickAepGtmAdobe(
       isAep,
       isGtm,
@@ -4697,33 +4656,32 @@ const generateSdrExcel = (
       "XDR-GTM-Dimension",
       "XDR-Evar"
     );
-    XLSX.utils.book_append_sheet(wb, eventsSheet, eventsSheetName);
-    XLSX.utils.book_append_sheet(wb, evarsSheet, dimensionsSheetName);
-
-    // Add workbook properties
-    wb.Props = {
-      Title: `${projectName} - XDR Documentation`,
-      Subject: "XDR Analysis Report",
-      Author: "XDR Generator",
-      CreatedDate: new Date(),
-    };
+    return xlsxBlob(
+      [
+        { name: eventsSheetName, rows: eventsSheet.rows, cols: eventsSheet.cols },
+        { name: dimensionsSheetName, rows: evarsSheet.rows, cols: evarsSheet.cols },
+      ],
+      {
+        title: `${projectName} - XDR Documentation`,
+        subject: "XDR Analysis Report",
+        creator: "XDR Generator",
+      }
+    );
   } catch (error) {
     console.error("Error creating Excel sheets:", error);
-
-    // Fallback to basic sheet creation if enhanced version fails
-    const basicEventSheet = XLSX.utils.aoa_to_sheet([
-      ["Error", "Details"],
-      [
-        "Failed to generate XDR sheets",
-        error instanceof Error ? error.message : "Unknown error",
-      ],
+    return xlsxBlob([
+      {
+        name: "Error",
+        rows: [
+          ["Error", "Details"],
+          [
+            "Failed to generate XDR sheets",
+            error instanceof Error ? error.message : "Unknown error",
+          ],
+        ],
+      },
     ]);
-    XLSX.utils.book_append_sheet(wb, basicEventSheet, "Error");
   }
-
-  // Generate and return blob
-  const wbout = XLSX.write(wb, { bookType: "xlsx", type: "array" });
-  return new Blob([wbout], { type: "application/octet-stream" });
 };
 
 // Additional helper function for data validation (can be used elsewhere)
