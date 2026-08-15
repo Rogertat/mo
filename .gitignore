@@ -41,3 +41,4 @@ backend/logs/system/adobe_aep_integration.jsonl
 # OS files
 .DS_Store
 Thumbs.db
+backend/venv1/*
