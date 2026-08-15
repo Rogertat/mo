@@ -225,7 +225,6 @@ export default function AuditControllerPage() {
         })
       })
       .finally(() => setIsLoading(false))
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [projectId])
 
   useEffect(() => {
