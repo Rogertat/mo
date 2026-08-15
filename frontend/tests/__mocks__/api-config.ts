@@ -17,6 +17,15 @@ export const API_CONFIG = {
   ENVIRONMENT: "test",
 }
 
+export const resolveApiBaseUrl = (): string => "http://localhost:8000/api"
+
+export function joinApiPath(apiBase: string, path: string): string {
+  const base = String(apiBase || "").replace(/\/$/, "") || "/api"
+  const segment = String(path || "").trim()
+  if (!segment) return base
+  return `${base}${segment.startsWith("/") ? segment : `/${segment}`}`
+}
+
 export const API_TIMEOUT_PROFILES = {
   default: 10000,
   projectWrite: 45000,

@@ -102,6 +102,7 @@ VIEWER_WRITE_CALLS = [
             "target_url": "https://example.com",
             "schedule_type": "daily",
             "frequency": "daily",
+            "scan_type": "deep_scan",
         },
     ),
     ("post", "/api/audit-schedules/1/run-now", None),

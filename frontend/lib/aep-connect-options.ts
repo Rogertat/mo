@@ -147,8 +147,10 @@ export function parseAepSetupResponse(res: unknown): AepSetupResult {
 /** "development — launch-abc-development.min.js" (the archive is how users recognize
  * the environment their site's snippet loads). */
 export function environmentOptionLabel(env: AepEnvironmentOption): string {
-  const detail = env.archive ?? env.name
-  return detail ? `${env.stage ?? "environment"} — ${detail}` : env.stage ?? env.id
+  const stage = (env.stage || "").trim()
+  const detail = (env.archive || env.name || "").trim()
+  if (detail) return `${stage || "environment"} — ${detail}`
+  return stage || env.id
 }
 
 export function datastreamOptionLabel(d: AepDatastreamOption): string {

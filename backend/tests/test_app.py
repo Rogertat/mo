@@ -76,8 +76,8 @@ class TestAuthServices:
     
     def test_is_token_valid_expired(self):
         """Test token validity check when token expired"""
-        from datetime import datetime, timedelta
-        past_time = datetime.now() - timedelta(days=1)
+        from datetime import datetime, timedelta, timezone
+        past_time = datetime.now(timezone.utc) - timedelta(days=1)
         
         with patch('app.token_storage', {'expires_at': past_time}):
             from app import AdobeAuthService
@@ -87,8 +87,8 @@ class TestAuthServices:
     
     def test_is_token_valid_active(self):
         """Test token validity check when token is active"""
-        from datetime import datetime, timedelta
-        future_time = datetime.now() + timedelta(days=1)
+        from datetime import datetime, timedelta, timezone
+        future_time = datetime.now(timezone.utc) + timedelta(days=1)
         
         with patch('app.token_storage', {'expires_at': future_time}):
             from app import AdobeAuthService
