@@ -127,6 +127,8 @@ run-audit-beat.bat
 /run-backend.bat/*
 /run-audit-beat.bat/*
 .cursor/skills/*
+.cursor/.md-Cursor-Prompts/code-cleanup-summary.md
+.cursor/Cursor-Prompts/code-cleanup-summary.md
 
 # Local DB dumps that previously contained live OAuth tokens / password hashes
 backend/scripts/db_tables_sample*.json
