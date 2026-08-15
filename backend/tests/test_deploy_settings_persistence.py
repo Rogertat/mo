@@ -34,7 +34,7 @@ DEPLOY_SETTINGS = {
     "client_id": "api-key-123",
     "client_secret": "secret-xyz",
     "ims_org": "ABC123@AdobeOrg",
-    "company_id": "CO1234567890ABCDEF01234567",
+    "company_id": "CO-TEST-COMPANY-ID",
     "ims": "ims-na1.adobelogin.com",
     "scopes": "openid,AdobeID,read_organizations",
     "property_mode": "existing",
@@ -74,7 +74,7 @@ def test_credentials_field_mapping_round_trips():
     assert creds.api_key == "api-key-123"          # client_id -> api_key
     assert creds.client_secret == "secret-xyz"
     assert creds.ims_org == "ABC123@AdobeOrg"
-    assert creds.company_id == "CO1234567890ABCDEF01234567"
+    assert creds.company_id == "CO-TEST-COMPANY-ID"
 
 
 def test_partial_browser_settings_fall_back_to_placeholders(monkeypatch):
