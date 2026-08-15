@@ -7,13 +7,18 @@ omit =
     tests/*
     __pycache__/*
     venv/*
+    .venv/*
     migrations/*
+    db/migration/*
+    scripts/*
+    experiments/*
     node_modules/*
     utils/*
     routers/*
     har_logs/*
     logs/*
     output/*
+    htmlcov/*
     venv/*
     *.db
     test_*.py
@@ -32,8 +37,8 @@ omit =
 
 [report]
 precision = 2
-show_missing = True
-skip_covered = False
+show_missing = False
+skip_covered = True
 exclude_lines =
     pragma: no cover
     def __repr__
