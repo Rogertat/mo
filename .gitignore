@@ -138,3 +138,5 @@ backend/scripts/db_tables_sample*.json
 true-measure_evidence_collection_prompt.md
 true-measure_live_evidence.md
 backend/celerybeat-schedule.dat
+backend/celerybeat-schedule.dat/*
+backend/projects.db
