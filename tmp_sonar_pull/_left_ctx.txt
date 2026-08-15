@@ -1,0 +1,392 @@
+﻿
+===== frontend/app/approvals/page.tsx:396 =====
+  393: 
+  394:       {!loaded && (
+  395:         <div className="py-10 text-center text-sm text-muted-foreground">Loading requestsΓÇª</div>
+>>396:       )}
+  397:       {loaded && visible.length === 0 && (
+  398:         <div className="rounded-md border border-dashed px-6 py-10 text-center text-sm text-muted-foreground">
+  399:           {(() => {
+  400:             if (requests.length === 0) {
+
+===== frontend/app/approvals/page.tsx:399 =====
+  396:       )}
+  397:       {loaded && visible.length === 0 && (
+  398:         <div className="rounded-md border border-dashed px-6 py-10 text-center text-sm text-muted-foreground">
+>>399:           {(() => {
+  400:             if (requests.length === 0) {
+  401:               if (isAdmin) {
+  402:                 return "No deploy requests yet. Editors file them from the audit results page."
+  403:               }
+
+===== frontend/app/audit/controller/page.tsx:588 =====
+  585:                       Loading schedules...
+  586:                     </TableCell>
+  587:                   </TableRow>
+>>588:                 )}
+  589:                 {!isLoading && schedules.length > 0 &&
+  590:                   schedules.map((schedule) => (
+  591:                     (() => {
+  592:                       const normalizedStatus = asString(schedule.last_status).toLowerCase()
+
+===== frontend/app/audit/controller/page.tsx:623 =====
+  620:                       <TableCell>
+  621:                         <div className="flex justify-end gap-1">
+  622:                           {isViewerUser && (
+>>623:                             <span
+  624:                               className="text-xs text-muted-foreground"
+  625:                               title="Viewers have read-only access"
+  626:                             >
+  627:                               {scheduleStatusLabel}
+
+===== frontend/app/audit/controller/page.tsx:625 =====
+  622:                           {isViewerUser && (
+  623:                             <span
+  624:                               className="text-xs text-muted-foreground"
+>>625:                               title="Viewers have read-only access"
+  626:                             >
+  627:                               {scheduleStatusLabel}
+  628:                             </span>
+  629:                           )}
+
+===== frontend/app/audit/controller/page.tsx:634 =====
+  631:                             <>
+  632:                               <Button size="sm" variant="outline" disabled>
+  633:                                 Running
+>>634:                               </Button>
+  635:                               <Button size="sm" variant="destructive" onClick={() => handleStopSchedule(schedule)}>
+  636:                                 Stop
+  637:                               </Button>
+  638:                             </>
+
+===== frontend/app/audit/environments/page.tsx:376 =====
+  373: 
+  374:     const auditType = payload.auditType as AuditType
+  375:     let cleanAuditType: "aep_websdk" | "gtm" | "launch" = "launch"
+>>376:     if (auditType === "aep_websdk") cleanAuditType = "aep_websdk"
+  377:     else if (auditType === "gtm") cleanAuditType = "gtm"
+  378:     const cleanDepth =
+  379:       payload.depth === "manual_entry" ? "single" : String(payload.depth).trim()
+  380:     const auditUrls = payload.urls?.length ? payload.urls : undefined
+
+===== frontend/app/audit/environments/page.tsx:723 =====
+  720:                             const isAuditDisabled = noAnalytics || (env.id === 'prod' && !env.url)
+  721:                             const isDownloadDisabled = noAnalytics || env.latest_status === 'Yet to start'
+  722:                             let downloadTitle = "Download audit report"
+>>723:                             if (noAnalytics) {
+  724:                               downloadTitle =
+  725:                                 "No analytics implementation detected for this site"
+  726:                             } else if (env.latest_status === "Yet to start") {
+  727:                               downloadTitle = "No audit data available to download"
+
+===== frontend/app/audit/page.tsx:92 =====
+  89:   let initialView: "dashboard" | "checking" | "loading" | "results" = "dashboard"
+  90:   if (isOpenedInNewTab && initialAuditSessionId) {
+  91:     initialView = skipLoading ? "results" : "checking"
+>>92:   } else if (shouldResumeGtmConnect && hasAuditContextInUrl) {
+  93:     initialView = "results"
+  94:   }
+  95:   const [view, setView] = useState<"dashboard" | "checking" | "loading" | "results">(
+  96:     initialView
+
+===== frontend/app/auto-tag/page.tsx:634 =====
+  631:                     Loading projects...
+  632:                   </TableCell>
+  633:                 </TableRow>
+>>634:               )}
+  635:               {!isProjectsLoading && projects.length === 0 && (
+  636:                 <TableRow>
+  637:                   <TableCell colSpan={7} className="text-center py-8 text-muted-foreground">
+  638:                     No projects found
+
+===== frontend/app/page.tsx:1577 =====
+  1574:         dialogTitle={urlListFromWizard ? "Manual URL entry" : "URL List Audit"}
+  1575:         auditTypeLabel={
+  1576:           urlListFromWizard
+>>1577:             ? (() => {
+  1578:                 if (detectedAuditType === "gtm") return "Google Tag Manager (GTM)"
+  1579:                 if (detectedAuditType === "aep_websdk") return "AEP Web SDK"
+  1580:                 return "Adobe Launch"
+  1581:               })()
+
+===== frontend/app/page.tsx:1579 =====
+  1576:           urlListFromWizard
+  1577:             ? (() => {
+  1578:                 if (detectedAuditType === "gtm") return "Google Tag Manager (GTM)"
+>>1579:                 if (detectedAuditType === "aep_websdk") return "AEP Web SDK"
+  1580:                 return "Adobe Launch"
+  1581:               })()
+  1582:             : undefined
+  1583:         }
+
+===== frontend/app/settings/interactions/page.tsx:38 =====
+  35:         </div>
+  36:       </div>
+  37: 
+>>38:       {role !== null && isAdmin ? (
+  39:         <InteractionManagementPage />
+  40:       ) : null}
+  41:       {role !== null && !isAdmin ? (
+  42:         <div className="rounded-lg border bg-card p-8 text-sm text-muted-foreground">
+
+===== frontend/app/xdr/page.tsx:470 =====
+  467:                     Loading projects...
+  468:                   </TableCell>
+  469:                 </TableRow>
+>>470:               )}
+  471:               {!isProjectsLoading && projects.length === 0 && (
+  472:                 <TableRow>
+  473:                   <TableCell colSpan={6} className="text-center py-8 text-muted-foreground">
+  474:                     No projects found
+
+===== frontend/app/xrapper/page.tsx:952 =====
+  949:                     Loading projects...
+  950:                   </TableCell>
+  951:                 </TableRow>
+>>952:               )}
+  953:               {!isProjectsLoading && projects.length === 0 && (
+  954:                 <TableRow>
+  955:                   <TableCell colSpan={8} className="text-center py-8 text-muted-foreground">
+  956:                     No projects found
+
+===== frontend/components/adobe-launch-configure-section.tsx:266 =====
+  263:                       placeholder={(() => {
+  264:                         if (loadingProperties) return "Loading propertiesΓÇª"
+  265:                         if (existingProperties.length === 0) return "Open to load properties"
+>>266:                         return "Select a property"
+  267:                       })()}
+  268:                     />
+  269:                   </SelectTrigger>
+  270:                   <SelectContent className="max-h-[min(400px,70vh)]">
+
+===== frontend/components/adobe-launch-configure-section.tsx:498 =====
+  495:               </div>
+  496:             ) : null}
+  497:             {!selectedEmbed?.embed_script &&
+>>498:               propertyMode === "existing" &&
+  499:               canLoadSetup &&
+  500:               !setupLoading && (
+  501:               <p className="text-sm text-muted-foreground">
+  502:                 No published library URL found for this environment yet. Run deploy to create
+
+===== frontend/components/audit-cms-connect-dialog.tsx:87 =====
+  84:             <Plug className="h-5 w-5 text-indigo-600" aria-hidden />
+  85:             {(() => {
+  86:               if (step === "connected") return "CMS connected"
+>>87:               if (step === "connect") {
+  88:                 return `Connect ${platform ? cmsPlatformLabel(platform) : "CMS"}`
+  89:               }
+  90:               return "Choose a CMS platform"
+  91:             })()}
+
+===== frontend/components/audit-cms-connect-dialog.tsx:88 =====
+  85:             {(() => {
+  86:               if (step === "connected") return "CMS connected"
+  87:               if (step === "connect") {
+>>88:                 return `Connect ${platform ? cmsPlatformLabel(platform) : "CMS"}`
+  89:               }
+  90:               return "Choose a CMS platform"
+  91:             })()}
+  92:           </DialogTitle>
+
+===== frontend/components/audit-dashboard.tsx:998 =====
+  995:               title={(() => {
+  996:                 if (noAnalytics) {
+  997:                   return "No analytics implementation detected for this site"
+>>998:                 }
+  999:                 if (isProjectInProgress(project)) {
+  1000:                   return "This audit is already in progress."
+  1001:                 }
+  1002:                 return `Start audit for ${label} URL`
+
+===== frontend/components/audit-dashboard.tsx:1100 =====
+  1097:               }}
+  1098:               disabled={auditDisabled}
+  1099:               title={(() => {
+>>1100:                 if (noAnalytics) {
+  1101:                   return "No analytics implementation detected for this site"
+  1102:                 }
+  1103:                 if (isProjectInProgress(project)) {
+  1104:                   return "This audit is already in progress."
+
+===== frontend/components/create-project-form.tsx:327 =====
+  324:       let cleanAuditType: "aep_websdk" | "gtm" | "launch" = "launch"
+  325:       if (payload.auditType === "aep_websdk") cleanAuditType = "aep_websdk"
+  326:       else if (payload.auditType === "gtm") cleanAuditType = "gtm"
+>>327:       const discoveryMode = resolveDiscoveryModeForApi(payload.discoveryMode)
+  328: 
+  329:       const auditUrl = ensureScanUrl(createdProject.url)
+  330: 
+  331:       // Start the audit
+
+===== frontend/components/interaction-management/interaction-form-dialog.tsx:318 =====
+  315:             disabled={isSubmitting}
+  316:             onClick={() => void handleSubmit()}
+  317:           >
+>>318:             {(() => {
+  319:               if (isSubmitting) return "Saving..."
+  320:               if (mode === "edit") return "Save changes"
+  321:               return "Add interaction"
+  322:             })()}
+
+===== frontend/components/interaction-scope-picker.tsx:195 =====
+  192:                       className={(() => {
+  193:                         if (selected) return "h-8 bg-primary text-white"
+  194:                         if (supported) return "h-8 border-gray-300 bg-white text-gray-800"
+>>195:                         return "h-8 border-gray-200 bg-gray-50 text-gray-400 cursor-not-allowed"
+  196:                       })()}
+  197:                       onClick={() => supported && toggleInteraction(option.key)}
+  198:                     >
+  199:                       {option.label}
+
+===== frontend/components/new-login.tsx:944 =====
+  941:                         <span>Checking SSO...</span>
+  942:                       </div>
+  943:                     </button>
+>>944:                   )}
+  945:                   {!loadingSSOCheck && ssoProviders.length > 0 &&
+  946:                     ssoProviders.map((p) => {
+  947:                       const disabled = !p.is_active || !p.is_connected || (p.protocol !== 'SAML' && !p.login_url);
+  948:                       let ssoTitle = ""
+
+===== frontend/components/new-login.tsx:964 =====
+  961:                             color: '#0D0D0D',
+  962:                             fontSize: '14.4px',
+  963:                             fontWeight: 500,
+>>964:                             width: '400px',
+  965:                             height: '46.93px',
+  966:                             padding: '12px 24px'
+  967:                           }}
+  968:                           title={ssoTitle}
+
+===== frontend/components/onboarding/steps/review-step.tsx:132 =====
+  129:                             className={(() => {
+  130:                               if (status.tone === "ok") return "bg-emerald-50 text-emerald-700"
+  131:                               if (status.tone === "pending") return "bg-amber-50 text-amber-800"
+>>132:                               return "bg-slate-100 text-slate-600"
+  133:                             })()}
+  134:                           >
+  135:                             {status.label}
+  136:                           </Badge>
+
+===== frontend/components/recent-projects-summary.tsx:90 =====
+  87:       let stageParam: string | undefined
+  88:       if (filterStage !== "all") {
+  89:         stageParam = filterStage
+>>90:       } else if (filterStatus === "Completed") {
+  91:         stageParam = "Complete"
+  92:       } else {
+  93:         stageParam = undefined
+  94:       }
+
+===== frontend/components/recent-projects-summary.tsx:319 =====
+  316:         </div>
+  317:       </div>
+  318: 
+>>319:       {isLoading && (
+  320:         <div className="py-12 text-center text-sm text-[#5F6368]">Loading projects...</div>
+  321:       )}
+  322:       {!isLoading && totalCount === 0 && (
+  323:         <div className="py-12 text-center">
+
+===== frontend/components/tag-scan-summary.tsx:118 =====
+  115:             {(() => {
+  116:               if (savingDraftBlueprint) return "Saving draftΓÇª"
+  117:               const countSuffix = draftMetricCount > 0 ? ` (${draftMetricCount})` : ""
+>>118:               return `Save draft blueprint${countSuffix}`
+  119:             })()}
+  120:           </Button>
+  121:           <span className="text-xs text-amber-900/80">
+  122:             Imports observed container rules into Define Goals for this project.
+
+===== frontend/components/ui/audit-config-wizard-footer.tsx:106 =====
+  103:           >
+  104:             Skip it
+  105:           </button>
+>>106:         )}
+  107:         {!showSkip && showBack && (
+  108:           <Button
+  109:             type="button"
+  110:             variant="outline"
+
+===== frontend/components/ui/audit-wizard-interaction-picker.tsx:237 =====
+  234:       <div className="flex items-center justify-between rounded-xl border border-gray-200 bg-gray-50 px-4 py-2.5">
+  235:         <label className="flex cursor-pointer items-center gap-2.5">
+  236:           <Checkbox
+>>237:             checked={(() => {
+  238:               if (allSelected) return true
+  239:               if (someSelected) return "indeterminate"
+  240:               return false
+  241:             })()}
+
+===== frontend/components/ui/audit-wizard-interaction-picker.tsx:349 =====
+  346:                         key={option.key}
+  347:                         title={disabledTitle}
+  348:                         className={cn(
+>>349:                           "flex items-center gap-2.5 rounded-xl border px-3 py-2.5 transition-all",
+  350:                           supported ? "cursor-pointer" : "cursor-not-allowed opacity-60",
+  351:                           (() => {
+  352:                             if (selected) {
+  353:                               return "border-[#249E5E] bg-[#F7FBF9] ring-1 ring-[#249E5E]/15"
+
+===== frontend/e2e/approvals-flow.spec.ts:18 =====
+  15:     id: userId,
+  16:     role,
+  17:     email,
+>>18:     name: (() => {
+  19:       if (role === "admin") return "E2E Admin"
+  20:       if (role === "editor") return "E2E Editor"
+  21:       return "E2E Viewer"
+  22:     })(),
+
+===== frontend/e2e/audit-deeplink.spec.ts:237 =====
+  234:         let status = auditFetchStatus
+  235:         if (auditFetchStatus === 200) {
+  236:           status = options.unknownSession404 ? 404 : 500
+>>237:         }
+  238:         return fulfill(route, { detail: "Audit not found" }, status)
+  239:       }
+  240:       return fulfill(route, buildCompletedAudit())
+  241:     }
+
+===== frontend/lib/audit-adobe-heal-validation.ts:670 =====
+  667:       message = `Define Goals metrics are incomplete for Adobe Launch fixes: ${sample}${moreSuffix}. Each selected metric needs a datalayer_event_name. Site data layer pushes are optional.`
+  668:     } else {
+  669:       message = `Required data layer values are incomplete in Define Goals for: ${sample}${moreSuffix}. Each heal metric needs datalayer_event_name and at least one data layer path.`
+>>670:     }
+  671:     return {
+  672:       id: "data_layer_values_missing",
+  673:       label: "Required data layer values (Define Goals)",
+  674:       passed: false,
+
+===== frontend/lib/audit-adobe-heal-validation.ts:673 =====
+  670:     }
+  671:     return {
+  672:       id: "data_layer_values_missing",
+>>673:       label: "Required data layer values (Define Goals)",
+  674:       passed: false,
+  675:       message,
+  676:     }
+  677:   }
+
+===== frontend/lib/audit-interaction-filter-config.ts:112 =====
+  109:   for (const item of payload.filter_keys ?? []) {
+  110:     const rawKey = String(item.key ?? "").trim()
+  111:     const key = normalizeKeyAlias(rawKey)
+>>112:     if (!key) continue
+  113:     const normalized: AuditInteractionFilterKeySpec = {
+  114:       key,
+  115:       label: filterKeyDisplayLabel(
+  116:         key,
+
+===== frontend/lib/audit-interaction-filter-config.ts:132 =====
+  129:     const existing = mergedFilterKeys.get(key)
+  130:     if (!existing) {
+  131:       mergedFilterKeys.set(key, normalized)
+>>132:       continue
+  133:     }
+  134:     mergedFilterKeys.set(key, {
+  135:       ...existing,
+  136:       label: filterKeyDisplayLabel(key, existing.label),
+
+TOTAL_CSV_ROWS=39

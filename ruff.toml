@@ -1,5 +1,4 @@
-# Used when Ruff is invoked from the repo root. Backend scans also pick up
-# backend/ruff.toml directly (Jenkins lint cwd is typically backend/).
+# Used when Ruff is invoked from the repo root.
 extend = "backend/ruff.toml"
 
 exclude = [

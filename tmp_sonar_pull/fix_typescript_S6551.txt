@@ -1,0 +1,206 @@
+frontend/lib/audit-heal-records.ts:844|'config.implementation_id || ""' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/lib/audit-heal-records.ts:851|'completion.implementation_id || ""' will use Object's default stringification format ('[object Object]') when stringifi
+frontend/lib/audit-heal-records.ts:857|'proof?.implementation_id || ""' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/lib/tracking-contract.ts:618|'elementContext.link_text || row?.scenario_title || "<Label>"' will use Object's default stringification format ('[objec
+frontend/lib/tracking-contract.ts:620|'elementContext.href || row?.source_url || "<URL>"' will use Object's default stringification format ('[object Object]')
+frontend/lib/tracking-contract.ts:640|'push.event || ""' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/e2e/audit-heal.spec.ts:376|'state.lastDeployRequestBody?.action || "heal"' will use Object's default stringification format ('[object Object]') whe
+frontend/e2e/audit-heal.spec.ts:672|'state.lastDeployRequestBody?.action || ""' will use Object's default stringification format ('[object Object]') when st
+frontend/e2e/audit-heal.spec.ts:822|'state.lastDeployRequestBody?.action || ""' will use Object's default stringification format ('[object Object]') when st
+frontend/e2e/audit.spec.ts:176|'latest.overall_status || ""' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/e2e/audit.spec.ts:531|'a.audit_group_id || ""' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/e2e/audit.spec.ts:623|'body.audit_type' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/lib/audit-interaction-utils.ts:547|'meta.form_name || meta.control_label || ""' will use Object's default stringification format ('[object Object]') when s
+frontend/lib/audit-interaction-utils.ts:555|'meta.section_heading ||\u0010      meta.nearest_heading ||\u0010      meta.card_context ||\u0010      meta.form_heading
+frontend/lib/audit-interaction-utils.ts:575|'meta.placement_id || meta.placement || ""' will use Object's default stringification format ('[object Object]') when st
+frontend/lib/audit-interaction-utils.ts:587|'meta?.page_host || ""' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/lib/audit-interaction-utils.ts:588|'meta?.page_path || ""' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/lib/audit-interaction-utils.ts:2296|'row.final_interaction_filter_key ||\u0010      row.runtime_interaction_filter_key ||\u0010      meta?.final_interaction
+frontend/lib/audit-interaction-utils.ts:2326|'row.detected_interaction_filter_key || meta?.detected_interaction_filter_key || ""' will use Object's default stringifi
+frontend/lib/audit-interaction-utils.ts:2328|'meta?.classification_source || ""' will use Object's default stringification format ('[object Object]') when stringifie
+frontend/lib/audit-dashboard-rows.ts:31|'(technical as Record<string, unknown>).scan_type || ""' will use Object's default stringification format ('[object Obje
+frontend/lib/deep-scan-results.ts:112|'audit.evidence_summary?.scan_type || ""' will use Object's default stringification format ('[object Object]') when stri
+frontend/lib/deep-scan-results.ts:115|'audit.technical_details?.scan_type || ""' will use Object's default stringification format ('[object Object]') when str
+frontend/lib/deep-scan-results.ts:139|'value || ""' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/lib/deep-scan-results.ts:163|'audit?.evidence_summary?.completeness_status || ""' will use Object's default stringification format ('[object Object]'
+frontend/lib/deep-scan-results.ts:283|'(direct as Record<string, unknown>).invalidation_reason || ""' will use Object's default stringification format ('[obje
+frontend/lib/deep-scan-results.ts:295|'(cache as Record<string, unknown>).invalidation_reason || ""' will use Object's default stringification format ('[objec
+frontend/lib/page-scan-results.ts:90|'audit.evidence_summary?.scan_type || ""' will use Object's default stringification format ('[object Object]') when stri
+frontend/lib/page-scan-results.ts:93|'audit.technical_details?.scan_type || ""' will use Object's default stringification format ('[object Object]') when str
+frontend/lib/page-scan-results.ts:116|'audit?.evidence_summary?.completeness_status || ""' will use Object's default stringification format ('[object Object]'
+frontend/lib/page-scan-results.ts:134|'value || ""' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/lib/page-scan-results.ts:225|'u || ""' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/lib/page-scan-results.ts:277|'outcome.mode' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/lib/tag-scan-results.ts:273|'value || ""' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/lib/tag-scan-results.ts:297|'audit?.evidence_summary?.completeness_status || ""' will use Object's default stringification format ('[object Object]'
+frontend/lib/tag-scan-results.ts:455|'coverage.parse_status || ""' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/lib/schedule-diagnose.ts:23|'value || ""' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/lib/tag-scan-results.ts:69|'audit.evidence_summary?.scan_type || ""' will use Object's default stringification format ('[object Object]') when stri
+frontend/lib/tag-scan-results.ts:72|'audit.technical_details?.scan_type || ""' will use Object's default stringification format ('[object Object]') when str
+frontend/lib/tag-scan-results.ts:686|'it?.status ?? ""' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/lib/tag-scan-results.ts:701|'it.details || formatTagScanDetail(item)' will use Object's default stringification format ('[object Object]') when stri
+frontend/components/aep-configure-wizard.tsx:85|'o.id ?? ""' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/components/aep-configure-wizard.tsx:86|'o.attributes?.name ?? ""' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/components/aep-configure-wizard.tsx:132|'value' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/components/aep-configure-wizard.tsx:132|'value' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/components/gtm-configure-wizard.tsx:80|'value' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/components/gtm-configure-wizard.tsx:80|'value' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/components/launch-configure-wizard.tsx:71|'value' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/components/launch-configure-wizard.tsx:71|'value' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/lib/audit-auto-heal-service.ts:681|'healableConfig.schema?.launch_embed_environment ||\u0010        healableConfig.schema?.launchEmbedEnvironment ||\u0010 
+frontend/lib/gtm-connect-options.ts:19|'value' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/lib/launch-connect-options.ts:10|'value' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/lib/launch-connect-options.ts:60|'value' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/lib/launch-connect-options.ts:60|'value' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/components/configuration/integration-connect-dialog.tsx:221|'v' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/components/configuration/integration-connect-dialog.tsx:240|'val ?? ""' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/lib/approval-mode.ts:27|'raw' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/lib/audit-auto-heal-service.ts:610|'creds.propertyId || creds.property_id || ""' will use Object's default stringification format ('[object Object]') when 
+frontend/lib/audit-auto-heal-service.ts:617|'creds.propertyName || creds.property_name || ""' will use Object's default stringification format ('[object Object]') w
+frontend/lib/audit-auto-heal-service.ts:618|'creds.companyId || creds.company_id || ""' will use Object's default stringification format ('[object Object]') when st
+frontend/lib/audit-deploy-connection.ts:135|'schema.x_sandbox_name || schema.sandbox_name || ""' will use Object's default stringification format ('[object Object]'
+frontend/lib/audit-deploy-connection.ts:137|'schema.property_name || ""' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/lib/audit-gtm-connection.ts:40|'schema.gtm_account_id || ""' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/lib/audit-gtm-connection.ts:41|'schema.gtm_container_id || ""' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/lib/audit-gtm-connection.ts:42|'schema.gtm_measurement_id || ""' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/lib/audit-heal-records.ts:913|'completion.implementation_id ||\u0010      (completion.proof && typeof completion.proof === "object"\u0010        ? (co
+frontend/lib/audit-heal-records.ts:1241|'rowResult?.verification_status || ""' will use Object's default stringification format ('[object Object]') when stringi
+frontend/lib/audit-heal-records.ts:834|'record.implementation_id || ""' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/lib/audit-heal-records.ts:1136|'rowResult?.verification_status || ""' will use Object's default stringification format ('[object Object]') when stringi
+frontend/lib/audit-heal-records.ts:1138|'rowResult.before_status' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/lib/audit-heal-records.ts:1141|'rowResult.after_status' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/lib/heal-recheck.ts:90|'proof.status || proof.result || ""' will use Object's default stringification format ('[object Object]') when stringifi
+frontend/lib/heal-recheck.ts:96|'raw || ""' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/lib/active-deployment.ts:28|'key || ""' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/lib/audit-heal-records.ts:983|'config.implementation_id || (completion as Record<string, unknown>).implementation_id || ""' will use Object's default 
+frontend/lib/audit-heal-records.ts:1079|'item.type || ""' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/lib/audit-heal-records.ts:1091|'rule.scenario_id || ""' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/lib/audit-heal-records.ts:1123|'rowResult?.scenario_id || ""' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/lib/audit-interaction-utils.ts:1078|'elementMetadata?.control_label || elementMetadata?.text || ""' will use Object's default stringification format ('[obje
+frontend/lib/approvals-nav.ts:8|'role || ""' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/lib/approvals-nav.ts:13|'role || ""' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/lib/audit-adobe-heal-validation.ts:249|'(row as Record<string, unknown>).interaction_filter_key || ""' will use Object's default stringification format ('[obje
+frontend/lib/audit-adobe-heal-validation.ts:256|'meta.selector_source || ""' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/lib/audit-adobe-heal-validation.ts:261|'meta.selector || ""' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/lib/audit-auto-heal-service.ts:235|'row.interaction_filter_key || meta.interaction_kind || ""' will use Object's default stringification format ('[object O
+frontend/lib/audit-auto-heal-service.ts:238|'meta.interaction_category || ""' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/lib/audit-auto-heal-service.ts:242|'meta.interaction_kind || ""' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/lib/audit-auto-heal-service.ts:245|'meta.control_label || meta.text || row.scenario_title || ""' will use Object's default stringification format ('[object
+frontend/lib/audit-auto-heal-service.ts:246|'meta.control_label || ""' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/lib/audit-heal-records.ts:893|'completion.last_verified_at || ""' will use Object's default stringification format ('[object Object]') when stringifie
+frontend/lib/audit-heal-records.ts:1447|'manifest.execution_mode || completion.execution_mode || ""' will use Object's default stringification format ('[object 
+frontend/lib/audit-heal-records.ts:1495|'completion.verification_status || ""' will use Object's default stringification format ('[object Object]') when stringi
+frontend/lib/audit-interaction-utils.ts:1052|'elementMetadata?.interaction_filter_key || ""' will use Object's default stringification format ('[object Object]') whe
+frontend/lib/audit-interaction-utils.ts:1073|'elementMetadata?.interaction_filter_key || ""' will use Object's default stringification format ('[object Object]') whe
+frontend/lib/audit-interaction-utils.ts:1188|'elementMetadata?.section_heading || elementMetadata?.nearest_heading || ""' will use Object's default stringification f
+frontend/lib/audit-heal-records.ts:1390|'item.type || ""' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/lib/audit-heal-records.ts:1481|'rule?.scenario_id || ""' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/lib/audit-heal-records.ts:1484|'rule?.name || ""' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/lib/audit-heal-records.ts:1488|'rule?.name || ""' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/lib/audit-heal-records.ts:1491|'de?.scenario_id || ""' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/lib/audit-interaction-utils.ts:1619|'meta.control_label || meta.text || ""' will use Object's default stringification format ('[object Object]') when string
+frontend/lib/approvals-run.ts:72|'payload.implementation_id || ""' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/lib/approvals-status.ts:69|'(request.payload as { implementation_id?: unknown } | null)?.implementation_id || ''' will use Object's default stringi
+frontend/lib/audit-heal-records.ts:1412|'manifest.implementation_id || config.implementation_id || ""' will use Object's default stringification format ('[objec
+frontend/lib/audit-heal-records.ts:1416|'manifest.healed_by_email || ""' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/lib/audit-heal-records.ts:1419|'completion.implementation_completed_at || manifest.healed_at || ""' will use Object's default stringification format ('
+frontend/lib/audit-heal-records.ts:1423|'rollbackResult.completed_at || manifest.rolled_back_at || ""' will use Object's default stringification format ('[objec
+frontend/lib/audit-heal-records.ts:1427|'rollbackResult.rolled_back_by_email || manifest.rolled_back_by_email || ""' will use Object's default stringification f
+frontend/lib/audit-heal-records.ts:1433|'rule?.scenario_id || ""' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/lib/audit-interaction-utils.ts:520|'meta.action_label || ""' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/lib/audit-interaction-utils.ts:523|'meta.control_label || meta.text || ""' will use Object's default stringification format ('[object Object]') when string
+frontend/lib/audit-interaction-utils.ts:818|'rec.datalayer_event_name || ""' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/lib/audit-interaction-utils.ts:822|'(push as Record<string, unknown>).event || ""' will use Object's default stringification format ('[object Object]') whe
+frontend/lib/aep-connect-options.ts:29|'value' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/lib/audit-interaction-utils.ts:995|'meta.control_label || ""' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/lib/audit-interaction-utils.ts:998|'meta.section_heading || meta.nearest_heading || ""' will use Object's default stringification format ('[object Object]'
+frontend/lib/audit-interaction-utils.ts:1519|'meta.section_heading || meta.nearest_heading || ""' will use Object's default stringification format ('[object Object]'
+frontend/lib/audit-interaction-utils.ts:1520|'meta.control_label || ""' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/lib/audit-interaction-utils.ts:1521|'meta.placement_id || ""' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/lib/audit-interaction-utils.ts:1616|'meta.placement_id || ""' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/lib/audit-adobe-heal-validation.ts:311|'(beacon as Record<string, unknown>)?.url ||\u0010            (typeof beacon === "string" ? beacon : "")' will use Objec
+frontend/lib/audit-heal-possibility.ts:46|'status ?? ""' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/lib/audit-heal-possibility.ts:81|'row.url || ""' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/lib/audit-heal-possibility.ts:83|'row.kind || ""' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/lib/audit-heal-possibility.ts:89|'iteration.scenario_id || ""' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/lib/audit-heal-possibility.ts:114|'iteration.details || iteration.ui_details || ""' will use Object's default stringification format ('[object Object]') w
+frontend/lib/audit-interaction-utils.ts:143|'rec.event_name || rec.eventName || ""' will use Object's default stringification format ('[object Object]') when string
+frontend/lib/audit-interaction-utils.ts:1716|'meta.control_label || meta.text || ""' will use Object's default stringification format ('[object Object]') when string
+frontend/lib/audit-interaction-utils.ts:1717|'meta.selector || ""' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/lib/audit-interaction-utils.ts:1787|'meta?.page_host || ""' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/lib/audit-interaction-utils.ts:1788|'meta?.page_path || ""' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/lib/audit-interaction-utils.ts:1399|'meta?.control_label || meta?.text || ""' will use Object's default stringification format ('[object Object]') when stri
+frontend/lib/audit-interaction-utils.ts:1617|'meta.section_heading || ""' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/lib/audit-interaction-utils.ts:1714|'meta.placement_id || ""' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/lib/audit-interaction-utils.ts:1715|'meta.section_heading || ""' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/lib/audit-interaction-utils.ts:1718|'meta.interaction_kind || ""' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/lib/tracking-contract.ts:92|'contract.datalayer_event_name || push.event || ""' will use Object's default stringification format ('[object Object]')
+frontend/lib/project-analytics-tool.ts:55|'toolRaw ?? ""' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/src/chunk-load-error.ts:11|'error' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/lib/auth.ts:68|'sub' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/lib/audit-interaction-filter-taxonomy.ts:89|'meta.link_kind || ""' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/lib/audit-interaction-filter-taxonomy.ts:94|'meta.interaction_kind || ""' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/lib/audit-interaction-filter-taxonomy.ts:99|'meta.placement_id || ""' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/lib/audit-interaction-filter-taxonomy.ts:100|'meta.nav_role || ""' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/components/manual-url-entry-panel.tsx:210|'e.target?.result || ""' may use Object's default stringification format ('[object Object]') when stringified.
+frontend/lib/audit-heal-records.ts:1134|'rowResult.category' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/lib/audit-results-filters.ts:216|'it.interaction_filter_key' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/lib/adobe-trigger-types.ts:40|'value' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/lib/audit-heal-records.ts:803|'manifest.deploy_status || ""' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/lib/audit-heal-records.ts:804|'item.completed_at || ""' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/lib/audit-heal-records.ts:819|'record.implementation_id || ""' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/lib/audit-heal-records.ts:1030|'historyItem.implementation_id || ""' will use Object's default stringification format ('[object Object]') when stringif
+frontend/lib/audit-heal-records.ts:1049|'historyItem.actor_email ||\u0010          manifest.healed_by_email ||\u0010          ""' will use Object's default stri
+frontend/lib/audit-heal-records.ts:1053|'historyItem.actor_role || ""' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/lib/audit-heal-records.ts:1055|'historyItem.completed_at || manifest.healed_at || ""' will use Object's default stringification format ('[object Object
+frontend/lib/adobe-launch-setup.ts:23|'value ?? ""' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/lib/audit-dashboard-rows.ts:402|'a.audit_run_created_at' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/lib/audit-dashboard-rows.ts:403|'b.audit_run_created_at' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/lib/audit-deploy-credentials.ts:14|'value' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/lib/audit-deploy-credentials.ts:15|'value' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/lib/audit-deploy-credentials.ts:22|'raw || ""' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/lib/audit-heal-records.ts:1113|'row.storage_key || row.row_key || ""' will use Object's default stringification format ('[object Object]') when stringi
+frontend/lib/audit-heal-records.ts:1155|'rowResult.scenario_id' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/lib/audit-heal-records.ts:1156|'rowResult.category' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/lib/audit-heal-records.ts:1263|'rowResult.category' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/lib/user-roles.ts:4|'role || ""' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/lib/audit-auto-heal-service.ts:1052|'schemaDetails.x_sandbox_name || schemaDetails.sandbox_name || ""' will use Object's default stringification format ('[o
+frontend/lib/audit-auto-heal-service.ts:1070|'schemaDetails.report_suite_dev || ""' will use Object's default stringification format ('[object Object]') when stringi
+frontend/lib/audit-auto-heal-service.ts:1073|'schemaDetails.report_suite_staging || ""' will use Object's default stringification format ('[object Object]') when str
+frontend/lib/audit-auto-heal-service.ts:1074|'schemaDetails.report_suite_prod || ""' will use Object's default stringification format ('[object Object]') when string
+frontend/lib/audit-deploy-connection.ts:120|'schema.property_id || schema.selected_existing_property || ""' will use Object's default stringification format ('[obje
+frontend/lib/audit-deploy-connection.ts:121|'schema.property_name || ""' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/lib/audit-deploy-connection.ts:125|'schema.client_id || ""' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/lib/audit-deploy-connection.ts:126|'schema.client_secret || ""' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/lib/audit-deploy-connection.ts:127|'schema.organization_id || ""' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/lib/audit-deploy-connection.ts:128|'schema.company_id || ""' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/lib/audit-deploy-connection.ts:130|'schema.x_sandbox_name || schema.sandbox_name || ""' will use Object's default stringification format ('[object Object]'
+frontend/lib/audit-deploy-credentials.ts:56|'schemaDetails.username || ""' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/lib/audit-deploy-credentials.ts:57|'schemaDetails.key || ""' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/lib/audit-heal-records.ts:1060|'manifest.rolled_back_at' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/lib/audit-heal-records.ts:1063|'manifest.rolled_back_by_email || ""' will use Object's default stringification format ('[object Object]') when stringif
+frontend/lib/audit-reaudit-dialog-types.ts:42|'value || ""' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/lib/audit-results-filters.ts:206|'it?.status ?? ""' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/lib/audit-results-filters.ts:274|'it.details || ""' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/lib/audit-results-filters.ts:277|'it.recommendation || ""' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/lib/audit-results-filters.ts:313|'it.details || ""' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/lib/audit-results-filters.ts:315|'it.recommendation || ""' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/lib/audit-gtm-connection.ts:7|'schema.gtm_container_id || ""' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/lib/audit-gtm-connection.ts:8|'schema.gtm_container_name || ""' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/lib/audit-gtm-connection.ts:11|'schema.gtm_workspace_id || ""' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/lib/audit-gtm-connection.ts:12|'schema.gtm_workspace_name || ""' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/lib/audit-gtm-connection.ts:16|'schema.gtm_client_id || ""' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/lib/audit-gtm-connection.ts:17|'schema.gtm_refresh_token || ""' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/lib/audit-gtm-connection.ts:18|'schema.gtm_measurement_id || ""' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/components/recent-projects-summary.tsx:33|'toolRaw ?? ""' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/lib/audit-reaudit-dialog-types.ts:14|'v || ""' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/lib/audit-reaudit-dialog-types.ts:29|'toolRaw || ""' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/app/audit/controller/page.tsx:255|'u || ""' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/app/audit/page.tsx:588|'u || ""' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/app/auto-tag/page.tsx:98|'toolRaw ?? ""' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/app/page.tsx:115|'toolRaw ?? ""' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/app/xdr/page.tsx:78|'toolRaw ?? ""' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/app/xrapper/page.tsx:100|'toolRaw ?? ""' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/components/audit-dashboard.tsx:234|'toolRaw ?? ""' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/components/auto-tag-configure-form.tsx:205|'o.id ?? ""' will use Object's default stringification format ('[object Object]') when stringified.
+frontend/components/auto-tag-configure-form.tsx:206|'o.attributes?.name ?? ""' will use Object's default stringification format ('[object Object]') when stringified.
