@@ -947,7 +947,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
       if (format === 'csv') {
         blob = generateCSVReport(exportData);
       } else if (format === 'xlsx') {
-        blob = generateXLSXReport(exportData);
+        blob = await generateXLSXReport(exportData);
       } else {
         // PDF
         blob = await generatePDFReport(exportData);

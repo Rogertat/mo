@@ -3,10 +3,10 @@
  * Supports CSV, XLSX, and PDF formats with the same content structure
  */
 
-import * as XLSX from 'xlsx';
 import { saveAs } from 'file-saver';
-import jsPDF from 'jspdf';
-import 'jspdf-autotable';
+import { jsPDF } from 'jspdf';
+import { autoTable } from 'jspdf-autotable';
+import { xlsxBlob } from '@/lib/xlsx-workbook';
 import type { AnalyticsPresenceAudit, AnalyticsPresenceScenario } from '@/lib/audit-api';
 import { getDarkSeverityForCategory } from '@/lib/audit-severity-utils';
 import { mapScenarioToCategory } from '@/lib/audit-scenario-category-utils';
@@ -102,15 +102,9 @@ const EXPORT_STATUS_LABELS: Record<string, string> = {
 const summaryScenarioCountLabel = (key: 'PASS' | 'WARN' | 'FAIL') =>
   `${EXPORT_STATUS_LABELS[key]} Scenarios`;
 
-// Extend jsPDF type to include autoTable
-// NOSONAR: Interface name must match the external library's class name (jsPDF)
-declare module 'jspdf' {
-  interface jsPDF {
-    autoTable: (options: any) => jsPDF;
-    lastAutoTable?: {
-      finalY: number;
-    };
-  }
+function pdfTableEndY(pdf: jsPDF, fallback: number): number {
+  const table = (pdf as jsPDF & { lastAutoTable?: { finalY?: number } }).lastAutoTable;
+  return table?.finalY || fallback;
 }
 
 /**
@@ -1141,18 +1135,11 @@ function buildXlsxPageResultsSheet(data: AuditExportData): SheetRow[] {
 /**
  * Generate XLSX report with multiple sheets
  */
-export function generateXLSXReport(data: AuditExportData): Blob {
-  const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(buildXlsxSummarySheet(data)), 'Summary');
-  XLSX.utils.book_append_sheet(
-    wb,
-    XLSX.utils.aoa_to_sheet(buildXlsxPageResultsSheet(data)),
-    'Page Results'
-  );
-  const wbout = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
-  return new Blob([wbout], {
-    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-  });
+export async function generateXLSXReport(data: AuditExportData): Promise<Blob> {
+  return xlsxBlob([
+    { name: 'Summary', rows: buildXlsxSummarySheet(data) },
+    { name: 'Page Results', rows: buildXlsxPageResultsSheet(data) },
+  ]);
 }
 
 function truncatePdfCell(value: string, max: number): string {
@@ -1242,7 +1229,7 @@ function appendPdfUrlGroupTables(
         truncatePdfCell(page.recommendation ?? '', 40),
       ]);
     }
-    pdf.autoTable({
+    autoTable(pdf, {
       startY: state.yPosition,
       head: [pageTableData[0]],
       body: pageTableData.slice(1),
@@ -1259,7 +1246,7 @@ function appendPdfUrlGroupTables(
         6: { cellWidth: 32 },
       },
     });
-    state.yPosition = pdf.lastAutoTable?.finalY || state.yPosition + 10;
+    state.yPosition = pdfTableEndY(pdf, state.yPosition + 10);
   });
 }
 
@@ -1300,7 +1287,7 @@ export async function generatePDFReport(data: AuditExportData): Promise<Blob> {
   state.yPosition += 10;
 
   const summaryTableData = buildPdfSummaryTable(data);
-  pdf.autoTable({
+  autoTable(pdf, {
     startY: state.yPosition,
     head: [summaryTableData[0]],
     body: summaryTableData.slice(1),
@@ -1308,7 +1295,7 @@ export async function generatePDFReport(data: AuditExportData): Promise<Blob> {
     styles: { fontSize: 9 },
     headStyles: { fillColor: [54, 96, 146], textColor: 255, fontStyle: 'bold' },
   });
-  state.yPosition = pdf.lastAutoTable?.finalY || state.yPosition + 10;
+  state.yPosition = pdfTableEndY(pdf, state.yPosition + 10);
 
   appendPdfUrlGroupTables(pdf, data, state);
   return pdf.output('blob');
