@@ -5,8 +5,8 @@ directory as the ``app`` package, which would otherwise shadow ``app.py`` so
 ``from app import app`` yields the module (TypeError: not callable) and
 ``from app import AdobeAuthService`` fails.
 
-Re-export public names from ``app.py``, including the FastAPI instance
-``app``, so those imports resolve to the real application objects.
+Public names from ``app.py`` are resolved lazily so pytest collection does
+not import crawl4ai/numpy just because the package was imported.
 """
 
 from __future__ import annotations
@@ -30,17 +30,6 @@ def _app_module():
     return import_module(f"{__name__}.app")
 
 
-def _export_app_py_public_names() -> None:
-    mod = _app_module()
-    for name in dir(mod):
-        if name.startswith("_"):
-            continue
-        globals()[name] = getattr(mod, name)
-
-
-_export_app_py_public_names()
-
-
 def __getattr__(name: str) -> Any:
     try:
         return getattr(_app_module(), name)
@@ -48,3 +37,9 @@ def __getattr__(name: str) -> Any:
         raise AttributeError(
             f"module {__name__!r} has no attribute {name!r}"
         ) from exc
+
+
+def __dir__() -> list[str]:
+    names = set(globals())
+    names.update(n for n in dir(_app_module()) if not n.startswith("_"))
+    return sorted(names)
