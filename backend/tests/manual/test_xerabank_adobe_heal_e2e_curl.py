@@ -11,17 +11,12 @@ Flow:
   6. Print original curl commands (app API + Adobe IMS + Reactor)
   7. Optionally trigger scoped Adobe Launch heal and poll to completion
 
-Xerabank Adobe Launch credentials (from saved config):
-  project_id:     277
-  config_id:      23
-  domain:         xerabank.xerago.com
-  client_id:      70a7767cbbf048ca9b6f413d057e8584
-  client_secret:  (from saved schema — not printed)
-  org_id:         71A2F92C57DB73627F000101@AdobeOrg
-  company_id:     COb1810b6d6b6e44b396ec27f59817a292
-  property_id:    PRed416c818f54403fb551ea05ca5a618f
-  extension_id:   EXc00eb100c71c4b4c952e42525991bf84
-  rsid dev/stg/prod: ageo1xxsincid7329
+Xerabank Adobe Launch credentials are loaded from env or the saved autotag schema:
+  XERABANK_CLIENT_ID / ADOBE_CLIENT_ID
+  XERABANK_CLIENT_SECRET / ADOBE_CLIENT_SECRET
+  XERABANK_ORG_ID / ADOBE_IMS_ORG
+  XERABANK_COMPANY_ID / ADOBE_COMPANY_ID
+  XERABANK_PROPERTY_ID / ADOBE_PROPERTY_ID
 """
 
 from __future__ import annotations
@@ -51,16 +46,16 @@ except Exception:
 from core.heal.launch.core.scenario_registry import scenario_to_issue_types
 from core.audit.issue_counting import map_scenario_to_category
 
-# Xerabank defaults
-XERABANK_PROJECT_ID = 277
-XERABANK_CONFIG_ID = 23
-XERABANK_DOMAIN = "xerabank.xerago.com"
-XERABANK_CLIENT_ID = "70a7767cbbf048ca9b6f413d057e8584"
-XERABANK_ORG_ID = "71A2F92C57DB73627F000101@AdobeOrg"
-XERABANK_COMPANY_ID = "COb1810b6d6b6e44b396ec27f59817a292"
-XERABANK_PROPERTY_ID = "PRed416c818f54403fb551ea05ca5a618f"
-XERABANK_EXTENSION_ID = "EXc00eb100c71c4b4c952e42525991bf84"
-XERABANK_RSID = "ageo1xxsincid7329"
+# Xerabank defaults (IDs/secrets come from env — never commit live credentials)
+XERABANK_PROJECT_ID = int(os.getenv("XERABANK_PROJECT_ID", "277"))
+XERABANK_CONFIG_ID = int(os.getenv("XERABANK_CONFIG_ID", "23"))
+XERABANK_DOMAIN = os.getenv("XERABANK_DOMAIN", "xerabank.xerago.com")
+XERABANK_CLIENT_ID = (os.getenv("XERABANK_CLIENT_ID") or os.getenv("ADOBE_CLIENT_ID") or "").strip()
+XERABANK_ORG_ID = (os.getenv("XERABANK_ORG_ID") or os.getenv("ADOBE_IMS_ORG") or "").strip()
+XERABANK_COMPANY_ID = (os.getenv("XERABANK_COMPANY_ID") or os.getenv("ADOBE_COMPANY_ID") or "").strip()
+XERABANK_PROPERTY_ID = (os.getenv("XERABANK_PROPERTY_ID") or os.getenv("ADOBE_PROPERTY_ID") or "").strip()
+XERABANK_EXTENSION_ID = (os.getenv("XERABANK_EXTENSION_ID") or "").strip()
+XERABANK_RSID = (os.getenv("XERABANK_RSID") or "").strip()
 ADOBE_OAUTH_SCOPE = (
     "AdobeID,openid,read_organizations,additional_info.job_function,"
     "additional_info.projectedProductContext,additional_info.roles"

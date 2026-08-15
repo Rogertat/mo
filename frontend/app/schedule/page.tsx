@@ -452,7 +452,6 @@ export default function SchedulePage() {
 
   useEffect(() => {
     void loadData()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   useEffect(() => {
@@ -462,7 +461,6 @@ export default function SchedulePage() {
       void loadData()
     }, 15000)
     return () => window.clearInterval(timer)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [schedules])
 
   const resetCreateForm = () => {

@@ -11,10 +11,20 @@ import os
 import time
 import urllib.error
 import urllib.request
+from pathlib import Path
+
+try:
+    from dotenv import load_dotenv
+
+    load_dotenv(Path(__file__).resolve().parents[1] / ".env")
+except Exception:
+    pass
 
 BASE = os.getenv("API_BASE_URL", "http://localhost:8000").rstrip("/")
 EMAIL = os.getenv("DEFAULT_ADMIN_EMAIL", "tkadmin@xerago.com")
-PASSWORD = os.getenv("DEFAULT_ADMIN_PASSWORD", "Xera@123")
+PASSWORD = (os.getenv("DEFAULT_ADMIN_PASSWORD") or "").strip()
+if not PASSWORD:
+    raise SystemExit("DEFAULT_ADMIN_PASSWORD is required")
 PROJECT_ID = int(os.getenv("CITI_PROJECT_ID", "934"))
 AUDIT_URL = os.getenv("CITI_URL", "https://citibank.com.sg/")
 # Cap families so inheritance is exercised (matches canary profile).

@@ -5235,7 +5235,7 @@ export function AuditResults({
       if (format === "csv") {
         blob = generateCSVReport(exportData)
       } else if (format === "xlsx") {
-        blob = generateXLSXReport(exportData)
+        blob = await generateXLSXReport(exportData)
       } else {
         blob = await generatePDFReport(exportData)
       }

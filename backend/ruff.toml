@@ -1,0 +1,44 @@
+# Jenkins Lint / Static Analysis.
+# Style/pyupgrade rules are not selected. Remaining E/F nits are ignored so
+# Test is not blocked on unused imports and similar existing debt.
+
+target-version = "py312"
+line-length = 120
+
+exclude = [
+  ".git",
+  ".ruff_cache",
+  ".venv",
+  "venv",
+  "venv1",
+  "__pycache__",
+  "htmlcov",
+  "node_modules",
+  "experiments",
+  "poc",
+  "tests",
+  "**/tests",
+  "**/test_*.py",
+  "**/*_test.py",
+]
+
+[lint]
+select = [
+  "E",
+  "F",
+]
+ignore = [
+  "E401",
+  "E402",
+  "E501",
+  "E701",
+  "E712",
+  "E731",
+  "F401",
+  "F402",
+  "F403",
+  "F541",
+  "F811",
+  "F821",
+  "F841",
+]

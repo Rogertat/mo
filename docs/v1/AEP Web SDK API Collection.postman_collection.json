@@ -128,7 +128,7 @@
           },
           {
             "key": "x-api-key",
-            "value": "b514d98737f6466193b483a7e146c0c6",
+            "value": "{{adobe_client_id}}",
             "description": "The API key which can be copied from your Experience Platform integration. For more information on how to obtain this value, visit the [authentication tutorial](http://www.adobe.com/go/platform-api-authentication-en).",
             "type": "string"
           },
@@ -246,7 +246,7 @@
           },
           {
             "key": "x-api-key",
-            "value": "b514d98737f6466193b483a7e146c0c6",
+            "value": "{{adobe_client_id}}",
             "description": "The API key which can be copied from your Experience Platform integration. For more information on how to obtain this value, visit the [authentication tutorial](http://www.adobe.com/go/platform-api-authentication-en).",
             "type": "string"
           },
@@ -352,7 +352,7 @@
           },
           {
             "key": "x-api-key",
-            "value": "b514d98737f6466193b483a7e146c0c6",
+            "value": "{{adobe_client_id}}",
             "description": "The API key which can be copied from your Experience Platform integration. For more information on how to obtain this value, visit the [authentication tutorial](http://www.adobe.com/go/platform-api-authentication-en).",
             "type": "string"
           },
@@ -466,7 +466,7 @@
           },
           {
             "key": "x-api-key",
-            "value": "b514d98737f6466193b483a7e146c0c6",
+            "value": "{{adobe_client_id}}",
             "description": "The API key which can be copied from your Experience Platform integration. For more information on how to obtain this value, visit the [authentication tutorial](http://www.adobe.com/go/platform-api-authentication-en).",
             "type": "string"
           },
@@ -580,7 +580,7 @@
           },
           {
             "key": "x-api-key",
-            "value": "b514d98737f6466193b483a7e146c0c6",
+            "value": "{{adobe_client_id}}",
             "description": "The API key which can be copied from your Experience Platform integration. For more information on how to obtain this value, visit the [authentication tutorial](http://www.adobe.com/go/platform-api-authentication-en).",
             "type": "string"
           },
@@ -693,7 +693,7 @@
           },
           {
             "key": "x-api-key",
-            "value": "b514d98737f6466193b483a7e146c0c6",
+            "value": "{{adobe_client_id}}",
             "description": "The API key which can be copied from your Experience Platform integration. For more information on how to obtain this value, visit the [authentication tutorial](http://www.adobe.com/go/platform-api-authentication-en).",
             "type": "string"
           },
@@ -801,7 +801,7 @@
           },
           {
             "key": "x-api-key",
-            "value": "b514d98737f6466193b483a7e146c0c6",
+            "value": "{{adobe_client_id}}",
             "description": "The API key which can be copied from your Experience Platform integration. For more information on how to obtain this value, visit the [authentication tutorial](http://www.adobe.com/go/platform-api-authentication-en).",
             "type": "string"
           },
@@ -908,7 +908,7 @@
           },
           {
             "key": "x-api-key",
-            "value": "b514d98737f6466193b483a7e146c0c6",
+            "value": "{{adobe_client_id}}",
             "description": "The API key which can be copied from your Experience Platform integration. For more information on how to obtain this value, visit the [authentication tutorial](http://www.adobe.com/go/platform-api-authentication-en).",
             "type": "string"
           },
@@ -1014,7 +1014,7 @@
           },
           {
             "key": "x-api-key",
-            "value": "b514d98737f6466193b483a7e146c0c6",
+            "value": "{{adobe_client_id}}",
             "type": "text"
           },
           {
@@ -1028,7 +1028,7 @@
           "raw": ""
         },
         "url": {
-          "raw": "https://reactor.adobe.io/companies/CO463924284f9642be86b17566dd1bec9e/properties",
+          "raw": "https://reactor.adobe.io/companies/{{adobe_company_id}}/properties",
           "protocol": "https",
           "host": [
             "reactor",
@@ -1037,7 +1037,7 @@
           ],
           "path": [
             "companies",
-            "CO463924284f9642be86b17566dd1bec9e",
+            "{{adobe_company_id}}",
             "properties"
           ]
         }

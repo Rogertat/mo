@@ -33,10 +33,10 @@ def test_create_and_resolve_access_token(monkeypatch):
 
 def test_reject_non_jwt_token(monkeypatch):
     monkeypatch.setenv("SECRET_KEY", "test-secret-for-jwt-auth")
-    from jose import JWTError
+    from jwt import InvalidTokenError
 
     db = MagicMock()
-    with pytest.raises(JWTError):
+    with pytest.raises(InvalidTokenError):
         get_current_user(
             HTTPAuthorizationCredentials(scheme="Bearer", credentials="demo-token-12345"),
             db,

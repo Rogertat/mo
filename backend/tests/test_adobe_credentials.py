@@ -34,10 +34,10 @@ def test_adobe_credentials_strip_leading_whitespace_from_ims_org():
         api_key=" client-id ",
         ims_org=" 71A2F92C57DB73627F000101@AdobeOrg",
         technical_account_id="account",
-        company_id=" CO1234567890ABCDEF0123456789ABCD ",
+        company_id=" CO-TEST-COMPANY-ID ",
     )
     assert creds.ims_org == "71A2F92C57DB73627F000101@AdobeOrg"
-    assert creds.company_id == "CO1234567890ABCDEF0123456789ABCD"
+    assert creds.company_id == "CO-TEST-COMPANY-ID"
     assert creds.api_key == "client-id"
     assert creds.client_secret == "secret"
 
@@ -48,13 +48,13 @@ def test_resolve_adobe_credentials_reads_scope_singular_from_saved_schema():
             "client_id": "api-key",
             "client_secret": "secret",
             "organization_id": "71A2F92C57DB73627F000101@AdobeOrg",
-            "company_id": "CO1234567890ABCDEF0123456789ABCD",
+            "company_id": "CO-TEST-COMPANY-ID",
             "scope": "openid,AdobeID,read_organizations,additional_info.projectedProductContext",
         }
     )
     assert creds.api_key == "api-key"
     assert creds.ims_org == "71A2F92C57DB73627F000101@AdobeOrg"
-    assert creds.company_id == "CO1234567890ABCDEF0123456789ABCD"
+    assert creds.company_id == "CO-TEST-COMPANY-ID"
     assert "additional_info.projectedProductContext" in creds.scopes
 
 

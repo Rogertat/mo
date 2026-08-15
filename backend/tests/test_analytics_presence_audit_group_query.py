@@ -14,7 +14,7 @@ from db.query.analytics_presence_queries import (
 
 
 def test_group_lookup_query_uses_narrow_columns_and_limit():
-    group_key = "d79ef108ff28400b85cb6c8363ca2122"
+    group_key = "test-audit-group-key"
     statement = (
         select(AnalyticsPresenceAuditDB)
         .options(analytics_presence_audit_group_lookup_options())

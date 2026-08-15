@@ -2,12 +2,40 @@
 """
 Configuration Generator Utility
 Extracts and restructures frontend data to update config_example.py
+
+Adobe credentials are read from the request payload first, then from env
+(ADOBE_CLIENT_ID, ADOBE_CLIENT_SECRET, ADOBE_API_KEY, ADOBE_IMS_ORG,
+ADOBE_COMPANY_ID). No secrets are hardcoded.
 """
 
 import json
 import os
 from datetime import datetime
+from pathlib import Path
 from typing import Dict, Any, List
+
+try:
+    from dotenv import load_dotenv
+
+    load_dotenv(Path(__file__).resolve().parents[1] / ".env")
+except Exception:
+    pass
+
+
+def _from_payload_or_env(
+    frontend_data: Dict[str, Any],
+    key: str,
+    *env_names: str,
+    default: str = "",
+) -> str:
+    raw = frontend_data.get(key)
+    if raw is not None and str(raw).strip():
+        return raw
+    for name in env_names:
+        env = (os.getenv(name) or "").strip()
+        if env:
+            return env
+    return default
 
 def extract_project_complete_details(frontend_data: Dict[str, Any]) -> Dict[str, Any]:
     """
@@ -27,14 +55,24 @@ def extract_autotag_form_data(frontend_data: Dict[str, Any]) -> Dict[str, Any]:
     """
     return {
         # Adobe API Credentials (Step 1)
-        "client_id": frontend_data.get("client_id", os.getenv("ADOBE_CLIENT_ID_CONFIG_GEN")),
-        "client_secret": frontend_data.get("client_secret", "p8e-gFEJ3oP4Rcr4YnkYwMI3usR1BxG-fQDB"),
+        "client_id": _from_payload_or_env(
+            frontend_data, "client_id", "ADOBE_CLIENT_ID", "ADOBE_API_KEY"
+        ),
+        "client_secret": _from_payload_or_env(
+            frontend_data, "client_secret", "ADOBE_CLIENT_SECRET"
+        ),
         "scope": frontend_data.get("scope", "AdobeID,openid,read_organizations,additional_info.job_function,additional_info.projectedProductContext,additional_info.roles"),
-        "access_token": frontend_data.get("access_token", "your_access_token_here"),
+        "access_token": _from_payload_or_env(
+            frontend_data, "access_token", "ADOBE_ACCESS_TOKEN"
+        ),
         
         # Adobe Organization Details
-        "organization_id": frontend_data.get("organization_id", "71A2F92C57DB73627F000101@AdobeOrg"),
-        "company_id": frontend_data.get("company_id", "COb1810b6d6b6e44b396ec27f59817a292"),
+        "organization_id": _from_payload_or_env(
+            frontend_data, "organization_id", "ADOBE_IMS_ORG"
+        ),
+        "company_id": _from_payload_or_env(
+            frontend_data, "company_id", "ADOBE_COMPANY_ID"
+        ),
         "ims": frontend_data.get("ims", "ims-na1.adobelogin.com"),
         
         # Property Configuration (Step 2)
@@ -64,9 +102,15 @@ def extract_autotag_form_data(frontend_data: Dict[str, Any]) -> Dict[str, Any]:
         "datalayer_extension_id": frontend_data.get("datalayer_extension_id"),
         
         # Legacy fields for backward compatibility
-        "api_key": frontend_data.get("client_id", "e6658088e43947e1a735fb03d55a22bc"),
-        "ims_org": frontend_data.get("organization_id", "71A2F92C57DB73627F000101@AdobeOrg"),
-        "technical_account_id": frontend_data.get("technical_account_id", "your_technical_account_id_here"),
+        "api_key": _from_payload_or_env(
+            frontend_data, "client_id", "ADOBE_CLIENT_ID", "ADOBE_API_KEY"
+        ),
+        "ims_org": _from_payload_or_env(
+            frontend_data, "organization_id", "ADOBE_IMS_ORG"
+        ),
+        "technical_account_id": _from_payload_or_env(
+            frontend_data, "technical_account_id", "ADOBE_TECHNICAL_ACCOUNT_ID"
+        ),
         "scopes": frontend_data.get("scope", "AdobeID,openid,read_organizations,additional_info.job_function,additional_info.projectedProductContext,additional_info.roles")
     }
 
@@ -175,13 +219,13 @@ def example_autotag_form_data():
     Example of autotag form data from frontend
     """
     return {
-        "client_id": "e6658088e43947e1a735fb03d55a22bc",
-        "client_secret": "p8e-gFEJ3oP4Rcr4YnkYwMI3usR1BxG-fQDB",
+        "client_id": (os.getenv("ADOBE_CLIENT_ID") or os.getenv("ADOBE_API_KEY") or "").strip(),
+        "client_secret": (os.getenv("ADOBE_CLIENT_SECRET") or "").strip(),
         "scope": "AdobeID,openid,read_organizations,additional_info.job_function,additional_info.projectedProductContext,additional_info.roles",
-        "organization_id": "71A2F92C57DB73627F000101@AdobeOrg",
-        "company_id": "COb1810b6d6b6e44b396ec27f59817a292",
+        "organization_id": (os.getenv("ADOBE_IMS_ORG") or "").strip(),
+        "company_id": (os.getenv("ADOBE_COMPANY_ID") or "").strip(),
         "property_name": "01|demo.xerago.com|web",
-        "property_id": "PR123456789",
+        "property_id": (os.getenv("ADOBE_PROPERTY_ID") or "PR123456789").strip(),
         "domain": "demo.xerago.com",
         "report_suite_dev": "rs-dev-123456",
         "report_suite_staging": "rs-staging-123456",
