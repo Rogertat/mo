@@ -1,6 +1,0 @@
-2025-10-10 20:06:04,163 - audit_acc16685-5e15-4397-96d5-9a2694fc3a82 - INFO - Starting analytics presence audit | Data: {"url": "xerago.com", "project_id": 551, "audit_session_id": "acc16685-5e15-4397-96d5-9a2694fc3a82"}
-2025-10-10 20:06:04,168 - audit_acc16685-5e15-4397-96d5-9a2694fc3a82 - ERROR - Failed to import analytics presence audit module: No module named 'analytics_presence_audit'
-2025-10-10 20:06:04,171 - audit_acc16685-5e15-4397-96d5-9a2694fc3a82 - INFO - Creating mock audit results for testing
-2025-10-10 20:06:04,173 - audit_acc16685-5e15-4397-96d5-9a2694fc3a82 - INFO - Saving audit results to database
-2025-10-10 20:06:04,196 - audit_acc16685-5e15-4397-96d5-9a2694fc3a82 - INFO - SUCCESS: Created audit record with ID: 2
-2025-10-10 20:06:04,209 - audit_acc16685-5e15-4397-96d5-9a2694fc3a82 - INFO - SUCCESS: Saved 7 scenario records

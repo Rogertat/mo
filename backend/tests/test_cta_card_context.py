@@ -1,6 +1,6 @@
 """Tests for CTA card-context dedupe and display labels."""
 
-from services.advanced_analytics_audit_engine import (
+from core.audit.engines.launch import (
     cap_book_appointment_cta_candidates,
     cta_display_label,
     cta_dedupe_key,
@@ -40,6 +40,18 @@ def test_cta_scenario_identity_key_distinguishes_doctors():
     ev1 = 'CTA "Book Appointment | Dr. A" click produced no GA4 event'
     ev2 = 'CTA "Book Appointment | Dr. B" click produced no GA4 event'
     assert cta_scenario_identity_key(ev1) != cta_scenario_identity_key(ev2)
+
+
+def test_cta_scenario_identity_key_distinguishes_repeated_action_labels():
+    ev1 = 'CTA "View Profile" click produced no GA4 event\nSection: "Arun Mehta"'
+    ev2 = 'CTA "View Profile" click produced no GA4 event\nSection: "Priya Nair"'
+    assert cta_scenario_identity_key(ev1) != cta_scenario_identity_key(ev2)
+    assert cta_scenario_identity_key(ev1) == "view profile::arun mehta"
+
+
+def test_cta_scenario_identity_key_display_label_includes_context():
+    ev = 'CTA "View Profile | Arun Mehta" click produced no GA4 event'
+    assert cta_scenario_identity_key(ev) == "view profile | arun mehta"
 
 
 def test_normalize_book_appointment_label():

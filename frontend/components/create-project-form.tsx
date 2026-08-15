@@ -11,13 +11,26 @@ import { ProjectsApi } from "@/lib/api/projects-api"
 import { useEffect, useState, useCallback } from "react"
 import { useNavigate } from "react-router-dom"
 import { useToast } from "@/components/ui/use-toast"
-import { getAnalyticsTools, getIndustries, getPlatforms, getProjects} from "@/app/actions"
+import { getAnalyticsTools, getIndustries, getPlatforms } from "@/app/actions"
 import { ProjectSetupSidebar } from "@/components/project-setup-sidebar"
 import { SmartScanStep } from "@/components/smart-scan-step"
 import { ScanResultStep } from "@/components/scan-result-step"
-import { AuditDepthStep } from "@/components/audit-depth-step"
-import { AuditApiService } from "@/lib/audit-api"
+import { AuditDepthDialog, type AuditDepthConfirmPayload } from "@/components/audit-depth-dialog"
+import {
+  getDetectedTools,
+  persistDetectedAuditTypesForProject,
+  resolveDetectedToolsString,
+} from "@/lib/quick-scan-detected-tools"
+import { AuditApiService, primaryAuditRunSlot, resolveDiscoveryModeForApi } from "@/lib/audit-api"
+import { toBackendAuditType } from "@/lib/audit-platform-ids"
+import { ensureScanUrl } from "@/lib/audit-url-normalize"
 import { saveActiveAuditSession } from "@/lib/active-audit-session"
+import {
+  persistProjectSelectedTool,
+  resolveProjectAnalyticsToolFromSelection,
+} from "@/lib/project-analytics-tool"
+import { useDuplicateProjectToolDialog } from "@/hooks/use-duplicate-project-tool-dialog"
+import { useDiagnoseProjectRollback } from "@/hooks/use-diagnose-project-rollback"
 
 // Form validation schema based on backend requirements
 // const formSchema = z.object({
@@ -45,44 +58,12 @@ const formSchema = z.object({
     .max(100, "Project name must be less than 100 characters")
     .regex(/^[a-zA-Z0-9\s]+$/, "Project name can only contain letters, numbers, and spaces")
     .refine((val) => !/^(\s+|\s+)$/.test(val), "Project name cannot start or end with spaces"),
-  prodUrl: z.string()
-    .min(1, "Domain URL is required")
-    .refine(async (url) => {
-      const key = normalizeProjectUrl(url)
-      if (!key) return false
-      try {
-        const existingProjects = await getProjects()
-        const urlExists = existingProjects.some((p: any) => {
-          const existing = normalizeProjectUrl(p?.project_domain_url || p?.url || "")
-          return existing && existing === key
-        })
-        return !urlExists
-      } catch (error) {
-        console.error("Error validating project URL:", error)
-        // Don't block project creation if validation fetch fails; backend will still enforce uniqueness.
-        return true
-      }
-    }, {
-      message: "A project with this URL already exists. Please use a different URL.",
-    }),
+  prodUrl: z.string().min(1, "Domain URL is required"),
   // platform: z.string().min(1, "Please select a platform"),
   industry: z.string().min(1, "Please select an industry"),
   industryId: z.number().optional(),
   // analyticsTool: z.string().min(1, "Please select an analytics tool"),
 })
-
-function normalizeProjectUrl(input: string): string {
-  let s = String(input || "").trim().toLowerCase()
-  if (!s) return ""
-  s = s.replace(/^https?:\/\//, "")
-  s = s.replace(/^www\./, "")
-  // drop query/hash
-  s = s.split("#")[0]
-  s = s.split("?")[0]
-  // keep only host (strip any path)
-  s = s.split("/")[0]
-  return s.trim()
-}
 
 type ProjectFormValues = z.infer<typeof formSchema>
 
@@ -99,20 +80,54 @@ interface SelectOption {
 export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProjectFormProps) {
   const navigate = useNavigate()
   const { toast } = useToast()
+  const {
+    beginFlow: beginDiagnoseFlow,
+    clearFlow: clearDiagnoseFlow,
+    markFlowCommitted: markDiagnoseFlowCommitted,
+    setDepthDialogOpen,
+    handleDuplicateAcknowledge,
+    handleDepthDialogClose,
+  } = useDiagnoseProjectRollback({
+    onRolledBack: () => {
+      setCreatedProject(null)
+      setScanResults(null)
+      setCurrentStep(1)
+      onProjectCreated?.()
+    },
+  })
+  const { handleConflict: baseHandleConflict, dialog: duplicateProjectDialog } =
+    useDuplicateProjectToolDialog({
+      onAcknowledge: handleDuplicateAcknowledge,
+    })
+  const handleDiagnoseConflict = useCallback(
+    (error: unknown) => baseHandleConflict(error),
+    [baseHandleConflict]
+  )
   const [currentStep, setCurrentStep] = useState(1)
   const [isLoading, setIsLoading] = useState(false)
-  const [createdProject, setCreatedProject] = useState<{ id: number; name: string; url: string } | null>(null)
+  const [createdProject, setCreatedProject] = useState<{
+    id: number
+    name: string
+    url: string
+    analyticsTool?: string
+    detectedTools?: string
+  } | null>(null)
   const [scanResults, setScanResults] = useState<any>(null)
   const [industries, setIndustries] = useState<SelectOption[]>([])
   const [platforms, setPlatforms] = useState<SelectOption[]>([])
   const [analyticsTools, setAnalyticsTools] = useState<SelectOption[]>([])
   const [isAdminUser, setIsAdminUser] = useState(false)
+  const [showAuditDepthDialog, setShowAuditDepthDialog] = useState(false)
+
+  useEffect(() => {
+    setDepthDialogOpen(showAuditDepthDialog)
+  }, [showAuditDepthDialog, setDepthDialogOpen])
 
   useEffect(() => {
     try {
-      const rawUser = sessionStorage.getItem("user") || localStorage.getItem("user")
+      const rawUser = sessionStorage.getItem("user") ?? localStorage.getItem("user")
       const parsed = rawUser ? (JSON.parse(rawUser) as { role?: string }) : null
-      setIsAdminUser(String(parsed?.role || "").toLowerCase() === "admin")
+      setIsAdminUser(String(parsed?.role ?? "").toLowerCase() === "admin")
     } catch {
       setIsAdminUser(false)
     }
@@ -130,9 +145,9 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
             getPlatforms(),
             getAnalyticsTools()
         ]);
-        setIndustries(fetchedIndustries || []);
-        setPlatforms(fetchedPlatforms || []);
-        setAnalyticsTools(fetchedAnalyticsTools || []);
+        setIndustries(fetchedIndustries ?? []);
+        setPlatforms(fetchedPlatforms ?? []);
+        setAnalyticsTools(fetchedAnalyticsTools ?? []);
       } catch (error) {
         console.error("Failed to fetch form data:", error)
         toast({
@@ -174,6 +189,7 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
         name: project.name ?? project.project_name ?? values.projectName,
         url: project.project_domain_url || values.prodUrl,
       })
+      beginDiagnoseFlow(project.id)
       toast({
         title: "Success!",
         description: "Project created successfully.",
@@ -199,12 +215,41 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
   const handleSmartScanComplete = useCallback((results: any) => {
     // Store scan results
     setScanResults(results)
+    // Persist what the scan detected so the dashboard tables reflect it (the home-page
+    // diagnose flow does the same; without this the wizard path never stores detected tools).
+    const projectId = createdProject?.id
+    if (projectId) {
+      persistDetectedAuditTypesForProject(projectId, results)
+      const detectedToolsString = resolveDetectedToolsString(results)
+      setCreatedProject((prev) => (prev ? { ...prev, detectedTools: detectedToolsString } : prev))
+      ProjectsApi.updateProject(projectId, { detectedTools: detectedToolsString }).catch(
+        (error) => {
+          console.warn("Failed to persist detected analytics tools:", error)
+        }
+      )
+    }
     // Move to step 3 (Scan Result)
     setCurrentStep(3)
-  }, []) // Empty deps since it only uses setState functions
+  }, [createdProject?.id])
+
+  const handleToolSelected = useCallback(
+    async (tool: string) => {
+      if (!createdProject?.id) return
+      try {
+        await persistProjectSelectedTool(createdProject.id, tool)
+        setCreatedProject((prev) => (prev ? { ...prev, analyticsTool: tool } : prev))
+        onProjectCreated?.()
+      } catch (error) {
+        if (handleDiagnoseConflict(error)) {
+          throw error
+        }
+        throw error
+      }
+    },
+    [createdProject?.id, onProjectCreated, handleDiagnoseConflict]
+  )
 
   const handleRunAudit = () => {
-    // Validate project exists
     if (!createdProject) {
       toast({
         title: "Error",
@@ -213,12 +258,25 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
       })
       return
     }
-    
-    // Directly start focused audit (25 pages)
-    void handleAuditDepthConfirm("25")
+
+    if (!isAdminUser) {
+      void handleAuditDepthConfirm({
+        depth: "25",
+        scanType: "page_scan",
+        auditType: "adobe_launch",
+        interactionScope: [],
+        showInfrastructureIssues: false,
+      })
+      return
+    }
+
+    setShowAuditDepthDialog(true)
   }
 
-  const handleAuditDepthConfirm = async (depth: string) => {
+  const handleAuditDepthConfirm = async (
+    payload: AuditDepthConfirmPayload
+  ): Promise<boolean> => {
+    markDiagnoseFlowCommitted()
     // Validate inputs
     if (!createdProject) {
       toast({
@@ -226,42 +284,78 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
         description: "Project information is missing. Please try again.",
         variant: "destructive",
       })
-      return
+      return false
     }
 
     // Validate depth
-    const cleanDepth = String(depth).trim()
+    const cleanDepth =
+      payload.depth === "manual_entry" ? "single" : String(payload.depth).trim()
     if (!cleanDepth) {
       toast({
         title: "Error",
-        description: "Please select an audit depth.",
+        description: "Please select a scan type.",
         variant: "destructive",
       })
-      return
+      return false
     }
 
     // Prevent multiple submissions
     if (isLoading) {
-      return
+      return false
     }
 
     setIsLoading(true)
     try {
-      // Prepare the audit URL - add https:// if not present
-      let auditUrl = createdProject.url
-      if (!auditUrl.startsWith('http://') && !auditUrl.startsWith('https://')) {
-        auditUrl = `https://${auditUrl}`
+      const analyticsTool = resolveProjectAnalyticsToolFromSelection({
+        selectedToolIds: payload.selectedToolIds,
+        auditType: payload.auditType,
+      })
+      if (analyticsTool) {
+        try {
+          await persistProjectSelectedTool(createdProject.id, analyticsTool)
+          setCreatedProject((prev) => (prev ? { ...prev, analyticsTool } : prev))
+          onProjectCreated?.()
+        } catch (toolError) {
+          if (handleDiagnoseConflict(toolError)) {
+            setIsLoading(false)
+            return false
+          }
+          console.warn("Failed to persist selected analytics tool:", toolError)
+        }
       }
+
+      const cleanAuditType = toBackendAuditType(payload.auditType)
+      const discoveryMode = resolveDiscoveryModeForApi(payload.discoveryMode)
+
+      const auditUrl = ensureScanUrl(createdProject.url)
 
       // Start the audit
       const result = await AuditApiService.runAnalyticsPresenceAudit({
         project_id: createdProject.id,
         url: auditUrl,
+        ...(payload.urls && payload.urls.length > 0 ? { urls: payload.urls } : {}),
         enable_proxy_rotation: true,
         max_concurrent: 3,
         audit_depth: cleanDepth,
-        audit_type: "launch",
+        audit_types: [cleanAuditType],
+        ...(payload.interactionScope.length > 0
+          ? {
+              interaction_scope: payload.interactionScope,
+              show_infrastructure_issues: payload.showInfrastructureIssues,
+            }
+          : {}),
+        interaction_scope_mode:
+          payload.interactionScopeMode === "tier" ? "tier" : "default",
+        ...(payload.interactionScopeMode === "tier"
+          ? {
+              interaction_scope_tier_keys: payload.interactionScopeTierKeys,
+              interaction_scope_by_tier: payload.interactionScopeByTier,
+            }
+          : {}),
+        discovery_mode: discoveryMode,
+        scan_type: payload.scanType,
       })
+      const primary = primaryAuditRunSlot(result)
 
       // Show success message
       toast({
@@ -269,15 +363,20 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
         description: "Your audit has been started successfully. Redirecting...",
       })
 
-      if (result.audit_session_id) {
+      if (primary.audit_session_id) {
         saveActiveAuditSession({
-          auditSessionId: result.audit_session_id,
-          auditId: result.audit_id ?? null,
+          auditSessionId: primary.audit_session_id,
+          auditId: primary.audit_id ?? null,
           projectId: createdProject.id,
           auditDepth: cleanDepth,
-          auditType: "launch",
+          auditType: cleanAuditType,
+          interactionScope: payload.interactionScope.length > 0 ? payload.interactionScope : undefined,
+          showInfrastructureIssues: payload.showInfrastructureIssues,
         })
       }
+
+      setShowAuditDepthDialog(false)
+      clearDiagnoseFlow()
 
       // Small delay to show toast, then close modal and redirect
       setTimeout(() => {
@@ -285,24 +384,21 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
         onSuccess()
         
         // Redirect to audit page with all necessary parameters
-        const auditPageUrl = `/audit?fromNewTab=true&projectId=${createdProject.id}&auditId=${result.audit_id ?? ''}&auditSessionId=${result.audit_session_id ?? ''}&auditDepth=${encodeURIComponent(cleanDepth)}&auditType=${encodeURIComponent("launch")}`
+        const auditPageUrl = `/audit?fromNewTab=true&projectId=${createdProject.id}&auditId=${primary.audit_id ?? ''}&auditSessionId=${primary.audit_session_id ?? ''}&auditDepth=${encodeURIComponent(cleanDepth)}&auditType=${encodeURIComponent(cleanAuditType)}`
         navigate(auditPageUrl)
       }, 500)
+      return true
     } catch (error: any) {
       console.error("Failed to start audit:", error)
-      const errorMessage = error?.message || error?.response?.data?.detail || "Unknown error occurred"
+      const errorMessage = error?.message ?? error?.response?.data?.detail ?? "Unknown error occurred"
       toast({
         title: "Error",
         description: `Failed to start audit: ${errorMessage}. Please try again.`,
         variant: "destructive",
       })
       setIsLoading(false)
+      return false
     }
-  }
-
-  const handleAuditDepthCancel = () => {
-    // Go back to step 3
-    setCurrentStep(3)
   }
 
   const handleUrlListAudit = () => {
@@ -327,7 +423,7 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
   return (
     <div className="flex h-full overflow-hidden">
       <div className="w-80 flex-shrink-0 border-r border-border">
-        <ProjectSetupSidebar currentStep={currentStep === 4 ? 3 : currentStep} />
+        <ProjectSetupSidebar currentStep={currentStep} />
       </div>
       {currentStep === 1 && (
         <div className="flex-1 bg-white p-8 overflow-hidden">
@@ -351,7 +447,7 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
                   <div className="flex justify-between items-center">
                     <FormMessage className="absolute left-0 top-full mt-1 text-xs" />
                     <span className="text-xs text-muted-foreground">
-                      {field.value?.length || 0}/100
+                      {field.value?.length ?? 0}/100
                     </span>
                   </div>
                 </FormItem>
@@ -481,7 +577,7 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
           onComplete={handleSmartScanComplete}
         />
       )}
-      {currentStep === 3 && (
+      {currentStep === 3 && createdProject && (
         <ScanResultStep 
           scanResults={scanResults}
           onRunAudit={handleRunAudit}
@@ -489,16 +585,36 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
           hideUrlListAudit={true}
           isAdminUser={isAdminUser}
           onStartWithKpi={handleStartWithKpi}
+          projectId={createdProject.id}
+          onToolSelected={handleToolSelected}
         />
       )}
-      {currentStep === 4 && createdProject && (
-        <AuditDepthStep
-          projectName={createdProject.name}
+      {createdProject && showAuditDepthDialog ? (
+        <AuditDepthDialog
+          variant="inline"
+          open={showAuditDepthDialog}
+          onClose={() => {
+            setShowAuditDepthDialog(false)
+            handleDepthDialogClose()
+          }}
           onConfirm={handleAuditDepthConfirm}
-          onCancel={handleAuditDepthCancel}
-          isLoading={isLoading}
+          projectName={createdProject.name}
+          projectId={createdProject.id}
+          defaultAuditType="adobe_launch"
+          detectedToolsRaw={
+            scanResults
+              ? getDetectedTools(scanResults).tools.map((tool) => tool.label).join(", ")
+              : undefined
+          }
+          startStep={1}
+          skipReviewStep
+          baseUrl={createdProject.url}
+          allowAnyDomain={isAdminUser}
+          maxManualUrls={100}
+          preselectDetectedTools
         />
-      )}
+      ) : null}
+      {duplicateProjectDialog}
     </div>
   )
 }

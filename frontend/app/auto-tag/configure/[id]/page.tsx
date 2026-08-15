@@ -4,8 +4,7 @@ import { useEffect, useState } from "react";
 import { getProjectById } from "@/app/actions";
 import { Button } from "@/components/ui/button";
 import { ArrowLeft } from "lucide-react";
-import { Link } from "react-router-dom";
-import { useParams, useNavigate } from "react-router-dom";
+import { Link, useParams, useNavigate } from "react-router-dom";
 import { AutoTagConfigureForm } from "@/components/auto-tag-configure-form";
 
 /**

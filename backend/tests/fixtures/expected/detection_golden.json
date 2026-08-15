@@ -1,0 +1,100 @@
+{
+  "version": 1,
+  "description": "Phase 7 detection regression golden — hermetic expectations for Phases 0–6.",
+  "beacons": {
+    "launch_post_click": {
+      "platform": "launch",
+      "is_click": true,
+      "is_page_view": false,
+      "is_scroll": false
+    },
+    "launch_get_pageview": {
+      "platform": "launch",
+      "is_click": false,
+      "is_page_view": true,
+      "is_scroll": false
+    },
+    "launch_post_pageview": {
+      "platform": "launch",
+      "is_click": false,
+      "is_page_view": true,
+      "is_scroll": false
+    },
+    "aep_interact_identity": {
+      "platform": "aep_websdk",
+      "is_click": false,
+      "is_page_view": false,
+      "pick_as_click": false,
+      "pick_as_any": false
+    },
+    "aep_interact_linkclick": {
+      "platform": "aep_websdk",
+      "is_click": true,
+      "is_page_view": false
+    }
+  },
+  "elements": {
+    "true_hover_dropdown": {
+      "classification_key": "hover_dropdown",
+      "min_confidence": 0.9,
+      "signals_rule_present": true
+    },
+    "cta_bootstrap_dropdown_toggle": {
+      "classification_key": "button_click",
+      "min_confidence": 0.8
+    },
+    "logo_link": {
+      "classification_key": "logo_home",
+      "min_confidence": 0.8
+    },
+    "search_box": {
+      "classification_key": "search",
+      "min_confidence": 0.8
+    },
+    "hamburger_menu_toggle": {
+      "classification_key": "hover_dropdown",
+      "skip_in_cta_prober": true
+    }
+  },
+  "pages": {
+    "page_post_beacon.html": {
+      "platform": "launch",
+      "evidence_beacon_kind": "click",
+      "markers": ["pe=lnk_o", "/b/ss/"]
+    },
+    "page_click_delayed_beacon_dest.html": {
+      "platform": "launch",
+      "evidence_beacon_kind": "click",
+      "delayed_click_after_page_view": true,
+      "delay_ms": 400
+    },
+    "page_consent_gated.html": {
+      "cmp_vendor": "OneTrust",
+      "accept_without_beacon_status": "WARN",
+      "blocked_reason": "consent",
+      "accept_with_beacon_status": "PASS"
+    },
+    "page_spa_route.html": {
+      "route_hook_markers": ["__cdpAuditRouteChanges", "history.pushState"]
+    },
+    "page_simple_static.html": {
+      "platform": "launch",
+      "immediate_page_view": true,
+      "markers": ["pageName=simple%3Ahome", "/b/ss/"]
+    },
+    "page_cms_like.html": {
+      "cmp_vendor": "CookieYes",
+      "accept_selector": "#cky-btn-accept",
+      "accept_without_beacon_status": "WARN",
+      "blocked_reason": "consent",
+      "accepted_without_beacon_blocked_reason": "delayed_miss",
+      "delay_ms": 2500,
+      "cms_cta_id": "cta-cms"
+    }
+  },
+  "mapping": {
+    "hover_module_infers_hover_kind": true,
+    "unknown_trigger_is_unverifiable": true,
+    "custom_code_scroll_without_tokens_not_mapped": true
+  }
+}

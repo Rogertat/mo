@@ -1,10 +1,9 @@
 "use client"
 
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { toast } from "@/components/ui/use-toast"
 import { ApiClient } from "@/lib/api-config"
 import { ProjectPagination } from "@/components/project-pagination"
@@ -40,28 +39,9 @@ export interface ActivityLogRow {
   actor_email?: string | null
 }
 
-function parseBackendTimestampToDate(iso: string): Date {
-  const raw = String(iso || "").trim()
-  // If backend sends naive ISO (no timezone), treat it as UTC.
-  const hasTz = /([zZ]|[+-]\\d{2}:\\d{2})$/.test(raw)
-  return new Date(hasTz ? raw : `${raw}Z`)
-}
+import { useRegionalTime } from "@/context/regional-time-context"
 
-function formatActivityTimestamp(iso: string): string {
-  const d = parseBackendTimestampToDate(iso)
-  if (Number.isNaN(d.getTime())) return "—"
-  return new Intl.DateTimeFormat("en-GB", {
-    timeZone: "Asia/Kolkata",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  }).format(d)
-}
-
-function CategoryIcon({ category }: { category: ActivityCategory }) {
+function CategoryIcon({ category }: Readonly<{ category: ActivityCategory }>) {
   const wrap = "h-9 w-9 rounded-full border bg-muted/40 flex items-center justify-center shrink-0"
   switch (category) {
     case "auth":
@@ -112,30 +92,26 @@ function CategoryIcon({ category }: { category: ActivityCategory }) {
 }
 
 export function SettingsActivityLog() {
+  const { formatDateTime } = useRegionalTime()
   const [rows, setRows] = useState<ActivityLogRow[]>([])
   const [isLoading, setIsLoading] = useState(false)
   const [isExporting, setIsExporting] = useState(false)
   const [activitySearch, setActivitySearch] = useState("")
+  const [debouncedSearch, setDebouncedSearch] = useState("")
   const [categoryFilter, setCategoryFilter] = useState<ActivityCategory | "all">("all")
   const [currentPage, setCurrentPage] = useState(1)
   const [pageSize, setPageSize] = useState(10)
+  const [totalCount, setTotalCount] = useState(0)
+  const [totalPages, setTotalPages] = useState(1)
 
-  const filtered = useMemo(() => {
-    const q = activitySearch.trim().toLowerCase()
-    return rows.filter((r) => {
-      const catOk = categoryFilter === "all" || r.category === categoryFilter
-      if (!catOk) return false
-      if (!q) return true
-      const detailsStr = JSON.stringify(r.details).toLowerCase()
-      return r.description.toLowerCase().includes(q) || detailsStr.includes(q)
-    })
-  }, [rows, activitySearch, categoryFilter])
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebouncedSearch(activitySearch.trim()), 300)
+    return () => window.clearTimeout(timer)
+  }, [activitySearch])
 
-  const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize))
-  const paginatedRows = useMemo(() => {
-    const start = (currentPage - 1) * pageSize
-    return filtered.slice(start, start + pageSize)
-  }, [filtered, currentPage, pageSize])
+  useEffect(() => {
+    setCurrentPage(1)
+  }, [debouncedSearch, categoryFilter, pageSize])
 
   const handleRefresh = () => {
     void fetchActivities()
@@ -156,22 +132,29 @@ export function SettingsActivityLog() {
     const batchSize = 500
     const maxRows = 20000
     const allRows: ActivityLogRow[] = []
-    let skip = 0
+    let page = 1
 
     while (allRows.length < maxRows) {
-      const res = await ApiClient.get<{ activities?: any[] }>("/activity", {
+      const res = await ApiClient.get<{
+        activities?: any[]
+        count?: number
+        page?: number
+        page_size?: number
+        total_pages?: number
+      }>("/activity", {
         category: categoryFilter,
-        search: activitySearch || undefined,
-        skip,
-        limit: batchSize,
+        search: debouncedSearch || undefined,
+        page,
+        page_size: batchSize,
       })
 
       const activities = Array.isArray(res?.activities) ? res.activities : []
       if (activities.length === 0) break
 
       allRows.push(...mapActivities(activities))
-      if (activities.length < batchSize) break
-      skip += activities.length
+      const pages = Number(res?.total_pages ?? 1)
+      if (page >= pages || activities.length < batchSize) break
+      page += 1
     }
 
     return allRows
@@ -230,15 +213,23 @@ export function SettingsActivityLog() {
   const fetchActivities = async () => {
     setIsLoading(true)
     try {
-      const res = await ApiClient.get<{ activities?: any[] }>("/activity", {
+      const res = await ApiClient.get<{
+        activities?: any[]
+        count?: number
+        page?: number
+        page_size?: number
+        total_pages?: number
+      }>("/activity", {
         category: categoryFilter,
-        search: activitySearch || undefined,
-        skip: 0,
-        limit: 200,
+        search: debouncedSearch || undefined,
+        page: currentPage,
+        page_size: pageSize,
       })
       const activities = Array.isArray(res?.activities) ? res.activities : []
-      const mapped: ActivityLogRow[] = mapActivities(activities)
-      setRows(mapped)
+      setRows(mapActivities(activities))
+      const count = Number(res?.count ?? activities.length)
+      setTotalCount(count)
+      setTotalPages(Number(res?.total_pages) || Math.max(1, Math.ceil(count / pageSize)))
     } catch (e: any) {
       toast({
         title: "Failed to load activities",
@@ -253,109 +244,131 @@ export function SettingsActivityLog() {
   useEffect(() => {
     void fetchActivities()
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  }, [currentPage, pageSize, debouncedSearch, categoryFilter])
 
-  useEffect(() => {
-    setCurrentPage(1)
-  }, [activitySearch, categoryFilter, pageSize])
-
-  useEffect(() => {
-    if (currentPage > totalPages) {
-      setCurrentPage(totalPages)
-    }
-  }, [currentPage, totalPages])
+  const paginatedRows = rows
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
-        <div className="space-y-1 max-w-2xl">
-          <h3 className="text-2xl font-semibold tracking-tight">Activity Log</h3>
-          <p className="text-sm text-muted-foreground">
-            View actions performed by your account. Export logs for compliance audits. Live data will appear here when
-            the activity API is connected.
+    <div className="space-y-4">
+      <div className="relative z-20 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+        <div className="max-w-2xl space-y-1">
+          <h3 className="text-base font-semibold text-[#202124]">Activity Log</h3>
+          <p className="text-sm text-[#5F6368]">
+            View actions performed by your account and export logs for compliance audits.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2 shrink-0">
-          <Button type="button" variant="outline" className="h-10" onClick={() => void handleExport()} disabled={isExporting}>
-            <Download className="h-4 w-4 mr-2" />
+          <div className="relative min-w-[200px] flex-1 sm:w-[280px] sm:flex-none">
+            <Search
+              className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#9AA0A6]"
+              strokeWidth={1.5}
+            />
+            <Input
+              type="search"
+              className="h-10 w-full rounded-md border-[#E5E7EB] bg-white pl-9 text-[13px] shadow-none placeholder:text-[#9AA0A6] focus-visible:ring-1 focus-visible:ring-primary/20"
+              placeholder="Search activities..."
+              value={activitySearch}
+              onChange={(e) => setActivitySearch(e.target.value)}
+            />
+          </div>
+          <Select value={categoryFilter} onValueChange={(v) => setCategoryFilter(v as ActivityCategory | "all")}>
+            <SelectTrigger className="h-10 w-full rounded-md border-[#E5E7EB] bg-white shadow-none md:w-[200px]">
+              <SelectValue placeholder="All Activities" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">All Activities</SelectItem>
+              <SelectItem value="auth">Login</SelectItem>
+              <SelectItem value="project">Project</SelectItem>
+              <SelectItem value="user">User management</SelectItem>
+              <SelectItem value="audit">Audit</SelectItem>
+              <SelectItem value="deploy">Deploy</SelectItem>
+              <SelectItem value="validate">Validate</SelectItem>
+              <SelectItem value="integration">Integration</SelectItem>
+            </SelectContent>
+          </Select>
+          <Button
+            type="button"
+            variant="outline"
+            className="h-10 rounded-md border-[#E5E7EB] shadow-none"
+            onClick={() => void handleExport()}
+            disabled={isExporting}
+          >
+            <Download className="mr-2 h-4 w-4" />
             {isExporting ? "Exporting..." : "Export"}
           </Button>
-          <Button type="button" variant="outline" className="h-10" onClick={handleRefresh}>
-            <RefreshCw className="h-4 w-4 mr-2" />
+          <Button
+            type="button"
+            variant="outline"
+            className="h-10 rounded-md border-[#E5E7EB] shadow-none"
+            onClick={handleRefresh}
+          >
+            <RefreshCw className="mr-2 h-4 w-4" />
             {isLoading ? "Refreshing..." : "Refresh"}
           </Button>
         </div>
       </div>
 
-      <div className="flex flex-col md:flex-row md:items-center gap-3">
-        <div className="relative w-full md:flex-1">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-          <Input
-            className="pl-9"
-            placeholder="Search activities..."
-            value={activitySearch}
-            onChange={(e) => setActivitySearch(e.target.value)}
-          />
-        </div>
-        <Select value={categoryFilter} onValueChange={(v) => setCategoryFilter(v as ActivityCategory | "all")}>
-          <SelectTrigger className="w-full md:w-[200px]">
-            <SelectValue placeholder="All Activities" />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">All Activities</SelectItem>
-            <SelectItem value="auth">Login</SelectItem>
-            <SelectItem value="project">Project</SelectItem>
-            <SelectItem value="user">User management</SelectItem>
-            <SelectItem value="audit">Audit</SelectItem>
-            <SelectItem value="deploy">Deploy</SelectItem>
-            <SelectItem value="validate">Validate</SelectItem>
-            <SelectItem value="integration">Integration</SelectItem>
-          </SelectContent>
-        </Select>
-      </div>
-
-      <div className="rounded-md border overflow-hidden">
-        <Table>
-          <TableHeader>
-            <TableRow className="bg-muted/30 hover:bg-muted/30">
-              <TableHead className="w-[72px]">ACTION</TableHead>
-              <TableHead>DESCRIPTION</TableHead>
-              <TableHead className="min-w-[200px]">DETAILS</TableHead>
-              <TableHead className="w-[140px] text-right">TIMESTAMP</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {filtered.length === 0 ? (
-              <TableRow>
-                <TableCell colSpan={4} className="h-24 text-center text-muted-foreground">
+      <div className="relative z-0 w-full overflow-x-auto rounded-lg border border-[#E5E7EB] bg-white">
+        <table className="w-full min-w-[720px] border-collapse">
+          <thead>
+            <tr className="bg-[#F3F4F6]">
+              <th className="w-[72px] border-b border-[#E5E7EB] px-4 py-3.5 text-left align-middle text-[14px] font-bold text-black">
+                Action
+              </th>
+              <th className="border-b border-[#E5E7EB] px-4 py-3.5 text-left align-middle text-[14px] font-bold text-black">
+                Description
+              </th>
+              <th className="min-w-[200px] border-b border-[#E5E7EB] px-4 py-3.5 text-left align-middle text-[14px] font-bold text-black">
+                Details
+              </th>
+              <th className="w-[140px] border-b border-[#E5E7EB] px-4 py-3.5 text-right align-middle text-[14px] font-bold text-black">
+                Timestamp
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {totalCount === 0 ? (
+              <tr className="bg-white">
+                <td
+                  colSpan={4}
+                  className="border-b border-[#E5E7EB] px-4 py-8 text-center align-middle text-sm text-[#5F6368]"
+                >
                   {isLoading ? "Loading activities..." : "No activities match your filters."}
-                </TableCell>
-              </TableRow>
+                </td>
+              </tr>
             ) : (
               paginatedRows.map((row, i) => (
-                <TableRow key={row.id} className={i % 2 === 1 ? "bg-muted/20" : undefined}>
-                  <TableCell className="align-middle">
+                <tr
+                  key={row.id}
+                  className={[
+                    "group h-12 transition-colors hover:bg-[#F3F4F6]",
+                    i % 2 === 1 ? "bg-[#F9FAFB]" : "bg-white",
+                  ].join(" ")}
+                >
+                  <td className="border-b border-[#E5E7EB] px-4 py-3.5 align-middle text-[14px]">
                     <CategoryIcon category={row.category} />
-                  </TableCell>
-                  <TableCell className="font-medium align-middle">{row.description}</TableCell>
-                  <TableCell className="align-middle">
-                    <pre className="text-xs font-mono text-muted-foreground whitespace-pre-wrap break-all max-w-xl">
+                  </td>
+                  <td className="border-b border-[#E5E7EB] px-4 py-3.5 align-middle text-[14px] font-medium text-[#202124]">
+                    {row.description}
+                  </td>
+                  <td className="border-b border-[#E5E7EB] px-4 py-3.5 align-middle text-[14px]">
+                    <pre className="max-w-xl whitespace-pre-wrap break-all font-mono text-[14px] text-[#5F6368]">
                       {JSON.stringify(row.details)}
                     </pre>
-                  </TableCell>
-                  <TableCell className="text-sm text-muted-foreground text-right align-middle whitespace-nowrap">
-                    {formatActivityTimestamp(row.timestamp)}
-                  </TableCell>
-                </TableRow>
+                  </td>
+                  <td className="whitespace-nowrap border-b border-[#E5E7EB] px-4 py-3.5 text-right align-middle text-[14px] text-[#5F6368]">
+                    {formatDateTime(row.timestamp) || "—"}
+                  </td>
+                </tr>
               ))
             )}
-          </TableBody>
-        </Table>
+          </tbody>
+        </table>
       </div>
       <ProjectPagination
         currentPage={currentPage}
         totalPages={totalPages}
-        totalCount={filtered.length}
+        totalCount={totalCount}
         pageSize={pageSize}
         onPageChange={setCurrentPage}
         onPageSizeChange={setPageSize}

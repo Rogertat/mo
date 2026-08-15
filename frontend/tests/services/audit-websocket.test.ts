@@ -2,18 +2,22 @@
  * Comprehensive tests for AuditWebSocketService
  * Includes unit tests, integration tests, edge cases, and negative test cases
  */
-import { AuditWebSocketService } from '@/services/audit-websocket';
+import { AuditWebSocketService, mapAuditProgressStage } from '@/services/audit-websocket';
 import { AuditApiService } from '@/lib/audit-api';
 
 // Mock dependencies
-jest.mock('@/lib/audit-api');
+jest.mock('@/lib/audit-api', () => ({
+  AuditApiService: {
+    getAuditStatus: jest.fn(),
+  },
+}));
 jest.mock('@/lib/api-config', () => ({
   API_CONFIG: {
     PYTHON_API_URL: 'http://localhost:8000',
   },
 }));
 jest.mock('@/lib/auth', () => ({
-  getApiKey: jest.fn(() => 'test-api-key'),
+  getAuthToken: jest.fn(() => 'test-auth-token'),
 }));
 
 describe('AuditWebSocketService', () => {
@@ -51,13 +55,13 @@ describe('AuditWebSocketService', () => {
         expect.stringContaining(`/ws/audit/${auditSessionId}`)
       );
       expect(globalThis.WebSocket).toHaveBeenCalledWith(
-        expect.stringContaining('api_key=test-api-key')
+        expect.stringContaining('token=test-auth-token')
       );
     });
 
-    test('should connect without API key if not available', () => {
-      const { getApiKey } = require('@/lib/auth');
-      getApiKey.mockReturnValueOnce(null);
+    test('should connect without auth token if not available', () => {
+      const { getAuthToken } = require('@/lib/auth');
+      getAuthToken.mockReturnValueOnce(null);
 
       const auditSessionId = 'test-session-123';
       service.connect(auditSessionId);
@@ -66,18 +70,29 @@ describe('AuditWebSocketService', () => {
         expect.stringContaining(`/ws/audit/${auditSessionId}`)
       );
       expect(globalThis.WebSocket).toHaveBeenCalledWith(
-        expect.not.stringContaining('api_key=')
+        expect.not.stringContaining('token=')
       );
     });
 
-    test('should disconnect existing connection before connecting new one', () => {
+    test('should reuse existing connection for the same session', () => {
       const disconnectSpy = jest.spyOn(service, 'disconnect');
       const auditSessionId = 'test-session-123';
 
       service.connect(auditSessionId);
       service.connect(auditSessionId);
 
+      expect(globalThis.WebSocket).toHaveBeenCalledTimes(1);
+      expect(disconnectSpy).not.toHaveBeenCalled();
+    });
+
+    test('should disconnect existing connection before connecting a different session', () => {
+      const disconnectSpy = jest.spyOn(service, 'disconnect');
+
+      service.connect('session-a');
+      service.connect('session-b');
+
       expect(disconnectSpy).toHaveBeenCalled();
+      expect(globalThis.WebSocket).toHaveBeenCalledTimes(2);
     });
 
     test('should handle WebSocket creation failure', () => {
@@ -160,6 +175,31 @@ describe('AuditWebSocketService', () => {
         status: 'completed',
         results: {},
       });
+    });
+
+    test('should normalize durable audit_progress messages', () => {
+      const onStatusUpdateCallback = jest.fn();
+      service.onStatusUpdate(onStatusUpdateCallback);
+
+      service.connect('test-session');
+      const messageEvent = {
+        data: JSON.stringify({
+          type: 'audit_progress',
+          state: 'SCANNING_PAGES',
+          page_ledger: { page_count: 12, completed: 7, failed: 1 },
+        }),
+      };
+
+      mockWebSocket.onmessage(messageEvent);
+
+      expect(onStatusUpdateCallback).toHaveBeenCalledWith(
+        expect.objectContaining({
+          current_stage: 'Checking pages',
+          pages_found: 12,
+          pages_checked: 7,
+          pages_needing_retry: 1,
+        })
+      );
     });
 
     test('should handle invalid JSON message', () => {
@@ -246,10 +286,17 @@ describe('AuditWebSocketService', () => {
       );
     });
 
-    test('should handle abnormal closure (code 1006)', () => {
+    test('should handle abnormal closure (code 1006)', async () => {
       const consoleWarnSpy = jest.spyOn(console, 'warn').mockImplementation();
       const onErrorCallback = jest.fn();
+      const onConnectionStatusChangeCallback = jest.fn();
       service.onError(onErrorCallback);
+      service.onConnectionStatusChange(onConnectionStatusChangeCallback);
+
+      (AuditApiService.getAuditStatus as jest.Mock).mockResolvedValue({
+        status: 'RUNNING',
+        progress_percentage: 50,
+      });
 
       service.connect('test-session');
       const closeEvent = {
@@ -260,8 +307,9 @@ describe('AuditWebSocketService', () => {
 
       mockWebSocket.onclose(closeEvent);
 
-      // Should log warning but not show error if polling is available
       expect(consoleWarnSpy).toHaveBeenCalled();
+      expect(onConnectionStatusChangeCallback).toHaveBeenCalledWith('polling');
+      expect(onErrorCallback).not.toHaveBeenCalled();
 
       consoleWarnSpy.mockRestore();
     });
@@ -308,6 +356,7 @@ describe('AuditWebSocketService', () => {
 
       // Wait for polling to start
       jest.advanceTimersByTime(3000);
+      await Promise.resolve();
 
       expect(mockGetAuditStatus).toHaveBeenCalled();
       expect(onStatusUpdateCallback).toHaveBeenCalled();
@@ -329,6 +378,7 @@ describe('AuditWebSocketService', () => {
 
       // Wait for polling
       jest.advanceTimersByTime(3000);
+      await Promise.resolve();
 
       expect(onCompleteCallback).toHaveBeenCalled();
       // Polling should stop after completion
@@ -414,7 +464,7 @@ describe('AuditWebSocketService', () => {
 
       expect(onErrorCallback).toHaveBeenCalledWith(
         expect.objectContaining({
-          type: 'reconnect_failed',
+          type: 'connection_error',
         })
       );
     });
@@ -524,7 +574,7 @@ describe('AuditWebSocketService', () => {
       service.connect('test-session');
       mockWebSocket.onerror(new Event('error'));
 
-      expect(callback).toHaveBeenCalled();
+      expect(callback).not.toHaveBeenCalled();
     });
 
     test('should register onConnectionStatusChange callback', () => {
@@ -539,6 +589,11 @@ describe('AuditWebSocketService', () => {
   });
 
   describe('Edge Cases', () => {
+    test('maps progress stages to plain-language labels', () => {
+      expect(mapAuditProgressStage('DISCOVERING')).toBe('Discovering pages');
+      expect(mapAuditProgressStage('VERIFYING')).toBe('Verifying results');
+    });
+
     test('should handle multiple rapid connections', () => {
       service.connect('session1');
       service.connect('session2');
@@ -649,6 +704,7 @@ describe('AuditWebSocketService', () => {
       // Wait for polling
       jest.advanceTimersByTime(3000);
       jest.advanceTimersByTime(3000);
+      await Promise.resolve();
 
       expect(mockGetAuditStatus).toHaveBeenCalled();
       expect(onStatusUpdateCallback).toHaveBeenCalled();

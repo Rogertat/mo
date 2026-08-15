@@ -1,14 +1,18 @@
 "use client"
 
-import { ScanSearch, CheckCircle2, Loader2 } from "lucide-react"
+import { ScanSearch, CheckCircle2, Loader2, Square } from "lucide-react"
 import { useState, useEffect, useRef, useCallback } from "react"
 import { AuditApiService, QuickScanResponse } from "@/lib/audit-api"
+import { ensureScanUrl } from "@/lib/audit-url-normalize"
 import { useToast } from "@/components/ui/use-toast"
+import { Button } from "@/components/ui/button"
 
 interface SmartScanStepProps {
   readonly projectId: number
   readonly url: string
   readonly onComplete: (results: QuickScanResponse) => void
+  /** Optional: notified when the user stops the scan before completion. */
+  readonly onCancelled?: () => void
 }
 
 type TaskStatus = "pending" | "scanning" | "completed"
@@ -22,11 +26,12 @@ const MAX_RETRY_ATTEMPTS = 3
 const SESSION_WAIT_TIMEOUT = 10000 // Wait up to 10 seconds for session to exist
 const SESSION_WAIT_INTERVAL = 200 // Check every 200ms if session exists
 
-export function SmartScanStep({ projectId, url, onComplete }: SmartScanStepProps) {
+export function SmartScanStep({ projectId, url, onComplete, onCancelled }: SmartScanStepProps) {
   const { toast } = useToast()
 
   const [scanProgress, setScanProgress] = useState(0)
   const [isScanning, setIsScanning] = useState(true)
+  const [isStopping, setIsStopping] = useState(false)
   const [currentActivity, setCurrentActivity] = useState("Initializing...")
   const [tasks, setTasks] = useState<Task[]>([
     { id: 1, name: "Initializing browser...", status: "pending" },
@@ -38,6 +43,7 @@ export function SmartScanStep({ projectId, url, onComplete }: SmartScanStepProps
   const scanSessionIdRef = useRef<string | null>(null)
   const currentProgressRef = useRef<number>(0) // Track current progress to prevent decreases
   const onCompleteRef = useRef(onComplete) // Store latest onComplete callback
+  const onCancelledRef = useRef(onCancelled)
   const pollingStartTimeRef = useRef<number | null>(null) // Track when polling started
   const timeoutIdRef = useRef<NodeJS.Timeout | null>(null) // Track setTimeout for onComplete
   const retryCountRef = useRef<number>(0) // Track consecutive errors
@@ -48,6 +54,10 @@ export function SmartScanStep({ projectId, url, onComplete }: SmartScanStepProps
   useEffect(() => {
     onCompleteRef.current = onComplete
   }, [onComplete])
+
+  useEffect(() => {
+    onCancelledRef.current = onCancelled
+  }, [onCancelled])
 
   // Reset state function
   const resetState = useCallback(() => {
@@ -129,6 +139,33 @@ export function SmartScanStep({ projectId, url, onComplete }: SmartScanStepProps
     })
   }, [url, toast, stopProgressPolling])
 
+  const handleStopScan = useCallback(async () => {
+    if (isStopping) return
+    setIsStopping(true)
+    stopProgressPolling()
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort()
+    }
+    const sessionId = scanSessionIdRef.current
+    try {
+      if (sessionId) {
+        await AuditApiService.cancelQuickScan(sessionId)
+      }
+    } catch (error) {
+      console.warn("Failed to cancel smart scan:", error)
+    } finally {
+      setIsScanning(false)
+      setIsStopping(false)
+      isScanningRef.current = false
+      setCurrentActivity("Scan cancelled")
+      toast({
+        title: "Quick Scan stopped",
+        description: "The scan was cancelled before it completed.",
+      })
+      onCancelledRef.current?.()
+    }
+  }, [isStopping, stopProgressPolling, toast])
+
   useEffect(() => {
     // Reset state when starting new scan
     resetState()
@@ -155,11 +192,7 @@ export function SmartScanStep({ projectId, url, onComplete }: SmartScanStepProps
       isScanningRef.current = true
 
       try {
-        // Ensure URL has protocol
-        let scanUrl = url.trim()
-        if (!scanUrl.startsWith('http://') && !scanUrl.startsWith('https://')) {
-          scanUrl = `https://${scanUrl}`
-        }
+        const scanUrl = ensureScanUrl(url)
 
         // Check if aborted
         if (signal.aborted) return
@@ -242,6 +275,11 @@ export function SmartScanStep({ projectId, url, onComplete }: SmartScanStepProps
           }
           const results = await AuditApiService.getQuickScanResults(scanSessionIdForResults)
           handleScanComplete(results)
+        } else if (status.status === "CANCELLED") {
+          stopProgressPolling()
+          setIsScanning(false)
+          setCurrentActivity("Scan cancelled")
+          onCancelledRef.current?.()
         } else if (status.status === "FAILED") {
           handleScanFailure(status.error ?? "Scan failed unexpectedly")
         }
@@ -446,6 +484,20 @@ export function SmartScanStep({ projectId, url, onComplete }: SmartScanStepProps
               <p className="text-xs text-gray-500 mt-1">{currentActivity}</p>
             )}
           </div>
+
+          {isScanning ? (
+            <Button
+              type="button"
+              variant="destructive"
+              size="sm"
+              className="mt-4 gap-1.5"
+              disabled={isStopping}
+              onClick={() => handleStopScan().catch(() => {})}
+            >
+              <Square className="h-3.5 w-3.5 fill-current" />
+              {isStopping ? "Stopping..." : "Stop Scan"}
+            </Button>
+          ) : null}
         </div>
 
         <div className="space-y-4">

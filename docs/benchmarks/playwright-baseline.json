@@ -1,0 +1,47 @@
+{
+  "schema_version": "1.0",
+  "status": "pending_capture",
+  "captured_with": "legacy_playwright_runtime",
+  "workloads": [
+    {
+      "workload_label": "page-like-1",
+      "scan_type": "page_scan",
+      "url_count": 1,
+      "required_runs": 3,
+      "runs": []
+    },
+    {
+      "workload_label": "page-like-5",
+      "scan_type": "page_scan",
+      "url_count": 5,
+      "required_runs": 3,
+      "runs": []
+    },
+    {
+      "workload_label": "presence-10-pages",
+      "scan_type": "deep_scan",
+      "page_count": 10,
+      "required_runs": 3,
+      "runs": []
+    },
+    {
+      "workload_label": "presence-50-pages",
+      "scan_type": "deep_scan",
+      "page_count": 50,
+      "required_runs": 3,
+      "runs": []
+    },
+    {
+      "workload_label": "tag-scan-parser-throughput",
+      "scan_type": "tag_scan",
+      "required_runs": 3,
+      "runs": [],
+      "notes": "Fixture-size and parser-throughput target only; no historic runtime baseline exists."
+    }
+  ],
+  "limitations": [
+    "Representative 800-page benchmark site not yet captured.",
+    "40-minute Deep Scan target remains provisional until workload and domain concurrency are approved.",
+    "Values must be recorded without secrets or authenticated customer data."
+  ]
+}

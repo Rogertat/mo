@@ -11,7 +11,7 @@ import tempfile
 import shutil
 import aiofiles
 
-from response_logger import ResponseLogger, ResponseMiddleware
+from middleware.decorators import ResponseLogger, ResponseMiddleware
 
 
 @pytest.fixture
@@ -26,6 +26,12 @@ def temp_log_dir():
 def response_logger(temp_log_dir):
     """Create ResponseLogger instance with temp directory"""
     return ResponseLogger(base_log_dir=str(temp_log_dir))
+
+
+@pytest.fixture(autouse=True)
+def enable_response_logs(monkeypatch):
+    """Response file dumps are off by default; enable for these unit tests."""
+    monkeypatch.setenv("ENABLE_RESPONSE_LOGS", "true")
 
 
 @pytest.fixture

@@ -6,20 +6,40 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
-import { RefreshCw, ArrowLeft, FileDown, ChevronDown, ArrowUpDown, ArrowUp, ArrowDown, Edit } from "lucide-react"
+import { RefreshCw, ArrowLeft, FileDown, ChevronDown, ArrowUpDown, ArrowUp, ArrowDown, Edit, X } from "lucide-react"
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog"
 import { ProjectsApi, Project } from "@/lib/api/projects-api"
-import { AuditApiService } from "@/lib/audit-api"
-import { enrichProjectFromAudits } from "@/lib/audit-project-status"
+import { AuditApiService, primaryAuditRunSlot, resolveDiscoveryModeForApi } from "@/lib/audit-api"
+import { toBackendAuditType } from "@/lib/audit-platform-ids"
+import { enrichProjectFromAudits, isRunningDbStatus } from "@/lib/audit-project-status"
+import { useToast } from "@/components/ui/use-toast"
 import { saveActiveAuditSession } from "@/lib/active-audit-session"
-import { AuditDepthDialog } from "@/components/audit-depth-dialog"
-import { CustomUrlAuditDialog } from "@/components/custom-url-audit-dialog"
+import { AuditDepthDialog, type AuditDepthConfirmPayload } from "@/components/audit-depth-dialog"
+import {
+  persistProjectSelectedTool,
+  resolveProjectAnalyticsToolFromSelection,
+} from "@/lib/project-analytics-tool"
+import { resolveReAuditDialogTypesFromProject } from "@/lib/audit-reaudit-dialog-types"
+import { canAuditAnySite, canDownloadAuditReport, getStoredUserRole, isViewerRole } from "@/lib/user-roles"
+import { useDuplicateProjectToolDialog } from "@/hooks/use-duplicate-project-tool-dialog"
+import type { AuditType } from "@/lib/audit-api"
 import { EditProjectUrlsDialog } from "@/components/edit-project-urls-dialog"
+import { useRegionalTime } from "@/context/regional-time-context"
 import {
   transformAuditData,
   generateCSVReport,
@@ -27,6 +47,8 @@ import {
   generatePDFReport,
   downloadFile,
   generateFilename,
+  resolveScenarioSourceUrl,
+  computeAuditExportMetrics,
 } from "@/lib/audit-export-utils"
 
 interface EnvironmentRow {
@@ -43,7 +65,7 @@ interface EnvironmentRow {
 }
 
 const isNoAnalyticsImplemented = (analyticsTool?: string): boolean => {
-  const tool = (analyticsTool || "").trim().toLowerCase()
+  const tool = (analyticsTool ?? "").trim().toLowerCase()
   return (
     tool.includes("no analytics") ||
     tool.includes("not detected") ||
@@ -51,19 +73,324 @@ const isNoAnalyticsImplemented = (analyticsTool?: string): boolean => {
   )
 }
 
+function getUrl(urlValue: string | undefined | null): string | undefined {
+  if (urlValue === null || urlValue === undefined || urlValue === "") {
+    return undefined
+  }
+  if (typeof urlValue === "string") {
+    const trimmed = urlValue.trim()
+    return trimmed.length > 0 ? trimmed : undefined
+  }
+  return undefined
+}
+
+function mapAuditTypeToClean(auditType: AuditType): "aep_websdk" | "gtm" | "launch" {
+  return toBackendAuditType(auditType)
+}
+
+function envBadgeClass(envId: string): string {
+  if (envId === "prod") return "bg-blue-50 text-blue-700 border-blue-200"
+  if (envId === "dev") return "bg-green-50 text-green-700 border-green-200"
+  return "bg-yellow-50 text-yellow-700 border-yellow-200"
+}
+
+function downloadReportTitle(noAnalytics: boolean, latestStatus?: string): string {
+  if (noAnalytics) {
+    return "No analytics implementation detected for this site"
+  }
+  if (latestStatus === "Yet to start") {
+    return "No audit data available to download"
+  }
+  return "Download audit report"
+}
+
+type EnvironmentActionsProps = Readonly<{
+  env: EnvironmentRow
+  isViewerUser: boolean
+  canDownloadReport: boolean
+  cancellingDiagnosis: boolean
+  envToCancel: EnvironmentRow | null
+  onStartAudit: (env: EnvironmentRow) => void
+  onCancel: (env: EnvironmentRow) => void
+  onDownload: (env: EnvironmentRow, format: "csv" | "xlsx" | "pdf") => void
+}>
+
+function EnvironmentRowActions({
+  env,
+  isViewerUser,
+  canDownloadReport,
+  cancellingDiagnosis,
+  envToCancel,
+  onStartAudit,
+  onCancel,
+  onDownload,
+}: EnvironmentActionsProps) {
+  const noAnalytics = isNoAnalyticsImplemented(env.projectAnalyticsTool)
+  const isAuditDisabled = noAnalytics || (env.id === "prod" && !env.url)
+  const isDownloadDisabled = noAnalytics || env.latest_status === "Yet to start"
+  const downloadTitle = downloadReportTitle(noAnalytics, env.latest_status)
+  const auditTitle = noAnalytics
+    ? "No analytics implementation detected for this site"
+    : undefined
+  const showCancel =
+    env.latest_status === "In Progress" || isRunningDbStatus(env.latest_status)
+
+  return (
+    <div className="flex gap-2">
+      {!isViewerUser ? (
+        <Button
+          size="sm"
+          variant="outline"
+          className="w-[120px] justify-center"
+          onClick={() => onStartAudit(env)}
+          disabled={isAuditDisabled || showCancel}
+          title={showCancel ? "Diagnosis is already in progress" : auditTitle}
+        >
+          <RefreshCw className="h-4 w-4 mr-1" />
+          {env.latest_status === "Yet to start" ? "Audit" : "Re-Audit"}
+        </Button>
+      ) : null}
+      {!isViewerUser && showCancel ? (
+        <Button
+          size="sm"
+          variant="destructive"
+          className="w-[120px] justify-center"
+          onClick={() => onCancel(env)}
+          disabled={cancellingDiagnosis}
+          title="Cancel diagnosis"
+        >
+          {cancellingDiagnosis && envToCancel?.id === env.id ? (
+            <RefreshCw className="h-4 w-4 mr-1 animate-spin" />
+          ) : (
+            <X className="h-4 w-4 mr-1" />
+          )}
+          Cancel
+        </Button>
+      ) : null}
+      {canDownloadReport ? (
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button
+              size="sm"
+              variant="outline"
+              className={`w-[120px] justify-center gap-1 ${
+                isDownloadDisabled
+                  ? "opacity-50 cursor-not-allowed"
+                  : "hover:bg-gray-50"
+              }`}
+              disabled={isDownloadDisabled}
+              title={downloadTitle}
+            >
+              <FileDown className="h-4 w-4" />
+              Download
+              <ChevronDown className="h-3 w-3" />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            <DropdownMenuItem onClick={() => onDownload(env, "csv")}>
+              <FileDown className="mr-2 h-4 w-4" />
+              Download as CSV
+            </DropdownMenuItem>
+            <DropdownMenuItem onClick={() => onDownload(env, "xlsx")}>
+              <FileDown className="mr-2 h-4 w-4" />
+              Download as Excel
+            </DropdownMenuItem>
+            <DropdownMenuItem onClick={() => onDownload(env, "pdf")}>
+              <FileDown className="mr-2 h-4 w-4" />
+              Download as PDF
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      ) : null}
+    </div>
+  )
+}
+
+function envHealthScore(env: EnvironmentRow): number {
+  const hasAuditData = env.latest_status && env.latest_status !== "Yet to start"
+  if (!hasAuditData) return -1
+  const score = Number(env.latest_health_score ?? -1)
+  return Number.isFinite(score) ? score : -1
+}
+
+function sortEnvironmentRows(
+  rows: EnvironmentRow[],
+  healthSort: "asc" | "desc" | "none"
+): EnvironmentRow[] {
+  if (healthSort === "none") return [...rows]
+  return [...rows].sort((a, b) => {
+    const sa = envHealthScore(a)
+    const sb = envHealthScore(b)
+    if (sa === -1 && sb === -1) return 0
+    if (sa === -1) return 1
+    if (sb === -1) return -1
+    return healthSort === "asc" ? sa - sb : sb - sa
+  })
+}
+
+function reportBlobForFormat(
+  format: "csv" | "xlsx" | "pdf",
+  exportData: Parameters<typeof generateCSVReport>[0]
+): Promise<Blob> | Blob {
+  if (format === "csv") return generateCSVReport(exportData)
+  if (format === "xlsx") return generateXLSXReport(exportData)
+  return generatePDFReport(exportData)
+}
+
+async function downloadEnvironmentAuditReport(
+  environment: EnvironmentRow,
+  format: "csv" | "xlsx" | "pdf"
+): Promise<void> {
+  if (!environment.url) {
+    alert(`${environment.name} URL is not configured.`)
+    return
+  }
+
+  try {
+    const projectAudits = await AuditApiService.getProjectAudits(environment.projectId)
+    if (projectAudits.audits.length === 0) {
+      alert("No audit data available for this environment")
+      return
+    }
+
+    const latestAudit = projectAudits.audits[0]
+    const scenarios = await AuditApiService.getAuditScenarios(latestAudit.id)
+    const scenarioIndex = new Map<typeof scenarios[number], number>()
+    scenarios.forEach((scenario, index) => {
+      scenarioIndex.set(scenario, index)
+    })
+
+    const getSourceUrlForScenario = (scenario: typeof scenarios[number], index: number) =>
+      resolveScenarioSourceUrl(latestAudit, scenario, scenarioIndex.get(scenario) ?? index)
+
+    const metrics = computeAuditExportMetrics(latestAudit, scenarios, getSourceUrlForScenario)
+    const exportData = transformAuditData(
+      latestAudit,
+      scenarios,
+      [],
+      getSourceUrlForScenario,
+      metrics.totalPagesScanned,
+      metrics.totalIssuesFound
+    )
+
+    const blob = await reportBlobForFormat(format, exportData)
+    const filename = generateFilename(environment.url, format)
+    downloadFile(blob, filename)
+  } catch (error) {
+    console.error(`Error generating ${format.toUpperCase()} report:`, error)
+    alert(`Failed to download ${format.toUpperCase()} report`)
+  }
+}
+
+function buildEnvironmentBaseRows(project: {
+  id: number
+  title?: string
+  project_name?: string
+  project_analytics_tool?: string
+  project_platform?: string
+  created_date?: string
+  project_domain_url?: string
+  project_dev_url?: string
+  project_qa_url?: string
+}): EnvironmentRow[] {
+  const sharedMeta = {
+    projectId: project.id,
+    projectName: project.title ? project.title : project.project_name ?? "",
+    projectAnalyticsTool: project.project_analytics_tool ?? "Not specified",
+    projectPlatform: project.project_platform ?? "Web",
+    projectCreatedDate: project.created_date ?? "",
+  }
+  return [
+    { id: "prod", name: "Production", url: getUrl(project.project_domain_url), ...sharedMeta },
+    { id: "dev", name: "Development", url: getUrl(project.project_dev_url), ...sharedMeta },
+    { id: "qa", name: "QA", url: getUrl(project.project_qa_url), ...sharedMeta },
+  ]
+}
+
+async function enrichEnvironmentRow(
+  env: EnvironmentRow,
+  project: { id: number; xdr_status?: number }
+): Promise<EnvironmentRow> {
+  if (!env.url && (env.id === "dev" || env.id === "qa")) {
+    return { ...env, latest_status: "Yet to start" }
+  }
+  try {
+    const projAudits = await AuditApiService.getProjectAudits(project.id)
+    const audits = Array.isArray(projAudits?.audits) ? projAudits.audits : []
+    const latest = audits.length > 0 ? audits[0] : null
+    const { cleanStatus, healthScore } = enrichProjectFromAudits(
+      latest,
+      audits,
+      project.xdr_status,
+      project.id
+    )
+    return {
+      ...env,
+      latest_health_score: healthScore ?? undefined,
+      latest_status: cleanStatus,
+    }
+  } catch {
+    return { ...env, latest_status: "Yet to start" }
+  }
+}
+
+async function cancelRunningProjectSessions(projectId: number): Promise<{
+  outcome: "none" | "all_failed" | "partial" | "ok"
+  sessionCount: number
+  failedCount: number
+}> {
+  const projectAudits = await AuditApiService.getProjectAudits(projectId)
+  const audits = Array.isArray(projectAudits?.audits) ? projectAudits.audits : []
+  const sessionIds = audits
+    .filter(
+      (audit: { overall_status?: string; audit_session_id?: string }) =>
+        isRunningDbStatus(audit?.overall_status) && audit?.audit_session_id
+    )
+    .map((audit: { audit_session_id: string }) => String(audit.audit_session_id))
+
+  if (sessionIds.length === 0) {
+    return { outcome: "none", sessionCount: 0, failedCount: 0 }
+  }
+
+  const results = await Promise.allSettled(
+    sessionIds.map((id: string) => AuditApiService.cancelAudit(id))
+  )
+  const failedCount = results.filter((r) => r.status === "rejected").length
+  if (failedCount === results.length) {
+    return { outcome: "all_failed", sessionCount: sessionIds.length, failedCount }
+  }
+  if (failedCount > 0) {
+    return { outcome: "partial", sessionCount: results.length, failedCount }
+  }
+  return { outcome: "ok", sessionCount: sessionIds.length, failedCount: 0 }
+}
+
 export default function EnvironmentDetailsPage() {
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
+  const { formatDate } = useRegionalTime()
   const projectIdParam = searchParams.get('projectId')
+  const { toast } = useToast()
   
   const [project, setProject] = useState<Project | null>(null)
   const [loading, setLoading] = useState(true)
   const [environmentRows, setEnvironmentRows] = useState<EnvironmentRow[]>([])
   const [selectedEnvironment, setSelectedEnvironment] = useState<EnvironmentRow | null>(null)
   const [showDepthDialog, setShowDepthDialog] = useState(false)
-  const [showCustomUrlDialog, setShowCustomUrlDialog] = useState(false)
   const [showEditUrlsDialog, setShowEditUrlsDialog] = useState(false)
+  const [envToCancel, setEnvToCancel] = useState<EnvironmentRow | null>(null)
+  const [cancellingDiagnosis, setCancellingDiagnosis] = useState(false)
+  const [reAuditType, setReAuditType] = useState<AuditType>("adobe_launch")
+  const [reAuditAllowedTypes, setReAuditAllowedTypes] = useState<AuditType[]>(["adobe_launch"])
+  const [diagnosisInteractionScope] = useState<string[]>([])
+  const [wizardInitialManualUrls, setWizardInitialManualUrls] = useState<string[]>([])
+  const [wizardInitialDepth, setWizardInitialDepth] = useState<string | undefined>(undefined)
   const [healthSort, setHealthSort] = useState<"none" | "asc" | "desc">("none")
+  const canDownloadReport = canDownloadAuditReport(getStoredUserRole())
+  const canAuditAnySiteUser = canAuditAnySite(getStoredUserRole())
+  // Approval gate: viewers are read-only — no Edit URLs / Audit / Re-Audit.
+  const isViewerUser = isViewerRole(getStoredUserRole())
+  const { handleConflict, dialog: duplicateProjectDialog } = useDuplicateProjectToolDialog()
 
   useEffect(() => {
     if (projectIdParam) {
@@ -84,7 +411,7 @@ export default function EnvironmentDetailsPage() {
           env.latest_status === 'In Progress'
         )
         
-        if (hasInProgressAudits || environmentRows.length === 0) {
+        if (hasInProgressAudits) {
           loadEnvironmentsData()
         }
       }, 5000)
@@ -120,7 +447,6 @@ export default function EnvironmentDetailsPage() {
   const loadEnvironmentsData = async () => {
     if (!project) return
 
-    // Debug logging
     console.log("=== Loading Environments Data ===")
     console.log("Project object:", project)
     console.log("project.project_dev_url (raw):", project.project_dev_url)
@@ -128,271 +454,203 @@ export default function EnvironmentDetailsPage() {
     console.log("project.project_dev_url type:", typeof project.project_dev_url)
     console.log("project.project_qa_url type:", typeof project.project_qa_url)
 
-    const rows: EnvironmentRow[] = []
-    
-    // Helper function to safely extract URL
-    // Handles null, undefined, empty strings, and whitespace
-    const getUrl = (urlValue: string | undefined | null): string | undefined => {
-      // Handle null, undefined, or falsy values
-      if (urlValue === null || urlValue === undefined || urlValue === '') {
-        return undefined
-      }
-      // Handle string values - trim whitespace
-      if (typeof urlValue === 'string') {
-        const trimmed = urlValue.trim()
-        return trimmed.length > 0 ? trimmed : undefined
-      }
-      return undefined
-    }
-    
-    const envs = [
-      {
-        id: 'prod',
-        name: 'Production',
-        url: getUrl(project.project_domain_url),
-        projectId: project.id,
-        projectName: project.title || project.project_name,
-        projectAnalyticsTool: project.project_analytics_tool || 'Not specified',
-        projectPlatform: project.project_platform || 'Web',
-        projectCreatedDate: project.created_date || ''
-      },
-      {
-        id: 'dev',
-        name: 'Development',
-        url: getUrl(project.project_dev_url),
-        projectId: project.id,
-        projectName: project.title || project.project_name,
-        projectAnalyticsTool: project.project_analytics_tool || 'Not specified',
-        projectPlatform: project.project_platform || 'Web',
-        projectCreatedDate: project.created_date || ''
-      },
-      {
-        id: 'qa',
-        name: 'QA',
-        url: getUrl(project.project_qa_url),
-        projectId: project.id,
-        projectName: project.title || project.project_name,
-        projectAnalyticsTool: project.project_analytics_tool || 'Not specified',
-        projectPlatform: project.project_platform || 'Web',
-        projectCreatedDate: project.created_date || ''
-      }
-    ]
-    
+    const envs = buildEnvironmentBaseRows(project)
     console.log("Environment objects created:")
-    envs.forEach(env => {
+    envs.forEach((env) => {
       console.log(`  ${env.id}: url = "${env.url}"`)
     })
 
-    // Enrich with audit data for each environment
+    const rows: EnvironmentRow[] = []
     for (const env of envs) {
-      // For Dev and QA, if no URL is configured, set status to "Yet to start" and continue
-      if (!env.url && (env.id === 'dev' || env.id === 'qa')) {
-        rows.push({
-          ...env,
-          latest_status: 'Yet to start'
-        })
-        continue
-      }
-
-      try {
-        const projAudits = await AuditApiService.getProjectAudits(project.id)
-        const audits = Array.isArray(projAudits?.audits) ? projAudits.audits : []
-        const latest = audits.length > 0 ? audits[0] : null
-
-        const { cleanStatus, healthScore } = enrichProjectFromAudits(
-          latest,
-          audits,
-          project.xdr_status,
-          project.id
-        )
-
-        rows.push({
-          ...env,
-          latest_health_score: healthScore ?? undefined,
-          latest_status: cleanStatus
-        })
-      } catch {
-        rows.push({
-          ...env,
-          latest_status: 'Yet to start'
-        })
-      }
+      rows.push(await enrichEnvironmentRow(env, project))
     }
-
     setEnvironmentRows(rows)
   }
 
-  const getFilteredRows = () => {
-    let filtered = [...environmentRows]
-
-    if (healthSort === "none") return filtered
-
-    const getHealthScore = (env: EnvironmentRow) => {
-      const hasAuditData = env.latest_status && env.latest_status !== 'Yet to start'
-      if (!hasAuditData) return -1
-      const score = Number(env.latest_health_score ?? -1)
-      return Number.isFinite(score) ? score : -1
-    }
-
-    const sorted = [...filtered];
-    sorted.sort((a, b) => {
-      const sa = getHealthScore(a)
-      const sb = getHealthScore(b)
-      if (sa === -1 && sb === -1) return 0
-      if (sa === -1) return 1
-      if (sb === -1) return -1
-      return healthSort === 'asc' ? sa - sb : sb - sa
-    })
-
-    return sorted
-  }
+  const getFilteredRows = () => sortEnvironmentRows(environmentRows, healthSort)
 
   const handleStartAudit = (environment: EnvironmentRow) => {
     setSelectedEnvironment(environment)
-    
-    if (environment.id === 'prod') {
-      // Show audit depth dialog for Production
-      setShowDepthDialog(true)
-    } else {
-      // Show custom URL dialog for Dev and QA
-      setShowCustomUrlDialog(true)
+    setWizardInitialManualUrls([])
+    setWizardInitialDepth(environment.url ? undefined : "manual_entry")
+
+    if (project) {
+      const { alignedReAuditType, resolvedAllowedTypes } = resolveReAuditDialogTypesFromProject({
+        id: project.id,
+        project_analytics_tool: project.project_analytics_tool,
+        project_detected_tools: project.project_detected_tools,
+      })
+      setReAuditType(alignedReAuditType)
+      setReAuditAllowedTypes(resolvedAllowedTypes)
+    }
+
+    setShowDepthDialog(true)
+  }
+
+  const handleCancelDiagnosisConfirm = async () => {
+    if (!envToCancel || !project) {
+      setEnvToCancel(null)
+      return
+    }
+    setCancellingDiagnosis(true)
+    try {
+      const result = await cancelRunningProjectSessions(project.id)
+      if (result.outcome === "none") {
+        toast({
+          title: "Cannot cancel diagnosis",
+          description: "No running audit session was found.",
+          variant: "destructive",
+        })
+        return
+      }
+      if (result.outcome === "all_failed") {
+        toast({
+          title: "Failed to cancel diagnosis",
+          description: "Could not stop the running diagnosis. Please try again.",
+          variant: "destructive",
+        })
+        return
+      }
+      if (result.outcome === "partial") {
+        toast({
+          title: "Diagnosis cancel incomplete",
+          description: `${result.failedCount} of ${result.sessionCount} session(s) could not be cancelled.`,
+          variant: "destructive",
+        })
+      } else {
+        toast({
+          title: "Diagnosis cancelled",
+          description: "The running diagnosis has been stopped.",
+        })
+      }
+      await loadEnvironmentsData()
+    } catch (error) {
+      toast({
+        title: "Failed to cancel diagnosis",
+        description: error instanceof Error ? error.message : "Please try again.",
+        variant: "destructive",
+      })
+    } finally {
+      setCancellingDiagnosis(false)
+      setEnvToCancel(null)
     }
   }
 
-  const handleDepthConfirm = async (depth: string) => {
-    if (!selectedEnvironment?.url) return
-    
+  const handleDepthDialogClose = () => {
     setShowDepthDialog(false)
-
-    try {
-      // Ensure depth is a string and trim whitespace
-      const cleanDepth = String(depth).trim()
-      console.log('🔍 Starting audit with depth:', cleanDepth)
-      console.log('📊 Depth type:', typeof depth, '-> cleaned:', typeof cleanDepth)
-      
-      const result = await AuditApiService.runAnalyticsPresenceAudit({
-        project_id: selectedEnvironment.projectId,
-        url: selectedEnvironment.url,
-        enable_proxy_rotation: true,
-        max_concurrent: 3,
-        audit_depth: cleanDepth,
-        audit_type: "launch",
-      })
-      
-      console.log('✅ Audit request sent with audit_depth:', cleanDepth)
-
-      if (result.audit_session_id) {
-        saveActiveAuditSession({
-          auditSessionId: result.audit_session_id,
-          auditId: result.audit_id ?? null,
-          projectId: selectedEnvironment.projectId,
-          auditDepth: cleanDepth,
-          auditType: "launch",
-        })
-      }
-
-      // Redirect in same tab to audit loading view (avoids popup blockers)
-      const auditUrl = `/audit?fromNewTab=true&projectId=${selectedEnvironment.projectId}&auditId=${result.audit_id ?? ''}&auditSessionId=${result.audit_session_id ?? ''}&auditDepth=${encodeURIComponent(cleanDepth)}&auditType=${encodeURIComponent("launch")}`
-      navigate(auditUrl)
-
-      // Reload will happen when/if user returns to this page
-      setTimeout(() => {
-        loadEnvironmentsData()
-      }, 2000)
-    } catch (error) {
-      console.error("Error starting audit:", error)
-      alert(`Failed to start audit for ${selectedEnvironment.name}`)
-    }
+    setSelectedEnvironment(null)
+    setWizardInitialManualUrls([])
+    setWizardInitialDepth(undefined)
   }
 
-  const handleCustomUrlConfirm = async (urls: string[]) => {
-    if (!selectedEnvironment || urls.length === 0) return
-    
-    setShowCustomUrlDialog(false)
+  const handleDepthConfirm = async (payload: AuditDepthConfirmPayload) => {
+    if (!selectedEnvironment) return
 
-    try {
-      // Run a single audit session across all provided URLs (backend supports urls[])
-      const firstUrl = urls[0]
-      const result = await AuditApiService.runAnalyticsPresenceAudit({
-        project_id: selectedEnvironment.projectId,
-        url: firstUrl,
-        urls,
-        enable_proxy_rotation: true,
-        max_concurrent: 3,
-        audit_depth: 'single',
-        audit_type: "launch",
-      })
+    const auditType = payload.auditType as AuditType
+    const cleanAuditType = mapAuditTypeToClean(auditType)
+    const cleanDepth =
+      payload.depth === "manual_entry" ? "single" : String(payload.depth).trim()
+    const auditUrls = payload.urls?.length ? payload.urls : undefined
+    const primaryUrl =
+      selectedEnvironment.url ||
+      auditUrls?.[0] ||
+      project?.project_domain_url
 
-      if (result.audit_session_id) {
-        saveActiveAuditSession({
-          auditSessionId: result.audit_session_id,
-          auditId: result.audit_id ?? null,
-          projectId: selectedEnvironment.projectId,
-          auditDepth: "single",
-          auditType: "launch",
-        })
-      }
-
-      // Redirect in same tab to audit loading view (custom URLs always use 'single' depth)
-      const auditUrl = `/audit?fromNewTab=true&projectId=${selectedEnvironment.projectId}&auditId=${result.audit_id ?? ''}&auditSessionId=${result.audit_session_id ?? ''}&auditDepth=${encodeURIComponent('single')}&auditType=${encodeURIComponent("launch")}`
-      navigate(auditUrl)
-
-      // The backend will audit all provided URLs under the same session.
-
-      // Reload data after starting audit
-      setTimeout(() => {
-        loadEnvironmentsData()
-      }, 2000)
-    } catch (error) {
-      console.error("Error starting audit:", error)
-      alert(`Failed to start audit for ${selectedEnvironment.name}`)
-    }
-  }
-
-  const handleDownloadReport = async (environment: EnvironmentRow, format: 'csv' | 'xlsx' | 'pdf' = 'csv') => {
-    if (!environment.url) {
-      alert(`${environment.name} URL is not configured.`)
+    if (!primaryUrl) {
+      alert("Please provide at least one URL to audit.")
       return
     }
 
-    try {
-      const projectAudits = await AuditApiService.getProjectAudits(environment.projectId)
-      
-      if (projectAudits.audits.length === 0) {
-        alert("No audit data available for this environment")
-        return
+    setShowDepthDialog(false)
+    setWizardInitialManualUrls([])
+    setWizardInitialDepth(undefined)
+
+    const analyticsTool = resolveProjectAnalyticsToolFromSelection({
+      selectedToolIds: payload.selectedToolIds,
+      auditType: payload.auditType,
+    })
+    if (analyticsTool && selectedEnvironment.projectId) {
+      try {
+        await persistProjectSelectedTool(selectedEnvironment.projectId, analyticsTool)
+      } catch (error) {
+        if (handleConflict(error)) {
+          setShowDepthDialog(true)
+          return
+        }
+        console.warn("Failed to persist selected analytics tool:", error)
       }
-
-      const latestAudit = projectAudits.audits[0]
-      const scenarios = await AuditApiService.getAuditScenarios(latestAudit.id)
-
-      const getSourceUrlForScenario = (scenario: any, index: number) => latestAudit.url || '/';
-      const categoryIssues: any[] = [];
-
-      const exportData = transformAuditData(
-        latestAudit,
-        scenarios,
-        categoryIssues,
-        getSourceUrlForScenario,
-        1,
-        scenarios.length
-      );
-
-      let blob: Blob;
-      if (format === 'csv') {
-        blob = generateCSVReport(exportData);
-      } else if (format === 'xlsx') {
-        blob = generateXLSXReport(exportData);
-      } else {
-        blob = await generatePDFReport(exportData);
-      }
-
-      const filename = generateFilename(environment.url, format);
-      downloadFile(blob, filename);
-    } catch (error) {
-      console.error(`Error generating ${format.toUpperCase()} report:`, error);
-      alert(`Failed to download ${format.toUpperCase()} report`);
     }
+
+    try {
+      const result = await AuditApiService.runAnalyticsPresenceAudit({
+        project_id: selectedEnvironment.projectId,
+        url: primaryUrl,
+        ...(auditUrls && auditUrls.length > 0 ? { urls: auditUrls } : {}),
+        enable_proxy_rotation: true,
+        max_concurrent: 3,
+        audit_depth: cleanDepth,
+        audit_types: [cleanAuditType],
+        interaction_scope:
+          payload.interactionScope.length > 0 ? payload.interactionScope : undefined,
+        interaction_scope_mode:
+          payload.interactionScopeMode === "tier" ? "tier" : "default",
+        ...(payload.interactionScopeMode === "tier"
+          ? {
+              interaction_scope_tier_keys: payload.interactionScopeTierKeys,
+              interaction_scope_by_tier: payload.interactionScopeByTier,
+            }
+          : {}),
+        show_infrastructure_issues: payload.showInfrastructureIssues,
+        discovery_mode: resolveDiscoveryModeForApi(payload.discoveryMode),
+        scan_type: payload.scanType,
+      })
+      const primary = primaryAuditRunSlot(result)
+
+      if (primary.audit_session_id) {
+        saveActiveAuditSession({
+          auditSessionId: primary.audit_session_id,
+          auditId: primary.audit_id ?? null,
+          projectId: selectedEnvironment.projectId,
+          auditDepth: cleanDepth,
+          auditType: String(auditType),
+          interactionScope: payload.interactionScope,
+          showInfrastructureIssues: payload.showInfrastructureIssues,
+        })
+      }
+
+      const scopeParam =
+        payload.interactionScope.length > 0
+          ? `&interactionScope=${encodeURIComponent(payload.interactionScope.join(","))}`
+          : ""
+      const auditUrl =
+        `/audit?fromNewTab=true&projectId=${selectedEnvironment.projectId}` +
+        `&auditId=${primary.audit_id ?? ""}` +
+        `&auditSessionId=${primary.audit_session_id ?? ""}` +
+        `&auditDepth=${encodeURIComponent(cleanDepth)}` +
+        `&auditType=${encodeURIComponent(cleanAuditType)}${scopeParam}`
+      navigate(auditUrl)
+
+      setTimeout(() => {
+        loadEnvironmentsData()
+      }, 2000)
+    } catch (error) {
+      console.error("Error starting audit:", error)
+      alert(`Failed to start audit for ${selectedEnvironment.name}`)
+    } finally {
+      setSelectedEnvironment(null)
+    }
+  }
+
+  const resolveWizardBaseUrl = (): string => {
+    if (selectedEnvironment?.url) return selectedEnvironment.url
+    return project?.project_domain_url ?? ""
+  }
+
+  const handleDownloadReport = async (
+    environment: EnvironmentRow,
+    format: "csv" | "xlsx" | "pdf" = "csv"
+  ) => {
+    await downloadEnvironmentAuditReport(environment, format)
   }
 
   const getHealthColor = (score: number) => {
@@ -464,7 +722,7 @@ export default function EnvironmentDetailsPage() {
               Manage and audit analytics implementation across Production, Development, and QA environments.
             </p>
           </div>
-          {project && (
+          {project && !isViewerUser && (
             <Button
               variant="outline"
               size="sm"
@@ -542,18 +800,14 @@ export default function EnvironmentDetailsPage() {
                         )}
                       </TableCell>
                       <TableCell>
-                        <Badge variant="outline" className={(() => {
-                          if (env.id === 'prod') return 'bg-blue-50 text-blue-700 border-blue-200'
-                          if (env.id === 'dev') return 'bg-green-50 text-green-700 border-green-200'
-                          return 'bg-yellow-50 text-yellow-700 border-yellow-200'
-                        })()}>
+                        <Badge variant="outline" className={envBadgeClass(env.id)}>
                           {env.name}
                         </Badge>
                       </TableCell>
                       <TableCell>{env.projectAnalyticsTool}</TableCell>
                       <TableCell>{env.projectPlatform}</TableCell>
                       <TableCell>
-                        {env.projectCreatedDate ? new Date(env.projectCreatedDate).toLocaleDateString() : 'N/A'}
+                        {env.projectCreatedDate ? formatDate(env.projectCreatedDate) || "N/A" : "N/A"}
                       </TableCell>
                       <TableCell>
                         {(() => {
@@ -583,80 +837,24 @@ export default function EnvironmentDetailsPage() {
                           </Badge>
                         ) : (
                           <Badge 
-                            className={getStatusColor((env.latest_status || 'Yet to start').toString())} 
+                            className={getStatusColor((env.latest_status ?? 'Yet to start').toString())} 
                             variant="secondary"
                           >
-                            {(env.latest_status || 'Yet to start').toString()}
+                            {(env.latest_status ?? 'Yet to start').toString()}
                           </Badge>
                         )}
                       </TableCell>
                       <TableCell>
-                        <div className="flex gap-2">
-                          {(() => {
-                            const noAnalytics = isNoAnalyticsImplemented(env.projectAnalyticsTool)
-                            const isAuditDisabled = noAnalytics || (env.id === 'prod' && !env.url)
-                            const isDownloadDisabled = noAnalytics || env.latest_status === 'Yet to start'
-                            const downloadTitle = noAnalytics
-                              ? 'No analytics implementation detected for this site'
-                              : env.latest_status === 'Yet to start'
-                                ? 'No audit data available to download'
-                                : 'Download audit report'
-                            const auditTitle = noAnalytics
-                              ? 'No analytics implementation detected for this site'
-                              : undefined
-
-                            return (
-                              <>
-                          <Button 
-                            size="sm" 
-                            variant="outline" 
-                            className="w-[120px] justify-center"
-                            onClick={() => handleStartAudit(env)}
-                            // Enable button for Dev/QA even without URL (they can enter custom URLs)
-                            // Disable only for Prod if no URL
-                            disabled={isAuditDisabled}
-                            title={auditTitle}
-                          >
-                            <RefreshCw className="h-4 w-4 mr-1" />
-                            {env.latest_status === 'Yet to start' ? 'Audit' : 'Re-Audit'}
-                          </Button>
-                          <DropdownMenu>
-                            <DropdownMenuTrigger asChild>
-                              <Button 
-                                size="sm" 
-                                variant="outline"
-                                className={`w-[120px] justify-center gap-1 ${
-                                  isDownloadDisabled
-                                    ? 'opacity-50 cursor-not-allowed' 
-                                    : 'hover:bg-gray-50'
-                                }`}
-                                disabled={isDownloadDisabled}
-                                title={downloadTitle}
-                              >
-                                <FileDown className="h-4 w-4" />
-                                Download
-                                <ChevronDown className="h-3 w-3" />
-                              </Button>
-                            </DropdownMenuTrigger>
-                            <DropdownMenuContent align="end">
-                              <DropdownMenuItem onClick={() => handleDownloadReport(env, 'csv')}>
-                                <FileDown className="mr-2 h-4 w-4" />
-                                Download as CSV
-                              </DropdownMenuItem>
-                              <DropdownMenuItem onClick={() => handleDownloadReport(env, 'xlsx')}>
-                                <FileDown className="mr-2 h-4 w-4" />
-                                Download as Excel
-                              </DropdownMenuItem>
-                              <DropdownMenuItem onClick={() => handleDownloadReport(env, 'pdf')}>
-                                <FileDown className="mr-2 h-4 w-4" />
-                                Download as PDF
-                              </DropdownMenuItem>
-                            </DropdownMenuContent>
-                          </DropdownMenu>
-                              </>
-                            )
-                          })()}
-                        </div>
+                        <EnvironmentRowActions
+                          env={env}
+                          isViewerUser={isViewerUser}
+                          canDownloadReport={canDownloadReport}
+                          cancellingDiagnosis={cancellingDiagnosis}
+                          envToCancel={envToCancel}
+                          onStartAudit={handleStartAudit}
+                          onCancel={setEnvToCancel}
+                          onDownload={handleDownloadReport}
+                        />
                       </TableCell>
                     </TableRow>
                   ))
@@ -678,23 +876,22 @@ export default function EnvironmentDetailsPage() {
       {/* Dialogs */}
       <AuditDepthDialog
         open={showDepthDialog}
-        onClose={() => {
-          setShowDepthDialog(false)
-          setSelectedEnvironment(null)
-        }}
+        onClose={handleDepthDialogClose}
         onConfirm={handleDepthConfirm}
         projectName={selectedEnvironment?.projectName}
-      />
-
-      <CustomUrlAuditDialog
-        open={showCustomUrlDialog}
-        onClose={() => {
-          setShowCustomUrlDialog(false)
-          setSelectedEnvironment(null)
-        }}
-        onConfirm={handleCustomUrlConfirm}
-        environmentName={selectedEnvironment?.name || ''}
-        defaultUrl={selectedEnvironment?.url}
+        projectId={selectedEnvironment?.projectId}
+        defaultAuditType={reAuditType}
+        allowedAuditTypes={reAuditAllowedTypes}
+        detectedToolsRaw={project?.project_detected_tools}
+        projectAnalyticsTool={project?.project_analytics_tool}
+        initialInteractionScope={diagnosisInteractionScope}
+        startStep={1}
+        skipReviewStep
+        baseUrl={resolveWizardBaseUrl()}
+        allowAnyDomain={canAuditAnySiteUser}
+        maxManualUrls={100}
+        initialManualUrls={wizardInitialManualUrls}
+        initialDepth={wizardInitialDepth}
       />
 
       {project && (
@@ -703,12 +900,45 @@ export default function EnvironmentDetailsPage() {
           onClose={() => setShowEditUrlsDialog(false)}
           onSuccess={handleUrlsUpdated}
           projectId={project.id}
-          projectName={project.title || project.project_name || ''}
+          projectName={project.title ?? project.project_name ?? ''}
           currentProdUrl={project.project_domain_url}
           currentDevUrl={project.project_dev_url}
           currentQaUrl={project.project_qa_url}
         />
       )}
+
+      {duplicateProjectDialog}
+
+      <AlertDialog
+        open={envToCancel != null}
+        onOpenChange={(open) => {
+          if (!open) setEnvToCancel(null)
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Cancel Diagnosis</AlertDialogTitle>
+            <AlertDialogDescription>
+              Stop the running diagnosis for{" "}
+              {envToCancel?.projectName ?? "this project"}
+              {envToCancel?.name ? ` (${envToCancel.name})` : ""}? Progress will be lost.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={cancellingDiagnosis}>Keep running</AlertDialogCancel>
+            <AlertDialogAction
+              disabled={cancellingDiagnosis}
+              className="bg-red-600 hover:bg-red-700"
+              onClick={(e) => {
+                e.preventDefault()
+                void handleCancelDiagnosisConfirm()
+              }}
+            >
+              Cancel Diagnosis
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   )
 }

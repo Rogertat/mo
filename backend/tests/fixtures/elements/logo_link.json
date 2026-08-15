@@ -1,0 +1,17 @@
+{
+  "id": "logo_link",
+  "description": "Site logo home link — control for existing logo_home rules.",
+  "tag": "a",
+  "class": "navbar-brand site-logo",
+  "class_name": "navbar-brand site-logo",
+  "text": "Example",
+  "link_kind": "",
+  "href": "https://example.com/",
+  "selector": "a.navbar-brand.site-logo",
+  "placement_id": "header_nav",
+  "parent_container": "header",
+  "aria_haspopup": "",
+  "aria_label": "Home",
+  "interaction_kind": "",
+  "nav_role": "logo_home"
+}

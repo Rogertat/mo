@@ -1,0 +1,110 @@
+{
+  "version": "1.0.0",
+  "description": "Coarse heal bucket profiles for Adobe Launch Auto-Heal.",
+  "profiles": {
+    "Page Load": {
+      "coarse_bucket": "Page Load",
+      "allowed_triggers": ["pageload"],
+      "default_beacon_type": "page",
+      "datalayer_path_roots": ["page"],
+      "requires_send_beacon": true,
+      "requires_data_layer": false,
+      "proof_driver_key": "page_load",
+      "infrastructure_only": true,
+      "proof_wait_ms": 1000
+    },
+    "Click": {
+      "coarse_bucket": "Click",
+      "allowed_triggers": ["click", "interaction"],
+      "default_beacon_type": "o",
+      "datalayer_path_roots": ["internalcampaign", "interaction"],
+      "requires_send_beacon": true,
+      "requires_data_layer": true,
+      "proof_driver_key": "click",
+      "infrastructure_only": false,
+      "proof_wait_ms": 500
+    },
+    "Scroll": {
+      "coarse_bucket": "Scroll",
+      "allowed_triggers": ["scroll", "pageload", "interaction"],
+      "default_beacon_type": "o",
+      "datalayer_path_roots": ["scroll"],
+      "requires_send_beacon": true,
+      "requires_data_layer": true,
+      "proof_driver_key": "scroll",
+      "infrastructure_only": false,
+      "proof_wait_ms": 800
+    },
+    "Search": {
+      "coarse_bucket": "Search",
+      "allowed_triggers": ["click", "submit", "pageload", "interaction"],
+      "default_beacon_type": "o",
+      "datalayer_path_roots": ["search", "searches"],
+      "requires_send_beacon": true,
+      "requires_data_layer": true,
+      "proof_driver_key": "search",
+      "infrastructure_only": false,
+      "proof_wait_ms": 600
+    },
+    "Form": {
+      "coarse_bucket": "Form",
+      "allowed_triggers": ["focus", "submit", "click", "blur", "change", "interaction"],
+      "default_beacon_type": "o",
+      "datalayer_path_roots": ["form"],
+      "requires_send_beacon": true,
+      "requires_data_layer": true,
+      "proof_driver_key": "form",
+      "infrastructure_only": false,
+      "proof_wait_ms": 600,
+      "form_phase_triggers": {
+        "formstart": ["focus"],
+        "formsubmit": ["submit"],
+        "fielderror": ["click", "change"],
+        "formload": ["pageload", "click"],
+        "formabandon": ["click", "blur"]
+      }
+    },
+    "Hover": {
+      "coarse_bucket": "Hover",
+      "allowed_triggers": ["click", "mouseover", "interaction"],
+      "default_beacon_type": "o",
+      "datalayer_path_roots": ["interaction"],
+      "requires_send_beacon": true,
+      "requires_data_layer": true,
+      "proof_driver_key": "hover",
+      "infrastructure_only": false,
+      "proof_wait_ms": 2500
+    },
+    "Video": {
+      "coarse_bucket": "Video",
+      "allowed_triggers": ["click", "pageload", "interaction"],
+      "default_beacon_type": "o",
+      "datalayer_path_roots": ["video"],
+      "requires_send_beacon": true,
+      "requires_data_layer": true,
+      "proof_driver_key": "video",
+      "infrastructure_only": false,
+      "proof_wait_ms": 700
+    }
+  },
+  "issue_type_to_coarse_bucket": {
+    "Form": "Form",
+    "Button / CTA": "Click",
+    "Scroll depth": "Scroll",
+    "Internal search": "Search",
+    "Hover": "Hover",
+    "Error page": "Page Load",
+    "Tag presence": "Page Load",
+    "Library validation": "Page Load",
+    "Tracking stability": "Page Load",
+    "Tag firing behavior": "Page Load",
+    "Navigation": "Click",
+    "Overlay": "Click",
+    "Input": "Form",
+    "Selection": "Click",
+    "Media": "Video",
+    "Feedback": "Click",
+    "Authentication": "Form",
+    "Gesture": "Hover"
+  }
+}

@@ -1,0 +1,39 @@
+{
+  "module": "launch_auto_heal.deploy",
+  "version": "1.0.0",
+  "purpose": "Adobe Launch Reactor heal deploy operations extracted from autotag_main.",
+  "inputs": {
+    "AutotagService": "Reactor API delegate with base_url and helper methods",
+    "heal_context": "Scenario selection, publish_environment, configure_only flags",
+    "deploy_manifest": "Created/updated Launch mutation tracking; required bucket holds reused publish dependencies; publish scope unions created+updated+required via resolve_heal_library_publish_resource_ids",
+    "regression_tests": "tests/test_heal_library_publish_dependencies.py (Fix 1–4 publish dependency + rollback isolation)"
+  },
+  "outputs": {
+    "data_element_results": "List of created/updated data element payloads",
+    "rules_results": "List of created/updated rule payloads",
+    "library_build_result": "Publish result or skipped reason with deploy_stats"
+  },
+  "internal_components": [
+    "deploy/manifest.py",
+    "deploy/data_elements.py",
+    "deploy/rules.py",
+    "deploy/library_publish.py",
+    "deploy/rollback.py",
+    "deploy/verification.py",
+    "deploy/deploy_orchestrator.py"
+  ],
+  "dependencies": [
+    "services.adobe_deploy_manifest",
+    "services.adobe_launch_rule_components",
+    "services.launch_auto_heal.core.deploy_plan",
+    "autotag_main.AutotagService"
+  ],
+  "configuration": {
+    "constants": "deploy/constants.py — LAUNCH_LIBRARY_RESOURCE_TYPES"
+  },
+  "consumers": [
+    "autotag_main.execute_implementation",
+    "autotag_main.AutotagService",
+    "services.adobe_rollback_service"
+  ]
+}

@@ -46,12 +46,12 @@
             {
               "type": "text",
               "key": "client_id",
-              "value": "b514d98737f6466193b483a7e146c0c6"
+              "value": "{{adobe_client_id}}"
             },
             {
               "type": "text",
               "key": "client_secret",
-              "value": "p8e-Whcvy0PPKXOXUBdpHbDhFlmR-drfPaNk"
+              "value": "{{adobe_client_secret}}"
             },
             {
               "type": "text",
@@ -112,7 +112,7 @@
           "bearer": [
             {
               "key": "token",
-              "value": "eyJhbGciOiJSUzI1NiIsIng1dSI6Imltc19uYTEta2V5LWF0LTEuY2VyIiwia2lkIjoiaW1zX25hMS1rZXktYXQtMSIsIml0dCI6ImF0In0.eyJpZCI6IjE3NzQ1OTM4Nzc0MTJfY2I4MTI2NTQtNzAzNi00MzQ3LTkzNmEtOGIxZDgwYzQyYzAwX3V3MiIsIm9yZyI6IjY1QjIyOUFFNUVENjM3QTAwQTQ5NUU5NkBBZG9iZU9yZyIsInR5cGUiOiJhY2Nlc3NfdG9rZW4iLCJjbGllbnRfaWQiOiJiNTE0ZDk4NzM3ZjY0NjYxOTNiNDgzYTdlMTQ2YzBjNiIsInVzZXJfaWQiOiJDNUY1MjFCMTY4OUI0MkMwMEE0OTVGQkJAdGVjaGFjY3QuYWRvYmUuY29tIiwiYXMiOiJpbXMtbmExIiwiYWFfaWQiOiJDNUY1MjFCMTY4OUI0MkMwMEE0OTVGQkJAdGVjaGFjY3QuYWRvYmUuY29tIiwiY3RwIjozLCJtb2kiOiI3MzcxYWEyZSIsImV4cGlyZXNfaW4iOiI4NjQwMDAwMCIsInNjb3BlIjoib3BlbmlkLHNlc3Npb24sY2ptLnN1cHByZXNzaW9uX3NlcnZpY2UuY2xpZW50LmRlbGV0ZSxBZG9iZUlELHJlYWRfb3JnYW5pemF0aW9ucyxjam0uc3VwcHJlc3Npb25fc2VydmljZS5jbGllbnQuYWxsLGFkZGl0aW9uYWxfaW5mby5wcm9qZWN0ZWRQcm9kdWN0Q29udGV4dCIsImNyZWF0ZWRfYXQiOiIxNzc0NTkzODc3NDEyIn0.CzI0aMbO2d5uJHyaGvcTNqCKm2kXjthN5_77uJzvLYsW4s4AgVhFm3S1yeaB-rDTaDrAKZMv2_HiQyhDS_ogaW61tZYrZcylAjC20oHVNsWVVud6ChnQV4WBozIycKiQn80ZSwatiyNYB2kd8bAdUMAdEfmvBw0bji3Gx96amwmwX1Od1s5kad8aM6EKImUDgDQ7JXYeywuQSXh-60Qm_0J-eEb7vHUFVPsLjsCuwrroD8h2vwOOWdmmzbJ5aoXYPP3BGP14Vpm9umcnWCcGy7yUKr19dTPKM3Pp54tLGOU338tNAsGXL7xnmJ9CD_mpMKz6yJW0CpP0IbpXv1z1zA",
+              "value": "{{adobe_access_token}}",
               "type": "string"
             }
           ]
@@ -129,7 +129,7 @@
           },
           {
             "key": "x-api-key",
-            "value": "b514d98737f6466193b483a7e146c0c6",
+            "value": "{{adobe_client_id}}",
             "description": "The API key which can be copied from your Experience Platform integration. For more information on how to obtain this value, visit the [authentication tutorial](http://www.adobe.com/go/platform-api-authentication-en).",
             "type": "string"
           },
@@ -230,7 +230,7 @@
           "bearer": [
             {
               "key": "token",
-              "value": "eyJhbGciOiJSUzI1NiIsIng1dSI6Imltc19uYTEta2V5LWF0LTEuY2VyIiwia2lkIjoiaW1zX25hMS1rZXktYXQtMSIsIml0dCI6ImF0In0.eyJpZCI6IjE3NzQ1OTM4Nzc0MTJfY2I4MTI2NTQtNzAzNi00MzQ3LTkzNmEtOGIxZDgwYzQyYzAwX3V3MiIsIm9yZyI6IjY1QjIyOUFFNUVENjM3QTAwQTQ5NUU5NkBBZG9iZU9yZyIsInR5cGUiOiJhY2Nlc3NfdG9rZW4iLCJjbGllbnRfaWQiOiJiNTE0ZDk4NzM3ZjY0NjYxOTNiNDgzYTdlMTQ2YzBjNiIsInVzZXJfaWQiOiJDNUY1MjFCMTY4OUI0MkMwMEE0OTVGQkJAdGVjaGFjY3QuYWRvYmUuY29tIiwiYXMiOiJpbXMtbmExIiwiYWFfaWQiOiJDNUY1MjFCMTY4OUI0MkMwMEE0OTVGQkJAdGVjaGFjY3QuYWRvYmUuY29tIiwiY3RwIjozLCJtb2kiOiI3MzcxYWEyZSIsImV4cGlyZXNfaW4iOiI4NjQwMDAwMCIsInNjb3BlIjoib3BlbmlkLHNlc3Npb24sY2ptLnN1cHByZXNzaW9uX3NlcnZpY2UuY2xpZW50LmRlbGV0ZSxBZG9iZUlELHJlYWRfb3JnYW5pemF0aW9ucyxjam0uc3VwcHJlc3Npb25fc2VydmljZS5jbGllbnQuYWxsLGFkZGl0aW9uYWxfaW5mby5wcm9qZWN0ZWRQcm9kdWN0Q29udGV4dCIsImNyZWF0ZWRfYXQiOiIxNzc0NTkzODc3NDEyIn0.CzI0aMbO2d5uJHyaGvcTNqCKm2kXjthN5_77uJzvLYsW4s4AgVhFm3S1yeaB-rDTaDrAKZMv2_HiQyhDS_ogaW61tZYrZcylAjC20oHVNsWVVud6ChnQV4WBozIycKiQn80ZSwatiyNYB2kd8bAdUMAdEfmvBw0bji3Gx96amwmwX1Od1s5kad8aM6EKImUDgDQ7JXYeywuQSXh-60Qm_0J-eEb7vHUFVPsLjsCuwrroD8h2vwOOWdmmzbJ5aoXYPP3BGP14Vpm9umcnWCcGy7yUKr19dTPKM3Pp54tLGOU338tNAsGXL7xnmJ9CD_mpMKz6yJW0CpP0IbpXv1z1zA",
+              "value": "{{adobe_access_token}}",
               "type": "string"
             }
           ]
@@ -247,7 +247,7 @@
           },
           {
             "key": "x-api-key",
-            "value": "b514d98737f6466193b483a7e146c0c6",
+            "value": "{{adobe_client_id}}",
             "description": "The API key which can be copied from your Experience Platform integration. For more information on how to obtain this value, visit the [authentication tutorial](http://www.adobe.com/go/platform-api-authentication-en).",
             "type": "string"
           },
@@ -336,7 +336,7 @@
           "bearer": [
             {
               "key": "token",
-              "value": "eyJhbGciOiJSUzI1NiIsIng1dSI6Imltc19uYTEta2V5LWF0LTEuY2VyIiwia2lkIjoiaW1zX25hMS1rZXktYXQtMSIsIml0dCI6ImF0In0.eyJpZCI6IjE3NzQ1OTM4Nzc0MTJfY2I4MTI2NTQtNzAzNi00MzQ3LTkzNmEtOGIxZDgwYzQyYzAwX3V3MiIsIm9yZyI6IjY1QjIyOUFFNUVENjM3QTAwQTQ5NUU5NkBBZG9iZU9yZyIsInR5cGUiOiJhY2Nlc3NfdG9rZW4iLCJjbGllbnRfaWQiOiJiNTE0ZDk4NzM3ZjY0NjYxOTNiNDgzYTdlMTQ2YzBjNiIsInVzZXJfaWQiOiJDNUY1MjFCMTY4OUI0MkMwMEE0OTVGQkJAdGVjaGFjY3QuYWRvYmUuY29tIiwiYXMiOiJpbXMtbmExIiwiYWFfaWQiOiJDNUY1MjFCMTY4OUI0MkMwMEE0OTVGQkJAdGVjaGFjY3QuYWRvYmUuY29tIiwiY3RwIjozLCJtb2kiOiI3MzcxYWEyZSIsImV4cGlyZXNfaW4iOiI4NjQwMDAwMCIsInNjb3BlIjoib3BlbmlkLHNlc3Npb24sY2ptLnN1cHByZXNzaW9uX3NlcnZpY2UuY2xpZW50LmRlbGV0ZSxBZG9iZUlELHJlYWRfb3JnYW5pemF0aW9ucyxjam0uc3VwcHJlc3Npb25fc2VydmljZS5jbGllbnQuYWxsLGFkZGl0aW9uYWxfaW5mby5wcm9qZWN0ZWRQcm9kdWN0Q29udGV4dCIsImNyZWF0ZWRfYXQiOiIxNzc0NTkzODc3NDEyIn0.CzI0aMbO2d5uJHyaGvcTNqCKm2kXjthN5_77uJzvLYsW4s4AgVhFm3S1yeaB-rDTaDrAKZMv2_HiQyhDS_ogaW61tZYrZcylAjC20oHVNsWVVud6ChnQV4WBozIycKiQn80ZSwatiyNYB2kd8bAdUMAdEfmvBw0bji3Gx96amwmwX1Od1s5kad8aM6EKImUDgDQ7JXYeywuQSXh-60Qm_0J-eEb7vHUFVPsLjsCuwrroD8h2vwOOWdmmzbJ5aoXYPP3BGP14Vpm9umcnWCcGy7yUKr19dTPKM3Pp54tLGOU338tNAsGXL7xnmJ9CD_mpMKz6yJW0CpP0IbpXv1z1zA",
+              "value": "{{adobe_access_token}}",
               "type": "string"
             }
           ]
@@ -353,7 +353,7 @@
           },
           {
             "key": "x-api-key",
-            "value": "b514d98737f6466193b483a7e146c0c6",
+            "value": "{{adobe_client_id}}",
             "description": "The API key which can be copied from your Experience Platform integration. For more information on how to obtain this value, visit the [authentication tutorial](http://www.adobe.com/go/platform-api-authentication-en).",
             "type": "string"
           },
@@ -450,7 +450,7 @@
           "bearer": [
             {
               "key": "token",
-              "value": "eyJhbGciOiJSUzI1NiIsIng1dSI6Imltc19uYTEta2V5LWF0LTEuY2VyIiwia2lkIjoiaW1zX25hMS1rZXktYXQtMSIsIml0dCI6ImF0In0.eyJpZCI6IjE3NzQ1OTM4Nzc0MTJfY2I4MTI2NTQtNzAzNi00MzQ3LTkzNmEtOGIxZDgwYzQyYzAwX3V3MiIsIm9yZyI6IjY1QjIyOUFFNUVENjM3QTAwQTQ5NUU5NkBBZG9iZU9yZyIsInR5cGUiOiJhY2Nlc3NfdG9rZW4iLCJjbGllbnRfaWQiOiJiNTE0ZDk4NzM3ZjY0NjYxOTNiNDgzYTdlMTQ2YzBjNiIsInVzZXJfaWQiOiJDNUY1MjFCMTY4OUI0MkMwMEE0OTVGQkJAdGVjaGFjY3QuYWRvYmUuY29tIiwiYXMiOiJpbXMtbmExIiwiYWFfaWQiOiJDNUY1MjFCMTY4OUI0MkMwMEE0OTVGQkJAdGVjaGFjY3QuYWRvYmUuY29tIiwiY3RwIjozLCJtb2kiOiI3MzcxYWEyZSIsImV4cGlyZXNfaW4iOiI4NjQwMDAwMCIsInNjb3BlIjoib3BlbmlkLHNlc3Npb24sY2ptLnN1cHByZXNzaW9uX3NlcnZpY2UuY2xpZW50LmRlbGV0ZSxBZG9iZUlELHJlYWRfb3JnYW5pemF0aW9ucyxjam0uc3VwcHJlc3Npb25fc2VydmljZS5jbGllbnQuYWxsLGFkZGl0aW9uYWxfaW5mby5wcm9qZWN0ZWRQcm9kdWN0Q29udGV4dCIsImNyZWF0ZWRfYXQiOiIxNzc0NTkzODc3NDEyIn0.CzI0aMbO2d5uJHyaGvcTNqCKm2kXjthN5_77uJzvLYsW4s4AgVhFm3S1yeaB-rDTaDrAKZMv2_HiQyhDS_ogaW61tZYrZcylAjC20oHVNsWVVud6ChnQV4WBozIycKiQn80ZSwatiyNYB2kd8bAdUMAdEfmvBw0bji3Gx96amwmwX1Od1s5kad8aM6EKImUDgDQ7JXYeywuQSXh-60Qm_0J-eEb7vHUFVPsLjsCuwrroD8h2vwOOWdmmzbJ5aoXYPP3BGP14Vpm9umcnWCcGy7yUKr19dTPKM3Pp54tLGOU338tNAsGXL7xnmJ9CD_mpMKz6yJW0CpP0IbpXv1z1zA",
+              "value": "{{adobe_access_token}}",
               "type": "string"
             }
           ]
@@ -467,7 +467,7 @@
           },
           {
             "key": "x-api-key",
-            "value": "b514d98737f6466193b483a7e146c0c6",
+            "value": "{{adobe_client_id}}",
             "description": "The API key which can be copied from your Experience Platform integration. For more information on how to obtain this value, visit the [authentication tutorial](http://www.adobe.com/go/platform-api-authentication-en).",
             "type": "string"
           },
@@ -564,7 +564,7 @@
           "bearer": [
             {
               "key": "token",
-              "value": "eyJhbGciOiJSUzI1NiIsIng1dSI6Imltc19uYTEta2V5LWF0LTEuY2VyIiwia2lkIjoiaW1zX25hMS1rZXktYXQtMSIsIml0dCI6ImF0In0.eyJpZCI6IjE3NzQ1OTM4Nzc0MTJfY2I4MTI2NTQtNzAzNi00MzQ3LTkzNmEtOGIxZDgwYzQyYzAwX3V3MiIsIm9yZyI6IjY1QjIyOUFFNUVENjM3QTAwQTQ5NUU5NkBBZG9iZU9yZyIsInR5cGUiOiJhY2Nlc3NfdG9rZW4iLCJjbGllbnRfaWQiOiJiNTE0ZDk4NzM3ZjY0NjYxOTNiNDgzYTdlMTQ2YzBjNiIsInVzZXJfaWQiOiJDNUY1MjFCMTY4OUI0MkMwMEE0OTVGQkJAdGVjaGFjY3QuYWRvYmUuY29tIiwiYXMiOiJpbXMtbmExIiwiYWFfaWQiOiJDNUY1MjFCMTY4OUI0MkMwMEE0OTVGQkJAdGVjaGFjY3QuYWRvYmUuY29tIiwiY3RwIjozLCJtb2kiOiI3MzcxYWEyZSIsImV4cGlyZXNfaW4iOiI4NjQwMDAwMCIsInNjb3BlIjoib3BlbmlkLHNlc3Npb24sY2ptLnN1cHByZXNzaW9uX3NlcnZpY2UuY2xpZW50LmRlbGV0ZSxBZG9iZUlELHJlYWRfb3JnYW5pemF0aW9ucyxjam0uc3VwcHJlc3Npb25fc2VydmljZS5jbGllbnQuYWxsLGFkZGl0aW9uYWxfaW5mby5wcm9qZWN0ZWRQcm9kdWN0Q29udGV4dCIsImNyZWF0ZWRfYXQiOiIxNzc0NTkzODc3NDEyIn0.CzI0aMbO2d5uJHyaGvcTNqCKm2kXjthN5_77uJzvLYsW4s4AgVhFm3S1yeaB-rDTaDrAKZMv2_HiQyhDS_ogaW61tZYrZcylAjC20oHVNsWVVud6ChnQV4WBozIycKiQn80ZSwatiyNYB2kd8bAdUMAdEfmvBw0bji3Gx96amwmwX1Od1s5kad8aM6EKImUDgDQ7JXYeywuQSXh-60Qm_0J-eEb7vHUFVPsLjsCuwrroD8h2vwOOWdmmzbJ5aoXYPP3BGP14Vpm9umcnWCcGy7yUKr19dTPKM3Pp54tLGOU338tNAsGXL7xnmJ9CD_mpMKz6yJW0CpP0IbpXv1z1zA",
+              "value": "{{adobe_access_token}}",
               "type": "string"
             }
           ]
@@ -581,7 +581,7 @@
           },
           {
             "key": "x-api-key",
-            "value": "b514d98737f6466193b483a7e146c0c6",
+            "value": "{{adobe_client_id}}",
             "description": "The API key which can be copied from your Experience Platform integration. For more information on how to obtain this value, visit the [authentication tutorial](http://www.adobe.com/go/platform-api-authentication-en).",
             "type": "string"
           },
@@ -677,7 +677,7 @@
           "bearer": [
             {
               "key": "token",
-              "value": "eyJhbGciOiJSUzI1NiIsIng1dSI6Imltc19uYTEta2V5LWF0LTEuY2VyIiwia2lkIjoiaW1zX25hMS1rZXktYXQtMSIsIml0dCI6ImF0In0.eyJpZCI6IjE3NzQ1OTM4Nzc0MTJfY2I4MTI2NTQtNzAzNi00MzQ3LTkzNmEtOGIxZDgwYzQyYzAwX3V3MiIsIm9yZyI6IjY1QjIyOUFFNUVENjM3QTAwQTQ5NUU5NkBBZG9iZU9yZyIsInR5cGUiOiJhY2Nlc3NfdG9rZW4iLCJjbGllbnRfaWQiOiJiNTE0ZDk4NzM3ZjY0NjYxOTNiNDgzYTdlMTQ2YzBjNiIsInVzZXJfaWQiOiJDNUY1MjFCMTY4OUI0MkMwMEE0OTVGQkJAdGVjaGFjY3QuYWRvYmUuY29tIiwiYXMiOiJpbXMtbmExIiwiYWFfaWQiOiJDNUY1MjFCMTY4OUI0MkMwMEE0OTVGQkJAdGVjaGFjY3QuYWRvYmUuY29tIiwiY3RwIjozLCJtb2kiOiI3MzcxYWEyZSIsImV4cGlyZXNfaW4iOiI4NjQwMDAwMCIsInNjb3BlIjoib3BlbmlkLHNlc3Npb24sY2ptLnN1cHByZXNzaW9uX3NlcnZpY2UuY2xpZW50LmRlbGV0ZSxBZG9iZUlELHJlYWRfb3JnYW5pemF0aW9ucyxjam0uc3VwcHJlc3Npb25fc2VydmljZS5jbGllbnQuYWxsLGFkZGl0aW9uYWxfaW5mby5wcm9qZWN0ZWRQcm9kdWN0Q29udGV4dCIsImNyZWF0ZWRfYXQiOiIxNzc0NTkzODc3NDEyIn0.CzI0aMbO2d5uJHyaGvcTNqCKm2kXjthN5_77uJzvLYsW4s4AgVhFm3S1yeaB-rDTaDrAKZMv2_HiQyhDS_ogaW61tZYrZcylAjC20oHVNsWVVud6ChnQV4WBozIycKiQn80ZSwatiyNYB2kd8bAdUMAdEfmvBw0bji3Gx96amwmwX1Od1s5kad8aM6EKImUDgDQ7JXYeywuQSXh-60Qm_0J-eEb7vHUFVPsLjsCuwrroD8h2vwOOWdmmzbJ5aoXYPP3BGP14Vpm9umcnWCcGy7yUKr19dTPKM3Pp54tLGOU338tNAsGXL7xnmJ9CD_mpMKz6yJW0CpP0IbpXv1z1zA",
+              "value": "{{adobe_access_token}}",
               "type": "string"
             }
           ]
@@ -785,7 +785,7 @@
           "bearer": [
             {
               "key": "token",
-              "value": "eyJhbGciOiJSUzI1NiIsIng1dSI6Imltc19uYTEta2V5LWF0LTEuY2VyIiwia2lkIjoiaW1zX25hMS1rZXktYXQtMSIsIml0dCI6ImF0In0.eyJpZCI6IjE3NzQ1OTM4Nzc0MTJfY2I4MTI2NTQtNzAzNi00MzQ3LTkzNmEtOGIxZDgwYzQyYzAwX3V3MiIsIm9yZyI6IjY1QjIyOUFFNUVENjM3QTAwQTQ5NUU5NkBBZG9iZU9yZyIsInR5cGUiOiJhY2Nlc3NfdG9rZW4iLCJjbGllbnRfaWQiOiJiNTE0ZDk4NzM3ZjY0NjYxOTNiNDgzYTdlMTQ2YzBjNiIsInVzZXJfaWQiOiJDNUY1MjFCMTY4OUI0MkMwMEE0OTVGQkJAdGVjaGFjY3QuYWRvYmUuY29tIiwiYXMiOiJpbXMtbmExIiwiYWFfaWQiOiJDNUY1MjFCMTY4OUI0MkMwMEE0OTVGQkJAdGVjaGFjY3QuYWRvYmUuY29tIiwiY3RwIjozLCJtb2kiOiI3MzcxYWEyZSIsImV4cGlyZXNfaW4iOiI4NjQwMDAwMCIsInNjb3BlIjoib3BlbmlkLHNlc3Npb24sY2ptLnN1cHByZXNzaW9uX3NlcnZpY2UuY2xpZW50LmRlbGV0ZSxBZG9iZUlELHJlYWRfb3JnYW5pemF0aW9ucyxjam0uc3VwcHJlc3Npb25fc2VydmljZS5jbGllbnQuYWxsLGFkZGl0aW9uYWxfaW5mby5wcm9qZWN0ZWRQcm9kdWN0Q29udGV4dCIsImNyZWF0ZWRfYXQiOiIxNzc0NTkzODc3NDEyIn0.CzI0aMbO2d5uJHyaGvcTNqCKm2kXjthN5_77uJzvLYsW4s4AgVhFm3S1yeaB-rDTaDrAKZMv2_HiQyhDS_ogaW61tZYrZcylAjC20oHVNsWVVud6ChnQV4WBozIycKiQn80ZSwatiyNYB2kd8bAdUMAdEfmvBw0bji3Gx96amwmwX1Od1s5kad8aM6EKImUDgDQ7JXYeywuQSXh-60Qm_0J-eEb7vHUFVPsLjsCuwrroD8h2vwOOWdmmzbJ5aoXYPP3BGP14Vpm9umcnWCcGy7yUKr19dTPKM3Pp54tLGOU338tNAsGXL7xnmJ9CD_mpMKz6yJW0CpP0IbpXv1z1zA",
+              "value": "{{adobe_access_token}}",
               "type": "string"
             }
           ]
@@ -802,7 +802,7 @@
           },
           {
             "key": "x-api-key",
-            "value": "b514d98737f6466193b483a7e146c0c6",
+            "value": "{{adobe_client_id}}",
             "description": "The API key which can be copied from your Experience Platform integration. For more information on how to obtain this value, visit the [authentication tutorial](http://www.adobe.com/go/platform-api-authentication-en).",
             "type": "string"
           },
@@ -892,7 +892,7 @@
           "bearer": [
             {
               "key": "token",
-              "value": "eyJhbGciOiJSUzI1NiIsIng1dSI6Imltc19uYTEta2V5LWF0LTEuY2VyIiwia2lkIjoiaW1zX25hMS1rZXktYXQtMSIsIml0dCI6ImF0In0.eyJpZCI6IjE3NzQ1OTM4Nzc0MTJfY2I4MTI2NTQtNzAzNi00MzQ3LTkzNmEtOGIxZDgwYzQyYzAwX3V3MiIsIm9yZyI6IjY1QjIyOUFFNUVENjM3QTAwQTQ5NUU5NkBBZG9iZU9yZyIsInR5cGUiOiJhY2Nlc3NfdG9rZW4iLCJjbGllbnRfaWQiOiJiNTE0ZDk4NzM3ZjY0NjYxOTNiNDgzYTdlMTQ2YzBjNiIsInVzZXJfaWQiOiJDNUY1MjFCMTY4OUI0MkMwMEE0OTVGQkJAdGVjaGFjY3QuYWRvYmUuY29tIiwiYXMiOiJpbXMtbmExIiwiYWFfaWQiOiJDNUY1MjFCMTY4OUI0MkMwMEE0OTVGQkJAdGVjaGFjY3QuYWRvYmUuY29tIiwiY3RwIjozLCJtb2kiOiI3MzcxYWEyZSIsImV4cGlyZXNfaW4iOiI4NjQwMDAwMCIsInNjb3BlIjoib3BlbmlkLHNlc3Npb24sY2ptLnN1cHByZXNzaW9uX3NlcnZpY2UuY2xpZW50LmRlbGV0ZSxBZG9iZUlELHJlYWRfb3JnYW5pemF0aW9ucyxjam0uc3VwcHJlc3Npb25fc2VydmljZS5jbGllbnQuYWxsLGFkZGl0aW9uYWxfaW5mby5wcm9qZWN0ZWRQcm9kdWN0Q29udGV4dCIsImNyZWF0ZWRfYXQiOiIxNzc0NTkzODc3NDEyIn0.CzI0aMbO2d5uJHyaGvcTNqCKm2kXjthN5_77uJzvLYsW4s4AgVhFm3S1yeaB-rDTaDrAKZMv2_HiQyhDS_ogaW61tZYrZcylAjC20oHVNsWVVud6ChnQV4WBozIycKiQn80ZSwatiyNYB2kd8bAdUMAdEfmvBw0bji3Gx96amwmwX1Od1s5kad8aM6EKImUDgDQ7JXYeywuQSXh-60Qm_0J-eEb7vHUFVPsLjsCuwrroD8h2vwOOWdmmzbJ5aoXYPP3BGP14Vpm9umcnWCcGy7yUKr19dTPKM3Pp54tLGOU338tNAsGXL7xnmJ9CD_mpMKz6yJW0CpP0IbpXv1z1zA",
+              "value": "{{adobe_access_token}}",
               "type": "string"
             }
           ]
@@ -909,7 +909,7 @@
           },
           {
             "key": "x-api-key",
-            "value": "b514d98737f6466193b483a7e146c0c6",
+            "value": "{{adobe_client_id}}",
             "description": "The API key which can be copied from your Experience Platform integration. For more information on how to obtain this value, visit the [authentication tutorial](http://www.adobe.com/go/platform-api-authentication-en).",
             "type": "string"
           },

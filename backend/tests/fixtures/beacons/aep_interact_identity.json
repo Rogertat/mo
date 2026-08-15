@@ -1,0 +1,18 @@
+{
+  "id": "aep_interact_identity",
+  "description": "AEP identity/consent datastream call — must NOT be selected as click/page-view interaction evidence.",
+  "platform": "aep_websdk",
+  "method": "POST",
+  "url": "https://edge.adobedc.net/ee/v1/interact?configId=aaaa1111-bbbb-2222-cccc-dddd3333eeee",
+  "body": "{\"events\":[{\"xdm\":{\"eventType\":\"identity\",\"identityMap\":{\"ECID\":[{\"id\":\"12345678901234567890123456789012345678\",\"authenticatedState\":\"ambiguous\",\"primary\":true}]},\"consent\":{\"options\":[{\"id\":\"CookiePreferences\",\"value\":{\"val\":\"y\"}}]},\"timestamp\":\"2026-08-05T12:00:00.000Z\"}}]}",
+  "headers": {
+    "content-type": "application/json"
+  },
+  "expected": {
+    "is_page_view": false,
+    "is_click": false,
+    "is_scroll": false,
+    "is_identity_or_consent": true,
+    "notes": "pick_evidence_beacon must never prefer this over a real interaction call."
+  }
+}

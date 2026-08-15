@@ -15,7 +15,7 @@ import logging
 logger = logging.getLogger(__name__)
 
 try:
-    from services.audit_scheduler_service import scheduler_loop
+    from core.audit.scheduler import scheduler_loop
     audit_scheduler_available = True
 except Exception as e:
     audit_scheduler_available = False
@@ -53,41 +53,6 @@ try:
 except Exception as e:
     logger.warning(f"Could not apply compatibility patch: {e}")
 
-# Apply FastAPI KeyError $ref fix
-try:
-    import fastapi._compat.v2 as v2_compat
-    
-    # Store the original function
-    original_remap = v2_compat._remap_definitions_and_field_mappings
-    
-    def patched_remap_definitions_and_field_mappings(field_mapping, definitions):
-        """Patched version that handles missing $ref gracefully"""
-        try:
-            return original_remap(field_mapping, definitions)
-        except KeyError as e:
-            if "$ref" in str(e):
-                logger.warning(f"Handling missing $ref in schema: {e}")
-                # Filter out problematic schemas
-                filtered_definitions = {}
-                for key, value in definitions.items():
-                    if isinstance(value, dict) and "$ref" in value:
-                        filtered_definitions[key] = value
-                    elif isinstance(value, dict):
-                        # Create a safe schema without $ref
-                        safe_schema = {k: v for k, v in value.items() if k != "$ref"}
-                        if safe_schema:
-                            filtered_definitions[key] = safe_schema
-                return field_mapping, filtered_definitions
-            raise
-    
-    # Apply the patch
-    v2_compat._remap_definitions_and_field_mappings = patched_remap_definitions_and_field_mappings
-    
-except ImportError:
-    pass  # FastAPI v2 compatibility module not found
-except Exception as e:
-    logger.warning(f"Could not apply FastAPI patch: {e}")
-
 #!/usr/bin/env python3
 """
 Complete main.py with validation fix integration, comprehensive debugging, Linux command integration,
@@ -106,6 +71,10 @@ import json
 import socket
 from typing import Dict, List, Optional, Any
 
+from util.utc_time import ensure_process_utc
+
+ensure_process_utc()
+
 # Set display for GUI applications (critical for server environment)
 if not os.getenv("DISPLAY"):
     os.environ["DISPLAY"] = ":99"
@@ -119,6 +88,12 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from starlette.middleware.sessions import SessionMiddleware
 from pydantic import BaseModel
+
+from middleware.jwt_auth import _jwt_secret
+from middleware.exception_handlers import register_exception_handlers
+from monitoring.logging_config import setup_application_logging
+
+setup_application_logging()
 
 # Import database and routers with error handling
 try:
@@ -141,40 +116,77 @@ else:
         {"database_available": True, "sys_executable": sys.executable, "pid": os.getpid()},
     )
 
-try:
-    from routers import base_routes, mapping_routes, autotag_routes
-    routers_available = True
-except ImportError as e:
-    print("Routers import failed: %s" % e)
-    routers_available = False
+import importlib
+
+BACKEND_MAIN_PY_ROUTERS_IMPORT = "backend/main.py:routers_import"
+
+
+def _import_controller(module_name: str):
+    try:
+        return importlib.import_module(f"controllers.{module_name}")
+    except Exception as e:
+        print("Routers import failed (%s): %s" % (module_name, e))
+        logger.error(
+            "Failed to import controllers.%s: %s",
+            module_name,
+            e,
+            exc_info=True,
+        )
+        _agent_dbg(
+            "H1",
+            BACKEND_MAIN_PY_ROUTERS_IMPORT,
+            "Controller import failed",
+            {"module": module_name, "error": str(e), "sys_executable": sys.executable, "pid": os.getpid()},
+        )
+        return None
+
+
+adobe_aep_routes = _import_controller("adobe_aep_controller")
+app_integration_routes = _import_controller("app_integration_controller")
+white_label_routes = _import_controller("white_label_controller")
+audit_interaction_filter_routes = _import_controller("audit_interaction_filter_controller")
+interaction_management_routes = _import_controller("interaction_management_controller")
+autotag_routes = _import_controller("autotag_controller")
+base_routes = _import_controller("base_controller")
+deploy_credentials_routes = _import_controller("deploy_credentials_controller")
+deploy_request_routes = _import_controller("deploy_request_controller")
+diagnosis_routes = _import_controller("diagnosis_controller")
+heal_interaction_routes = _import_controller("heal_interaction_controller")
+mapping_routes = _import_controller("mapping_controller")
+quick_scan_routes = _import_controller("quick_scan_controller")
+tracking_blueprint_routes = _import_controller("tracking_blueprint_controller")
+
+routers_available = base_routes is not None
+if routers_available:
     _agent_dbg(
         "H1",
-        "backend/main.py:routers_import",
-        "Routers import failed",
-        {"error": str(e), "sys_executable": sys.executable, "pid": os.getpid()},
+        BACKEND_MAIN_PY_ROUTERS_IMPORT,
+        "Routers import ok",
+        {"routers_available": True, "sys_executable": sys.executable, "pid": os.getpid()},
     )
 else:
     _agent_dbg(
         "H1",
-        "backend/main.py:routers_import",
-        "Routers import ok",
-        {"routers_available": True, "sys_executable": sys.executable, "pid": os.getpid()},
+        BACKEND_MAIN_PY_ROUTERS_IMPORT,
+        "Routers import failed",
+        {"error": "base_controller unavailable", "sys_executable": sys.executable, "pid": os.getpid()},
     )
 
 # Try to import adobe_aep_routes
 try:
-    from routers import adobe_aep_routes
-    adobe_router_available = True
-except ImportError:
+    if adobe_aep_routes is None:
+        adobe_aep_routes = _import_controller("adobe_aep_controller")
+    adobe_router_available = adobe_aep_routes is not None
+except Exception:
     adobe_router_available = False
 
 try:
     # Prefer package-relative import when running as `backend.main` (robust vs CWD/PYTHONPATH differences)
     try:
-        from .admin import setup_admin  # type: ignore
+        from .core.governance.admin import setup_admin  # type: ignore
     except Exception:
         # Fallback for running `uvicorn main:app` from within the backend directory
-        from admin import setup_admin  # type: ignore
+        from core.governance.admin import setup_admin  # type: ignore
 
     admin_available = True
     logger.info("SQLAdmin admin module imported successfully")
@@ -202,7 +214,7 @@ except ImportError:
 
 # Import XRapper Analytics Validation
 try:
-    from validation_endpoints import router as validation_router
+    from controllers.validation_controller import router as validation_router
     validation_available = True
     logger.info("XRapper Analytics Validation module imported successfully")
 except ImportError as e:
@@ -503,7 +515,7 @@ def setup_novnc_python_fallback():
     
     try:
         # Start Xvfb
-        logger.info("�� Starting Xvfb...")
+        logger.info("Starting Xvfb...")
         xvfb_process = subprocess.Popen([
             "Xvfb", ":99", 
             "-screen", "0", "1366x768x24",
@@ -596,6 +608,36 @@ def get_novnc_status() -> Dict[str, Any]:
     
     return status
 
+
+def _novnc_linux_supported() -> bool:
+    return platform.system() != "Windows"
+
+
+def _novnc_unavailable_status() -> Dict[str, Any]:
+    """Stable noVNC status payload when the service is not available on this host."""
+    return {
+        "active": False,
+        "available": False,
+        "platform": platform.system().lower(),
+        "reason": "noVNC remote desktop is only supported on Linux hosts",
+        "processes_running": 0,
+        "total_processes": 0,
+        "vnc_server": False,
+        "display": os.getenv("DISPLAY"),
+        "server_ip": SERVER_IP,
+        "ports": {
+            f"vnc_{VNC_PORT}": False,
+            f"novnc_{NOVNC_PORT}": False,
+        },
+        "urls": {
+            "vnc_direct": f"vnc://{SERVER_IP}:{VNC_PORT}",
+            "novnc_web": NOVNC_URL,
+        },
+        "novnc_path": None,
+        "bash_commands_used": False,
+    }
+
+
 # Register cleanup on exit
 atexit.register(cleanup_processes)
 if platform.system() != "Windows":
@@ -608,7 +650,7 @@ analytics_error = None
 
 try:
     # Try to import the updated analytics service first
-    from analytics_service import (
+    from core.audit.analytics_service import (
         AnalyticsTestRequest, start_analytics_test, get_job_status, 
         get_job_results, download_results, cleanup_job, 
         get_job_logs, stream_job_logs, job_status, job_results, job_logs
@@ -616,7 +658,7 @@ try:
     
     # Try to import enhanced features if available
     try:
-        from analytics_service import (
+        from core.audit.analytics_service import (
             EnhancedAnalyticsTestRequest,
             enhanced_analytics_test_with_validation_fix
         )
@@ -670,32 +712,146 @@ app = FastAPI(
     redoc_url="/redoc"
 )
 
+register_exception_handlers(app)
+
 
 @app.on_event("startup")
 async def startup_scheduler_event():
     """Start server-side audit scheduler loop."""
+    from core.jobs.audit_runtime_mode import PROCESS_FASTAPI, log_audit_runtime_mode
+    from core.jobs.audit_task_config import durable_orchestration_enabled
+    from core.realtime.audit_progress_bridge import AuditProgressBridge
+    from core.realtime.websocket_manager import websocket_manager
+
+    try:
+        log_audit_runtime_mode(process=PROCESS_FASTAPI)
+    except Exception as runtime_exc:
+        logger.warning("AUDIT_RUNTIME_MODE log failed: %s", runtime_exc)
+
+    websocket_manager.register_main_loop(asyncio.get_running_loop())
+
     if database_available:
         try:
             # Always run schema bootstrap on service startup (including additive column fixes).
             create_db_and_tables()
+            from db.migration.add_deploy_request_governance_columns import (
+                ensure_deploy_request_governance_columns,
+            )
+
+            ensure_deploy_request_governance_columns(engine)
+            from db.migration.add_audit_last_progress_at import (
+                ensure_audit_last_progress_at_column,
+            )
+
+            ensure_audit_last_progress_at_column(engine)
+            from db.migration.ensure_interaction_management_columns import (
+                ensure_interaction_management_entry_columns,
+            )
+
+            ensure_interaction_management_entry_columns(engine)
+            from core.governance.deploy_run_reconciliation import (
+                run_startup_deploy_reconciliation,
+            )
+
+            # A fresh process has no live background heals: anything still
+            # 'implementing'/'running' is dead and must surface as failed (P4).
+            run_startup_deploy_reconciliation()
+            try:
+                from core.jobs.audit_reaper import reap_orphaned_running_audits
+
+                reaper_result = reap_orphaned_running_audits()
+                logger.info(
+                    "Audit orphan reaper: failed=%s handed=%s",
+                    len(reaper_result.get("failed") or []),
+                    len(reaper_result.get("handed_to_watchdog") or []),
+                )
+            except Exception as reaper_err:
+                logger.warning("Audit orphan reaper skipped: %s", reaper_err)
+            from core.heal.interaction_config import bootstrap_heal_interaction_mappings
+            from core.audit.interaction_filter_service import bootstrap_audit_interaction_filters
+            from core.contract.blueprint.registry import bootstrap_tracking_blueprint_registry
+
+            inserted = bootstrap_heal_interaction_mappings()
+            if inserted:
+                logger.info("Seeded %s heal interaction mapping rows", inserted)
+            filter_inserted = bootstrap_audit_interaction_filters()
+            if filter_inserted:
+                logger.info("Seeded %s audit interaction filter rows", filter_inserted)
+            from core.interaction_management import bootstrap_interaction_management
+
+            management_inserted = bootstrap_interaction_management()
+            if management_inserted:
+                logger.info("Seeded %s interaction management rows", management_inserted)
+            blueprint_inserted = bootstrap_tracking_blueprint_registry()
+            if blueprint_inserted:
+                logger.info("Seeded %s tracking blueprint rows", blueprint_inserted)
         except Exception as e:
             logger.exception(f"Database bootstrap failed during startup: {e}")
 
     if not audit_scheduler_available:
-        logger.warning("Audit scheduler is unavailable; scheduled audits will not run.")
-        return
-    try:
-        stop_event = asyncio.Event()
-        app.state.audit_scheduler_stop_event = stop_event
-        app.state.audit_scheduler_task = asyncio.create_task(scheduler_loop(stop_event))
-        logger.info("Audit scheduler started successfully")
-    except Exception as e:
-        logger.exception(f"Failed to start audit scheduler: {e}")
+        logger.warning("Audit scheduler is unavailable; scheduled audits will not run via API loop.")
+    else:
+        from core.jobs.audit_task_config import schedule_api_loop_enabled
+
+        if schedule_api_loop_enabled():
+            try:
+                stop_event = asyncio.Event()
+                app.state.audit_scheduler_stop_event = stop_event
+                app.state.audit_scheduler_task = asyncio.create_task(scheduler_loop(stop_event))
+                logger.info("Audit scheduler API loop started successfully")
+                try:
+                    from core.jobs.audit_schedule_health import log_schedule_runtime_health
+
+                    await asyncio.to_thread(log_schedule_runtime_health, force=True)
+                except Exception as health_exc:
+                    logger.warning("Audit schedule runtime health probe failed: %s", health_exc)
+            except Exception as e:
+                logger.exception(f"Failed to start audit scheduler: {e}")
+        else:
+            logger.info(
+                "Audit scheduler API loop disabled (AUDIT_SCHEDULE_API_LOOP_ENABLED=0); "
+                "use Celery Beat audit.sweep_due_schedules for due schedules"
+            )
+            try:
+                from core.jobs.audit_schedule_health import (
+                    log_schedule_runtime_health,
+                    schedule_runtime_monitor_loop,
+                )
+
+                await asyncio.to_thread(log_schedule_runtime_health, force=True)
+                monitor_stop = asyncio.Event()
+                app.state.audit_schedule_monitor_stop_event = monitor_stop
+                app.state.audit_schedule_monitor_task = asyncio.create_task(
+                    schedule_runtime_monitor_loop(monitor_stop)
+                )
+                logger.info("Audit schedule runtime monitor started")
+            except Exception as e:
+                logger.exception("Failed to start audit schedule runtime monitor: %s", e)
+
+    if durable_orchestration_enabled():
+        try:
+            bridge = AuditProgressBridge()
+            if bridge.start():
+                bridge_stop_event = asyncio.Event()
+                app.state.audit_progress_bridge = bridge
+                app.state.audit_progress_bridge_stop_event = bridge_stop_event
+                app.state.audit_progress_bridge_task = asyncio.create_task(
+                    bridge.run_forever(
+                        bridge_stop_event,
+                        on_message_async=lambda msg: websocket_manager.broadcast(
+                            str(msg.get("audit_session_id") or ""),
+                            msg,
+                        ),
+                    )
+                )
+                logger.info("Audit progress bridge started successfully")
+        except Exception as e:
+            logger.warning(f"Audit progress bridge startup warning: {e}")
 
 
 @app.on_event("shutdown")
 async def shutdown_scheduler_event():
-    """Stop server-side audit scheduler loop cleanly."""
+    """Stop server-side audit scheduler loop and quick scan browser pool cleanly."""
     try:
         stop_event = getattr(app.state, "audit_scheduler_stop_event", None)
         task = getattr(app.state, "audit_scheduler_task", None)
@@ -706,6 +862,38 @@ async def shutdown_scheduler_event():
         logger.info("Audit scheduler stopped successfully")
     except Exception as e:
         logger.warning(f"Audit scheduler shutdown warning: {e}")
+
+    try:
+        monitor_stop = getattr(app.state, "audit_schedule_monitor_stop_event", None)
+        monitor_task = getattr(app.state, "audit_schedule_monitor_task", None)
+        if monitor_stop:
+            monitor_stop.set()
+        if monitor_task:
+            await monitor_task
+        logger.info("Audit schedule runtime monitor stopped successfully")
+    except Exception as e:
+        logger.warning(f"Audit schedule runtime monitor shutdown warning: {e}")
+
+    try:
+        bridge_stop_event = getattr(app.state, "audit_progress_bridge_stop_event", None)
+        bridge_task = getattr(app.state, "audit_progress_bridge_task", None)
+        bridge = getattr(app.state, "audit_progress_bridge", None)
+        if bridge_stop_event:
+            bridge_stop_event.set()
+        if bridge_task:
+            await bridge_task
+        if bridge:
+            bridge.stop()
+        logger.info("Audit progress bridge stopped successfully")
+    except Exception as e:
+        logger.warning(f"Audit progress bridge shutdown warning: {e}")
+
+    try:
+        from core.quick_scan.runner import shutdown_quick_scan_worker
+
+        await asyncio.to_thread(shutdown_quick_scan_worker)
+    except Exception as e:
+        logger.warning(f"Quick scan browser worker shutdown warning: {e}")
 
 # ---------------------------------------------------------------------------
 # Minimal fallback routes (when DB/routers fail to import, e.g., missing sqlmodel)
@@ -730,8 +918,11 @@ if not routers_available:
     @app.post("/api/login", tags=["Users"])
     async def fallback_login(payload: _FallbackLoginRequest):
         # NOTE: demo-only fallback, no DB. Do not log passwords.
-        if payload.email == os.getenv("DEFAULT_ADMIN_EMAIL", "tkadmin@xerago.com") and payload.password == os.getenv(
-            "DEFAULT_ADMIN_PASSWORD", "Xera@123"
+        expected_password = (os.getenv("DEFAULT_ADMIN_PASSWORD") or "").strip()
+        if (
+            expected_password
+            and payload.email == os.getenv("DEFAULT_ADMIN_EMAIL", "tkadmin@xerago.com")
+            and payload.password == expected_password
         ):
             return {"id": 1, "name": "Admin User", "email": payload.email, "role": "admin"}
         raise HTTPException(status_code=401, detail="Invalid email or password")
@@ -780,12 +971,14 @@ ALLOWED_ORIGINS = [
     "http://localhost:3001",
     "http://127.0.0.1:3000",
     "http://127.0.0.1:3001",
-    "https://autoanalyticsdev.xerago.com",
+    "https://truemeasuredev.xerago.com",
+    "https://truemeasure.xerago.com",
     "https://tagkpidev-api.xerago.com",
     "https://tagkpitest-api.xerago.com",
     "https://xelera-api.xerago.com",
-    "https://autoanalyticstest.xerago.com",
-    "https://autoanalyticsdemo.xerago.com",
+    "https://truemeasuretest.xerago.com",
+    "https://truemeasuredemo.xerago.com",
+    "http://truemeasuredemo.xerago.com",
     "https://autoanalyticskotak.xerago.com",
     "https://autoanalytics.xerago.com",
 ]
@@ -797,13 +990,20 @@ app.add_middleware(
     allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS", "PATCH"],
     # Cache-Control and Pragma are sent by polling requests; must be allowed or preflight returns 400.
     allow_headers=["Content-Type", "Authorization", "Cache-Control", "Pragma", "X-Requested-With"],
-    expose_headers=["Content-Type", "Authorization"],
+    expose_headers=["Content-Type", "Authorization", "X-Request-ID"],
 )
+
+from middleware.request_logging import ApiRequestLoggingMiddleware
+
+LABEL_NOVNC_IS_NOT_AVAILABLE_ON_WINDOWS_HOSTS = "noVNC is not available on Windows hosts"
+API_V1_NOVNC_STATUS = "/api/v1/novnc/status"
+
+app.add_middleware(ApiRequestLoggingMiddleware)
 
 # Add Session middleware (required for SQLAdmin authentication)
 app.add_middleware(
     SessionMiddleware,
-    secret_key=os.getenv("SECRET_KEY", "supersecretkey-change-in-production"),
+    secret_key=_jwt_secret(),
     max_age=86400,  # 24 hours
     same_site="lax"
 )
@@ -863,9 +1063,26 @@ else:
 
 # Include routers if available
 if routers_available:
-    app.include_router(base_routes.router)
-    app.include_router(mapping_routes.router)
-    app.include_router(autotag_routes.router)
+    for _routes in (
+        base_routes,
+        quick_scan_routes,
+        mapping_routes,
+        autotag_routes,
+        heal_interaction_routes,
+        audit_interaction_filter_routes,
+        interaction_management_routes,
+        tracking_blueprint_routes,
+        diagnosis_routes,
+        deploy_credentials_routes,
+        deploy_request_routes,
+        app_integration_routes,
+        white_label_routes,
+    ):
+        if _routes is not None:
+            app.include_router(_routes.router)
+            public_router = getattr(_routes, "public_router", None)
+            if public_router is not None:
+                app.include_router(public_router)
     logger.info(" Base routers included successfully")
     _agent_dbg(
         "H3",
@@ -917,7 +1134,7 @@ logger.info("Celery integration removed - using direct async processing")
 
 # Include WebSocket routes for realtime audit tracking
 try:
-    from routers.websocket_routes import router as websocket_router
+    from controllers.websocket_controller import router as websocket_router
     app.include_router(websocket_router)
     logger.info("WebSocket Router included successfully")
 except ImportError as e:
@@ -942,7 +1159,7 @@ async def enhanced_analytics_test(request: EnhancedAnalyticsTestRequest, job_id:
             )
             
             # Import the background task functions
-            from analytics_service import run_analytics_test
+            from core.audit.analytics_service import run_analytics_test
             
             # Run the test with enhanced features if available
             await run_analytics_test(
@@ -970,7 +1187,7 @@ async def debug_validation_test(request: EnhancedAnalyticsTestRequest, job_id: s
         if not analytics_available:
             return {"error": "Analytics service not available"}
             
-        from analytics_service import job_logs, job_status, job_results, add_job_log
+        from core.audit.analytics_service import job_logs, job_status, job_results, add_job_log
         
         job_status[job_id] = "running"
         
@@ -1177,100 +1394,128 @@ if analytics_available:
 
     logger.info("Analytics endpoints with validation fix and debugging included successfully")
 
-# Enhanced noVNC Management Endpoints with Linux Commands
-if platform.system() != "Windows":
-    @app.post("/api/v1/novnc/start", tags=["🖥️ noVNC Management"])
-    async def start_novnc_endpoint():
-        """🚀 Start noVNC environment using Linux commands"""
-        success = setup_novnc()
-        status = get_novnc_status()
-        
+# Enhanced noVNC Management Endpoints (always registered; Linux-only actions)
+@app.post("/api/v1/novnc/start", tags=["🖥️ noVNC Management"])
+async def start_novnc_endpoint():
+    """🚀 Start noVNC environment using Linux commands"""
+    if not _novnc_linux_supported():
         return {
-            "success": success,
-            "message": "noVNC environment started using Linux commands" if success else "Failed to start noVNC",
-            "status": status,
-            "linux_commands_used": True,
-            "access_urls": {
-                "web_interface": NOVNC_URL,
-                "vnc_direct": f"vnc://{SERVER_IP}:{VNC_PORT}"
-            }
+            "success": False,
+            "message": LABEL_NOVNC_IS_NOT_AVAILABLE_ON_WINDOWS_HOSTS,
+            "status": _novnc_unavailable_status(),
+            "linux_commands_used": False,
         }
-    
-    @app.post("/api/v1/novnc/restart", tags=["🖥️ noVNC Management"])
-    async def restart_novnc_endpoint():
-        """🔄 Restart noVNC environment using Linux commands"""
-        cleanup_processes()
-        time.sleep(3)
-        success = setup_novnc()
-        status = get_novnc_status()
-        
-        return {
-            "success": success,
-            "message": "noVNC environment restarted using Linux commands" if success else "Failed to restart noVNC",
-            "status": status,
-            "linux_commands_used": True
-        }
-    
-    @app.post("/api/v1/novnc/stop", tags=["🖥️ noVNC Management"])
-    async def stop_novnc_endpoint():
-        """🛑 Stop noVNC environment using Linux commands"""
-        cleanup_processes()
-        return {
-            "success": True,
-            "message": "noVNC environment stopped using Linux commands",
-            "status": get_novnc_status(),
-            "linux_commands_used": True
-        }
-    
-    @app.get("/api/v1/novnc/status", tags=["🖥️ noVNC Management"])
-    async def novnc_status_endpoint():
-        """📊 Get noVNC environment status"""
-        return get_novnc_status()
-    
-    @app.get("/api/v1/novnc/info", tags=["🖥️ noVNC Management"])
-    async def novnc_info_endpoint():
-        """ℹ️ Get noVNC environment information"""
-        return {
-            "service": "Enhanced noVNC Remote Desktop Service with Linux Commands",
-            "description": "Provides web-based VNC access to virtual display using Linux commands for setup",
-            "novnc_installation": find_novnc_path(),
-            "display": os.getenv("DISPLAY"),
-            "server_ip": SERVER_IP,
-            "status": get_novnc_status(),
-            "urls": {
-                "web_interface": NOVNC_URL,
-                "vnc_direct": f"vnc://{SERVER_IP}:{VNC_PORT}"
-            },
-            "linux_commands_integration": True,
-            "endpoints": {
-                "start": "/api/v1/novnc/start",
-                "restart": "/api/v1/novnc/restart", 
-                "stop": "/api/v1/novnc/stop",
-                "status": "/api/v1/novnc/status",
-                "info": "/api/v1/novnc/info",
-                "connect": "/api/v1/novnc/connect"
-            }
-        }
-    
-    @app.get("/api/v1/novnc/connect", tags=["🖥️ noVNC Management"])
-    async def novnc_connect_endpoint():
-        """🔗 Get noVNC connection information"""
-        status = get_novnc_status()
-        
-        return {
-            "server_ip": SERVER_IP,
-            "novnc_url": NOVNC_URL,
-            "vnc_direct": f"vnc://{SERVER_IP}:{VNC_PORT}",
-            "status": status,
-            "linux_commands_used": True,
-            "instructions": {
-                "web_access": f"Open {NOVNC_URL} in your browser",
-                "vnc_client": f"Connect VNC client to {SERVER_IP}:{VNC_PORT}",
-                "note": "No password required for VNC connection"
-            }
-        }
+    success = setup_novnc()
+    status = get_novnc_status()
 
-    logger.info("Enhanced noVNC management endpoints with Linux commands included successfully")
+    return {
+        "success": success,
+        "message": "noVNC environment started using Linux commands" if success else "Failed to start noVNC",
+        "status": status,
+        "linux_commands_used": True,
+        "access_urls": {
+            "web_interface": NOVNC_URL,
+            "vnc_direct": f"vnc://{SERVER_IP}:{VNC_PORT}"
+        }
+    }
+
+
+@app.post("/api/v1/novnc/restart", tags=["🖥️ noVNC Management"])
+async def restart_novnc_endpoint():
+    """🔄 Restart noVNC environment using Linux commands"""
+    if not _novnc_linux_supported():
+        return {
+            "success": False,
+            "message": LABEL_NOVNC_IS_NOT_AVAILABLE_ON_WINDOWS_HOSTS,
+            "status": _novnc_unavailable_status(),
+            "linux_commands_used": False,
+        }
+    cleanup_processes()
+    time.sleep(3)
+    success = setup_novnc()
+    status = get_novnc_status()
+
+    return {
+        "success": success,
+        "message": "noVNC environment restarted using Linux commands" if success else "Failed to restart noVNC",
+        "status": status,
+        "linux_commands_used": True
+    }
+
+
+@app.post("/api/v1/novnc/stop", tags=["🖥️ noVNC Management"])
+async def stop_novnc_endpoint():
+    """🛑 Stop noVNC environment using Linux commands"""
+    if not _novnc_linux_supported():
+        return {
+            "success": False,
+            "message": LABEL_NOVNC_IS_NOT_AVAILABLE_ON_WINDOWS_HOSTS,
+            "status": _novnc_unavailable_status(),
+            "linux_commands_used": False,
+        }
+    cleanup_processes()
+    return {
+        "success": True,
+        "message": "noVNC environment stopped using Linux commands",
+        "status": get_novnc_status(),
+        "linux_commands_used": True
+    }
+
+
+@app.get(API_V1_NOVNC_STATUS, tags=["🖥️ noVNC Management"])
+async def novnc_status_endpoint():
+    """📊 Get noVNC environment status"""
+    if not _novnc_linux_supported():
+        return _novnc_unavailable_status()
+    return get_novnc_status()
+
+
+@app.get("/api/v1/novnc/info", tags=["🖥️ noVNC Management"])
+async def novnc_info_endpoint():
+    """ℹ️ Get noVNC environment information"""
+    status = _novnc_unavailable_status() if not _novnc_linux_supported() else get_novnc_status()
+    return {
+        "service": "Enhanced noVNC Remote Desktop Service with Linux Commands",
+        "description": "Provides web-based VNC access to virtual display using Linux commands for setup",
+        "novnc_installation": find_novnc_path() if _novnc_linux_supported() else None,
+        "display": os.getenv("DISPLAY"),
+        "server_ip": SERVER_IP,
+        "status": status,
+        "urls": {
+            "web_interface": NOVNC_URL,
+            "vnc_direct": f"vnc://{SERVER_IP}:{VNC_PORT}"
+        },
+        "linux_commands_integration": _novnc_linux_supported(),
+        "endpoints": {
+            "start": "/api/v1/novnc/start",
+            "restart": "/api/v1/novnc/restart",
+            "stop": "/api/v1/novnc/stop",
+            "status": API_V1_NOVNC_STATUS,
+            "info": "/api/v1/novnc/info",
+            "connect": "/api/v1/novnc/connect"
+        }
+    }
+
+
+@app.get("/api/v1/novnc/connect", tags=["🖥️ noVNC Management"])
+async def novnc_connect_endpoint():
+    """🔗 Get noVNC connection information"""
+    status = _novnc_unavailable_status() if not _novnc_linux_supported() else get_novnc_status()
+
+    return {
+        "server_ip": SERVER_IP,
+        "novnc_url": NOVNC_URL,
+        "vnc_direct": f"vnc://{SERVER_IP}:{VNC_PORT}",
+        "status": status,
+        "linux_commands_used": _novnc_linux_supported(),
+        "instructions": {
+            "web_access": f"Open {NOVNC_URL} in your browser",
+            "vnc_client": f"Connect VNC client to {SERVER_IP}:{VNC_PORT}",
+            "note": "No password required for VNC connection"
+        }
+    }
+
+logger.info("Enhanced noVNC management endpoints included successfully")
 
 # Try to mount Adobe AEP app
 try:
@@ -1317,7 +1562,7 @@ def read_root():
         "validation_test": "/api/v1/analytics/validation-test" if analytics_status == "active" else None,
         "debug_validation": "/api/v1/analytics/debug-validation" if analytics_status == "active" else None,
         "xrapper_validation": "/api/validation" if validation_status == "active" else None,
-        "novnc_management": "/api/v1/novnc" if novnc_status == "active" else None,
+        "novnc_management": API_V1_NOVNC_STATUS,
         "remote_desktop": NOVNC_URL if novnc_status == "active" else None,
         "status": "running",
         "linux_commands_integration": True,
@@ -1337,7 +1582,7 @@ def read_root():
             "analytics_results": "/api/validation/results",
             "analytics_enhanced": "/api/v1/analytics/enhanced-test",
             "analytics_debug": "/api/v1/analytics/debug-validation",
-            "novnc_control": "/api/v1/novnc/status",
+            "novnc_control": API_V1_NOVNC_STATUS,
             "health_check": "/health"
         }
     }
@@ -1346,7 +1591,11 @@ def read_root():
 @app.get("/health", tags=["Health"])
 def health_check():
     """Health check endpoint for monitoring with all integration statuses."""
-    current_novnc_status = get_novnc_status() if platform.system() != "Windows" else {"active": False}
+    current_novnc_status = (
+        get_novnc_status()
+        if _novnc_linux_supported()
+        else _novnc_unavailable_status()
+    )
     
     return {
         "status": "healthy",
@@ -1426,7 +1675,7 @@ if __name__ == "__main__":
     logger.info( f"📊 Analytics Service: {analytics_status}")
     logger.info( f"⚙️ Admin Panel: {admin_status}")
     logger.info( f"🗄️ Database: {database_status}")
-    logger.info( f"�� Validation Fix: {' Active' if enhanced_features_available else '⚠️ Partial'}")
+    logger.info( f"Validation Fix: {' Active' if enhanced_features_available else 'Partial'}")
     logger.info( f"🧠 XRapper Analytics: {validation_status}")
     logger.info( f"🖥️ Display: {os.getenv('DISPLAY', 'not_set')}")
     logger.info( f"🌐 Server IP: {SERVER_IP}")

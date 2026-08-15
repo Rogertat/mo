@@ -1,4 +1,4 @@
-import { ApiClient, ApiResponse } from '../api-config';
+import { ApiClient, ApiResponse, API_TIMEOUT_PROFILES } from '../api-config';
 
 // Project types based on your backend structure
 export interface Project {
@@ -44,37 +44,96 @@ export interface UpdateProjectData extends Partial<CreateProjectData> {
 }
 
 // Define the structure for the API response
-interface ProjectsApiResponse {
-  count: number;
-  projects: Project[];
+export interface ProjectsApiResponse {
+  count: number
+  projects: Project[]
+  page?: number
+  page_size?: number
+  total_pages?: number
+}
+
+export interface ProjectListParams {
+  owner?: string
+  q?: string
+  industry?: string
+  platform?: string
+  analytics_tool?: string
+  stage?: string
+  exclude_stages?: string
+  include_stages?: string
+  xdr_goal_status?: string
+  sort?: "newest" | "oldest" | string
+  page?: number
+  page_size?: number
+  is_active?: boolean
+  require_domain_url?: boolean
+  require_analytics_tool?: boolean
+}
+
+export interface PaginatedProjects {
+  projects: Project[]
+  count: number
+  page: number
+  pageSize: number
+  totalPages: number
 }
 
 export interface XdrDashboardCounts {
-  total_projects: number;
+  total_projects: number
   /** Active projects with XDR goals complete (xdr_status === 100). */
-  total_goals_mapped: number;
-  total_kpis_mapped: number;
+  total_goals_mapped: number
+  total_kpis_mapped: number
 }
 
 // Add this interface
 export interface DashboardCounts {
-  total_websites: number;
-  total_projects: number;
-  total_goals: number;
-  configurations_count?: number;
+  total_websites: number
+  total_projects: number
+  total_goals: number
+  configurations_count?: number
 }
 
 // Projects API service
 export class ProjectsApi {
-  // Fetch all projects
-  static async getProjects(owner?: string): Promise<Project[]> {
-    const response = await ApiClient.get<ProjectsApiResponse>('/projects', owner ? { owner } : undefined);
-    return response.projects || [];
+  // Fetch projects (optionally paginated)
+  static async getProjects(ownerOrParams?: string | ProjectListParams): Promise<Project[]> {
+    const params: Record<string, string | number | boolean | undefined> =
+      typeof ownerOrParams === "string"
+        ? { owner: ownerOrParams }
+        : { ...(ownerOrParams ?? {}) }
+
+    const response = await ApiClient.get<ProjectsApiResponse>(
+      '/projects',
+      params,
+      { timeoutMs: API_TIMEOUT_PROFILES.projectRead },
+    );
+    return response.projects ?? [];
+  }
+
+  static async getProjectsPaginated(params: ProjectListParams = {}): Promise<PaginatedProjects> {
+    const page = params.page ?? 1
+    const pageSize = params.page_size ?? 10
+    const response = await ApiClient.get<ProjectsApiResponse>(
+      "/projects",
+      { ...params, page, page_size: pageSize },
+      { timeoutMs: API_TIMEOUT_PROFILES.projectRead },
+    )
+    const count = Number(response.count ?? 0)
+    const resolvedPageSize = Number(response.page_size ?? pageSize) || pageSize
+    return {
+      projects: response.projects ?? [],
+      count,
+      page: Number(response.page ?? page) || page,
+      pageSize: resolvedPageSize,
+      totalPages: Number(response.total_pages) || Math.max(1, Math.ceil(count / resolvedPageSize)),
+    }
   }
 
   // Fetch single project by ID
   static async getProjectById(id: number): Promise<Project> {
-    const response = await ApiClient.get<Project>(`/projects/${id}`);
+    const response = await ApiClient.get<Project>(`/projects/${id}`, undefined, {
+      timeoutMs: API_TIMEOUT_PROFILES.projectRead,
+    });
     return response;
   }
 
@@ -82,7 +141,7 @@ export class ProjectsApi {
   static async createProject(projectData: CreateProjectData): Promise<Project> {
     const getStoredUser = (): { email?: string; name?: string } | null => {
       try {
-        const raw = sessionStorage.getItem("user") || localStorage.getItem("user");
+        const raw = sessionStorage.getItem("user") ?? localStorage.getItem("user");
         if (!raw) return null;
         return JSON.parse(raw);
       } catch {
@@ -91,7 +150,7 @@ export class ProjectsApi {
     };
 
     const currentUser = getStoredUser();
-    const ownerValue = (currentUser?.email || currentUser?.name || "Admin").trim();
+    const ownerValue = (currentUser?.email ?? currentUser?.name ?? "Admin").trim();
 
     // Helper to convert empty strings to undefined
     const cleanUrl = (url: string | undefined): string | undefined => {
@@ -105,7 +164,7 @@ export class ProjectsApi {
       created_date: new Date().toISOString(),
       xdr_status: 40,
       tagxpert_status: 40,
-      project_type: projectData.platform || "Web",
+      project_type: projectData.platform ?? "Web",
       project_name: projectData.projectName,
       project_description: projectData.description,
       project_industry: projectData.industry,
@@ -123,7 +182,9 @@ export class ProjectsApi {
       formattedData.project_analytics_tool = projectData.analyticsTool
     }
     
-    const response = await ApiClient.post<Project>('/projects', formattedData);
+    const response = await ApiClient.post<Project>('/projects', formattedData, {
+      timeoutMs: API_TIMEOUT_PROFILES.projectWrite,
+    });
     return response;
   }
 
@@ -140,14 +201,16 @@ export class ProjectsApi {
       formattedData.project_platform = projectData.platform
       formattedData.project_type = projectData.platform
     }
+    // Empty string clears optional URL fields (backend normalizes "" → null).
+    // Omitted / undefined leaves the existing value unchanged.
     if (projectData.prodUrl !== undefined) {
-      formattedData.project_domain_url = projectData.prodUrl
+      formattedData.project_domain_url = projectData.prodUrl.trim()
     }
     if (projectData.devUrl !== undefined) {
-      formattedData.project_dev_url = projectData.devUrl
+      formattedData.project_dev_url = projectData.devUrl.trim()
     }
     if (projectData.qaUrl !== undefined) {
-      formattedData.project_qa_url = projectData.qaUrl
+      formattedData.project_qa_url = projectData.qaUrl.trim()
     }
     if (projectData.analyticsTool !== undefined) {
       formattedData.project_analytics_tool = projectData.analyticsTool
@@ -162,7 +225,9 @@ export class ProjectsApi {
       formattedData.project_industry = projectData.industry
     }
 
-    const response = await ApiClient.put<Project>(`/projects/${id}`, formattedData);
+    const response = await ApiClient.put<Project>(`/projects/${id}`, formattedData, {
+      timeoutMs: API_TIMEOUT_PROFILES.projectWrite,
+    });
     return {
       ...response,
       id: response.id || id,
@@ -173,24 +238,63 @@ export class ProjectsApi {
 
   // Delete project
   static async deleteProject(id: number): Promise<{ success: boolean; id: number }> {
-    try {
-      const response = await ApiClient.delete<{ success: boolean }>(`/projects/${id}`);
-      return { success: response.success, id };
-    } catch (error) {
-      return { success: false, id };
-    }
+    const response = await ApiClient.delete<{ message?: string; success?: boolean }>(
+      `/projects/${id}`,
+      {
+        timeoutMs: API_TIMEOUT_PROFILES.projectWrite,
+      }
+    );
+    return {
+      success: response.success ?? Boolean(response.message),
+      id,
+    };
   }
 
   // Get project complete details
   static async getProjectCompleteDetails(projectId: number): Promise<any> {
-    const response = await ApiClient.get(`/projects/${projectId}/complete-details`);
-    return response;
+    try {
+      const response = await ApiClient.get(`/projects/${projectId}/complete-details`);
+      return response;
+    } catch (error: any) {
+      if (
+        error?.status === 404 ||
+        error?.message?.includes('No complete details found') ||
+        error?.message?.includes('not found')
+      ) {
+        return {
+          project_id: projectId,
+          details: { goals: [] },
+          goals: [],
+        };
+      }
+      throw error;
+    }
   }
 
   // Save project complete details
   static async saveProjectCompleteDetails(projectId: number, completeDetailsData: any): Promise<any> {
     const response = await ApiClient.post(`/projects/${projectId}/complete-details`, completeDetailsData);
     return response;
+  }
+
+  /** Save Tag Scan draft blueprint (observed container inventory) as Define Goals. */
+  static async saveTagScanDraftBlueprint(
+    projectId: number,
+    options: {
+      auditId?: number | null
+      draftBlueprint?: Record<string, unknown> | null
+      replaceExisting?: boolean
+    } = {}
+  ): Promise<any> {
+    const response = await ApiClient.post(
+      `/projects/${projectId}/complete-details/from-tag-scan-draft`,
+      {
+        audit_id: options.auditId ?? undefined,
+        draft_blueprint: options.draftBlueprint ?? undefined,
+        replace_existing: options.replaceExisting !== false,
+      }
+    )
+    return response
   }
 
   // Save data to config file
@@ -224,19 +328,27 @@ export class ProjectsApi {
   }
 
   static async getXdrDashboardCounts(): Promise<XdrDashboardCounts> {
-    const response = await ApiClient.get<XdrDashboardCounts>('/xdr-dashboard-counts');
+    const response = await ApiClient.get<XdrDashboardCounts>('/xdr-dashboard-counts', undefined, {
+      timeoutMs: API_TIMEOUT_PROFILES.projectRead,
+    });
     return response;
   }
 
   // Add this method to ProjectsApi
   static async getDashboardCounts(): Promise<DashboardCounts> {
-    const response = await ApiClient.get<DashboardCounts>('/dashboard-counts');
+    const response = await ApiClient.get<DashboardCounts>('/dashboard-counts', undefined, {
+      timeoutMs: API_TIMEOUT_PROFILES.projectRead,
+    });
     return response;
   }
 
   // Get deploy status configurations count
   static async getDeployStatusConfigurationsCount(): Promise<{ configurations_count: number }> {
-    const response = await ApiClient.get<{ configurations_count: number }>('/dashboard/deploy-status/configurations');
+    const response = await ApiClient.get<{ configurations_count: number }>(
+      '/dashboard/deploy-status/configurations',
+      undefined,
+      { timeoutMs: API_TIMEOUT_PROFILES.projectRead },
+    );
     return response;
   }
 
@@ -249,7 +361,9 @@ export class ProjectsApi {
       auto_tags_initiated: number;
       successful_integrations: number;
       integration_errors: number;
-    }>('/dashboard/autotag-stats');
+    }>('/dashboard/autotag-stats', undefined, {
+      timeoutMs: API_TIMEOUT_PROFILES.projectRead,
+    });
     return response;
   }
 
@@ -287,7 +401,9 @@ export class ProjectsApi {
 
   static async getXrapperValidatedProjectsCount(): Promise<{ validated_projects_count: number; validation_initiated_count: number }> {
     const response = await ApiClient.get<{ validated_projects_count: number; validation_initiated_count: number }>(
-      '/dashboard/xrapper/validated-projects'
+      '/dashboard/xrapper/validated-projects',
+      undefined,
+      { timeoutMs: API_TIMEOUT_PROFILES.projectRead },
     );
     return response;
   }
@@ -298,25 +414,25 @@ export class ReferenceDataApi {
   // Fetch analytics tools
   static async getAnalyticsTools(): Promise<any[]> {
     const response = await ApiClient.get<ApiResponse<any[]>>('/analytics-tools');
-    return response.data || [];
+    return response.data ?? [];
   }
 
   // Fetch environments
   static async getEnvironments(): Promise<any[]> {
     const response = await ApiClient.get<ApiResponse<any[]>>('/environments');
-    return response.data || [];
+    return response.data ?? [];
   }
 
   // Fetch platforms
   static async getPlatforms(): Promise<any[]> {
     const response = await ApiClient.get<ApiResponse<any[]>>('/platforms');
-    return response.data || [];
+    return response.data ?? [];
   }
 
   // Fetch industries
   static async getIndustries(): Promise<any[]> {
     const response = await ApiClient.get<ApiResponse<any[]>>('/industries');
-    return response.data || [];
+    return response.data ?? [];
   }
 }
 

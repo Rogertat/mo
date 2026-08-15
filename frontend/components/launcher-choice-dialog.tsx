@@ -41,6 +41,36 @@ const AUDIT_TYPE_LABELS: Record<AuditType, string> = {
   gtm: "Google Tag Manager (GTM)",
 }
 
+function resolveDefaultLauncherType(options: {
+  adobe: boolean
+  both: boolean
+  oneOnly: boolean
+  none: boolean
+}): AuditType {
+  if (options.oneOnly) return options.adobe ? "adobe_launch" : "gtm"
+  if (options.none || options.both) return "adobe_launch"
+  return "adobe_launch"
+}
+
+function launcherChoiceSubtitle(options: {
+  adobe: boolean
+  both: boolean
+  oneOnly: boolean
+  none: boolean
+}): string {
+  if (options.both) {
+    return "Both Adobe Launch and Google Tag Manager were detected. Choose which launcher to audit."
+  }
+  if (options.oneOnly) {
+    const label = options.adobe ? "Adobe Launch" : "Google Tag Manager"
+    return `Only ${label} was detected. Audit will run for that launcher.`
+  }
+  if (options.none) {
+    return "No Adobe Launch or GTM was detected. You can still run an audit for one of them."
+  }
+  return ""
+}
+
 export function LauncherChoiceDialog({
   open,
   onClose,
@@ -55,15 +85,11 @@ export function LauncherChoiceDialog({
   const both = adobe && gtm
   const oneOnly = adobe !== gtm
   const none = !adobe && !gtm
+  const detection = { adobe, both, oneOnly, none }
 
   useEffect(() => {
-    if (detected && oneOnly) {
-      setSelectedType(adobe ? "adobe_launch" : "gtm")
-    } else if (detected && none) {
-      setSelectedType("adobe_launch")
-    } else if (both) {
-      setSelectedType("adobe_launch")
-    }
+    if (!detected) return
+    setSelectedType(resolveDefaultLauncherType(detection))
   }, [detected, adobe, gtm, both, oneOnly, none])
 
   const handleConfirm = () => {
@@ -71,14 +97,7 @@ export function LauncherChoiceDialog({
     onClose()
   }
 
-  const subtitle =
-    both
-      ? "Both Adobe Launch and Google Tag Manager were detected. Choose which launcher to audit."
-      : oneOnly
-        ? `Only ${adobe ? "Adobe Launch" : "Google Tag Manager"} was detected. Audit will run for that launcher.`
-        : none
-          ? "No Adobe Launch or GTM was detected. You can still run an audit for one of them."
-          : ""
+  const subtitle = launcherChoiceSubtitle(detection)
 
   return (
     <Dialog open={open} onOpenChange={(open) => !open && onClose()}>

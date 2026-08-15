@@ -3,6 +3,7 @@
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { asString } from "@/lib/as-string"
 import {
   Table,
   TableBody,
@@ -29,10 +30,9 @@ import { useEffect, useState, useMemo, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
 import { fetchActiveImplementations } from "@/lib/api/autotag-api";
 import {
-  getProjects,
+  getProjectsPage,
   type Project,
   type ProjectStage,
-  type ProjectStatus,
   getAutotagStats,
 } from "@/app/actions";
 import { Input } from "@/components/ui/input";
@@ -96,7 +96,7 @@ const getStageColor = (stage: ProjectStage) => {
 };
 
 const displayAnalyticsToolLabel = (toolRaw: unknown): string => {
-  const tool = String(toolRaw ?? "").trim();
+  const tool = asString(toolRaw);
   const lower = tool.toLowerCase();
   if (
     lower === "adobe experience platform web sdk" ||
@@ -109,62 +109,13 @@ const displayAnalyticsToolLabel = (toolRaw: unknown): string => {
   return tool;
 };
 
-const analyticsToolSearchText = (toolRaw: unknown): string => {
-  const tool = String(toolRaw ?? "").trim();
-  const lower = tool.toLowerCase();
-  if (
-    lower === "adobe experience platform web sdk" ||
-    lower.includes("experience platform web sdk") ||
-    lower.includes("aep web sdk") ||
-    lower === "adobe web sdk"
-  ) {
-    return `${lower} aep`;
-  }
-  return lower;
-};
+const PROJECT_STAGES: ProjectStage[] = ["Design", "Deploy", "Validate", "Complete"];
+const DEPLOY_STATUSES = ["Deployed", "In Progress"] as const;
 
-const filterEligibleProjects = (projects: Project[]) => {
-  return projects.filter((project) => {
-    const isEligible = project.stage !== "Design";
-    console.log(
-      `Project ${project.id} (${project.name}): stage=${project.stage}, eligible=${isEligible}`
-    );
-    return isEligible;
-  });
-};
+import { formatRegionalDate } from "@/lib/regional-time"
+import { useRegionalTime } from "@/context/regional-time-context"
 
-const logProjectsData = (projects: Project[], label: string) => {
-  console.log(
-    label,
-    projects.map((p) => ({
-      id: p.id,
-      name: p.name,
-      stage: p.stage,
-      status: p.status,
-    }))
-  );
-};
-
-const logEligibleProjects = (projects: Project[]) => {
-  console.log(
-    " Updated Deploy eligible projects:",
-    projects.map((p) => ({
-      id: p.id,
-      name: p.name,
-      stage: p.stage,
-    }))
-  );
-};
-
-// Shared utility function for date formatting
-const formatDate = (dateStr: string) => {
-  const date = new Date(dateStr);
-  return date.toLocaleDateString("en-US", {
-    year: "numeric",
-    month: "long",
-    day: "2-digit",
-  });
-};
+const formatDate = (dateStr: string) => formatRegionalDate(dateStr)
 
 const createProjectDetails = (project: Project) => {
   return {
@@ -182,18 +133,21 @@ const createFullProjectDetails = (project: Project, details: any) => {
     project_platform: project.platform,
     project_domain: project.domain,
     details,
-    created_date: formatDate(project.createdDate || ""),
-    updated_date: formatDate(project.createdDate || ""),
+    created_date: formatDate(project.createdDate ?? ""),
+    updated_date: formatDate(project.createdDate ?? ""),
   };
 };
 
 export default function AutoTagPage() {
+  useRegionalTime()
   const [isConfigureModalOpen, setIsConfigureModalOpen] = useState(false); // New state for configure modal
   const [selectedProjectForConfigure, setSelectedProjectForConfigure] =
     useState<Project | null>(null); // New state for selected project
-  const [allProjects, setAllProjects] = useState<Project[]>([]); // Renamed to avoid conflict with local 'projects'
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [eligibleProjectIds, setEligibleProjectIds] = useState<number[]>([]);
   const [isProjectsLoading, setIsProjectsLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
   const [filterIndustry, setFilterIndustry] = useState("");
   const [filterPlatform, setFilterPlatform] = useState("");
   const [filterTool, setFilterTool] = useState("");
@@ -222,14 +176,81 @@ export default function AutoTagPage() {
 
   // Pagination state
   const [currentPage, setCurrentPage] = useState(1);
-  const [pageSize, setPageSize] = useState(5);
+  const [pageSize, setPageSize] = useState(10);
+  const [totalCount, setTotalCount] = useState(0);
+  const [totalPages, setTotalPages] = useState(1);
 
   useEffect(() => {
-    const userData = sessionStorage.getItem("user") || localStorage.getItem("user");
+    const timer = setTimeout(() => setDebouncedSearch(searchTerm), 300);
+    return () => clearTimeout(timer);
+  }, [searchTerm]);
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [debouncedSearch, filterIndustry, filterPlatform, filterTool, filterStage, filterStatus, sortOrder]);
+
+  const fetchProjectsPage = useCallback(async () => {
+    setIsProjectsLoading(true);
+    try {
+      const result = await getProjectsPage({
+        q: debouncedSearch ?? undefined,
+        industry: filterIndustry ?? undefined,
+        platform: filterPlatform ?? undefined,
+        analyticsTool: filterTool ?? undefined,
+        stage: filterStage ?? undefined,
+        excludeStages: isNonAdminUser ? undefined : "Design",
+        sort: sortOrder ?? "newest",
+        page: currentPage,
+        pageSize,
+      });
+      let pageProjects = result.projects;
+      if (filterStatus) {
+        pageProjects = pageProjects.filter(
+          (project) => getDeployStatus(project.tagxpertStatus) === filterStatus
+        );
+      }
+      setProjects(pageProjects);
+      setTotalCount(result.count);
+      setTotalPages(result.totalPages);
+    } finally {
+      setIsProjectsLoading(false);
+    }
+  }, [
+    debouncedSearch,
+    filterIndustry,
+    filterPlatform,
+    filterTool,
+    filterStage,
+    filterStatus,
+    sortOrder,
+    currentPage,
+    pageSize,
+    isNonAdminUser,
+  ]);
+
+  const fetchEligibleProjectIds = useCallback(async () => {
+    if (isNonAdminUser) {
+      setEligibleProjectIds([]);
+      return;
+    }
+    try {
+      const result = await getProjectsPage({
+        excludeStages: "Design",
+        pageSize: 500,
+        page: 1,
+      });
+      setEligibleProjectIds(result.projects.map((p) => p.id));
+    } catch {
+      setEligibleProjectIds([]);
+    }
+  }, [isNonAdminUser]);
+
+  useEffect(() => {
+    const userData = sessionStorage.getItem("user") ?? localStorage.getItem("user");
     if (userData) {
       try {
         const parsed = JSON.parse(userData);
-        const role = String(parsed?.role || "").toLowerCase();
+        const role = asString(parsed?.role).toLowerCase();
         setIsNonAdminUser(role.length > 0 && role !== "admin");
       } catch {
         setIsNonAdminUser(false);
@@ -240,39 +261,27 @@ export default function AutoTagPage() {
   }, []);
 
   useEffect(() => {
-    const fetchProjects = async () => {
-      console.log("🔄 Fetching projects for Auto-Tag dashboard...");
-      try {
-        const fetchedProjects = await getProjects();
-        logProjectsData(fetchedProjects, "📋 All fetched projects:");
-
-        // Admin keeps existing eligibility logic; users can see project list after audit.
-        const autoTagEligibleProjects = isNonAdminUser
-          ? fetchedProjects
-          : filterEligibleProjects(fetchedProjects);
-        logEligibleProjects(autoTagEligibleProjects);
-        setAllProjects(autoTagEligibleProjects);
-      } finally {
-        setIsProjectsLoading(false);
-      }
-    };
-
     const fetchAutotagStats = async () => {
-      console.log("🔄 Fetching autotag statistics...");
       try {
         const stats = await getAutotagStats();
         setAutotagStats(stats);
-        console.log("📊 Autotag stats:", stats);
       } finally {
         setIsStatsLoading(false);
       }
     };
 
-    fetchProjects();
-    fetchAutotagStats();
+    void fetchAutotagStats();
     setCurrentMainStep("auto-tag");
     setCurrentSubStep("configure");
-  }, [isNonAdminUser]);
+  }, [setCurrentMainStep, setCurrentSubStep]);
+
+  useEffect(() => {
+    fetchProjectsPage().catch(() => {});
+  }, [fetchProjectsPage]);
+
+  useEffect(() => {
+    fetchEligibleProjectIds().catch(() => {});
+  }, [fetchEligibleProjectIds]);
 
   const refreshActiveImplementations = useCallback(async () => {
     try {
@@ -285,15 +294,14 @@ export default function AutoTagPage() {
   }, []);
 
   useEffect(() => {
-    void refreshActiveImplementations();
+    refreshActiveImplementations().catch(() => {});
   }, [refreshActiveImplementations]);
 
-  // If exactly one eligible project has an in-flight deploy, open its process page (sidebar "Deploy" after navigating away).
   useEffect(() => {
-    if (allProjects.length === 0 || activeImplementations.length === 0) {
+    if (eligibleProjectIds.length === 0 || activeImplementations.length === 0) {
       return;
     }
-    const eligibleIds = new Set(allProjects.map((p) => p.id));
+    const eligibleIds = new Set(eligibleProjectIds);
     const matches = activeImplementations.filter((a) =>
       eligibleIds.has(a.project_id)
     );
@@ -304,150 +312,42 @@ export default function AutoTagPage() {
         { replace: true }
       );
     }
-  }, [allProjects, activeImplementations, navigate]);
+  }, [eligibleProjectIds, activeImplementations, navigate]);
 
   // Listen for project status updates
   useEffect(() => {
     const channel = new BroadcastChannel("project-updates");
     channel.onmessage = (event) => {
-      console.log("📡 Auto-Tag dashboard received broadcast:", event.data);
       if (event.data.type === "PROJECT_STATUS_UPDATED") {
-        console.log("🔄 Refreshing Auto-Tag dashboard due to status update...");
-        // Refresh the projects list when status is updated
-        const fetchProjects = async () => {
-          const fetchedProjects = await getProjects();
-          logProjectsData(fetchedProjects, "📋 Refreshed projects:");
-
-          // Filter projects to show only those where Design is complete (xdr_status >= 100)
-          const autoTagEligibleProjects = isNonAdminUser
-            ? fetchedProjects
-            : filterEligibleProjects(fetchedProjects);
-          logEligibleProjects(autoTagEligibleProjects);
-          setAllProjects(autoTagEligibleProjects);
-        };
-
-        // Also refresh autotag stats
-        const fetchAutotagStats = async () => {
-          console.log("🔄 Refreshing autotag statistics due to status update...");
-          const stats = await getAutotagStats();
-          setAutotagStats(stats);
-          console.log("📊 Updated autotag stats:", stats);
-        };
-
-        fetchProjects();
-        fetchAutotagStats();
-        void refreshActiveImplementations();
+        fetchProjectsPage().catch(() => {});
+        fetchEligibleProjectIds().catch(() => {});
+        getAutotagStats().then(setAutotagStats).catch(() => {});
+        refreshActiveImplementations().catch(() => {});
       }
     };
 
     return () => {
       channel.close();
     };
-  }, [refreshActiveImplementations, isNonAdminUser]);
+  }, [fetchProjectsPage, fetchEligibleProjectIds, refreshActiveImplementations]);
 
-  const filteredAndSortedProjects = useMemo(() => {
-    let currentProjects = [...allProjects];
-
-    // Apply search term
-    if (searchTerm) {
-      currentProjects = currentProjects.filter(
-        (project) =>
-          project.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-          project.domain.toLowerCase().includes(searchTerm.toLowerCase()) ||
-          analyticsToolSearchText(project.analyticsTool).includes(searchTerm.toLowerCase())
-      );
-    }
-
-    // Apply filters
-    if (filterIndustry) {
-      currentProjects = currentProjects.filter(
-        (project) => project.industry === filterIndustry
-      );
-    }
-    if (filterPlatform) {
-      currentProjects = currentProjects.filter(
-        (project) => project.platform === filterPlatform
-      );
-    }
-    if (filterTool) {
-      currentProjects = currentProjects.filter(
-        (project) => project.analyticsTool === filterTool
-      );
-    }
-    if (filterStage) {
-      currentProjects = currentProjects.filter(
-        (project) => project.stage === filterStage
-      );
-    }
-    if (filterStatus) {
-      currentProjects = currentProjects.filter(
-        (project) => getDeployStatus(project.tagxpertStatus) === filterStatus
-      );
-    }
-
-    // Apply sort
-    if (sortOrder === "newest") {
-      currentProjects.sort(
-        (a, b) =>
-          new Date(b.createdDate).getTime() - new Date(a.createdDate).getTime()
-      );
-    } else if (sortOrder === "oldest") {
-      currentProjects.sort(
-        (a, b) =>
-          new Date(a.createdDate).getTime() - new Date(b.createdDate).getTime()
-      );
-    }
-
-    return currentProjects;
-  }, [
-    allProjects,
-    searchTerm,
-    filterIndustry,
-    filterPlatform,
-    filterTool,
-    filterStage,
-    filterStatus,
-    sortOrder,
-  ]);
-
-  // Calculate paginated projects
-  const paginatedProjects = useMemo(() => {
-    const startIdx = (currentPage - 1) * pageSize;
-    return filteredAndSortedProjects.slice(startIdx, startIdx + pageSize);
-  }, [filteredAndSortedProjects, currentPage, pageSize]);
-
-  // Calculate total pages
-  const totalPages =
-    Math.ceil(filteredAndSortedProjects.length / pageSize) || 1;
-
-  // Reset to first page if filters/search change and current page is out of range
-  useEffect(() => {
-    if (currentPage > totalPages) {
-      setCurrentPage(1);
-    }
-  }, [filteredAndSortedProjects, totalPages]);
-
-  // Extract unique values for filter options
-  const uniqueIndustries = useMemo(
-    () => [...new Set(allProjects.map((p) => p.industry))],
-    [allProjects]
-  );
-  const uniquePlatforms = useMemo(
-    () => [...new Set(allProjects.map((p) => p.platform))],
-    [allProjects]
-  );
-  const uniqueTools = useMemo(
-    () => [...new Set(allProjects.map((p) => p.analyticsTool))],
-    [allProjects]
-  );
-  const uniqueStages = useMemo(
-    () => [...new Set(allProjects.map((p) => p.stage))],
-    [allProjects]
-  );
-  const uniqueStatuses = useMemo(
-    () => [...new Set(allProjects.map((p) => getDeployStatus(p.tagxpertStatus)))],
-    [allProjects]
-  );
+  const uniqueIndustries = useMemo(() => {
+    const values = projects.map((p) => p.industry).filter(Boolean) as string[];
+    if (filterIndustry) values.push(filterIndustry);
+    return [...new Set(values)];
+  }, [projects, filterIndustry]);
+  const uniquePlatforms = useMemo(() => {
+    const values = projects.map((p) => p.platform).filter(Boolean);
+    if (filterPlatform) values.push(filterPlatform);
+    return [...new Set(values)];
+  }, [projects, filterPlatform]);
+  const uniqueTools = useMemo(() => {
+    const values = projects.map((p) => p.analyticsTool).filter(Boolean);
+    if (filterTool) values.push(filterTool);
+    return [...new Set(values)];
+  }, [projects, filterTool]);
+  const uniqueStages = PROJECT_STAGES;
+  const uniqueStatuses = DEPLOY_STATUSES;
 
   const handleOpenConfigureModal = async (project: Project) => {
     const active = activeImplementations.find(
@@ -722,20 +622,22 @@ export default function AutoTagPage() {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {isProjectsLoading ? (
+              {isProjectsLoading && (
                 <TableRow>
                   <TableCell colSpan={7} className="text-center py-8 text-muted-foreground">
                     Loading projects...
                   </TableCell>
                 </TableRow>
-              ) : paginatedProjects.length === 0 ? (
+              )}
+              {!isProjectsLoading && projects.length === 0 && (
                 <TableRow>
                   <TableCell colSpan={7} className="text-center py-8 text-muted-foreground">
                     No projects found
                   </TableCell>
                 </TableRow>
-              ) : (
-                paginatedProjects.map((project) => (
+              )}
+              {!isProjectsLoading && projects.length > 0 &&
+                projects.map((project) => (
                   <TableRow key={project.id}>
                     <TableCell className="font-medium pl-7">{project.name}</TableCell>
                     <TableCell className="text-center">{displayAnalyticsToolLabel(project.analyticsTool)}</TableCell>
@@ -780,17 +682,16 @@ export default function AutoTagPage() {
                       </div>
                     </TableCell>
                   </TableRow>
-                ))
-              )}
+                ))}
             </TableBody>
           </Table>
         </div>
         {/* Pagination Controls */}
-        {!isProjectsLoading && filteredAndSortedProjects.length > 0 && (
+        {!isProjectsLoading && totalCount > 0 && (
           <ProjectPagination
             currentPage={currentPage}
             totalPages={totalPages}
-            totalCount={filteredAndSortedProjects.length}
+            totalCount={totalCount}
             pageSize={pageSize}
             onPageChange={setCurrentPage}
             onPageSizeChange={(size) => {

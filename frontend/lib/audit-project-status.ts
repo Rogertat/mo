@@ -9,11 +9,22 @@ export function isRunningDbStatus(dbStatus: string | undefined | null): boolean 
   return s === "RUNNING" || s === "IN_PROGRESS" || s === "IN PROGRESS"
 }
 
+/** Dashboard UI statuses that already have a persisted terminal audit row. */
+export function isTerminalDashboardStatus(status: string | undefined | null): boolean {
+  const normalized = String(status ?? "").trim()
+  return (
+    normalized === "Completed" ||
+    normalized === "Failed" ||
+    normalized === "Cancelled" ||
+    normalized === "Canceled"
+  )
+}
+
 export function getCleanStatus(dbStatus: string): string {
   if (!dbStatus) return "Yet to start"
-  const status = dbStatus.toUpperCase()
+  const status = dbStatus.toUpperCase().replace(/-/g, "_")
   if (status === "COMPLETED") return "Completed"
-  if (status === "CANCELLED") return "Cancelled"
+  if (status === "CANCELLED" || status === "CANCELED") return "Cancelled"
   if (status === "FAILED") return "Failed"
   if (status === "UNKNOWN")
     // Backend often stores UNKNOWN for legacy/partial rows; a row still means a run completed or exists.
@@ -65,7 +76,7 @@ export function getAuditSessionId(
   cleanStatus: string,
   latest: { overall_status?: string; audit_session_id?: string } | null,
   audits: { overall_status?: string; audit_session_id?: string }[],
-  projectId: number
+  _projectId: number
 ): string | undefined {
   if (cleanStatus === "In Progress") {
     if (latest?.audit_session_id) {
@@ -77,9 +88,6 @@ export function getAuditSessionId(
     })
     if (runningAudit?.audit_session_id) {
       return runningAudit.audit_session_id
-    }
-    if (import.meta.env.DEV) {
-      console.warn(`No audit_session_id for project ${projectId} (In Progress)`, { latest, audits: audits.length })
     }
     return undefined
   }

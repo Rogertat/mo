@@ -5,6 +5,7 @@ from typing import List, Optional, Dict, Any
 import httpx
 import asyncio
 from datetime import datetime, timedelta
+from models.base import utc_now
 import re
 from urllib.parse import urlparse
 import logging
@@ -16,9 +17,10 @@ from fastapi.responses import JSONResponse
 import os
 
 # Import our custom modules
-from response_logger import ResponseLogger, ResponseMiddleware
-from file_manager import LogFileManager
-from logging_config import setup_response_logging
+from middleware.decorators import ResponseLogger, ResponseMiddleware
+from util.file_manager import LogFileManager
+from monitoring.logging_config import setup_response_logging, get_current_run_log_path
+from core.contract.data_layer_globals import acdl_extension_settings
 
 # 🔁 Define constants at the top
 DOMAIN_REGEX = r'^[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$'
@@ -47,7 +49,7 @@ file_manager = LogFileManager()
 # For production, set CORS_ORIGINS environment variable
 cors_origins = os.getenv(
     "CORS_ORIGINS",
-    "http://localhost:3000,http://localhost:3001,http://127.0.0.1:3000,http://127.0.0.1:3001,https://autoanalyticsdev.xerago.com"
+    "http://localhost:3000,http://localhost:3001,http://127.0.0.1:3000,http://127.0.0.1:3001,https://truemeasuredev.xerago.com,https://truemeasure.xerago.com,https://truemeasuretest.xerago.com,https://truemeasuredemo.xerago.com,http://truemeasuredemo.xerago.com"
 ).split(",")
 
 trusted_origins = [origin.strip() for origin in cors_origins if origin.strip()]
@@ -66,7 +68,7 @@ app.add_middleware(ResponseMiddleware, response_logger=response_logger)
 
 # Include base routes (login, register, etc.) if available
 try:
-    from routers import base_routes
+    from controllers import base_controller as base_routes
     app.include_router(base_routes.router)
     logger.info("✅ Base routes (login, register) included successfully")
 except ImportError as e:
@@ -104,7 +106,7 @@ async def global_exception_handler(request: Request, exc: Exception):
         content={
             "detail": "An unexpected error occurred",
             "error_type": exc.__class__.__name__,
-            "error_message": str(exc)
+            "status_code": 500,
         }
     )
 
@@ -289,7 +291,7 @@ class AdobeAuthService:
         if not expires_at:
             return False
         
-        return datetime.now() < expires_at
+        return utc_now() < expires_at
     
     @staticmethod
     async def _fetch_new_token() -> str:
@@ -316,7 +318,7 @@ class AdobeAuthService:
             token_data = response.json()
             
             # Store token with expiration
-            expires_at = datetime.now() + timedelta(seconds=token_data["expires_in"] - 300)
+            expires_at = utc_now() + timedelta(seconds=token_data["expires_in"] - 300)
             token_storage.update({
                 "access_token": token_data["access_token"],
                 "token_type": token_data["token_type"],
@@ -396,7 +398,7 @@ class AdobePropertyService:
         logger.info(f"🏢 Company ID: {target_company_id}")
         
         # Clean domain before sending to Adobe API
-        from autotag_main import AutotagService
+        from core.deploy.orchestrator import AutotagService
         clean_domain = AutotagService.clean_domain(domain)
         
         property_data = {
@@ -462,7 +464,7 @@ class AdobeExtensionService:
             name="Adobe Client Data Layer",
             delegate_descriptor_id="gcoe-adobe-client-data-layer::extensionConfiguration::config",
             extension_package_id="EP6e4c031a8b7640d7ac3fab013fa28b17",
-            settings='{"dataLayerName":"adobeDataLayer","injectLibrary":true}',
+            settings=json.dumps(acdl_extension_settings(), separators=(",", ":")),
             description="Adobe Client Data Layer Extension for data layer management",
             required=True
         ),
@@ -635,7 +637,10 @@ class AdobeExtensionService:
             logger.info(f"🔢 Version: {version}")
             logger.info(f"⏰ Created At: {created_at}")
             logger.info(f"🏠 Property ID: {property_id}")
-            logger.info("Configuration: Data Layer Name: adobeDataLayer, Inject Library: true")
+            logger.info(
+                "Configuration: Data Layer Name: %s, Inject Library: true",
+                acdl_extension_settings()["dataLayerName"],
+            )
             logger.info("=" * 80)
             
         elif extension_type == "common_analytics_plugins":
@@ -1252,20 +1257,21 @@ async def create_company_extension_adobe_format(property_id: str, extension_data
 # Logging endpoints for retrieving stored logs
 @app.get("/logs/recent")
 async def get_recent_logs(lines: int = 50):
-    """Get recent log entries from system log file"""
+    """Get recent log entries from the current run log file."""
     try:
-        log_path = Path("adobe_aep_integration.log")
-        if not log_path.exists():
-            return {"logs": [], "message": "Log file not found"}
-        
-        with open(log_path, 'r') as f:
+        log_path = get_current_run_log_path()
+        if log_path is None or not log_path.exists():
+            return {"logs": [], "message": "Logging disabled or log file not found"}
+
+        with open(log_path, "r", encoding="utf-8") as f:
             all_lines = f.readlines()
             recent_lines = all_lines[-lines:] if len(all_lines) > lines else all_lines
-        
+
         return {
             "logs": [line.strip() for line in recent_lines],
+            "log_file": str(log_path),
             "total_lines": len(all_lines),
-            "returned_lines": len(recent_lines)
+            "returned_lines": len(recent_lines),
         }
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
@@ -1343,7 +1349,7 @@ async def database_health_check():
         return {
             "database": "unhealthy",
             "error": str(e),
-            "timestamp": datetime.now().isoformat()
+            "timestamp": utc_now().isoformat()
         }
 
 @app.get("/health/pool")
@@ -1357,7 +1363,7 @@ async def connection_pool_status():
         return {
             "status": "error",
             "error": str(e),
-            "timestamp": datetime.now().isoformat()
+            "timestamp": utc_now().isoformat()
         }
 
 if __name__ == "__main__":

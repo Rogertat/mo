@@ -1,7 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { getProjectById, type Project, updateProjectStatus } from "@/app/actions";
+import { asString, firstString } from "@/lib/as-string"
 import {
   Card,
   CardContent,
@@ -12,15 +14,13 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { ArrowRight, Database, Settings } from "lucide-react";
+import { ArrowRight, Database } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { toast } from "@/components/ui/use-toast";
 import { API_CONFIG, getAuthRequestHeaders } from "@/lib/api-config";
 import { TipCard } from '@/components/ui/tip-card'
 import { 
   getAutotagByProject, 
-  updateConfigDirect, 
-  triggerDynamicImplementation,
   prepareNewAutotagProject
 } from "@/lib/api/autotag-api";
 import {
@@ -28,16 +28,100 @@ import {
   hasGtmOAuthPendingForProject,
   peekGtmOAuthResumeStep2,
   saveGtmOAuthResumeStep2,
-  storeGtmOAuthAuditReturnUrl,
 } from "@/lib/audit-gtm-connection";
 import {
-  deployPlatformLabel,
   isDeployConfigurationSaved,
 } from "@/lib/audit-deploy-connection";
+import { getStoredUserRole, isViewerRole } from "@/lib/user-roles";
+import { IntegrationRequiredGate } from "@/components/configuration/integration-required-gate";
+import {
+  fetchPlatformIntegrationStatus,
+  platformStatusKeyForDeployOption,
+} from "@/lib/api/configuration-api";
+
+/** Role-accurate copy when a non-admin lands on the connect/deploy form
+ * (approval gate: connections are admin work; editors go through requests). */
+function deployLockedToastContent() {
+  if (isViewerRole(getStoredUserRole())) {
+    return {
+      title: "Read-only account",
+      description:
+        "Viewers have read-only access. Platform connections and deploys are managed by admins.",
+      variant: "default" as const,
+    };
+  }
+  return {
+    title: "Admins manage connections",
+    description:
+      "Platform connections are managed by admins. Use Request Auto Heal on the audit page — an admin connects, approves and runs it.",
+    variant: "default" as const,
+  };
+}
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogOverlay,
+  AlertDialogPortal,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import * as AlertDialogPrimitive from "@radix-ui/react-alert-dialog";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
-import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
+import {
+  AdobeLaunchConfigureSection,
+} from "@/components/adobe-launch-configure-section";
+import {
+  type AdobeLaunchEmbedEnvironment,
+  isUsableLaunchPropertyId,
+  resolveConfiguredLaunchPropertyId,
+} from "@/lib/adobe-launch-setup";
+import {
+  autoSelectEnvironmentId,
+  datastreamOptionLabel,
+  environmentOptionLabel,
+  parseAepDatastreamsResponse,
+  parseAepSetupResponse,
+  resolveDatastreamForProperty,
+  resolvePropertyDatastreamForEnvironment,
+  type AepDatastreamOption,
+  type AepEnvironmentOption,
+  type AepPropertyDatastream,
+} from "@/lib/aep-connect-options";
+import {
+  getAdobeAuthToken,
+  listAepDatastreams,
+  listReactorCompanies,
+  type ReactorCompanyOption,
+} from "@/lib/api/adobe-auth-api";
+import { AepConfigureWizard } from "@/components/aep-configure-wizard";
+import { GtmConfigureWizard } from "@/components/gtm-configure-wizard";
+import { LaunchConfigureWizard } from "@/components/launch-configure-wizard";
+
+function FormFieldLabel({
+  htmlFor,
+  children,
+  required,
+  optional,
+}: Readonly<{
+  htmlFor?: string;
+  children: ReactNode;
+  required?: boolean;
+  optional?: boolean;
+}>) {
+  return (
+    <Label htmlFor={htmlFor}>
+      {children}
+      {required ? <span className="text-red-500"> *</span> : null}
+      {!required && optional ? (
+        <span className="text-xs font-normal text-muted-foreground"> (optional)</span>
+      ) : null}
+    </Label>
+  );
+}
 
 // Interface for Adobe IMS OAuth response
 interface AdobeOAuthResponse {
@@ -46,19 +130,19 @@ interface AdobeOAuthResponse {
   expires_in: number;
 }
 
-interface AutoTagConfigureFormProps {
-  readonly projectId: number;
-  readonly onClose: () => void;
+type AutoTagConfigureFormProps = Readonly<{
+  projectId: number;
+  onClose: () => void;
   /** Pre-select deploy platform (e.g. audit Auto Heal opens GTM only). */
-  readonly defaultDeployOption?: "adobe" | "websdk" | "tealium" | "gtm";
+  defaultDeployOption?: "adobe" | "websdk" | "tealium" | "gtm";
   /** Save configuration only — hide Implement Deploy (audit Auto Heal gate). */
-  readonly connectOnly?: boolean;
-  readonly onConfigurationSaved?: () => void;
+  connectOnly?: boolean;
+  onConfigurationSaved?: () => void;
   /** Audit results URL to return to after Google OAuth (audit Auto Heal popup). */
-  readonly oauthAuditReturnUrl?: string;
+  oauthAuditReturnUrl?: string;
   /** Notifies parent when user is on credentials vs tag configuration step. */
-  readonly onSetupPhaseChange?: (phase: "credentials" | "configuration" | "saved") => void;
-}
+  onSetupPhaseChange?: (phase: "credentials" | "configuration" | "saved") => void;
+}>;
 
 interface AutotagFormData {
   name: string;
@@ -101,28 +185,34 @@ interface AdobeReactorPropertyRow {
   domains?: string[];
 }
 
+function reactorPropertyRowFromItem(item: unknown): AdobeReactorPropertyRow | null {
+  if (!item || typeof item !== "object") return null;
+  const o = item as {
+    id?: unknown;
+    attributes?: { name?: unknown; domains?: unknown };
+  };
+  const id = asString(o.id);
+  const name = asString(o.attributes?.name);
+  if (!id || !name) return null;
+  const domRaw = o.attributes?.domains;
+  const domains = Array.isArray(domRaw)
+    ? domRaw.map((d) => asString(d)).filter(Boolean)
+    : undefined;
+  return domains?.length ? { id, name, domains } : { id, name };
+}
+
 /** Normalize Reactor JSON:API `data` into selectable rows; drop invalid entries and sort by name. */
 function parseReactorPropertiesData(rawData: unknown): AdobeReactorPropertyRow[] {
-  const items: unknown[] = Array.isArray(rawData)
-    ? rawData
-    : rawData && typeof rawData === "object" && rawData !== null && "id" in (rawData as object)
-      ? [rawData]
-      : [];
+  let items: unknown[] = [];
+  if (Array.isArray(rawData)) {
+    items = rawData;
+  } else if (rawData && typeof rawData === "object" && "id" in rawData) {
+    items = [rawData];
+  }
   const rows: AdobeReactorPropertyRow[] = [];
   for (const item of items) {
-    if (!item || typeof item !== "object") continue;
-    const o = item as {
-      id?: unknown;
-      attributes?: { name?: unknown; domains?: unknown };
-    };
-    const id = String(o.id ?? "").trim();
-    const name = String(o.attributes?.name ?? "").trim();
-    const domRaw = o.attributes?.domains;
-    const domains = Array.isArray(domRaw)
-      ? domRaw.map((d) => String(d).trim()).filter(Boolean)
-      : undefined;
-    if (!id || !name) continue;
-    rows.push(domains?.length ? { id, name, domains } : { id, name });
+    const row = reactorPropertyRowFromItem(item);
+    if (row) rows.push(row);
   }
   rows.sort((a, b) => a.name.localeCompare(b.name));
   return rows;
@@ -151,80 +241,324 @@ const isGtm = (analyticsTool: string | undefined): boolean => {
   return toolLower.includes('google tag manager') || toolLower.includes('gtm');
 };
 
+function selectLoadingPlaceholder(opts: {
+  blocked?: boolean
+  blockedLabel?: string
+  loading: boolean
+  loadingLabel: string
+  empty: boolean
+  emptyLabel: string
+  readyLabel: string
+}): string {
+  if (opts.blocked) return opts.blockedLabel ?? ""
+  if (opts.loading) return opts.loadingLabel
+  if (opts.empty) return opts.emptyLabel
+  return opts.readyLabel
+}
+
+function saveConfigButtonLabel(
+  isSaving: boolean,
+  saved: boolean,
+  savedLabel = "Saved"
+): string {
+  if (isSaving) return "Saving..."
+  if (saved) return savedLabel
+  return "Save Configuration"
+}
+
+function credentialsCardCopy(tool: string, platformGateLabel: string): {
+  title: string
+  description: string
+} {
+  if (isTealium(tool)) {
+    return {
+      title: "Tealium iQ Credentials",
+      description: "Enter your Tealium iQ API credentials.",
+    }
+  }
+  if (isWebSdk(tool)) {
+    return {
+      title: "AEP Credentials",
+      description: "Enter your AEP API credentials to authenticate with Adobe IMS.",
+    }
+  }
+  return {
+    title: `${platformGateLabel} Connection`,
+    description:
+      "Platform credentials are managed once under Configuration → App Integrations and reused by every project.",
+  }
+}
+
+function tagConfigCardCopy(
+  tool: string,
+  gtmDeployType: "client" | "server"
+): { title: string; description: string } {
+  if (isGtm(tool)) {
+    const side = gtmDeployType === "server" ? "Server Side" : "Client Side"
+    return {
+      title: "Tag Configuration",
+      description: `Together with OAuth from the previous step (client ID, secret, refresh token), these common fields are everything the ${side} GTM deploy needs: GTM account and container IDs, a workspace (existing ID or name to create/reuse), and your GA4 measurement ID.`,
+    }
+  }
+  if (isTealium(tool)) {
+    return {
+      title: "Adobe Launch Configuration",
+      description: "Configure the Tealium iQ tag properties.",
+    }
+  }
+  if (isWebSdk(tool)) {
+    return {
+      title: "AEP Web SDK Configuration",
+      description:
+        "Configure the Adobe Launch property and AEP sandbox for Web SDK deploy.",
+    }
+  }
+  return {
+    title: "Adobe Launch Configuration",
+    description:
+      "Property, environments, extensions, data elements, rules, and Adobe Analytics report suites for Launch Auto-Heal.",
+  }
+}
+
+function buildAepDatastreamLinkPrompt(input: {
+  deployOption: "adobe" | "websdk" | "tealium" | "gtm";
+  result: any;
+  savedSchemaDetails: Record<string, unknown>;
+  selectedDatastreamId: string;
+  projectName: string;
+}): { datastreamId: string; datasetName: string; autoBound: boolean } | null {
+  if (input.deployOption !== "websdk") return null;
+
+  const datastreamId = firstString(input.result?.aep_provisioning?.datastream_id, input.savedSchemaDetails.datastream_id, input.selectedDatastreamId);
+  if (!datastreamId) return null;
+
+  const datasetName =
+    firstString(input.result?.aep_provisioning?.dataset_name, input.savedSchemaDetails.aep_dataset_name) || `${input.projectName ?? "Project"} Web Event Dataset`;
+
+  const binding = input.result?.aep_provisioning?.datastream_binding;
+  // Save Configuration binds the Event Dataset in Adobe and verifies it with a
+  // read-back; only ask for the manual step when that did not verifiably happen.
+  const autoBound = Boolean(binding?.bound && !binding?.mock);
+
+  return {
+    datastreamId,
+    datasetName,
+    autoBound,
+  };
+}
+
 // Default scope for Adobe API
 const defaultScope = "AdobeID,openid,read_organizations,additional_info.job_function,additional_info.projectedProductContext,additional_info.roles";
 
 /** Survives full page redirect to Google OAuth; restored with refresh token on return. */
 const GTM_OAUTH_DRAFT_CREDS_KEY = "gtm_oauth_draft_creds";
 
-function readInitialGtmConnectFormState(projectId: number) {
-  const resume = peekGtmOAuthResumeStep2(projectId);
-  if (resume?.refresh_token) {
-    return {
-      step: 2,
-      gtmRefreshToken: resume.refresh_token,
-      isGtmOAuthComplete: true,
-      gtmClientId: resume.client_id || "",
-      gtmClientSecret: resume.client_secret || "",
-      gtmDeploySide: resume.gtm_deploy_side === "server" ? ("server" as const) : ("client" as const),
-    };
-  }
+type GtmOAuthDraftCreds = {
+  clientId: string;
+  clientSecret: string;
+  gtmDeploySide: "client" | "server";
+};
 
+function isValidGtmOAuthDraft(
+  draft: {
+    project_id?: number
+    client_id?: string
+    client_secret?: string
+  },
+  projectId: number
+): draft is {
+  project_id: number
+  client_id: string
+  client_secret: string
+  deploy_option?: string
+  gtm_deploy_side?: "client" | "server"
+} {
+  return (
+    draft.project_id === projectId &&
+    typeof draft.client_id === "string" &&
+    typeof draft.client_secret === "string"
+  )
+}
+
+function gtmDeploySideFromDraft(draft: {
+  deploy_option?: string
+  gtm_deploy_side?: "client" | "server"
+}): "client" | "server" {
+  if (draft.gtm_deploy_side === "server" || draft.deploy_option === "gtm_server") {
+    return "server"
+  }
+  return "client"
+}
+
+function readGtmOAuthDraftCreds(projectId: number): GtmOAuthDraftCreds | null {
+  const draftRaw = sessionStorage.getItem(GTM_OAUTH_DRAFT_CREDS_KEY);
+  if (!draftRaw) return null;
+  try {
+    const draft = JSON.parse(draftRaw) as {
+      project_id?: number;
+      client_id?: string;
+      client_secret?: string;
+      deploy_option?: string;
+      gtm_deploy_side?: "client" | "server";
+    };
+    if (!isValidGtmOAuthDraft(draft, projectId)) return null;
+    return {
+      clientId: draft.client_id,
+      clientSecret: draft.client_secret,
+      gtmDeploySide: gtmDeploySideFromDraft(draft),
+    };
+  } catch {
+    return null;
+  }
+}
+
+function gtmConnectStateFromResume(projectId: number) {
+  const resume = peekGtmOAuthResumeStep2(projectId);
+  if (!resume?.refresh_token) return null;
+  return {
+    step: 2 as const,
+    gtmRefreshToken: resume.refresh_token,
+    isGtmOAuthComplete: true,
+    gtmClientId: resume.client_id ?? "",
+    gtmClientSecret: resume.client_secret ?? "",
+    gtmDeploySide:
+      resume.gtm_deploy_side === "server" ? ("server" as const) : ("client" as const),
+  };
+}
+
+function gtmConnectStateFromPendingResult(projectId: number) {
   try {
     const raw = sessionStorage.getItem("gtm_oauth_pending_result");
-    if (raw) {
-      const parsed = JSON.parse(raw) as { project_id?: number; refresh_token?: string };
-      if (parsed.project_id === projectId && parsed.refresh_token) {
-        let gtmClientId = "";
-        let gtmClientSecret = "";
-        let gtmDeploySide: "client" | "server" = "client";
-        const draftRaw = sessionStorage.getItem(GTM_OAUTH_DRAFT_CREDS_KEY);
-        if (draftRaw) {
-          try {
-            const draft = JSON.parse(draftRaw) as {
-              project_id?: number;
-              client_id?: string;
-              client_secret?: string;
-              deploy_option?: string;
-              gtm_deploy_side?: "client" | "server";
-            };
-            if (
-              draft.project_id === projectId &&
-              typeof draft.client_id === "string" &&
-              typeof draft.client_secret === "string"
-            ) {
-              gtmClientId = draft.client_id;
-              gtmClientSecret = draft.client_secret;
-              if (draft.gtm_deploy_side === "server" || draft.deploy_option === "gtm_server") {
-                gtmDeploySide = "server";
-              }
-            }
-          } catch {
-            /* ignore */
-          }
-        }
-        return {
-          step: 2,
-          gtmRefreshToken: parsed.refresh_token,
-          isGtmOAuthComplete: true,
-          gtmClientId,
-          gtmClientSecret,
-          gtmDeploySide,
-        };
-      }
-    }
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { project_id?: number; refresh_token?: string };
+    if (parsed.project_id !== projectId || !parsed.refresh_token) return null;
+    const draft = readGtmOAuthDraftCreds(projectId);
+    return {
+      step: 2 as const,
+      gtmRefreshToken: parsed.refresh_token,
+      isGtmOAuthComplete: true,
+      gtmClientId: draft?.clientId ?? "",
+      gtmClientSecret: draft?.clientSecret ?? "",
+      gtmDeploySide: draft?.gtmDeploySide ?? ("client" as const),
+    };
   } catch {
-    /* ignore */
+    return null;
   }
+}
 
-  return {
-    step: 1,
-    gtmRefreshToken: "",
-    isGtmOAuthComplete: false,
-    gtmClientId: "",
-    gtmClientSecret: "",
-    gtmDeploySide: "client" as const,
-  };
+function readInitialGtmConnectFormState(projectId: number) {
+  return (
+    gtmConnectStateFromResume(projectId) ?? gtmConnectStateFromPendingResult(projectId)
+  );
+}
+
+function resolveReactorOrgAndCompany(input: {
+  organizationId: string;
+  companyId: string;
+  companies: ReactorCompanyOption[];
+}): { organizationId: string; companyId: string } {
+  let resolvedOrgId = input.organizationId.trim();
+  let resolvedCompanyId = input.companyId.trim();
+  if (!resolvedCompanyId && input.companies.length === 1) {
+    resolvedCompanyId = input.companies[0].id;
+    resolvedOrgId = resolvedOrgId || (input.companies[0].org_id ?? "");
+  }
+  if (!resolvedOrgId && resolvedCompanyId) {
+    const match = input.companies.find((c) => c.id === resolvedCompanyId);
+    resolvedOrgId = match?.org_id ?? "";
+  }
+  if (!resolvedOrgId || !resolvedCompanyId) {
+    throw new Error(
+      input.companies.length
+        ? "Could not determine a unique Organization ID and Company ID. Check your Adobe credentials."
+        : "No Adobe Launch companies were found for these credentials."
+    );
+  }
+  return { organizationId: resolvedOrgId, companyId: resolvedCompanyId };
+}
+
+function aepMissingRequiredFields(input: {
+  sandboxName: string;
+  usingExistingProperty: boolean;
+  environmentId: string;
+  datastreamId: string;
+}): string[] {
+  return [
+    !input.sandboxName.trim() && "AEP Sandbox Name",
+    input.usingExistingProperty &&
+      !input.environmentId.trim() &&
+      "Publish environment",
+    !input.datastreamId.trim() && "Datastream",
+  ].filter((x): x is string => Boolean(x));
+}
+
+function mergeAepProvisioningIntoSchema(
+  autoTagSchemaDetails: Record<string, unknown>,
+  result: { aep_provisioning?: Record<string, unknown> }
+): Record<string, unknown> {
+  const provisioning = result?.aep_provisioning;
+  if (!provisioning) return { ...autoTagSchemaDetails };
+  const merged: Record<string, unknown> = { ...autoTagSchemaDetails };
+  if (provisioning.schema_id) {
+    merged.aep_schema_id = asString(provisioning.schema_id);
+    merged.aep_schema_version = String(provisioning.schema_version ?? "1.0");
+  }
+  if (provisioning.dataset_id) {
+    merged.aep_dataset_id = asString(provisioning.dataset_id);
+    if (provisioning.dataset_name) {
+      merged.aep_dataset_name = asString(provisioning.dataset_name);
+    }
+  }
+  return merged;
+}
+
+function isGtmStep2SaveDisabled(input: {
+  accountId: string;
+  containerId: string;
+  containerName: string;
+  workspaceId: string;
+  workspaceName: string;
+  deployType: "client" | "server";
+  webContainerPublicId: string;
+  measurementId: string;
+}): boolean {
+  return (
+    !input.accountId.trim() ||
+    (!input.containerId.trim() && !input.containerName.trim()) ||
+    (!input.workspaceId.trim() && !input.workspaceName.trim()) ||
+    (input.deployType === "server" && !input.webContainerPublicId.trim()) ||
+    !input.measurementId.trim()
+  );
+}
+
+function isAdobeStep2SaveDisabled(input: {
+  propertyMode: "existing" | "new";
+  selectedProperty: string;
+  propertyName: string;
+  domain: string;
+  isWebSdk: boolean;
+  reportSuiteDev: string;
+  reportSuiteStaging: string;
+  reportSuiteProd: string;
+  organizationId: string;
+  companyId: string;
+}): boolean {
+  if (input.propertyMode === "existing" && !input.selectedProperty.trim()) return true;
+  if (
+    input.propertyMode === "new" &&
+    (!input.propertyName.trim() || !input.domain.trim())
+  ) {
+    return true;
+  }
+  if (
+    !input.isWebSdk &&
+    (!input.reportSuiteDev.trim() ||
+      !input.reportSuiteStaging.trim() ||
+      !input.reportSuiteProd.trim())
+  ) {
+    return true;
+  }
+  return !input.organizationId.trim() || !input.companyId.trim();
 }
 
 interface GtmAccountOption {
@@ -239,6 +573,20 @@ interface GtmContainerOption {
   label: string;
 }
 
+function listHasContainerId(
+  list: ReadonlyArray<{ container_id: string }>,
+  id: string
+): boolean {
+  return list.some((c) => c.container_id === id);
+}
+
+function listHasPublicId(
+  list: ReadonlyArray<{ public_id?: string | null }>,
+  id: string
+): boolean {
+  return list.some((c) => Boolean(c.public_id && c.public_id === id));
+}
+
 export function AutoTagConfigureForm({
   projectId,
   onClose,
@@ -249,7 +597,10 @@ export function AutoTagConfigureForm({
   onSetupPhaseChange,
 }: AutoTagConfigureFormProps) {
   const navigate = useNavigate();
-  const initialGtmConnect = connectOnly ? readInitialGtmConnectFormState(projectId) : null;
+  const initialGtmConnect =
+    connectOnly && (defaultDeployOption === "gtm" || defaultDeployOption === undefined)
+      ? readInitialGtmConnectFormState(projectId)
+      : null;
   const [step, setStep] = useState<number>(initialGtmConnect?.step ?? 1);
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [project, setProject] = useState<Project | null>(null);
@@ -258,11 +609,11 @@ export function AutoTagConfigureForm({
   const [token, setToken] = useState<string | null>(null);
   const [aepSandboxName, setAepSandboxName] = useState<string>(() => {
     if (typeof window === "undefined") return "";
-    return sessionStorage.getItem("autotag_aep_sandbox_name") || "";
+    return sessionStorage.getItem("autotag_aep_sandbox_name") ?? "";
   });
 
   const [deployOption, setDeployOption] = useState<"adobe" | "websdk" | "tealium" | "gtm">(
-    connectOnly && initialGtmConnect ? "gtm" : (defaultDeployOption ?? "adobe")
+    defaultDeployOption ?? (initialGtmConnect ? "gtm" : "adobe")
   );
   const [gtmDeploySide, setGtmDeploySide] = useState<"client" | "server">(
     initialGtmConnect?.gtmDeploySide ?? "client"
@@ -271,19 +622,36 @@ export function AutoTagConfigureForm({
   const isGtmDeployOption = deployOption === "gtm";
   const gtmDeployType: "client" | "server" = deployOption === "gtm" ? gtmDeploySide : "client";
 
-  const selectedAnalyticsTool =
-    deployOption === "tealium"
-      ? "Tealium iQ"
-      : isGtmDeployOption
-      ? "Google Tag Manager"
-      : deployOption === "websdk"
-      ? "AEP"
-      : "Adobe Analytics";
+  let selectedAnalyticsTool = "Adobe Analytics";
+  if (deployOption === "tealium") {
+    selectedAnalyticsTool = "Tealium iQ";
+  } else if (isGtmDeployOption) {
+    selectedAnalyticsTool = "Google Tag Manager";
+  } else if (deployOption === "websdk") {
+    selectedAnalyticsTool = "AEP";
+  }
+
+  const platformStatusKey = platformStatusKeyForDeployOption(deployOption);
+  const { data: platformStatus, isLoading: platformStatusLoading } = useQuery({
+    queryKey: ["platformIntegrationStatus"],
+    queryFn: fetchPlatformIntegrationStatus,
+    staleTime: 15_000,
+    enabled: deployOption !== "tealium",
+  });
+  const integrationConnected = Boolean(
+    platformStatusKey && platformStatus?.platforms?.[platformStatusKey]?.connected
+  );
+  let platformGateLabel = "Adobe Launch";
+  if (deployOption === "gtm") {
+    platformGateLabel = "Google Tag Manager";
+  } else if (deployOption === "websdk") {
+    platformGateLabel = "Adobe Experience Platform";
+  }
 
   // Form states for credentials (Step 1)
   const [clientId, setClientId] = useState("");
   const [clientSecret, setClientSecret] = useState("");
-  const [scope, setScope] = useState("");
+  const [scope, setScope] = useState(defaultScope);
   
   // Form states for Tealium iQ credentials
   const [username, setUsername] = useState("");
@@ -301,8 +669,7 @@ export function AutoTagConfigureForm({
   const [gtmMeasurementId, setGtmMeasurementId] = useState("");
   const [gtmWebContainerPublicId, setGtmWebContainerPublicId] = useState("");
   const [gtmServerTaggingUrl, setGtmServerTaggingUrl] = useState("");
-  const [isGtmOAuthLoading, setIsGtmOAuthLoading] = useState(false);
-  const [isGtmOAuthComplete, setIsGtmOAuthComplete] = useState(
+  const [, setIsGtmOAuthComplete] = useState(
     initialGtmConnect?.isGtmOAuthComplete ?? false
   );
   const [gtmAccountOptions, setGtmAccountOptions] = useState<GtmAccountOption[]>([]);
@@ -322,7 +689,9 @@ export function AutoTagConfigureForm({
   const [reportSuiteName2, setReportSuiteName2] = useState("");
   const [reportSuiteName3, setReportSuiteName3] = useState("");
 
-  const [propertyMode, setPropertyMode] = useState<"existing" | "new">("new");
+  // Default "existing": heals attach to the property the site already loads — creating a
+  // fresh property is the rare case (user decision 2026-07-05).
+  const [propertyMode, setPropertyMode] = useState<"existing" | "new">("existing");
   const [selectedProperty, setSelectedProperty] = useState("");
   const [existingProperties, setExistingProperties] = useState<
     AdobeReactorPropertyRow[]
@@ -332,129 +701,225 @@ export function AutoTagConfigureForm({
     null
   );
   const [adobeStep2Hydrated, setAdobeStep2Hydrated] = useState(false);
+  const [launchEmbedEnvironment, setLaunchEmbedEnvironment] =
+    useState<AdobeLaunchEmbedEnvironment>("staging");
+
+  // AEP connect options — publish environment + datastream; schema is created on Save.
+  const [storedAepSchemaId, setStoredAepSchemaId] = useState("");
+  const [storedAepDatasetId, setStoredAepDatasetId] = useState("");
+  const [storedAepSchemaVersion, setStoredAepSchemaVersion] = useState("");
+  const [aepTenantId, setAepTenantId] = useState("");
+  const [aepEnvironments, setAepEnvironments] = useState<AepEnvironmentOption[]>([]);
+  const [selectedAepEnvironmentId, setSelectedAepEnvironmentId] = useState("");
+  const [aepPropertyDatastreams, setAepPropertyDatastreams] = useState<AepPropertyDatastream[]>([]);
+  const [, setAepWebsdkInstalled] = useState(false);
+  const [selectedAepDatastreamId, setSelectedAepDatastreamId] = useState("");
+  const [aepDatastreamOptions, setAepDatastreamOptions] = useState<AepDatastreamOption[]>([]);
+  const [aepDatastreamsLoading, setAepDatastreamsLoading] = useState(false);
+  const [aepDatastreamsError, setAepDatastreamsError] = useState<string | null>(null);
+  const [aepCompanyOptions, setAepCompanyOptions] = useState<ReactorCompanyOption[]>([]);
+  const [aepCredentialsReady, setAepCredentialsReady] = useState(false);
+  const [aepSetupLoading, setAepSetupLoading] = useState(false);
+  const [, setAepSetupError] = useState<string | null>(null);
+  const [loadedAepSchema, setLoadedAepSchema] = useState<Record<string, unknown> | null>(
+    null
+  );
 
   // Add new state for the toggle buttons
   const [isSavingConfig, setIsSavingConfig] = useState<boolean>(false);
-  const [isProcessing, setIsProcessing] = useState<boolean>(false);
   const [configSaved, setConfigSaved] = useState<boolean>(false);
   const [isDeployLockedForUser, setIsDeployLockedForUser] = useState<boolean>(false);
+  const [aepDatastreamLinkPrompt, setAepDatastreamLinkPrompt] = useState<{
+    datastreamId: string;
+    datasetName: string;
+    autoBound: boolean;
+  } | null>(null);
 
   // Tips are now managed by the TipsProvider
 
   // Helper function to parse schema details safely
   const parseSchemaDetails = (schemaDetailsString: string) => {
     try {
-      return JSON.parse(schemaDetailsString || '{}');
+      return JSON.parse(schemaDetailsString ?? '{}');
     } catch (error) {
       console.warn('Failed to parse schema details:', error);
       return {};
     }
   };
 
-  // Helper function to set form state from schema details
-  const setFormStateFromSchema = (schemaDetails: any) => {
-    // Load Tealium credentials if present
-    if (schemaDetails.username || schemaDetails.key) {
-      setUsername(schemaDetails.username || '');
-      setKey(schemaDetails.key || '');
-    }
+  const applyTealiumSchemaToForm = (schemaDetails: Record<string, any>) => {
+    if (!schemaDetails.username && !schemaDetails.key) return;
+    setUsername(schemaDetails.username ?? "");
+    setKey(schemaDetails.key ?? "");
+  };
 
-    // Load GTM credentials if present
-    if (schemaDetails.gtm_client_id) {
-      setGtmAccountId(schemaDetails.gtm_account_id || '');
-      setGtmContainerId(schemaDetails.gtm_container_id || '');
-      setGtmContainerName(schemaDetails.gtm_container_name || '');
-      setGtmWorkspaceId(schemaDetails.gtm_workspace_id || '');
-      setGtmWorkspaceName(schemaDetails.gtm_workspace_name || '');
-      setGtmClientId(schemaDetails.gtm_client_id || '');
-      setGtmClientSecret(schemaDetails.gtm_client_secret || '');
-      setGtmRefreshToken(schemaDetails.gtm_refresh_token || '');
-      setGtmMeasurementId(schemaDetails.gtm_measurement_id || '');
-      setGtmWebContainerPublicId(schemaDetails.gtm_web_container_public_id || '');
-      setGtmServerTaggingUrl(schemaDetails.gtm_server_tagging_url || '');
-      setIsGtmOAuthComplete(Boolean(schemaDetails.gtm_refresh_token));
-      const storedDeployType = String(schemaDetails.gtm_deploy_type || "").trim().toLowerCase();
-      if (storedDeployType === "server") {
-        setDeployOption("gtm");
-        setGtmDeploySide("server");
-        setDeployOptionTouched(true);
-      } else if (storedDeployType === "client") {
-        setDeployOption("gtm");
-        setGtmDeploySide("client");
-        setDeployOptionTouched(true);
-      }
+  const applyGtmSchemaToForm = (schemaDetails: Record<string, any>) => {
+    if (!schemaDetails.gtm_client_id) return;
+    setGtmAccountId(schemaDetails.gtm_account_id ?? "");
+    setGtmContainerId(schemaDetails.gtm_container_id ?? "");
+    setGtmContainerName(schemaDetails.gtm_container_name ?? "");
+    setGtmWorkspaceId(schemaDetails.gtm_workspace_id ?? "");
+    setGtmWorkspaceName(schemaDetails.gtm_workspace_name ?? "");
+    setGtmClientId(schemaDetails.gtm_client_id ?? "");
+    setGtmClientSecret(schemaDetails.gtm_client_secret ?? "");
+    setGtmRefreshToken(schemaDetails.gtm_refresh_token ?? "");
+    setGtmMeasurementId(schemaDetails.gtm_measurement_id ?? "");
+    setGtmWebContainerPublicId(schemaDetails.gtm_web_container_public_id ?? "");
+    setGtmServerTaggingUrl(schemaDetails.gtm_server_tagging_url ?? "");
+    setIsGtmOAuthComplete(Boolean(schemaDetails.gtm_refresh_token));
+    const storedDeployType = asString(schemaDetails.gtm_deploy_type).toLowerCase();
+    if (storedDeployType !== "server" && storedDeployType !== "client") return;
+    setDeployOption("gtm");
+    setGtmDeploySide(storedDeployType);
+    setDeployOptionTouched(true);
+  };
+
+  const applyAdobePropertyModeToForm = (schemaDetails: Record<string, any>) => {
+    if (schemaDetails.property_mode === "existing") {
+      setPropertyMode("existing");
+      const resolvedPropertyId = resolveConfiguredLaunchPropertyId(schemaDetails);
+      const displayName = schemaDetails.property_name ?? "";
+      setSelectedProperty(
+        isUsableLaunchPropertyId(resolvedPropertyId) ? resolvedPropertyId : ""
+      );
+      setPropertyName(displayName);
+      setDomain(
+        schemaDetails.domain || extractDomainFromPropertyString(displayName) || ""
+      );
+      return;
     }
-    
-    // Load Adobe credentials if present
-    if (schemaDetails.client_id || schemaDetails.client_secret) {
-      setClientId(schemaDetails.client_id || '');
-      setClientSecret(schemaDetails.client_secret || '');
-      setScope(schemaDetails.scope || defaultScope);
-      setOrganizationId(schemaDetails.organization_id || '');
-      setCompanyId(schemaDetails.company_id || '');
-      if (schemaDetails.property_mode === "existing") {
-        setPropertyMode("existing");
-        const storedId = schemaDetails.selected_existing_property || "";
-        const displayName = schemaDetails.property_name || "";
-        if (storedId.includes("|")) {
-          setSelectedProperty("");
-          setPropertyName(storedId);
-          setDomain(
-            schemaDetails.domain ||
-              extractDomainFromPropertyString(storedId) ||
-              ""
-          );
-        } else {
-          setSelectedProperty(storedId);
-          setPropertyName(displayName);
-          setDomain(
-            schemaDetails.domain ||
-              extractDomainFromPropertyString(displayName) ||
-              ""
-          );
-        }
-      } else {
-        setPropertyMode("new");
-        setSelectedProperty("");
-        if (schemaDetails.property_name)
-          setPropertyName(schemaDetails.property_name);
-        if (schemaDetails.domain != null && schemaDetails.domain !== "")
-          setDomain(schemaDetails.domain);
-      }
+    setPropertyMode("new");
+    setSelectedProperty("");
+    if (schemaDetails.property_name) setPropertyName(schemaDetails.property_name);
+    if (schemaDetails.domain != null && schemaDetails.domain !== "") {
+      setDomain(schemaDetails.domain);
     }
   };
 
-  // Helper function to store schema details in session storage
-  const storeSchemaInSession = (schemaDetails: any) => {
-    // Store Tealium credentials if present
-    if (schemaDetails.username || schemaDetails.key) {
-      sessionStorage.setItem('autotag_step1_username', schemaDetails.username || '');
-      sessionStorage.setItem('autotag_step1_key', schemaDetails.key || '');
+  const applyAdobeAepFieldsToForm = (schemaDetails: Record<string, any>) => {
+    if (schemaDetails.x_sandbox_name) {
+      setAepSandboxName(asString(schemaDetails.x_sandbox_name));
     }
+    if (schemaDetails.aep_schema_id) {
+      setStoredAepSchemaId(asString(schemaDetails.aep_schema_id));
+    }
+    if (schemaDetails.aep_dataset_id) {
+      setStoredAepDatasetId(asString(schemaDetails.aep_dataset_id));
+    }
+    if (schemaDetails.aep_schema_version) {
+      setStoredAepSchemaVersion(asString(schemaDetails.aep_schema_version));
+    }
+    if (schemaDetails.aep_tenant) setAepTenantId(asString(schemaDetails.aep_tenant));
+    if (schemaDetails.publish_environment_id) {
+      setSelectedAepEnvironmentId(asString(schemaDetails.publish_environment_id));
+    }
+    if (schemaDetails.datastream_id) {
+      setSelectedAepDatastreamId(asString(schemaDetails.datastream_id));
+    }
+  };
 
-    // Store GTM credentials if present
+  const applyAdobeSchemaToForm = (schemaDetails: Record<string, any>) => {
+    if (!schemaDetails.client_id && !schemaDetails.client_secret) return;
+    setClientId(schemaDetails.client_id ?? "");
+    setClientSecret(schemaDetails.client_secret ?? "");
+    setScope(schemaDetails.scope || defaultScope);
+    setOrganizationId(schemaDetails.organization_id ?? "");
+    setCompanyId(schemaDetails.company_id ?? "");
+    applyAdobePropertyModeToForm(schemaDetails);
+    if (schemaDetails.report_suite_dev) {
+      setReportSuiteName1(asString(schemaDetails.report_suite_dev));
+    }
+    if (schemaDetails.report_suite_staging) {
+      setReportSuiteName2(asString(schemaDetails.report_suite_staging));
+    }
+    if (schemaDetails.report_suite_prod) {
+      setReportSuiteName3(asString(schemaDetails.report_suite_prod));
+    }
+    const storedEmbed = asString(schemaDetails.launch_embed_environment).toLowerCase();
+    if (
+      storedEmbed === "development" ||
+      storedEmbed === "staging" ||
+      storedEmbed === "production"
+    ) {
+      setLaunchEmbedEnvironment(storedEmbed);
+    }
+    applyAdobeAepFieldsToForm(schemaDetails);
+  };
+
+  const setFormStateFromSchema = (schemaDetails: any) => {
+    applyTealiumSchemaToForm(schemaDetails);
+    applyGtmSchemaToForm(schemaDetails);
+    applyAdobeSchemaToForm(schemaDetails);
+  };
+
+  const storeSchemaInSession = (schemaDetails: any) => {
+    if (schemaDetails.username || schemaDetails.key) {
+      sessionStorage.setItem("autotag_step1_username", schemaDetails.username ?? "");
+      sessionStorage.setItem("autotag_step1_key", schemaDetails.key ?? "");
+    }
     if (schemaDetails.gtm_client_id) {
-      sessionStorage.setItem('autotag_gtm_account_id', schemaDetails.gtm_account_id || '');
-      sessionStorage.setItem('autotag_gtm_container_id', schemaDetails.gtm_container_id || '');
-      sessionStorage.setItem('autotag_gtm_container_name', schemaDetails.gtm_container_name || '');
-      sessionStorage.setItem('autotag_gtm_workspace_id', schemaDetails.gtm_workspace_id || '');
-      sessionStorage.setItem('autotag_gtm_workspace_name', schemaDetails.gtm_workspace_name || '');
-      sessionStorage.setItem('autotag_gtm_client_id', schemaDetails.gtm_client_id || '');
-      sessionStorage.setItem('autotag_gtm_client_secret', schemaDetails.gtm_client_secret || '');
-      sessionStorage.setItem('autotag_gtm_refresh_token', schemaDetails.gtm_refresh_token || '');
-      sessionStorage.setItem('autotag_gtm_measurement_id', schemaDetails.gtm_measurement_id || '');
-      sessionStorage.setItem('autotag_gtm_web_container_public_id', schemaDetails.gtm_web_container_public_id || '');
-      sessionStorage.setItem('autotag_gtm_server_tagging_url', schemaDetails.gtm_server_tagging_url || '');
+      const gtmKeys: Array<[string, unknown]> = [
+        ["autotag_gtm_account_id", schemaDetails.gtm_account_id],
+        ["autotag_gtm_container_id", schemaDetails.gtm_container_id],
+        ["autotag_gtm_container_name", schemaDetails.gtm_container_name],
+        ["autotag_gtm_workspace_id", schemaDetails.gtm_workspace_id],
+        ["autotag_gtm_workspace_name", schemaDetails.gtm_workspace_name],
+        ["autotag_gtm_client_id", schemaDetails.gtm_client_id],
+        ["autotag_gtm_client_secret", schemaDetails.gtm_client_secret],
+        ["autotag_gtm_refresh_token", schemaDetails.gtm_refresh_token],
+        ["autotag_gtm_measurement_id", schemaDetails.gtm_measurement_id],
+        ["autotag_gtm_web_container_public_id", schemaDetails.gtm_web_container_public_id],
+        ["autotag_gtm_server_tagging_url", schemaDetails.gtm_server_tagging_url],
+      ];
+      for (const [key, value] of gtmKeys) {
+        sessionStorage.setItem(key, asString(value));
+      }
     }
-    
-    // Store Adobe credentials if present
     if (schemaDetails.client_id || schemaDetails.client_secret) {
-      sessionStorage.setItem('autotag_step1_clientId', schemaDetails.client_id || '');
-      sessionStorage.setItem('autotag_step1_clientSecret', schemaDetails.client_secret || '');
-      sessionStorage.setItem('autotag_step1_scope', schemaDetails.scope || defaultScope);
-      sessionStorage.setItem('autotag_step1_organizationId', schemaDetails.organization_id || '');
-      sessionStorage.setItem('autotag_step1_companyId', schemaDetails.company_id || '');
+      sessionStorage.setItem("autotag_step1_clientId", schemaDetails.client_id ?? "");
+      sessionStorage.setItem(
+        "autotag_step1_clientSecret",
+        schemaDetails.client_secret ?? ""
+      );
+      sessionStorage.setItem(
+        "autotag_step1_scope",
+        schemaDetails.scope || defaultScope
+      );
+      sessionStorage.setItem(
+        "autotag_step1_organizationId",
+        schemaDetails.organization_id ?? ""
+      );
+      sessionStorage.setItem(
+        "autotag_step1_companyId",
+        schemaDetails.company_id ?? ""
+      );
     }
+  };
+
+  const hydrateSavedAepStep2 = (schemaDetails: Record<string, any>) => {
+    const isSavedAepConfig =
+      defaultDeployOption === "websdk" ||
+      Boolean(
+        schemaDetails.x_sandbox_name ||
+          schemaDetails.datastream_id ||
+          schemaDetails.aep_schema_id
+      );
+    if (
+      !isSavedAepConfig ||
+      !schemaDetails.client_id ||
+      !(schemaDetails.organization_id || schemaDetails.access_token)
+    ) {
+      return;
+    }
+    setAepCredentialsReady(true);
+    setStep(2);
+    onSetupPhaseChange?.("configuration");
+  };
+
+  const resolveDeployAuditType = (): "gtm" | "aep_websdk" | "adobe_launch" => {
+    if (defaultDeployOption === "gtm") return "gtm";
+    if (defaultDeployOption === "websdk") return "aep_websdk";
+    return "adobe_launch";
   };
 
   // Helper function to load configuration data
@@ -469,19 +934,18 @@ export function AutoTagConfigureForm({
 
       const latestConfig = existingConfig.configurations[0];
       const schemaDetails = parseSchemaDetails(latestConfig.auto_tag_schema_details);
+      setLoadedAepSchema(schemaDetails);
       
       setFormStateFromSchema(schemaDetails);
       if (schemaDetails.client_id || schemaDetails.client_secret) {
         setAdobeStep2Hydrated(true);
       }
+      if (schemaDetails.access_token) {
+        setToken(asString(schemaDetails.access_token));
+      }
+      hydrateSavedAepStep2(schemaDetails);
       storeSchemaInSession(schemaDetails);
-      const deployAuditType =
-        defaultDeployOption === "gtm"
-          ? "gtm"
-          : defaultDeployOption === "websdk"
-            ? "aep_websdk"
-            : "adobe_launch";
-      if (isDeployConfigurationSaved(existingConfig, deployAuditType)) {
+      if (isDeployConfigurationSaved(existingConfig, resolveDeployAuditType())) {
         setConfigSaved(true);
       }
     } catch (error) {
@@ -530,35 +994,10 @@ export function AutoTagConfigureForm({
       return false;
     }
 
-    let oauthReturnSide: "client" | "server" = "client";
-    let resumeClientId = gtmClientId.trim();
-    let resumeClientSecret = gtmClientSecret.trim();
-    const draftRaw = sessionStorage.getItem(GTM_OAUTH_DRAFT_CREDS_KEY);
-    if (draftRaw) {
-      try {
-        const draft = JSON.parse(draftRaw) as {
-          project_id?: number;
-          client_id?: string;
-          client_secret?: string;
-          deploy_option?: string;
-          gtm_deploy_side?: "client" | "server";
-        };
-        if (
-          draft.project_id === projectId &&
-          typeof draft.client_id === "string" &&
-          typeof draft.client_secret === "string"
-        ) {
-          resumeClientId = draft.client_id;
-          resumeClientSecret = draft.client_secret;
-          setGtmClientId(draft.client_id);
-          setGtmClientSecret(draft.client_secret);
-          if (draft.gtm_deploy_side === "server" || draft.deploy_option === "gtm_server") {
-            oauthReturnSide = "server";
-          }
-        }
-      } catch {
-        /* ignore */
-      }
+    const draft = readGtmOAuthDraftCreds(projectId);
+    if (draft) {
+      setGtmClientId(draft.clientId);
+      setGtmClientSecret(draft.clientSecret);
       sessionStorage.removeItem(GTM_OAUTH_DRAFT_CREDS_KEY);
     }
 
@@ -566,15 +1005,24 @@ export function AutoTagConfigureForm({
     const resumePayload = {
       project_id: projectId,
       refresh_token: parsed.refresh_token,
-      client_id: resumeClientId || undefined,
-      client_secret: resumeClientSecret || undefined,
-      gtm_deploy_side: oauthReturnSide,
+      client_id: draft?.clientId
+        ? draft.clientId
+        : gtmClientId.trim()
+          ? gtmClientId.trim()
+          : undefined,
+      client_secret: draft?.clientSecret
+        ? draft.clientSecret
+        : gtmClientSecret.trim()
+          ? gtmClientSecret.trim()
+          : undefined,
+      gtm_deploy_side: draft?.gtmDeploySide ?? ("client" as const),
     };
     saveGtmOAuthResumeStep2(resumePayload);
     applyGtmOAuthResumeStep2(resumePayload);
     toast({
       title: "Google Consent Completed",
-      description: "Choose your GTM account, container, and workspace — then save configuration.",
+      description:
+        "Choose your GTM account, container, and workspace — then save configuration.",
       variant: "default",
     });
     return true;
@@ -636,6 +1084,10 @@ export function AutoTagConfigureForm({
       onSetupPhaseChange?.("configuration");
       return;
     }
+    if (step >= 2 && isWebSdk(selectedAnalyticsTool) && aepCredentialsReady) {
+      onSetupPhaseChange?.("configuration");
+      return;
+    }
     onSetupPhaseChange?.("credentials");
   }, [
     connectOnly,
@@ -643,6 +1095,7 @@ export function AutoTagConfigureForm({
     step,
     selectedAnalyticsTool,
     gtmRefreshToken,
+    aepCredentialsReady,
     onSetupPhaseChange,
     projectId,
   ]);
@@ -667,14 +1120,14 @@ export function AutoTagConfigureForm({
   }, [projectId])
 
   useEffect(() => {
-    const rawUser = sessionStorage.getItem("user") || localStorage.getItem("user");
+    const rawUser = sessionStorage.getItem("user") ?? localStorage.getItem("user");
     if (!rawUser) {
       setIsDeployLockedForUser(false);
       return;
     }
     try {
       const parsed = JSON.parse(rawUser);
-      const role = String(parsed?.role || "").toLowerCase();
+      const role = asString(parsed?.role).toLowerCase();
       setIsDeployLockedForUser(role.length > 0 && role !== "admin");
     } catch {
       setIsDeployLockedForUser(false);
@@ -689,8 +1142,10 @@ export function AutoTagConfigureForm({
     if (isGtm(tool) && deployOption === "gtm") {
       return;
     }
-    const next: typeof deployOption =
-      isGtm(tool) ? "gtm" : isTealium(tool) ? "tealium" : isWebSdk(tool) ? "websdk" : "adobe";
+    let next: typeof deployOption = "adobe";
+    if (isGtm(tool)) next = "gtm";
+    else if (isTealium(tool)) next = "tealium";
+    else if (isWebSdk(tool)) next = "websdk";
     if (next !== deployOption) {
       setDeployOption(next);
       if (next === "gtm") {
@@ -702,7 +1157,7 @@ export function AutoTagConfigureForm({
   // Sync Launch property name + domain from project when creating a new property (skip if DB schema already applied).
   useEffect(() => {
     if (!project || propertyMode !== "new" || adobeStep2Hydrated) return;
-    const projectDomain = project.domain || "";
+    const projectDomain = project.domain ?? "";
     setDomain(projectDomain);
     if (projectDomain && project.platform) {
       const generated = generatePropertyName(projectDomain, project.platform);
@@ -762,7 +1217,7 @@ export function AutoTagConfigureForm({
       const listUrl = `${API_CONFIG.BASE_URL}/adobe/reactor/companies/${encodeURIComponent(cid)}/properties/list`;
       const response = await fetch(listUrl, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: getAuthRequestHeaders(),
         body: JSON.stringify({
           access_token: accessToken,
           api_key: apiKey,
@@ -775,12 +1230,12 @@ export function AutoTagConfigureForm({
         errors?: Array<{ detail?: string }>;
       };
       if (!response.ok) {
-        const detail =
-          typeof data?.detail === "string"
-            ? data.detail
-            : typeof data?.errors?.[0]?.detail === "string"
-              ? data.errors[0].detail
-              : `HTTP ${response.status}`;
+        let detail = `HTTP ${response.status}`;
+        if (typeof data?.detail === "string") {
+          detail = data.detail;
+        } else if (typeof data?.errors?.[0]?.detail === "string") {
+          detail = data.errors[0].detail;
+        }
         throw new Error(detail);
       }
       const rows = parseReactorPropertiesData(data?.data);
@@ -810,7 +1265,7 @@ export function AutoTagConfigureForm({
     ) {
       return;
     }
-    void fetchExistingProperties();
+    fetchExistingProperties().catch(() => {});
   }, [
     propertyMode,
     step,
@@ -818,12 +1273,161 @@ export function AutoTagConfigureForm({
     selectedAnalyticsTool,
   ]);
 
+  /** AEP: auto-fetch the selected property's publish environments + Web SDK status. */
+  const fetchAepPropertySetup = useCallback(
+    async (propertyId: string) => {
+      const pid = propertyId.trim();
+      const apiKey = clientId.trim();
+      const org = organizationId.trim();
+      const accessToken = token?.trim() ?? "";
+      if (!pid || !apiKey || !org || !accessToken) return;
+      try {
+        setAepSetupLoading(true);
+        setAepSetupError(null);
+        const response = await fetch(
+          `${API_CONFIG.BASE_URL}/adobe/reactor/properties/${encodeURIComponent(pid)}/aep-setup`,
+          {
+            method: "POST",
+            headers: getAuthRequestHeaders(),
+            body: JSON.stringify({
+              access_token: accessToken,
+              api_key: apiKey,
+              ims_org: org,
+            }),
+          }
+        );
+        const data = (await response.json().catch(() => ({}))) as { detail?: string };
+        if (!response.ok) {
+          throw new Error(
+            typeof data?.detail === "string" ? data.detail : `HTTP ${response.status}`
+          );
+        }
+        const parsed = parseAepSetupResponse(data);
+        setAepEnvironments(parsed.environments);
+        setAepPropertyDatastreams(parsed.propertyDatastreams);
+        setAepWebsdkInstalled(parsed.websdkInstalled);
+        setSelectedAepEnvironmentId((prev) =>
+          prev && parsed.environments.some((e) => e.id === prev)
+            ? prev
+            : autoSelectEnvironmentId(parsed.environments)
+        );
+      } catch (error) {
+        console.error("Failed to fetch property AEP setup:", error);
+        setAepEnvironments([]);
+        setAepPropertyDatastreams([]);
+        setAepWebsdkInstalled(false);
+        setSelectedAepDatastreamId("");
+        setAepSetupError(
+          error instanceof Error ? error.message : "Failed to load property setup"
+        );
+      } finally {
+        setAepSetupLoading(false);
+      }
+    },
+    [clientId, organizationId, token]
+  );
+
+  /** AEP: list sandbox datastreams for the connect-form dropdown. */
+  const fetchAepDatastreams = useCallback(async () => {
+    const apiKey = clientId.trim();
+    const org = organizationId.trim();
+    const accessToken = token?.trim() ?? "";
+    const sandbox = aepSandboxName.trim();
+    if (!apiKey || !org || !accessToken || !sandbox) {
+      setAepDatastreamOptions([]);
+      setAepDatastreamsError(null);
+      return;
+    }
+    try {
+      setAepDatastreamsLoading(true);
+      setAepDatastreamsError(null);
+      const data = await listAepDatastreams({
+        access_token: accessToken,
+        api_key: apiKey,
+        ims_org: org,
+        sandbox_name: sandbox,
+      });
+      const parsed = parseAepDatastreamsResponse(data);
+      setAepDatastreamOptions(parsed.datastreams);
+      const env = aepEnvironments.find((item) => item.id === selectedAepEnvironmentId);
+      const propertyBoundId = resolvePropertyDatastreamForEnvironment(
+        env,
+        aepPropertyDatastreams
+      );
+      setSelectedAepDatastreamId((prev) =>
+        resolveDatastreamForProperty({
+          propertyName,
+          datastreams: parsed.datastreams,
+          propertyBoundId,
+          currentSelection:
+            prev && parsed.datastreams.some((stream) => stream.id === prev) ? prev : "",
+        })
+      );
+    } catch (error) {
+      console.error("Failed to fetch AEP datastreams:", error);
+      setAepDatastreamOptions([]);
+      setSelectedAepDatastreamId("");
+      setAepDatastreamsError(
+        error instanceof Error ? error.message : "Failed to load datastreams"
+      );
+    } finally {
+      setAepDatastreamsLoading(false);
+    }
+  }, [aepSandboxName, clientId, organizationId, token]);
+
+  // AEP: load publish environments when an existing property is picked.
+  useEffect(() => {
+    if (step !== 2 || !isWebSdk(selectedAnalyticsTool)) return;
+    if (propertyMode !== "existing" || !selectedProperty.trim()) return;
+    fetchAepPropertySetup(selectedProperty).catch(() => {});
+  }, [step, selectedAnalyticsTool, propertyMode, selectedProperty, fetchAepPropertySetup]);
+
+  // AEP: load sandbox datastreams when sandbox name is set.
+  useEffect(() => {
+    if (step !== 2 || !isWebSdk(selectedAnalyticsTool)) return;
+    if (!aepSandboxName.trim()) return;
+    fetchAepDatastreams().catch(() => {});
+  }, [step, selectedAnalyticsTool, aepSandboxName, fetchAepDatastreams]);
+
+  // Pre-select datastream from property Web SDK config or property name match.
+  useEffect(() => {
+    if (step !== 2 || !isWebSdk(selectedAnalyticsTool)) return;
+    if (!selectedProperty.trim() && propertyMode === "existing") return;
+    if (!propertyName.trim()) return;
+    if (!aepDatastreamOptions.length) return;
+    const env = aepEnvironments.find((e) => e.id === selectedAepEnvironmentId);
+    const propertyBoundId = resolvePropertyDatastreamForEnvironment(
+      env,
+      aepPropertyDatastreams
+    );
+    setSelectedAepDatastreamId((prev) => {
+      const matched = resolveDatastreamForProperty({
+        propertyName,
+        datastreams: aepDatastreamOptions,
+        propertyBoundId,
+        currentSelection: prev,
+      });
+      return matched || prev;
+    });
+  }, [
+    step,
+    selectedAnalyticsTool,
+    propertyMode,
+    selectedProperty,
+    propertyName,
+    selectedAepEnvironmentId,
+    aepEnvironments,
+    aepPropertyDatastreams,
+    aepDatastreamOptions,
+  ]);
+
   useEffect(() => {
     if (propertyMode !== "existing" || loadingProperties) return;
     if (!selectedProperty.trim()) return;
     if (
       existingProperties.length > 0 &&
-      !existingProperties.some((p) => p.id === selectedProperty)
+      !existingProperties.some((p) => p.id === selectedProperty) &&
+      !isUsableLaunchPropertyId(selectedProperty)
     ) {
       setSelectedProperty("");
       setPropertyName("");
@@ -854,7 +1458,7 @@ export function AutoTagConfigureForm({
       try {
         const response = await fetch(`${API_CONFIG.AUTOTAG_API_BASE}/gtm/list-accounts`, {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: getAuthRequestHeaders(),
           body: JSON.stringify({
             client_id: cid,
             client_secret: secret,
@@ -871,7 +1475,7 @@ export function AutoTagConfigureForm({
           }
           throw new Error(msg);
         }
-        const list = (data.accounts || []) as GtmAccountOption[];
+        const list = (data.accounts ?? []) as GtmAccountOption[];
         if (!cancelled) {
           setGtmAccountOptions(list);
           setGtmListError(null);
@@ -916,7 +1520,7 @@ export function AutoTagConfigureForm({
       try {
         const response = await fetch(`${API_CONFIG.AUTOTAG_API_BASE}/gtm/list-containers`, {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: getAuthRequestHeaders(),
           body: JSON.stringify({
             client_id: cid,
             client_secret: secret,
@@ -930,11 +1534,11 @@ export function AutoTagConfigureForm({
             typeof data.detail === "string" ? data.detail : "Failed to load GTM containers."
           );
         }
-        const list = (data.containers || []) as GtmContainerOption[];
+        const list = (data.containers ?? []) as GtmContainerOption[];
         if (!cancelled) {
           setGtmContainerOptions(list);
           setGtmContainerId((prev) =>
-            prev && !list.some((c) => c.container_id === prev) ? "" : prev
+            prev && !listHasContainerId(list, prev) ? "" : prev
           );
         }
       } catch (e) {
@@ -981,7 +1585,7 @@ export function AutoTagConfigureForm({
       try {
         const response = await fetch(`${API_CONFIG.AUTOTAG_API_BASE}/gtm/list-containers`, {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: getAuthRequestHeaders(),
           body: JSON.stringify({
             client_id: cid,
             client_secret: secret,
@@ -996,11 +1600,11 @@ export function AutoTagConfigureForm({
             typeof data.detail === "string" ? data.detail : "Failed to load web GTM containers."
           );
         }
-        const list = (data.containers || []) as GtmContainerOption[];
+        const list = (data.containers ?? []) as GtmContainerOption[];
         if (!cancelled) {
           setGtmWebContainerOptions(list);
           setGtmWebContainerPublicId((prev) =>
-            prev && !list.some((c) => c.public_id && c.public_id === prev) ? "" : prev
+            prev && !listHasPublicId(list, prev) ? "" : prev
           );
         }
       } catch (e) {
@@ -1019,165 +1623,106 @@ export function AutoTagConfigureForm({
     };
   }, [step, isGtmDeployOption, gtmDeployType, gtmAccountId, gtmClientId, gtmClientSecret, gtmRefreshToken]);
 
-  /** Single fixed path so Google Cloud Console needs one redirect URI per environment, not per project. */
-  const getGtmOAuthRedirectUri = () =>
-    `${window.location.origin}/deploy/gtm-oauth-callback`;
+  const advanceTealiumStep1 = async () => {
+    const sessionToken = `mock_access_token_${Date.now()}`;
+    setToken(sessionToken);
+    toast({
+      title: "Credentials Entered",
+      description: "Tealium iQ credentials entered successfully.",
+      variant: "default",
+    });
+    await handleSaveConfiguration();
+  };
 
-  const handleStartGtmOAuth = async () => {
-    if (isDeployLockedForUser) {
-      toast({
-        title: "Payment Required",
-        description:
-          "Deploy is locked for your account. Please complete payment to unlock this feature.",
-        variant: "default",
-      });
-      return;
+  const advanceWebSdkStep1 = async () => {
+    const apiKey = clientId.trim();
+    const secret = clientSecret.trim();
+    const scopes = (scope || defaultScope).trim();
+    if (!apiKey || !secret || !scopes) {
+      throw new Error("Client ID, Client Secret, and Scope are required.");
     }
 
-    if (!gtmClientId.trim() || !gtmClientSecret.trim()) {
-      toast({
-        title: "Missing Credentials",
-        description: "Enter GTM client ID and client secret before Google consent.",
-        variant: "destructive",
-      });
-      return;
+    const authResponse = await getAdobeAuthToken({
+      ims: ADOBE_IMS_ORIGIN,
+      api_key: apiKey,
+      client_secret: secret,
+      scopes,
+    });
+    const accessToken = authResponse.access_token?.trim();
+    if (!accessToken) {
+      throw new Error("Adobe IMS did not return an access token.");
     }
+    setToken(accessToken);
 
-    setIsGtmOAuthLoading(true);
-    try {
-      sessionStorage.removeItem("gtm_oauth_pending_result");
-      if (oauthAuditReturnUrl?.trim()) {
-        storeGtmOAuthAuditReturnUrl(oauthAuditReturnUrl.trim());
-      }
-      sessionStorage.setItem("gtm_oauth_return_project_id", String(projectId));
-      sessionStorage.setItem(
-        GTM_OAUTH_DRAFT_CREDS_KEY,
-        JSON.stringify({
-          project_id: projectId,
-          client_id: gtmClientId.trim(),
-          client_secret: gtmClientSecret.trim(),
-          deploy_option: "gtm",
-          gtm_deploy_side: gtmDeploySide,
-        })
+    const companiesResponse = await listReactorCompanies({
+      access_token: accessToken,
+      api_key: apiKey,
+    });
+    const companies = companiesResponse.companies ?? [];
+    setAepCompanyOptions(companies);
+
+    const resolved = resolveReactorOrgAndCompany({
+      organizationId: companiesResponse.organization_id ?? "",
+      companyId: companiesResponse.company_id ?? "",
+      companies,
+    });
+    setOrganizationId(resolved.organizationId);
+    setCompanyId(resolved.companyId);
+    setAepCredentialsReady(true);
+    setStep(2);
+    onSetupPhaseChange?.("configuration");
+    toast({
+      title: "Credentials verified",
+      description: "Adobe access token generated. Continue with Launch setup.",
+      variant: "default",
+    });
+  };
+
+  const advanceAppIntegrationsStep1 = async () => {
+    if (!integrationConnected) {
+      throw new Error(
+        `${platformGateLabel} is not connected. Open Configuration → App Integrations first.`
       );
-
-      const response = await fetch(`${API_CONFIG.AUTOTAG_API_BASE}/gtm/oauth/start`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          client_id: gtmClientId.trim(),
-          client_secret: gtmClientSecret.trim(),
-          redirect_uri: getGtmOAuthRedirectUri(),
-        }),
-      });
-
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok || !data.auth_url) {
-        sessionStorage.removeItem("gtm_oauth_return_project_id");
-        sessionStorage.removeItem(GTM_OAUTH_DRAFT_CREDS_KEY);
-        throw new Error(data.detail || "Failed to start Google OAuth consent.");
-      }
-
-      window.location.assign(data.auth_url);
-    } catch (error) {
-      toast({
-        title: "OAuth Error",
-        description: error instanceof Error ? error.message : "Failed to start Google OAuth consent.",
-        variant: "destructive",
-      });
-    } finally {
-      setIsGtmOAuthLoading(false);
     }
+    const sessionToken = `app_integrations_${Date.now()}`;
+    setToken(sessionToken);
+    toast({
+      title: "Using App Integrations",
+      description: `${platformGateLabel} credentials will be loaded from Configuration.`,
+      variant: "default",
+    });
+    await handleSaveConfiguration();
+    onSetupPhaseChange?.("saved");
   };
 
   const handleNextStep = async () => {
     if (isDeployLockedForUser) {
-      toast({
-        title: "Payment Required",
-        description:
-          "Deploy is locked for your account. Please complete payment to unlock this feature.",
-        variant: "default",
-      });
+      toast(deployLockedToastContent());
       return;
     }
 
-    if (step === 1) {
-      setIsSubmitting(true);
-      try {
-        if (isGtm(selectedAnalyticsTool) && !gtmRefreshToken.trim()) {
-          throw new Error("Complete Google OAuth consent to generate refresh token before continuing.");
-        }
+    if (step !== 1) return;
 
-        if (isTealium(selectedAnalyticsTool)) {
-          const sessionToken = `mock_access_token_${Date.now()}`;
-          setToken(sessionToken);
-          toast({
-            title: "Credentials Entered",
-            description: "Tealium iQ credentials entered successfully.",
-            variant: "default",
-          });
-          await handleSaveConfiguration();
-          return;
-        }
-
-        if (isGtm(selectedAnalyticsTool)) {
-          const sessionToken = `mock_access_token_${Date.now()}`;
-          setToken(sessionToken);
-          toast({
-            title: "Step 1 Completed",
-            description: "Moving to tag configuration.",
-            variant: "default",
-          });
-          setStep(2);
-          onSetupPhaseChange?.("configuration");
-          return;
-        }
-
-        const tokenRes = await fetch(
-          `${API_CONFIG.BASE_URL}/adobe/auth/token/dynamic`,
-          {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              ims: ADOBE_IMS_ORIGIN,
-              api_key: clientId.trim(),
-              client_secret: clientSecret.trim(),
-              scopes: scope.trim(),
-            }),
-          }
-        );
-        const tokenJson = (await tokenRes.json().catch(() => ({}))) as {
-          access_token?: string;
-          detail?: string;
-        };
-        if (!tokenRes.ok) {
-          throw new Error(
-            typeof tokenJson.detail === "string"
-              ? tokenJson.detail
-              : `Adobe IMS token failed (${tokenRes.status})`
-          );
-        }
-        if (!tokenJson.access_token?.trim()) {
-          throw new Error("IMS response did not include access_token");
-        }
-        setToken(tokenJson.access_token);
-        console.log(" Adobe IMS access token issued for Launch / AEP calls");
-        toast({
-          title: "Access token generated",
-          variant: "default",
-        });
-        setStep(2);
-        onSetupPhaseChange?.("configuration");
-      } catch (error) {
-        console.error("Error in step 1:", error);
-        toast({
-          title: "Step 1 Error",
-          description: error instanceof Error ? error.message : "Error in step 1",
-          variant: "destructive",
-        });
-      } finally {
-        setIsSubmitting(false);
+    setIsSubmitting(true);
+    try {
+      if (isTealium(selectedAnalyticsTool)) {
+        await advanceTealiumStep1();
+        return;
       }
+      if (isWebSdk(selectedAnalyticsTool)) {
+        await advanceWebSdkStep1();
+        return;
+      }
+      await advanceAppIntegrationsStep1();
+    } catch (error) {
+      console.error("Error in step 1:", error);
+      toast({
+        title: "Step 1 Error",
+        description: error instanceof Error ? error.message : "Error in step 1",
+        variant: "destructive",
+      });
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
@@ -1189,7 +1734,7 @@ export function AutoTagConfigureForm({
       const autotagSessionData = {
         // Project data
         project_id: projectId,
-        project_name: project?.name || `Project ${projectId}`,
+        project_name: project?.name ?? `Project ${projectId}`,
         
         // Step 1 data (Adobe credentials) - use current form values
         client_id: clientId,
@@ -1211,8 +1756,13 @@ export function AutoTagConfigureForm({
         // Timestamp
         created_at: new Date().toISOString(),
         
-        // Mock data for session management
-        property_id: `mock_property_${Date.now()}`,
+        property_mode: propertyMode,
+        selected_existing_property:
+          propertyMode === "existing" ? selectedProperty.trim() : "",
+        property_id:
+          propertyMode === "existing" && selectedProperty.trim()
+            ? selectedProperty.trim()
+            : "",
         config_id: `mock_config_${Date.now()}`,
         status: 'pending',
         progress: 0
@@ -1228,7 +1778,7 @@ export function AutoTagConfigureForm({
       sessionStorage.setItem('autotag_report_suite_prod', reportSuiteName3);
       sessionStorage.setItem('autotag_project_id', projectId.toString());
       sessionStorage.setItem('autotag_config_id', autotagSessionData.config_id);
-      sessionStorage.setItem('autotag_access_token', token || '');
+      sessionStorage.setItem('autotag_access_token', token ?? '');
       sessionStorage.setItem('autotag_client_id', clientId);
       sessionStorage.setItem('autotag_organization_id', organizationId);
       sessionStorage.setItem('autotag_company_id', companyId);
@@ -1331,7 +1881,7 @@ export function AutoTagConfigureForm({
   };
 
   const handleAepSandboxNameBlur = () => {
-    const v = (aepSandboxName || "").trim();
+    const v = (aepSandboxName ?? "").trim();
     if (v) {
       sessionStorage.setItem("autotag_aep_sandbox_name", v);
       console.log(" AEP sandbox name saved to session:", v);
@@ -1339,73 +1889,80 @@ export function AutoTagConfigureForm({
   };
 
   // Helper function to build auto tag schema details
+  const buildTealiumSchemaDetails = (projectMetadata: Record<string, unknown>) => ({
+    ...projectMetadata,
+    username,
+    key,
+    access_token: token,
+  });
+
+  const buildGtmSchemaDetails = (projectMetadata: Record<string, unknown>) => ({
+    ...projectMetadata,
+    gtm_deploy_type: gtmDeployType,
+    gtm_account_id: gtmAccountId,
+    gtm_container_id: gtmContainerId,
+    gtm_container_name: gtmContainerName,
+    gtm_workspace_id: gtmWorkspaceId,
+    gtm_workspace_name: gtmWorkspaceName,
+    gtm_client_id: gtmClientId,
+    gtm_client_secret: gtmClientSecret,
+    gtm_refresh_token: gtmRefreshToken,
+    gtm_measurement_id: gtmMeasurementId,
+    gtm_web_container_public_id:
+      gtmDeployType === "server" ? gtmWebContainerPublicId.trim() : "",
+    gtm_server_tagging_url:
+      gtmDeployType === "server" ? gtmServerTaggingUrl.trim() : "",
+  });
+
+  const buildAdobeSchemaDetails = (projectMetadata: Record<string, unknown>) => {
+    const websdk = isWebSdk(selectedAnalyticsTool);
+    return {
+      ...projectMetadata,
+      property_mode: propertyMode,
+      selected_existing_property:
+        propertyMode === "existing" ? selectedProperty : "",
+      property_name: propertyName,
+      property_id:
+        propertyMode === "existing" && selectedProperty.trim()
+          ? selectedProperty.trim()
+          : "",
+      domain,
+      report_suite_dev: websdk ? "" : reportSuiteName1,
+      report_suite_staging: websdk ? "" : reportSuiteName2,
+      report_suite_prod: websdk ? "" : reportSuiteName3,
+      launch_embed_environment: websdk ? "" : launchEmbedEnvironment,
+      client_id: clientId.trim(),
+      client_secret: clientSecret.trim(),
+      scope: scope.trim(),
+      scopes: scope.trim(),
+      ims: ADOBE_IMS_ORIGIN,
+      access_token: token?.trim() ?? "",
+      organization_id: organizationId.trim(),
+      company_id: companyId.trim(),
+      x_sandbox_name: websdk ? aepSandboxName.trim() : "",
+      aep_schema_id: websdk ? storedAepSchemaId.trim() : "",
+      aep_schema_version: websdk ? storedAepSchemaVersion.trim() : "",
+      aep_schema_title: "",
+      aep_dataset_id: websdk ? storedAepDatasetId.trim() : "",
+      aep_tenant: websdk ? aepTenantId.trim() : "",
+      publish_environment_id: websdk ? selectedAepEnvironmentId.trim() : "",
+      datastream_id: websdk ? selectedAepDatastreamId.trim() : "",
+    };
+  };
+
   const buildAutoTagSchemaDetails = () => {
-    // Project metadata (common for all tools)
     const projectMetadata = {
       project_id: projectId,
-      project_name: project?.name || `Project ${projectId}`,
-      created_at: new Date().toISOString()
+      project_name: project?.name ?? `Project ${projectId}`,
+      created_at: new Date().toISOString(),
     };
-
-    // Tealium iQ: Only username and key (no Step 2 fields)
     if (isTealium(selectedAnalyticsTool)) {
-      return {
-        ...projectMetadata,
-        // Tealium iQ credentials only
-        username: username,
-        key: key,
-        access_token: token,
-      };
-    } else if (isGtm(selectedAnalyticsTool)) {
-      return {
-        ...projectMetadata,
-        // GTM credentials and configuration
-        gtm_deploy_type: gtmDeployType,
-        gtm_account_id: gtmAccountId,
-        gtm_container_id: gtmContainerId,
-        gtm_container_name: gtmContainerName,
-        gtm_workspace_id: gtmWorkspaceId,
-        gtm_workspace_name: gtmWorkspaceName,
-        gtm_client_id: gtmClientId,
-        gtm_client_secret: gtmClientSecret,
-        gtm_refresh_token: gtmRefreshToken,
-        gtm_measurement_id: gtmMeasurementId,
-        gtm_web_container_public_id:
-          gtmDeployType === "server" ? gtmWebContainerPublicId.trim() : "",
-        gtm_server_tagging_url:
-          gtmDeployType === "server" ? gtmServerTaggingUrl.trim() : "",
-      };
-    } else {
-      // Adobe: Include Step 2 data
-      return {
-        ...projectMetadata,
-        property_mode: propertyMode,
-        selected_existing_property:
-          propertyMode === "existing" ? selectedProperty : "",
-        // Step 2 data (Property configuration)
-        property_name: propertyName,
-        property_id:
-          propertyMode === "existing" && selectedProperty.trim()
-            ? selectedProperty.trim()
-            : `mock_property_${Date.now()}`,
-        domain: domain,
-        
-        // Report suites (not collected in UI for Web SDK / AEP)
-        report_suite_dev: isWebSdk(selectedAnalyticsTool) ? "" : reportSuiteName1,
-        report_suite_staging: isWebSdk(selectedAnalyticsTool) ? "" : reportSuiteName2,
-        report_suite_prod: isWebSdk(selectedAnalyticsTool) ? "" : reportSuiteName3,
-        
-        // Adobe credentials
-        client_id: clientId,
-        client_secret: clientSecret,
-        scope: scope,
-        access_token: token,
-        organization_id: organizationId,
-        company_id: companyId,
-        // AEP Web SDK deploy uses x-sandbox-name for Platform APIs (tenant/schema/dataset).
-        x_sandbox_name: isWebSdk(selectedAnalyticsTool) ? aepSandboxName.trim() : "",
-      };
+      return buildTealiumSchemaDetails(projectMetadata);
     }
+    if (isGtm(selectedAnalyticsTool)) {
+      return buildGtmSchemaDetails(projectMetadata);
+    }
+    return buildAdobeSchemaDetails(projectMetadata);
   };
 
   // Helper function to handle API response processing
@@ -1421,7 +1978,7 @@ export function AutoTagConfigureForm({
         errorData = { detail: `HTTP ${response.status}: ${response.statusText}` };
       }
       console.error('❌ Backend error response:', errorData);
-      throw new Error(errorData.detail || errorData.message || `HTTP ${response.status}: ${response.statusText}`);
+      throw new Error(errorData.detail ?? errorData.message ?? `HTTP ${response.status}: ${response.statusText}`);
     }
     
     return await response.json();
@@ -1442,52 +1999,6 @@ export function AutoTagConfigureForm({
     onConfigurationSaved?.();
   };
 
-  // Helper function to build credentials object
-  const buildCredentials = (schemaDetails: any) => {
-    // Check if it's Tealium based on presence of username/key
-    if (schemaDetails.username || schemaDetails.key) {
-      return {
-        username: schemaDetails.username || '',
-        key: schemaDetails.key || '',
-      };
-    }
-    
-    // Adobe credentials
-    return {
-      client_secret: schemaDetails.client_secret || '',
-      api_key: schemaDetails.client_id || '',
-      ims_org: schemaDetails.organization_id || '',
-      technical_account_id: schemaDetails.company_id || '',
-      ims: "ims-na1.adobelogin.com",
-      scopes: schemaDetails.scope || "AdobeID,openid,read_organizations,additional_info.job_function,additional_info.projectedProductContext,additional_info.roles",
-      company_id: schemaDetails.company_id || ''
-    };
-  };
-
-  // Helper function to build XDR config object
-  const buildXdrConfig = (projectDetails: any) => {
-    return {
-      project_id: projectDetails.project_id || projectId,
-      created_date: new Date().toISOString(),
-      updated_date: new Date().toISOString(),
-      project_title: projectDetails.project_title || project?.name || `Project ${projectId}`,
-      project_domain: projectDetails.project_domain || project?.domain || '',
-      project_platform: projectDetails.project_platform || project?.platform || 'Web',
-      details: projectDetails.details || null,
-      goals: projectDetails.goals || [],
-      project_details: projectDetails.project_details || null
-    };
-  };
-
-  // Helper function to validate configuration data
-  const validateConfiguration = (configurations: any[]) => {
-    if (!configurations || configurations.length === 0) {
-      throw new Error('No configuration found for this project. Please save configuration first.');
-    }
-    return configurations[0];
-  };
-
-  // Add new function to handle saving configuration
   const handleSaveConfiguration = async () => {
     if (isDeployLockedForUser) {
       toast({
@@ -1524,17 +2035,30 @@ export function AutoTagConfigureForm({
       // Call the Python backend using environment-based URL
       const response = await fetch(configureEndpoint, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
+        // /configure and /gtm/configure are admin-only under the approval
+        // gate — the app JWT must ride along.
+        headers: getAuthRequestHeaders(),
         body: JSON.stringify(payload),
       });
       
       const result = await processApiResponse(response);
       console.log(' Configuration saved:', result);
       
+      // Merge AEP cloud ids returned by Save Configuration (schema + dataset provisioning).
+      const savedSchemaDetails = mergeAepProvisioningIntoSchema(
+        autoTagSchemaDetails,
+        result
+      );
+      
       // Store session data and update state
-      storeSuccessSessionData(autoTagSchemaDetails, result.id);
+      storeSuccessSessionData(savedSchemaDetails, result.id);
+      if (result?.aep_provisioning?.schema_id) {
+        setStoredAepSchemaId(asString(result.aep_provisioning.schema_id));
+        setStoredAepSchemaVersion(String(result.aep_provisioning.schema_version ?? "1.0"));
+      }
+      if (result?.aep_provisioning?.dataset_id) {
+        setStoredAepDatasetId(asString(result.aep_provisioning.dataset_id));
+      }
       
       const gtmConnectivityMessage = isGtm(selectedAnalyticsTool) && result?.connectivity
         ? ` ${result.connectivity.credentials_details || result.connectivity.details}`
@@ -1545,6 +2069,28 @@ export function AutoTagConfigureForm({
         description: `Configuration has been saved to the database successfully.${gtmConnectivityMessage}`,
         variant: "default",
       });
+
+      const linkPrompt = buildAepDatastreamLinkPrompt({
+        deployOption,
+        result,
+        savedSchemaDetails,
+        selectedDatastreamId: selectedAepDatastreamId,
+        projectName: String(project?.name ?? "Project"),
+      });
+      if (linkPrompt?.autoBound) {
+        toast({
+          title: "Credentials saved successfully",
+        });
+      } else if (linkPrompt) {
+        window.setTimeout(() => {
+          setAepDatastreamLinkPrompt(linkPrompt);
+        }, 150);
+        toast({
+          title: "Link datastream in Adobe",
+          description: `Set Event Dataset to “${linkPrompt.datasetName}”.`,
+          duration: 15000,
+        });
+      }
       
     } catch (error) {
       console.error('❌ Error saving configuration:', error);
@@ -1558,123 +2104,60 @@ export function AutoTagConfigureForm({
     }
   };
 
-  // add new function to handle processing (placeholder for now)
-  const handleProcessConfiguration = async () => {
-    if (isDeployLockedForUser) {
-      toast({
-        title: "Payment Required",
-        description:
-          "Deploy implementation is locked. Please complete payment to unlock.",
-        variant: "default",
-      });
-      return;
+  const step1ContinueDisabled = (() => {
+    if (isWebSdk(selectedAnalyticsTool)) {
+      return (
+        !clientId.trim() ||
+        !clientSecret.trim() ||
+        !(scope || defaultScope).trim()
+      );
     }
+    return !integrationConnected || platformStatusLoading;
+  })();
 
-    setIsProcessing(true);
-    try {
-      // Step 1: Get and validate the latest configuration
-      const result = await getAutotagByProject(projectId);
-      const latestConfig = validateConfiguration(result.configurations || []);
-      console.log('📋 Using configuration:', latestConfig);
+  const step1ContinueLabel = (() => {
+    if (isSubmitting) return "Verifying…";
+    if (isWebSdk(selectedAnalyticsTool)) return "Next";
+    return "Save with App Integrations";
+  })();
 
-      // GTM uses dedicated deploy trigger endpoint and the same process page/status polling.
-      if (isGtm(selectedAnalyticsTool)) {
-        const triggerResp = await fetch(`${API_CONFIG.AUTOTAG_API_BASE}/gtm/trigger-implementation`, {
-          method: 'POST',
-          headers: getAuthRequestHeaders(),
-          body: JSON.stringify({
-            config_id: latestConfig.id,
-            project_id: projectId,
-          }),
-        });
-
-        if (!triggerResp.ok) {
-          const errorData = await triggerResp.json().catch(() => ({}));
-          throw new Error(errorData.detail || `Failed to trigger GTM implementation: ${triggerResp.status}`);
-        }
-
-        const triggerData = await triggerResp.json();
-        console.log('🚀 GTM implementation triggered:', triggerData);
-        toast({
-          title: `${gtmDeployType === "server" ? "Server Side" : "Client Side"} GTM Implementation Started`,
-          description: `${gtmDeployType === "server" ? "Server Side" : "Client Side"} GTM deploy has started. You can monitor logs in the process page.`,
-          variant: "default",
-        });
-        navigate(`/deploy/process/${projectId}?implementationId=${triggerData.implementation_id}`);
-        return;
-      }
-
-      // Step 2: Extract schema and project details
-      const schemaDetails = latestConfig.auto_tag_schema_details || {};
-      const projectDetails = latestConfig.auto_tag_project_details || {};
-
-      console.log('🔧 Schema Details:', schemaDetails);
-      console.log('📊 Project Details:', projectDetails);
-
-      // Step 3: Build configuration objects using helper functions
-      const credentials = buildCredentials(schemaDetails);
-      const xdrConfig = buildXdrConfig(projectDetails);
-
-      // Step 4: Update config files with the extracted data
-      const configUpdateResult = await updateConfigDirect({
-        credentials,
-        xdr_config: {
-          ...xdrConfig,
-          project_details: null,
-          // Ensure backend AEP deploy uses correct sandbox header
-          x_sandbox_name:
-            (schemaDetails?.x_sandbox_name ||
-              schemaDetails?.sandbox_name ||
-              aepSandboxName ||
-              "").trim(),
-        },
-      });
-
-      console.log(' Config files updated:', configUpdateResult);
-
-      // Step 5: Trigger dynamic implementation
-      // For Tealium, report suites are not needed (only username and key)
-      const dynamicResult = await triggerDynamicImplementation({
-        xdr_config: xdrConfig,
-        credentials,
-        config_structure: 'auto',
-        credentials_structure: 'auto',
-        report_suite_dev:
-          isTealium(project?.analyticsTool) || isWebSdk(selectedAnalyticsTool)
-            ? ""
-            : reportSuiteName1,
-        report_suite_staging:
-          isTealium(project?.analyticsTool) || isWebSdk(selectedAnalyticsTool)
-            ? ""
-            : reportSuiteName2,
-        report_suite_prod:
-          isTealium(project?.analyticsTool) || isWebSdk(selectedAnalyticsTool)
-            ? ""
-            : reportSuiteName3,
-      });
-
-      console.log('🚀 Dynamic implementation triggered:', dynamicResult);
-
-      toast({
-        title: "Dynamic Implementation Started",
-        description: "Auto-tag implementation has been triggered successfully using dynamic integration. You can monitor progress in the process page.",
-        variant: "default",
-      });
-      
-      // Redirect to process page with implementation id
-      navigate(`/deploy/process/${projectId}?implementationId=${dynamicResult.implementation_id}`);
-      
-    } catch (error) {
-      console.error('❌ Error processing configuration:', error);
-      toast({
-        title: "Error",
-        description: error instanceof Error ? error.message : "Failed to process configuration",
-        variant: "destructive",
-      });
-    } finally {
-      setIsProcessing(false);
-    }
-  };
+  const usingExistingProperty =
+    propertyMode === "existing" && Boolean(selectedProperty.trim());
+  const aepMissing = isWebSdk(selectedAnalyticsTool)
+    ? aepMissingRequiredFields({
+        sandboxName: aepSandboxName,
+        usingExistingProperty,
+        environmentId: selectedAepEnvironmentId,
+        datastreamId: selectedAepDatastreamId,
+      })
+    : [];
+  const step2SaveDisabled =
+    isDeployLockedForUser ||
+    isSavingConfig ||
+    aepMissing.length > 0 ||
+    (isGtm(selectedAnalyticsTool)
+      ? isGtmStep2SaveDisabled({
+          accountId: gtmAccountId,
+          containerId: gtmContainerId,
+          containerName: gtmContainerName,
+          workspaceId: gtmWorkspaceId,
+          workspaceName: gtmWorkspaceName,
+          deployType: gtmDeployType,
+          webContainerPublicId: gtmWebContainerPublicId,
+          measurementId: gtmMeasurementId,
+        })
+      : isAdobeStep2SaveDisabled({
+          propertyMode,
+          selectedProperty,
+          propertyName,
+          domain,
+          isWebSdk: isWebSdk(selectedAnalyticsTool),
+          reportSuiteDev: reportSuiteName1,
+          reportSuiteStaging: reportSuiteName2,
+          reportSuiteProd: reportSuiteName3,
+          organizationId,
+          companyId,
+        }));
 
   return (
     <div ref={formScrollRootRef} className="relative">
@@ -1689,12 +2172,22 @@ export function AutoTagConfigureForm({
             <Card className="border-amber-300 bg-amber-50">
               <CardContent className="pt-6">
                 <div className="text-sm text-amber-900 font-medium text-center leading-relaxed break-words space-y-1">
-                  <p className="m-0">
-                    Auto heal is available only for product pack Conqure.
-                  </p>
-                  <p className="m-0">
-                    Please contact truemeasure.support@xerago.com to activate.
-                  </p>
+                  {isViewerRole(getStoredUserRole()) ? (
+                    <p className="m-0">
+                      Viewers have read-only access — platform connections and deploys
+                      are managed by admins.
+                    </p>
+                  ) : (
+                    <>
+                      <p className="m-0">
+                        Platform connections are managed by admins.
+                      </p>
+                      <p className="m-0">
+                        Use Request Auto Heal on the audit page — an admin connects,
+                        approves and runs it.
+                      </p>
+                    </>
+                  )}
                 </div>
               </CardContent>
             </Card>
@@ -1748,31 +2241,120 @@ export function AutoTagConfigureForm({
             </Card>
           )}
 
+          {isWebSdk(selectedAnalyticsTool) && (
+            <AepConfigureWizard
+              projectId={projectId}
+              project={project}
+              connectOnly={connectOnly}
+              initialSchema={loadedAepSchema}
+              onConfigurationSaved={() => {
+                setConfigSaved(true);
+                onConfigurationSaved?.();
+              }}
+              onSetupPhaseChange={onSetupPhaseChange}
+            />
+          )}
+          {!isWebSdk(selectedAnalyticsTool) && isGtmDeployOption && (
+            <GtmConfigureWizard
+              projectId={projectId}
+              project={project}
+              connectOnly={connectOnly}
+              initialSchema={loadedAepSchema}
+              oauthAuditReturnUrl={oauthAuditReturnUrl}
+              onConfigurationSaved={() => {
+                setConfigSaved(true);
+                onConfigurationSaved?.();
+              }}
+              onSetupPhaseChange={onSetupPhaseChange}
+            />
+          )}
+          {!isWebSdk(selectedAnalyticsTool) &&
+            !isGtmDeployOption &&
+            deployOption === "adobe" && (
+            <LaunchConfigureWizard
+              projectId={projectId}
+              project={project}
+              connectOnly={connectOnly}
+              initialSchema={loadedAepSchema}
+              onConfigurationSaved={() => {
+                setConfigSaved(true);
+                onConfigurationSaved?.();
+              }}
+              onSetupPhaseChange={onSetupPhaseChange}
+            />
+          )}
+          {!isWebSdk(selectedAnalyticsTool) &&
+            !isGtmDeployOption &&
+            deployOption !== "adobe" && (
+            <>
           {/* Step 1: Credentials */}
           {step === 1 && (
             <Card>
               <CardHeader>
                 <CardTitle>
-                  {isTealium(selectedAnalyticsTool)
-                    ? "Tealium iQ Credentials"
-                    : isGtm(selectedAnalyticsTool)
-                    ? `${gtmDeployType === "server" ? "Server Side" : "Client Side"} GTM Credentials`
-                    : isWebSdk(selectedAnalyticsTool)
-                    ? "AEP Credentials"
-                    : "Adobe Analytics Credentials"}
+                  {credentialsCardCopy(selectedAnalyticsTool, platformGateLabel).title}
                 </CardTitle>
                 <CardDescription>
-                  {isTealium(selectedAnalyticsTool)
-                    ? "Enter your Tealium iQ API credentials."
-                    : isGtm(selectedAnalyticsTool)
-                    ? `Enter your Google Tag Manager credentials and configuration details for ${gtmDeployType === "server" ? "server-side" : "client-side"} GTM.`
-                    : isWebSdk(selectedAnalyticsTool)
-                    ? "Enter your AEP API credentials to authenticate with Adobe IMS."
-                    : "Enter your Adobe Analytics API credentials to authenticate with Adobe IMS."}
+                  {credentialsCardCopy(selectedAnalyticsTool, platformGateLabel).description}
                 </CardDescription>
               </CardHeader>
               <CardContent className="space-y-4">
-                {isTealium(selectedAnalyticsTool) ? (
+                {isWebSdk(selectedAnalyticsTool) ? (
+                  <>
+                    <div className="space-y-2">
+                      <Label htmlFor="clientId">Client ID</Label>
+                      <Input
+                        id="clientId"
+                        name="clientId"
+                        placeholder="Enter your Adobe Client ID"
+                        value={clientId}
+                        onChange={(e) => setClientId(e.target.value)}
+                        onBlur={handleClientIdBlur}
+                        required
+                      />
+                    </div>
+                    <div className="space-y-2">
+                      <Label htmlFor="clientSecret">Client Secret</Label>
+                      <Input
+                        id="clientSecret"
+                        name="clientSecret"
+                        type="password"
+                        placeholder="Enter your Adobe Client Secret"
+                        value={clientSecret}
+                        onChange={(e) => setClientSecret(e.target.value)}
+                        onBlur={handleClientSecretBlur}
+                        required
+                      />
+                    </div>
+                    <div className="space-y-2">
+                      <Label htmlFor="scope">Scope</Label>
+                      <Input
+                        id="scope"
+                        name="scope"
+                        placeholder="Enter API scope"
+                        value={scope}
+                        onChange={(e) => setScope(e.target.value)}
+                        onBlur={handleScopeBlur}
+                        required
+                      />
+                    </div>
+                  </>
+                ) : null}
+                {!isWebSdk(selectedAnalyticsTool) && !isTealium(selectedAnalyticsTool) ? (
+                  <>
+                    <IntegrationRequiredGate
+                      platformLabel={platformGateLabel}
+                      connected={integrationConnected}
+                      loading={platformStatusLoading}
+                    />
+                    <div className="rounded-lg border border-dashed border-border bg-muted/20 px-4 py-5 text-sm text-muted-foreground">
+                      {integrationConnected
+                        ? `Credential entry has moved to Configuration → App Integrations. Click Save to link this project to the shared ${platformGateLabel} connection.`
+                        : `Connect ${platformGateLabel} under Configuration → App Integrations first. OAuth and credential forms are no longer collected in this wizard.`}
+                    </div>
+                  </>
+                ) : null}
+                {!isWebSdk(selectedAnalyticsTool) && isTealium(selectedAnalyticsTool) ? (
                   // Tealium iQ fields
                   <>
                     <div className="space-y-2">
@@ -1800,153 +2382,7 @@ export function AutoTagConfigureForm({
                       />
                     </div>
                   </>
-                ) : isGtm(selectedAnalyticsTool) ? (
-                  // GTM fields
-                  <>
-                    <div className="flex justify-end">
-                      <div className="rounded-lg border bg-muted/30 px-3 py-2">
-                        <div className="flex items-center gap-3">
-                          <span
-                            className={cn(
-                              "text-sm",
-                              gtmDeploySide === "client" ? "font-semibold text-foreground" : "text-muted-foreground"
-                            )}
-                          >
-                            Client-side
-                          </span>
-                          <Switch
-                            id="gtm-deploy-side"
-                            checked={gtmDeploySide === "server"}
-                            onCheckedChange={(checked) => {
-                              setGtmDeploySide(checked ? "server" : "client");
-                              if (!checked) {
-                                setGtmWebContainerPublicId("");
-                                setGtmServerTaggingUrl("");
-                              }
-                            }}
-                            disabled={step !== 1}
-                          />
-                          <span
-                            className={cn(
-                              "text-sm",
-                              gtmDeploySide === "server" ? "font-semibold text-foreground" : "text-muted-foreground"
-                            )}
-                          >
-                            Server-side
-                          </span>
-                        </div>
-                      </div>
-                    </div>
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                      <div className="space-y-2">
-                        <Label htmlFor="gtmClientId">Client ID</Label>
-                        <Input
-                          id="gtmClientId"
-                          name="gtm_client_id"
-                          autoComplete="off"
-                          autoCorrect="off"
-                          autoCapitalize="none"
-                          spellCheck={false}
-                          placeholder="Google OAuth Client ID"
-                          value={gtmClientId}
-                          onChange={(e) => {
-                            setGtmClientId(e.target.value);
-                            setIsGtmOAuthComplete(false);
-                            setGtmRefreshToken("");
-                          }}
-                          required
-                        />
-                      </div>
-                      <div className="space-y-2">
-                        <Label htmlFor="gtmClientSecret">Client Secret</Label>
-                        <Input
-                          id="gtmClientSecret"
-                          name="gtm_client_secret"
-                          type="password"
-                          autoComplete="new-password"
-                          autoCorrect="off"
-                          autoCapitalize="none"
-                          spellCheck={false}
-                          placeholder="Google OAuth Client Secret"
-                          value={gtmClientSecret}
-                          onChange={(e) => {
-                            setGtmClientSecret(e.target.value);
-                            setIsGtmOAuthComplete(false);
-                            setGtmRefreshToken("");
-                          }}
-                          required
-                        />
-                      </div>
-                    </div>
-                    <div className="space-y-2">
-                      <Label>Google OAuth Consent</Label>
-                      <div className="flex flex-col md:flex-row md:items-center gap-3">
-                        <Button
-                          type="button"
-                          variant="outline"
-                          onClick={handleStartGtmOAuth}
-                          disabled={isDeployLockedForUser || isGtmOAuthLoading || !gtmClientId.trim() || !gtmClientSecret.trim()}
-                        >
-                          {isGtmOAuthLoading ? "Redirecting..." : "Authenticate with Google"}
-                        </Button>
-                        <span className={`text-sm ${isGtmOAuthComplete ? "text-green-700" : "text-muted-foreground"}`}>
-                          {isGtmOAuthComplete ? "OAuth completed, refresh token generated." : "Consent pending. Complete Google consent to continue."}
-                        </span>
-                      </div>
-                    </div>
-                  </>
-                ) : (
-                  // Adobe fields
-                  <>
-                    <div className="space-y-2">
-                      <Label htmlFor="clientId">Client ID</Label>
-                      <Input
-                        id="clientId"
-                        name="adobe_client_id"
-                        autoComplete="off"
-                        autoCorrect="off"
-                        autoCapitalize="none"
-                        spellCheck={false}
-                        placeholder="Enter your Adobe Client ID"
-                        value={clientId}
-                        onChange={(e) => setClientId(e.target.value)}
-                        required
-                        onBlur={handleClientIdBlur}
-                      />
-                    </div>
-                    
-                    <div className="space-y-2">
-                      <Label htmlFor="clientSecret">Client Secret</Label>
-                      <Input
-                        id="clientSecret"
-                        name="adobe_client_secret"
-                        type="password"
-                        autoComplete="new-password"
-                        autoCorrect="off"
-                        autoCapitalize="none"
-                        spellCheck={false}
-                        placeholder="Enter your Adobe Client Secret"
-                        value={clientSecret}
-                        onChange={(e) => setClientSecret(e.target.value)}
-                        required
-                        onBlur={handleClientSecretBlur}
-                      />
-                    </div>
-                    
-                    <div className="space-y-2">
-                      <Label htmlFor="scope">Scope</Label>
-                      <Input
-                        id="scope"
-                        name="scope"
-                        placeholder="Enter API scope"
-                        value={scope}
-                        onChange={(e) => setScope(e.target.value)}
-                        required
-                        onBlur={handleScopeBlur}
-                      />
-                    </div>
-                  </>
-                )}
+                ) : null}
               </CardContent>
             </Card>
           )}
@@ -1955,20 +2391,19 @@ export function AutoTagConfigureForm({
           {step === 2 && !isTealium(selectedAnalyticsTool) && (
             <Card>
               <CardHeader>
-                <CardTitle>Tag Configuration</CardTitle>
+                <CardTitle>
+                  {tagConfigCardCopy(selectedAnalyticsTool, gtmDeployType).title}
+                </CardTitle>
                 <CardDescription>
-                  {isGtm(selectedAnalyticsTool)
-                    ? `Together with OAuth from the previous step (client ID, secret, refresh token), these common fields are everything the ${gtmDeployType === "server" ? "Server Side" : "Client Side"} GTM deploy needs: GTM account and container IDs, a workspace (existing ID or name to create/reuse), and your GA4 measurement ID.`
-                    : isTealium(selectedAnalyticsTool)
-                    ? "Configure the Tealium iQ tag properties."
-                    : isWebSdk(selectedAnalyticsTool)
-                    ? "Configure the Adobe Launch tag properties."
-                    : "Configure the Adobe Launch tag properties and report suites."}
+                  {tagConfigCardCopy(selectedAnalyticsTool, gtmDeployType).description}
                 </CardDescription>
               </CardHeader>
               <CardContent className="space-y-4">
                 {isGtm(selectedAnalyticsTool) && (
                   <>
+                    <p className="text-xs text-muted-foreground">
+                      Fields marked with <span className="text-red-500">*</span> are required. Optional fields are labeled accordingly; provide workspace ID or workspace name (at least one).
+                    </p>
                     {gtmListError && (
                       <p className="text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-md px-3 py-2">
                         {gtmListError}
@@ -1976,9 +2411,11 @@ export function AutoTagConfigureForm({
                     )}
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                       <div className="space-y-2">
-                        <Label htmlFor="gtmAccountSelect">GTM account</Label>
+                        <FormFieldLabel htmlFor="gtmAccountSelect" required>
+                          GTM account
+                        </FormFieldLabel>
                         <Select
-                          value={gtmAccountId || undefined}
+                          value={gtmAccountId ?? undefined}
                           onValueChange={(v) => {
                             setGtmAccountId(v);
                             setGtmContainerId("");
@@ -1997,13 +2434,13 @@ export function AutoTagConfigureForm({
                         >
                           <SelectTrigger id="gtmAccountSelect" className="w-full">
                             <SelectValue
-                              placeholder={
-                                gtmAccountsLoading
-                                  ? "Loading accounts…"
-                                  : gtmAccountOptions.length === 0
-                                  ? "No accounts (check OAuth)"
-                                  : "Select account name"
-                              }
+                              placeholder={selectLoadingPlaceholder({
+                                loading: gtmAccountsLoading,
+                                loadingLabel: "Loading accounts…",
+                                empty: gtmAccountOptions.length === 0,
+                                emptyLabel: "No accounts (check OAuth)",
+                                readyLabel: "Select account name",
+                              })}
                             />
                           </SelectTrigger>
                           <SelectContent className="max-h-[min(400px,70vh)]">
@@ -2019,9 +2456,11 @@ export function AutoTagConfigureForm({
                         </p>
                       </div>
                       <div className="space-y-2">
-                        <Label htmlFor="gtmContainerSelect">GTM container</Label>
+                        <FormFieldLabel htmlFor="gtmContainerSelect" required>
+                          GTM container
+                        </FormFieldLabel>
                         <Select
-                          value={gtmContainerId || undefined}
+                          value={gtmContainerId ?? undefined}
                           onValueChange={setGtmContainerId}
                           disabled={
                             !gtmAccountId.trim() ||
@@ -2033,15 +2472,15 @@ export function AutoTagConfigureForm({
                         >
                           <SelectTrigger id="gtmContainerSelect" className="w-full">
                             <SelectValue
-                              placeholder={
-                                !gtmAccountId.trim()
-                                  ? "Select an account first"
-                                  : gtmContainersLoading
-                                  ? "Loading containers…"
-                                  : gtmContainerOptions.length === 0
-                                  ? "No containers in this account"
-                                  : "Select container"
-                              }
+                              placeholder={selectLoadingPlaceholder({
+                                blocked: !gtmAccountId.trim(),
+                                blockedLabel: "Select an account first",
+                                loading: gtmContainersLoading,
+                                loadingLabel: "Loading containers…",
+                                empty: gtmContainerOptions.length === 0,
+                                emptyLabel: "No containers in this account",
+                                readyLabel: "Select container",
+                              })}
                             />
                           </SelectTrigger>
                           <SelectContent className="max-h-[min(400px,70vh)]">
@@ -2053,15 +2492,15 @@ export function AutoTagConfigureForm({
                           </SelectContent>
                         </Select>
                         <p className="text-xs text-muted-foreground">
-                          Container numeric ID is set when you choose a row (name and public ID shown).
+                          Required unless you provide a container name below. Container numeric ID is set when you choose a row (name and public ID shown).
                         </p>
                       </div>
                       <div className="space-y-2">
-                        <Label htmlFor="gtmContainerName">
+                        <FormFieldLabel htmlFor="gtmContainerName" optional>
                           {gtmDeployType === "server"
                             ? "Create server GTM container (by name)"
                             : "Or create web container by name"}
-                        </Label>
+                        </FormFieldLabel>
                         <Input
                           id="gtmContainerName"
                           placeholder={
@@ -2074,27 +2513,33 @@ export function AutoTagConfigureForm({
                         />
                         <p className="text-xs text-muted-foreground">
                           {gtmDeployType === "server"
-                            ? "Optional. If you do not pick a server container above, this name is used to find or create the server-side GTM container."
-                            : "Optional. If container is not selected, this name will be used to reuse or create a web GTM container."}
+                            ? "If you do not pick a server container above, this name is used to find or create the server-side GTM container."
+                            : "If container is not selected above, this name will be used to reuse or create a web GTM container."}
                         </p>
                       </div>
                       <div className="space-y-2">
-                        <Label htmlFor="gtmWorkspaceId">Workspace ID (Use Existing)</Label>
+                        <FormFieldLabel htmlFor="gtmWorkspaceId" optional>
+                          Workspace ID (Use Existing)
+                        </FormFieldLabel>
                         <Input id="gtmWorkspaceId" placeholder="Enter Existing GTM Workspace ID" value={gtmWorkspaceId} onChange={(e) => setGtmWorkspaceId(e.target.value)} />
-                        <p className="text-xs text-muted-foreground">If provided, this workspace ID will be used directly.</p>
+                        <p className="text-xs text-muted-foreground">Required if workspace name is not provided. If provided, this workspace ID will be used directly.</p>
                       </div>
                       <div className="space-y-2">
-                        <Label htmlFor="gtmWorkspaceName">Workspace Name</Label>
+                        <FormFieldLabel htmlFor="gtmWorkspaceName" optional>
+                          Workspace Name
+                        </FormFieldLabel>
                         <Input id="gtmWorkspaceName" placeholder="Enter GTM Workspace Name (for create/reuse)" value={gtmWorkspaceName} onChange={(e) => setGtmWorkspaceName(e.target.value)} />
-                        <p className="text-xs text-muted-foreground">Used only when workspace ID is not provided.</p>
+                        <p className="text-xs text-muted-foreground">Required if workspace ID is not provided. Used to create or reuse a workspace.</p>
                       </div>
                     </div>
                     {gtmDeployType === "server" && (
                       <div className="space-y-4">
                         <div className="space-y-2">
-                          <Label htmlFor="gtmWebContainerSelect">Client-side (web) container for server client</Label>
+                          <FormFieldLabel htmlFor="gtmWebContainerSelect" required>
+                            Client-side (web) container for server client
+                          </FormFieldLabel>
                           <Select
-                            value={gtmWebContainerPublicId || undefined}
+                            value={gtmWebContainerPublicId ?? undefined}
                             onValueChange={(v) => setGtmWebContainerPublicId(v)}
                             disabled={
                               !gtmAccountId.trim() ||
@@ -2106,15 +2551,18 @@ export function AutoTagConfigureForm({
                           >
                             <SelectTrigger id="gtmWebContainerSelect" className="w-full">
                               <SelectValue
-                                placeholder={
-                                  !gtmAccountId.trim()
-                                    ? "Select a GTM account first"
-                                    : gtmWebContainersLoading
-                                      ? "Loading web containers…"
-                                      : gtmWebContainerOptions.filter((c) => c.public_id).length === 0
-                                        ? "No web containers with a public ID in this account"
-                                        : "Select web container (GTM-XXXXX)"
-                                }
+                                placeholder={selectLoadingPlaceholder({
+                                  blocked: !gtmAccountId.trim(),
+                                  blockedLabel: "Select a GTM account first",
+                                  loading: gtmWebContainersLoading,
+                                  loadingLabel: "Loading web containers…",
+                                  empty:
+                                    gtmWebContainerOptions.filter((c) => c.public_id)
+                                      .length === 0,
+                                  emptyLabel:
+                                    "No web containers with a public ID in this account",
+                                  readyLabel: "Select web container (GTM-XXXXX)",
+                                })}
                               />
                             </SelectTrigger>
                             <SelectContent className="max-h-[min(400px,70vh)]">
@@ -2135,7 +2583,9 @@ export function AutoTagConfigureForm({
                           Server GTM client is created or updated at save/deploy using the Tag Manager clients API with your selected web container allowed to load scripts from the tagging server.
                         </p>
                         <div className="space-y-2">
-                          <Label htmlFor="gtmServerTaggingUrl">Server container URL (tagging server)</Label>
+                          <FormFieldLabel htmlFor="gtmServerTaggingUrl" optional>
+                            Server container URL (tagging server)
+                          </FormFieldLabel>
                           <Input
                             id="gtmServerTaggingUrl"
                             type="url"
@@ -2144,13 +2594,15 @@ export function AutoTagConfigureForm({
                             onChange={(e) => setGtmServerTaggingUrl(e.target.value)}
                           />
                           <p className="text-xs text-muted-foreground">
-                            Optional. Sent to GTM as taggingServerUrls on this server container (same as Container settings in the GTM UI). Use your sGTM endpoint; must include https:// or http:// and a host.
+                            Sent to GTM as taggingServerUrls on this server container (same as Container settings in the GTM UI). Use your sGTM endpoint; must include https:// or http:// and a host.
                           </p>
                         </div>
                       </div>
                     )}
                     <div className="space-y-2">
-                      <Label htmlFor="gtmMeasurementId">Measurement ID</Label>
+                      <FormFieldLabel htmlFor="gtmMeasurementId" required>
+                        Measurement ID
+                      </FormFieldLabel>
                       <Input id="gtmMeasurementId" placeholder="G-XXXXXXXXXX" value={gtmMeasurementId} onChange={(e) => setGtmMeasurementId(e.target.value)} required />
                       <p className="text-xs text-muted-foreground">
                         GA4 measurement ID in the form G- followed by letters and digits. Required for GA4 event tags created in this workspace.
@@ -2158,7 +2610,73 @@ export function AutoTagConfigureForm({
                     </div>
                   </>
                 )}
-                {!isTealium(selectedAnalyticsTool) && !isGtm(selectedAnalyticsTool) && (
+                {!isTealium(selectedAnalyticsTool) &&
+                  !isGtm(selectedAnalyticsTool) &&
+                  !isWebSdk(selectedAnalyticsTool) && (
+                  <AdobeLaunchConfigureSection
+                    projectId={projectId}
+                    accessToken={token ?? ""}
+                    apiKey={clientId}
+                    organizationId={organizationId}
+                    companyId={companyId}
+                    propertyMode={propertyMode}
+                    selectedProperty={selectedProperty}
+                    propertyName={propertyName}
+                    domain={domain}
+                    reportSuiteDev={reportSuiteName1}
+                    reportSuiteStaging={reportSuiteName2}
+                    reportSuiteProd={reportSuiteName3}
+                    embedEnvironment={launchEmbedEnvironment}
+                    existingProperties={existingProperties}
+                    loadingProperties={loadingProperties}
+                    propertiesFetchError={propertiesFetchError}
+                    onOrganizationIdChange={setOrganizationId}
+                    onCompanyIdChange={setCompanyId}
+                    onPropertyModeChange={(mode) => {
+                      setPropertyMode(mode);
+                      if (mode === "existing") {
+                        setSelectedProperty("");
+                        setPropertyName("");
+                        setDomain("");
+                        setExistingProperties([]);
+                        setPropertiesFetchError(null);
+                      } else if (project) {
+                        setPropertiesFetchError(null);
+                        const d = project.domain ?? "";
+                        setDomain(d);
+                        if (d && project.platform) {
+                          setPropertyName(generatePropertyName(d, project.platform));
+                        }
+                      }
+                    }}
+                    onSelectedPropertyChange={(id, row) => {
+                      setSelectedProperty(id);
+                      const name = row?.name ?? "";
+                      setPropertyName(name);
+                      const trimmedDomain = row?.domains?.[0]?.trim()
+                      const d = trimmedDomain
+                        ? trimmedDomain
+                        : extractDomainFromPropertyString(name);
+                      setDomain(d);
+                    }}
+                    onPropertyNameChange={setPropertyName}
+                    onDomainChange={setDomain}
+                    onReportSuiteDevChange={setReportSuiteName1}
+                    onReportSuiteStagingChange={setReportSuiteName2}
+                    onReportSuiteProdChange={setReportSuiteName3}
+                    onEmbedEnvironmentChange={setLaunchEmbedEnvironment}
+                    onOrganizationIdBlur={handleOrganizationIdBlur}
+                    onCompanyIdBlur={handleCompanyIdBlur}
+                    onPropertyNameBlur={handlePropertyNameBlur}
+                    onReportSuiteDevBlur={handleReportSuiteDevBlur}
+                    onReportSuiteStagingBlur={handleReportSuiteStagingBlur}
+                    onReportSuiteProdBlur={handleReportSuiteProdBlur}
+                    onFetchProperties={() => fetchExistingProperties().catch(() => {})}
+                    projectDomainHint={project?.domain}
+                  />
+                )}
+
+                {!isGtm(selectedAnalyticsTool) && isWebSdk(selectedAnalyticsTool) && (
                   <>
                     <div className="space-y-2">
                       <Label htmlFor="organizationId">Organization ID</Label>
@@ -2168,26 +2686,50 @@ export function AutoTagConfigureForm({
                         placeholder="Enter your Adobe Organization ID"
                         value={organizationId}
                         onChange={(e) => setOrganizationId(e.target.value)}
+                        readOnly={aepCredentialsReady}
+                        className={aepCredentialsReady ? "bg-muted/40" : undefined}
                         required
                         onBlur={handleOrganizationIdBlur}
                       />
                     </div>
-                    
                     <div className="space-y-2">
                       <Label htmlFor="companyId">Company ID</Label>
-                      <Input
-                        id="companyId"
-                        name="companyId"
-                        placeholder="Enter your Adobe Company ID"
-                        value={companyId}
-                        onChange={(e) => setCompanyId(e.target.value)}
-                        required
-                        onBlur={handleCompanyIdBlur}
-                      />
+                      {aepCompanyOptions.length > 1 ? (
+                        <Select
+                          value={companyId ?? undefined}
+                          onValueChange={(id) => {
+                            setCompanyId(id);
+                            const match = aepCompanyOptions.find((c) => c.id === id);
+                            if (match?.org_id) setOrganizationId(match.org_id);
+                          }}
+                        >
+                          <SelectTrigger id="companyId" className="w-full">
+                            <SelectValue placeholder="Select company" />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {aepCompanyOptions.map((company) => (
+                              <SelectItem key={company.id} value={company.id}>
+                                {company.name} ({company.id})
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      ) : (
+                        <Input
+                          id="companyId"
+                          name="companyId"
+                          placeholder="Enter your Adobe Company ID"
+                          value={companyId}
+                          onChange={(e) => setCompanyId(e.target.value)}
+                          readOnly={aepCredentialsReady}
+                          className={aepCredentialsReady ? "bg-muted/40" : undefined}
+                          required
+                          onBlur={handleCompanyIdBlur}
+                        />
+                      )}
                     </div>
-
                     <div className="space-y-3 pt-1">
-                      <Label className="text-sm font-medium">Property Type</Label>
+                      <Label className="text-sm font-medium">Property type</Label>
                       <RadioGroup
                         value={propertyMode}
                         onValueChange={(v) => {
@@ -2201,12 +2743,10 @@ export function AutoTagConfigureForm({
                             setPropertiesFetchError(null);
                           } else if (project) {
                             setPropertiesFetchError(null);
-                            const d = project.domain || "";
+                            const d = project.domain ?? "";
                             setDomain(d);
                             if (d && project.platform) {
-                              setPropertyName(
-                                generatePropertyName(d, project.platform)
-                              );
+                              setPropertyName(generatePropertyName(d, project.platform));
                             }
                           }
                         }}
@@ -2214,33 +2754,23 @@ export function AutoTagConfigureForm({
                       >
                         <div className="flex items-center space-x-2">
                           <RadioGroupItem value="existing" id="property-mode-existing" />
-                          <Label
-                            htmlFor="property-mode-existing"
-                            className="font-normal cursor-pointer"
-                          >
-                            Use Existing Property
+                          <Label htmlFor="property-mode-existing" className="font-normal cursor-pointer">
+                            Use existing property
                           </Label>
                         </div>
                         <div className="flex items-center space-x-2">
                           <RadioGroupItem value="new" id="property-mode-new" />
-                          <Label
-                            htmlFor="property-mode-new"
-                            className="font-normal cursor-pointer"
-                          >
-                            Create New Property
+                          <Label htmlFor="property-mode-new" className="font-normal cursor-pointer">
+                            Create new property
                           </Label>
                         </div>
                       </RadioGroup>
                     </div>
-
                     {propertyMode === "existing" && (
                       <div className="space-y-2 w-full min-w-0">
-                        <Label htmlFor="selectExistingProperty">Select Property</Label>
-                        <p className="text-xs text-muted-foreground">
-                          Fill Organization ID and Company ID (and complete Step 1), then open this list to refresh from Adobe Reactor (all pages).
-                        </p>
+                        <Label htmlFor="selectExistingProperty">Select property</Label>
                         <Select
-                          value={selectedProperty || undefined}
+                          value={selectedProperty ?? undefined}
                           onValueChange={(id) => {
                             setSelectedProperty(id);
                             const row = existingProperties.find((p) => p.id === id);
@@ -2250,105 +2780,50 @@ export function AutoTagConfigureForm({
                               row?.domains?.[0]?.trim() ||
                               extractDomainFromPropertyString(name);
                             setDomain(d);
-                            console.log(
-                              "Launch property selected; id:",
-                              id,
-                              "domain:",
-                              d
-                            );
                           }}
                           onOpenChange={(open) => {
-                            if (open) void fetchExistingProperties();
+                            if (open) fetchExistingProperties().catch(() => {});
                           }}
                           disabled={loadingProperties}
                         >
-                          <SelectTrigger
-                            id="selectExistingProperty"
-                            className="w-full"
-                          >
-                            <SelectValue
-                              placeholder={
-                                loadingProperties
-                                  ? "Loading properties..."
-                                  : existingProperties.length === 0
-                                    ? "Open to load properties"
-                                    : "Select a property"
-                              }
-                            />
+                          <SelectTrigger id="selectExistingProperty" className="w-full">
+                            <SelectValue placeholder="Select a property" />
                           </SelectTrigger>
                           <SelectContent className="max-h-[min(400px,70vh)]">
-                            {existingProperties.length === 0 ? (
-                              <SelectItem
-                                value="__reactor_properties_empty__"
-                                disabled
-                                className="text-muted-foreground"
-                              >
-                                {loadingProperties
-                                  ? "Loading..."
-                                  : "No properties — check Step 1 and IDs"}
+                            {existingProperties.map((prop) => (
+                              <SelectItem key={prop.id} value={prop.id}>
+                                {prop.name}
                               </SelectItem>
-                            ) : (
-                              existingProperties.map((prop) => (
-                                <SelectItem key={prop.id} value={prop.id}>
-                                  {prop.name}
-                                </SelectItem>
-                              ))
-                            )}
+                            ))}
                           </SelectContent>
                         </Select>
-                        {propertiesFetchError && (
-                          <p className="text-sm text-destructive">
-                            {propertiesFetchError}
-                          </p>
-                        )}
                       </div>
                     )}
+                    {propertyMode === "new" && (
+                      <>
+                        <div className="space-y-2">
+                          <Label htmlFor="propertyName">Property name</Label>
+                          <Input
+                            id="propertyName"
+                            value={propertyName}
+                            onChange={(e) => setPropertyName(e.target.value)}
+                            onBlur={handlePropertyNameBlur}
+                            required
+                            className="bg-muted/40"
+                          />
+                        </div>
+                        <div className="space-y-2">
+                          <Label htmlFor="domain">Website domain</Label>
+                          <Input
+                            id="domain"
+                            value={domain}
+                            disabled
+                            className="bg-muted/40"
+                          />
+                        </div>
+                      </>
+                    )}
                   </>
-                )}
-
-                {!isGtm(selectedAnalyticsTool) && propertyMode === "new" && (
-                <div className="space-y-2">
-                  <Label htmlFor="propertyName">Property Name</Label>
-                  <Input
-                    id="propertyName"
-                    name="propertyName"
-                    placeholder="Auto-generated property name"
-                    value={propertyName}
-                    onChange={(e) => setPropertyName(e.target.value)}
-                    required
-                    className="bg-gray-50"
-                    onBlur={handlePropertyNameBlur}
-                  />
-                  <p className="text-sm text-muted-foreground">
-                    Property name is auto-generated using the format: 01|domain|platform from your project data.
-                  </p>
-                </div>
-                )}
-                
-                {!isGtm(selectedAnalyticsTool) && propertyMode === "new" && (
-                <div className="space-y-2">
-                  <Label htmlFor="domain">Website Domain</Label>
-                  <Input
-                    id="domain"
-                    name="domain"
-                    placeholder="e.g., demo.xerago.com"
-                    value={domain}
-                    onChange={(e) => setDomain(e.target.value)}
-                    required
-                    disabled={true}
-                    className="bg-gray-50"
-                  />
-                  {project?.domain && (
-                    <p className="text-sm text-muted-foreground">
-                      Domain automatically extracted from project data: {project.domain}
-                    </p>
-                  )}
-                  {!project?.domain && (
-                    <p className="text-sm text-muted-foreground">
-                      Domain will be extracted from project data when available.
-                    </p>
-                  )}
-                </div>
                 )}
 
                 {/* AEP Web SDK (Platform APIs) needs sandbox name for x-sandbox-name header */}
@@ -2365,76 +2840,118 @@ export function AutoTagConfigureForm({
                     />
                     <p className="text-sm text-muted-foreground">
                       Used as the <code className="text-xs">x-sandbox-name</code> header for AEP Schema Registry and Catalog APIs (matches your Postman collection). If blank, the backend will use <code className="text-xs">AEP_SANDBOX_NAME</code> from server env (or fall back to <code className="text-xs">prod</code>).
+                      {" "}The Web Events XDM schema is created automatically when you save configuration.
                     </p>
                   </div>
                 )}
-                
-                {!isGtm(selectedAnalyticsTool) && !isWebSdk(selectedAnalyticsTool) && (
-                <div className="space-y-2">
-                  <Label htmlFor="reportSuiteDev">Development Report Suite</Label>
-                  <Input
-                    id="reportSuiteDev"
-                    name="reportSuiteDev"
-                    placeholder="Enter development report suite ID"
-                    value={reportSuiteName1}
-                    onChange={(e) => setReportSuiteName1(e.target.value)}
-                    required
-                    onBlur={handleReportSuiteDevBlur}
-                  />
-                </div>
-                )}
-                
-                {!isGtm(selectedAnalyticsTool) && !isWebSdk(selectedAnalyticsTool) && (
-                <div className="space-y-2">
-                  <Label htmlFor="reportSuiteStaging">Staging Report Suite</Label>
-                  <Input
-                    id="reportSuiteStaging"
-                    name="reportSuiteStaging"
-                    placeholder="Enter staging report suite ID"
-                    value={reportSuiteName2}
-                    onChange={(e) => setReportSuiteName2(e.target.value)}
-                    required
-                    onBlur={handleReportSuiteStagingBlur}
-                  />
-                </div>
-                )}
-                
-                {!isGtm(selectedAnalyticsTool) && !isWebSdk(selectedAnalyticsTool) && (
-                <div className="space-y-2">
-                  <Label htmlFor="reportSuiteProd">Production Report Suite</Label>
-                  <Input
-                    id="reportSuiteProd"
-                    name="reportSuiteProd"
-                    placeholder="Enter production report suite ID"
-                    value={reportSuiteName3}
-                    onChange={(e) => setReportSuiteName3(e.target.value)}
-                    required
-                    onBlur={handleReportSuiteProdBlur}
-                  />
-                </div>
-                )}
-              </CardContent>
-            </Card>
-          )}
 
-          {/* Configuration Saved Success Indicator */}
-          {configSaved && (
-            <Card className="border-green-200 bg-green-50">
-              <CardContent className="pt-6">
-                <div className="flex items-center space-x-2">
-                  <div className="w-2 h-2 bg-green-500 rounded-full"></div>
-                  <p className="text-sm text-green-700 font-medium">
-                    {connectOnly
-                      ? `${deployPlatformLabel(
-                          deployOption === "gtm"
-                            ? "gtm"
-                            : deployOption === "websdk"
-                              ? "aep_websdk"
-                              : "adobe_launch"
-                        )} configuration saved. Auto Heal is now enabled.`
-                      : "Configuration saved successfully! You can now implement Deploy."}
-                  </p>
-                </div>
+                {!isGtm(selectedAnalyticsTool) &&
+                  isWebSdk(selectedAnalyticsTool) &&
+                  propertyMode === "existing" &&
+                  selectedProperty.trim() && (
+                    <>
+                      <div className="space-y-2 w-full min-w-0">
+                        <FormFieldLabel htmlFor="aepEnvironment" required>
+                          Publish environment
+                        </FormFieldLabel>
+                        <Select
+                          value={selectedAepEnvironmentId ?? undefined}
+                          onValueChange={setSelectedAepEnvironmentId}
+                          onOpenChange={(open) => {
+                            if (open) fetchAepPropertySetup(selectedProperty).catch(() => {});
+                          }}
+                        >
+                          <SelectTrigger id="aepEnvironment" className="w-full">
+                            <SelectValue
+                              placeholder={
+                                aepSetupLoading
+                                  ? "Loading environments…"
+                                  : "Select the environment your site loads"
+                              }
+                            />
+                          </SelectTrigger>
+                          <SelectContent className="max-h-[min(400px,70vh)]">
+                            {selectedAepEnvironmentId &&
+                              !aepEnvironments.some(
+                                (e) => e.id === selectedAepEnvironmentId
+                              ) && (
+                                <SelectItem value={selectedAepEnvironmentId}>
+                                  {selectedAepEnvironmentId} (saved)
+                                </SelectItem>
+                              )}
+                            {aepEnvironments.map((env) => (
+                              <SelectItem key={env.id} value={env.id}>
+                                {environmentOptionLabel(env)}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                        <p className="text-sm text-muted-foreground">
+                          Match the <code className="text-xs">launch-….min.js</code> file in
+                          your site&apos;s embed snippet. A property can have several
+                          same-stage environments — the deploy publishes only to the one
+                          selected here.
+                        </p>
+                      </div>
+                    </>
+                  )}
+
+                {!isGtm(selectedAnalyticsTool) && isWebSdk(selectedAnalyticsTool) && (
+                  <div className="space-y-2">
+                    <FormFieldLabel htmlFor="aepDatastream" required>
+                      Datastream
+                    </FormFieldLabel>
+                    <Select
+                      value={selectedAepDatastreamId ?? undefined}
+                      onValueChange={setSelectedAepDatastreamId}
+                      onOpenChange={(open) => {
+                        if (open) fetchAepDatastreams().catch(() => {});
+                      }}
+                      disabled={
+                        aepDatastreamsLoading ||
+                        !aepSandboxName.trim() ||
+                        !organizationId.trim()
+                      }
+                    >
+                      <SelectTrigger id="aepDatastream" className="w-full">
+                        <SelectValue
+                          placeholder={selectLoadingPlaceholder({
+                            blocked: !aepSandboxName.trim(),
+                            blockedLabel: "Enter AEP Sandbox Name first",
+                            loading: aepDatastreamsLoading,
+                            loadingLabel: "Loading datastreams…",
+                            empty: aepDatastreamOptions.length === 0,
+                            emptyLabel: "No datastreams in this sandbox",
+                            readyLabel: "Select datastream",
+                          })}
+                        />
+                      </SelectTrigger>
+                      <SelectContent className="max-h-[min(400px,70vh)]">
+                        {selectedAepDatastreamId &&
+                          !aepDatastreamOptions.some(
+                            (d) => d.id === selectedAepDatastreamId
+                          ) && (
+                            <SelectItem value={selectedAepDatastreamId}>
+                              {selectedAepDatastreamId} (saved)
+                            </SelectItem>
+                          )}
+                        {aepDatastreamOptions.map((ds) => (
+                          <SelectItem key={ds.id} value={ds.id}>
+                            {datastreamOptionLabel(ds)}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    {aepDatastreamsError ? (
+                      <p className="text-sm text-red-600">{aepDatastreamsError}</p>
+                    ) : null}
+                    <p className="text-sm text-muted-foreground">
+                      Loaded from your AEP sandbox. Select the datastream that matches
+                      your site&apos;s Web SDK configuration for the publish environment above.
+                    </p>
+                  </div>
+                )}
+
               </CardContent>
             </Card>
           )}
@@ -2452,98 +2969,57 @@ export function AutoTagConfigureForm({
             )}
             
             <div className="ml-auto space-x-2">
-              {step === 1 ? (
-                // Step 1: Show different buttons based on analytics tool
-                isTealium(selectedAnalyticsTool) ? (
-                  // Tealium: Show Save Configuration directly (no Step 2)
-                  <>
-                    {!configSaved && (
-                      <Button 
-                        type="button" 
-                        variant="outline"
-                        onClick={handleSaveConfiguration}
-                        disabled={
-                          isDeployLockedForUser ||
-                          isSavingConfig ||
-                          !username.trim() ||
-                          !key.trim()
-                        }
-                      >
-                        {isSavingConfig ? "Saving..." : "Save Configuration"}
-                        <Database className="w-4 h-4 ml-2" />
-                      </Button>
-                    )}
-                    {configSaved && !connectOnly && (
-                      <Button 
-                        type="button"
-                        onClick={handleProcessConfiguration}
-                        disabled={isDeployLockedForUser || isProcessing}
-                      >
-                        {isProcessing ? "Processing..." : "Implement Deploy"}
-                        <Settings className="w-4 h-4 ml-2" />
-                      </Button>
-                    )}
-                  </>
-                ) : (
-                  // Adobe/GTM: Show Next button to go to Step 2
+              {step === 1 && isTealium(selectedAnalyticsTool) && (
+                  <Button 
+                    type="button" 
+                    variant="outline"
+                    onClick={handleSaveConfiguration}
+                    disabled={
+                      isDeployLockedForUser ||
+                      isSavingConfig ||
+                      !username.trim() ||
+                      !key.trim()
+                    }
+                  >
+                    {saveConfigButtonLabel(isSavingConfig, configSaved)}
+                    <Database className="w-4 h-4 ml-2" />
+                  </Button>
+              )}
+              {step === 1 && !isTealium(selectedAnalyticsTool) && (
                   <Button 
                     type="button" 
                     onClick={handleNextStep}
                     disabled={
                       isDeployLockedForUser ||
                       isSubmitting ||
-                      (isGtm(selectedAnalyticsTool)
-                        ? (!gtmClientId.trim() || !gtmClientSecret.trim() || !isGtmOAuthComplete || !gtmRefreshToken.trim())
-                        : (!clientId.trim() || !clientSecret.trim() || !scope.trim()))
+                      step1ContinueDisabled
                     }
                   >
-                    {isSubmitting ? "Authenticating..." : "Next"}
+                    {step1ContinueLabel}
                     <ArrowRight className="w-4 h-4 ml-2" />
                   </Button>
-                )
-              ) : (
+              )}
+              {step !== 1 && (
                 // Step 2: Shown for Adobe/GTM (Tealium skips this)
-                <>
-                  {(!configSaved || connectOnly) && (
-                    <Button 
-                      type="button" 
+                <div className="flex flex-col items-end gap-1">
+                    {aepMissing.length > 0 && (
+                      <p className="text-xs font-medium text-red-600">
+                        Required before saving: {aepMissing.join(", ")}
+                      </p>
+                    )}
+                    <Button
+                      type="button"
                       variant="outline"
                       onClick={handleSaveConfiguration}
-                      disabled={
-                        isDeployLockedForUser ||
-                        isSavingConfig ||
-                        (isGtm(selectedAnalyticsTool)
-                          ? (!gtmAccountId.trim() ||
-                             (!gtmContainerId.trim() && !gtmContainerName.trim()) ||
-                             (!gtmWorkspaceId.trim() && !gtmWorkspaceName.trim()) ||
-                             (gtmDeployType === "server" && !gtmWebContainerPublicId.trim()) ||
-                             !gtmMeasurementId.trim())
-                          : ((propertyMode === "existing" && !selectedProperty.trim()) ||
-                             (propertyMode === "new" &&
-                               (!propertyName.trim() || !domain.trim())) ||
-                             (!isWebSdk(selectedAnalyticsTool) &&
-                               (!reportSuiteName1.trim() ||
-                                 !reportSuiteName2.trim() ||
-                                 !reportSuiteName3.trim())) ||
-                             !organizationId.trim() ||
-                             !companyId.trim()))
-                      }
+                      disabled={step2SaveDisabled}
                     >
-                      {isSavingConfig ? "Saving..." : "Save Configuration"}
+                      {saveConfigButtonLabel(
+                        isSavingConfig,
+                        configSaved && !connectOnly
+                      )}
                       <Database className="w-4 h-4 ml-2" />
                     </Button>
-                  )}
-                  {configSaved && !connectOnly && (
-                    <Button 
-                      type="button"
-                      onClick={handleProcessConfiguration}
-                      disabled={isDeployLockedForUser || isProcessing}
-                    >
-                      {isProcessing ? "Processing..." : "Implement Deploy"}
-                      <Settings className="w-4 h-4 ml-2" />
-                    </Button>
-                  )}
-                </>
+                </div>
               )}
             </div>
           </div>
@@ -2570,9 +3046,14 @@ export function AutoTagConfigureForm({
               <div className="flex items-center justify-center mt-2">
                 <div className="flex space-x-4 text-sm text-gray-600">
                   <span className={step >= 1 ? 'text-blue-600 font-medium' : ''}>Credentials</span>
-                  <span className={step >= 2 ? 'text-blue-600 font-medium' : ''}>Configuration</span>
+                  <span className={step >= 2 ? 'text-blue-600 font-medium' : ''}>
+                    {isGtm(selectedAnalyticsTool) ? "Configuration" : "Launch setup"}
+                  </span>
                 </div>
               </div>
+            </>
+          )}
+
             </>
           )}
 
@@ -2580,8 +3061,8 @@ export function AutoTagConfigureForm({
       )}
       </div>
       
-      {/* Floating Step 2 Tip Card - Hidden for Tealium */}
-      {!isTealium(selectedAnalyticsTool) && (
+      {/* Floating Step 2 Tip Card - Hidden for Tealium, AEP, and GTM wizards */}
+      {!isTealium(selectedAnalyticsTool) && !isWebSdk(selectedAnalyticsTool) && !isGtmDeployOption && (
         <TipCard
           id="autotag-step-2-integration"
           title="Step 2: Set up integration & tagging"
@@ -2591,6 +3072,55 @@ export function AutoTagConfigureForm({
           Connect your analytics platform and configure tag properties for this website. You'll only need to do this once, as this setup is a one-time task. The setup happens once, but you're free to make updates later from the Settings menu.
         </TipCard>
       )}
+
+      <AlertDialog
+        open={Boolean(aepDatastreamLinkPrompt)}
+        onOpenChange={(open) => {
+          if (!open) setAepDatastreamLinkPrompt(null);
+        }}
+      >
+        <AlertDialogPortal>
+          <AlertDialogOverlay className="z-[200]" />
+          <AlertDialogPrimitive.Content
+            className={cn(
+              "fixed left-[50%] top-[50%] z-[200] grid w-full max-w-md translate-x-[-50%] translate-y-[-50%] gap-4 border bg-background p-6 shadow-lg duration-200 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 data-[state=closed]:slide-out-to-left-1/2 data-[state=closed]:slide-out-to-top-[48%] data-[state=open]:slide-in-from-left-1/2 data-[state=open]:slide-in-from-top-[48%] sm:rounded-lg"
+            )}
+          >
+            <AlertDialogHeader>
+              <AlertDialogTitle>Link this datastream with your dataset</AlertDialogTitle>
+              <AlertDialogDescription asChild>
+                <div className="space-y-3 text-sm text-muted-foreground">
+                  <p>
+                    In Adobe Experience Platform, open your datastream and under{" "}
+                    <span className="font-medium text-foreground">Adobe Experience Platform</span>,
+                    set <span className="font-medium text-foreground">Event Dataset</span> to:
+                  </p>
+                  <div className="rounded-md border bg-muted/40 px-3 py-2 text-foreground">
+                    <p className="font-semibold">{aepDatastreamLinkPrompt?.datasetName}</p>
+                    <p className="mt-1 text-xs text-muted-foreground break-all">
+                      Datastream: {aepDatastreamLinkPrompt?.datastreamId}
+                    </p>
+                  </div>
+                  <p>
+                    Turn on <span className="font-medium text-foreground">Primary</span> for that
+                    dataset, then click <span className="font-medium text-foreground">Save</span> in
+                    Adobe.
+                  </p>
+                  <p className="text-xs">
+                    Automatic linking did not complete for this datastream, so this one-time
+                    manual step is needed. Saving the configuration again will retry it.
+                  </p>
+                </div>
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogAction onClick={() => setAepDatastreamLinkPrompt(null)}>
+                Got it
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogPrimitive.Content>
+        </AlertDialogPortal>
+      </AlertDialog>
     </div>
   );
 }

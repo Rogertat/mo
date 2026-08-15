@@ -10,14 +10,20 @@ import 'jspdf-autotable';
 import type { AnalyticsPresenceAudit, AnalyticsPresenceScenario } from '@/lib/audit-api';
 import { getDarkSeverityForCategory } from '@/lib/audit-severity-utils';
 import { mapScenarioToCategory } from '@/lib/audit-scenario-category-utils';
+import { regionalGeneratedLabel } from '@/lib/regional-time';
 import {
   getGtmAuditImpact,
   getGtmAuditRecommendation,
   isGtmAuditType,
 } from '@/lib/gtm-audit-playbook';
+import { normalizeAuditUrl } from '@/lib/audit-url-normalize';
+import { buildTagScanExportSummary } from '@/lib/tag-scan-results';
+import { buildDeepScanExportSummary } from '@/lib/deep-scan-results';
+import { buildPageScanExportSummary } from '@/lib/page-scan-results';
 
 /** Scenario ID to business impact (non-technical). Explains consequences if issue not fixed. */
 const SCENARIO_BUSINESS_IMPACT: Record<string, string> = {
+  adobe_page_view: 'Total Insight Blackout: page views are not measured, so traffic and marketing spend cannot be justified.',
   adobe_analytics_beacons: 'Total Insight Blackout: high-value pages are invisible, so marketing spend cannot be justified.',
   adobe_analytics_js: 'Total Insight Blackout: core tracking script is missing, so campaign performance cannot be trusted.',
   adobe_launch: 'Operational Paralysis: teams cannot deploy tracking fixes or experiments without IT dependency.',
@@ -68,6 +74,9 @@ const SCENARIO_BUSINESS_IMPACT: Record<string, string> = {
   ga4_page_view_coverage: 'Without page view tracking, you cannot reliably see how many people visited or where they came from.',
   gtm_error_detection: 'Errors in the browser can break tracking without you noticing, so your reports may be incomplete or wrong.',
   gtm_form_start: 'Without form-start tracking, you cannot see how many people began a form versus how many gave up.',
+  gtm_form_load: 'Without form-load tracking, you cannot see how many forms were available when users landed on the page.',
+  gtm_form_validation_error: 'Without validation-error tracking, you cannot measure where users struggle with required fields.',
+  gtm_form_complete: 'Without form-completion tracking, you cannot reliably count successful submissions or conversions.',
   gtm_cta_tracking: 'Important button clicks may not be counted, so you cannot measure real conversions or return on investment.',
   gtm_cta_tracking_missing: 'Some buttons are not set up to be tracked, so you will not know which ones users actually click.',
   gtm_cta_tracking_unknown_event: 'Button clicks are tracked with unclear names, which makes reports harder to read and act on.',
@@ -161,6 +170,74 @@ export interface AuditExportData {
   technical: {
     issuesByCategory?: Record<string, number>;
   };
+  tagScan?: {
+    completenessStatus: string;
+    completenessLabel: string;
+    validationStatus: string;
+    validationLabel: string;
+    exactValidationRun: boolean;
+    exactValidationPass: boolean | null;
+    disclaimer: string;
+    containerFilesChecked: number | null;
+    containerFilesFetched: number | null;
+    containerFilesFailed: number | null;
+    xdrItemsMapped: number | null;
+    xdrItemsMissing: number | null;
+    xdrItemsAmbiguous: number | null;
+    xdrItemsUnsupported: number | null;
+    xdrItemsObserved: number | null;
+    parseStatus: string | null;
+    skippedItems: Array<{
+      type?: string;
+      url?: string;
+      reason?: string;
+      message?: string;
+    }>;
+  };
+  deepScan?: {
+    completenessStatus: string;
+    completenessLabel: string;
+    validationStatus: string;
+    validationLabel: string;
+    exactValidationRun: boolean;
+    exactValidationPass: boolean | null;
+    disclaimer: string;
+    urlsDeclared: number | null;
+    urlsChecked: number | null;
+    urlsFailed: number | null;
+    urlsSkipped: number | null;
+    interactionsDiscovered: number | null;
+    interactionsTerminal: number | null;
+    interactionsSkipped: number | null;
+    interactionFailures: number | null;
+    journeysTotal: number | null;
+    journeysCompleted: number | null;
+    inventoryCacheHit: boolean | null;
+    inventoryCacheSeeded: number | null;
+    skippedItems: Array<{
+      type?: string;
+      url?: string;
+      reason?: string;
+      message?: string;
+    }>;
+    partialWarning: string | null;
+  };
+  pageScan?: {
+    completenessStatus: string;
+    completenessLabel: string;
+    validationStatus: string;
+    validationLabel: string;
+    disclaimer: string;
+    urlsDeclared: number | null;
+    urlsChecked: number | null;
+    urlsFailed: number | null;
+    pageRows: Array<{
+      url: string;
+      status: string;
+      scenarioCount?: number | null;
+    }>;
+    partialWarning: string | null;
+  };
 }
 
 /**
@@ -184,7 +261,7 @@ export function transformAuditData(
 
   // Determine which platform was audited so we only export relevant scenarios/issues
   const rawAuditType = technicalDetails?.audit_type as string | undefined;
-  const auditType = (rawAuditType || 'launch').toLowerCase();
+  const auditType = (rawAuditType ?? 'launch').toLowerCase();
 
   const AEP_EXPORT_EXCLUDED_SCENARIO_IDS = new Set([
     'aep_websdk_ee_detected',
@@ -194,8 +271,27 @@ export function transformAuditData(
     'aep_scroll_tracking_classified',
   ]);
 
+  // Shared, platform-NEUTRAL interaction-probe findings (no aep_ prefix) that the AEP audit appends
+  // to its results (backend services/aep_websdk_audit_engine.py -> scenario_results.extend(probe_scenarios)).
+  // Source of truth = the probe files under services/interaction_probes/ + services/scroll_probes/.
+  // Without this set an AEP export silently drops every dropdown / location / hover / scroll-sub-type /
+  // phone / image / search finding. Keep in sync when a new shared interaction probe is added.
+  const AEP_SHARED_PROBE_SCENARIO_IDS = new Set([
+    // click-family probes
+    'click_to_phone_tracking', 'click_to_whatsapp_tracking', 'click_to_top_tracking',
+    'dropdown_menu_tracking', 'location_interaction_tracking', 'image_click_tracking',
+    // hover probes
+    'hover_interaction_tracking', 'hover_tooltip_tracking', 'hover_dropdown_tracking',
+    'hover_animation_tracking', 'hover_zoom_tracking',
+    // scroll sub-type probes
+    'horizontal_scroll_tracking', 'infinite_scroll_tracking', 'sticky_scroll_tracking',
+    'scroll_reveal_animation_tracking', 'parallax_scroll_tracking',
+    // internal-search probe
+    'internal_search_tracking',
+  ]);
+
   const isScenarioForAuditType = (scenarioId: string | undefined, type: string): boolean => {
-    const id = (scenarioId || '').toLowerCase();
+    const id = (scenarioId ?? '').toLowerCase();
 
     if (type === 'gtm') {
       // GTM/GA4 audits: only GA4 / GTM-related scenarios
@@ -210,9 +306,15 @@ export function transformAuditData(
     }
 
     if (type === 'aep_websdk') {
-      // AEP: aep_* scenarios plus 404/error-page tagging from page404_tracking_engine
-      // (scenario_id page404_error_tagging — not aep_-prefixed but part of AEP audit runs)
-      return id.startsWith('aep_') || id === 'page404_error_tagging';
+      // AEP exports: aep_* scenarios, 404/error-page tagging (page404_tracking_engine — not aep_-
+      // prefixed but part of AEP runs), and ALL shared interaction-probe findings the AEP audit
+      // appends (dropdown / location / hover / scroll sub-types / phone / image / search). These
+      // carry no aep_ prefix, so without the set they'd be silently dropped from the report.
+      return (
+        id.startsWith('aep_') ||
+        id === 'page404_error_tagging' ||
+        AEP_SHARED_PROBE_SCENARIO_IDS.has(id)
+      );
     }
 
     // Default (launch / adobe): exclude GA4 and AEP-only scenarios
@@ -223,12 +325,12 @@ export function transformAuditData(
   };
 
   const filteredScenarios = scenarios.filter((s) => {
-    const sid = (s.scenario_id || '').toLowerCase();
+    const sid = (s.scenario_id ?? '').toLowerCase();
     if (AEP_EXPORT_EXCLUDED_SCENARIO_IDS.has(sid)) return false;
     return isScenarioForAuditType(s.scenario_id, auditType);
   });
   const filteredCategoryIssues = categoryIssues.filter((issue: any) => {
-    const sid = (issue.scenarioId || '').toLowerCase();
+    const sid = (issue.scenarioId ?? '').toLowerCase();
     if (AEP_EXPORT_EXCLUDED_SCENARIO_IDS.has(sid)) return false;
     return isScenarioForAuditType(issue.scenarioId, auditType);
   });
@@ -238,7 +340,7 @@ export function transformAuditData(
     if (getSourceUrlForScenario) {
       return getSourceUrlForScenario(scenario, index);
     }
-    return auditData.url || '/';
+    return auditData.url ?? '/';
   };
 
   // Helper: get business impact from scenario_id and status (non-technical)
@@ -254,17 +356,17 @@ export function transformAuditData(
       if (gtmImpact) return gtmImpact;
     }
     if (status === 'PASS') return PASS_IMPACT;
-    const sid = (scenarioId || '').trim();
+    const sid = (scenarioId ?? '').trim();
     const sidLower = sid.toLowerCase();
-    const rec = (recommendation || '').toLowerCase();
-    const det = (details || '').toLowerCase();
+    const rec = (recommendation ?? '').toLowerCase();
+    const det = (details ?? '').toLowerCase();
     const dupHint =
       rec.includes('duplicate') ||
       det.includes('duplicate') ||
       rec.includes('duplicates') ||
       det.includes('duplicates');
     if (
-      String(status || '').toUpperCase() === 'WARN' &&
+      String(status ?? '').toUpperCase() === 'WARN' &&
       dupHint &&
       sidLower.startsWith('aep_cta')
     ) {
@@ -283,32 +385,32 @@ export function transformAuditData(
       const gtmRec = getGtmAuditRecommendation(scenarioId, status, scenarioTitle);
       if (gtmRec) return gtmRec;
     }
-    return backendRecommendation || '';
+    return backendRecommendation ?? '';
   };
 
   // Transform pages/scenarios - only for the current audit platform
   const pages = filteredScenarios.map((scenario, index) => ({
     url: getUrl(scenario, index),
-    scenarioId: scenario.scenario_id || 'N/A',
-    scenarioTitle: scenario.scenario_title || '',
-    status: scenario.status || 'UNKNOWN',
+    scenarioId: scenario.scenario_id ?? 'N/A',
+    scenarioTitle: scenario.scenario_title ?? '',
+    status: scenario.status ?? 'UNKNOWN',
     severity: getDarkSeverityForCategory(
-      mapScenarioToCategory(scenario.scenario_title || '', scenario.scenario_id || ''),
+      mapScenarioToCategory(scenario.scenario_title ?? '', scenario.scenario_id ?? ''),
       scenario.status,
     ),
-    details: scenario.details || '',
+    details: scenario.details ?? '',
     recommendation: getRecommendation(
-      scenario.scenario_id || '',
-      scenario.status || 'UNKNOWN',
-      scenario.recommendation || '',
-      scenario.scenario_title || '',
+      scenario.scenario_id ?? '',
+      scenario.status ?? 'UNKNOWN',
+      scenario.recommendation ?? '',
+      scenario.scenario_title ?? '',
     ),
     impact: getImpact(
-      scenario.scenario_id || '',
-      scenario.status || 'UNKNOWN',
-      scenario.recommendation || '',
-      scenario.details || '',
-      scenario.scenario_title || '',
+      scenario.scenario_id ?? '',
+      scenario.status ?? 'UNKNOWN',
+      scenario.recommendation ?? '',
+      scenario.details ?? '',
+      scenario.scenario_title ?? '',
     ),
     evidenceCount: Array.isArray(scenario.evidence) ? scenario.evidence.length : 0,
   }));
@@ -318,11 +420,11 @@ export function transformAuditData(
   const requestedUrlsNormalized = Array.from(
     new Set(
       requestedUrlsRaw
-        .map((u) => normalizeUrl(String(u || '').trim()))
+        .map((u) => normalizeAuditUrl(String(u ?? '').trim()))
         .filter((u) => !!u && u !== '/')
     )
   );
-  const existingPageUrls = new Set(pages.map((p) => normalizeUrl(p.url)));
+  const existingPageUrls = new Set(pages.map((p) => normalizeAuditUrl(p.url)));
   requestedUrlsNormalized.forEach((url, idx) => {
     if (!existingPageUrls.has(url)) {
       pages.push({
@@ -341,21 +443,21 @@ export function transformAuditData(
 
   // Transform issues - only for the current audit platform
   const issues = filteredCategoryIssues.map((issue: any) => ({
-    category: issue.tag || 'Other',
-    description: issue.issue || '',
-    status: issue.status || 'Issue',
-    page: issue.page || '/',
+    category: issue.tag ?? 'Other',
+    description: issue.issue ?? '',
+    status: issue.status ?? 'Issue',
+    page: issue.page ?? '/',
     evidence: Array.isArray(issue.evidence) ? issue.evidence.join('; ') : '',
-    recommendation: issue.recommendation || '',
-    scenarioId: issue.scenarioId || 'N/A',
+    recommendation: issue.recommendation ?? '',
+    scenarioId: issue.scenarioId ?? 'N/A',
   }));
 
   // Transform evidence
   const evidence: AuditExportData['evidence'] = [];
   filteredScenarios.forEach((scenario) => {
-    const scenarioId = scenario.scenario_id || 'N/A';
-    const scenarioTitle = scenario.scenario_title || '';
-    const status = scenario.status || 'UNKNOWN';
+    const scenarioId = scenario.scenario_id ?? 'N/A';
+    const scenarioTitle = scenario.scenario_title ?? '';
+    const status = scenario.status ?? 'UNKNOWN';
     
     if (Array.isArray(scenario.evidence) && scenario.evidence.length > 0) {
       scenario.evidence.forEach((ev) => {
@@ -416,17 +518,21 @@ export function transformAuditData(
   }
 
   // Transform categories
-  const categoryScores = auditData.evidence_summary?.category_scores || {};
+  const categoryScores = auditData.evidence_summary?.category_scores ?? {};
   const categories = Object.entries(categoryScores).map(([category, score]) => ({
     category,
     score: typeof score === 'number' ? score : 0,
   }));
 
+  const tagScan = buildTagScanExportSummary(auditData);
+  const deepScan = buildDeepScanExportSummary(auditData);
+  const pageScan = buildPageScanExportSummary(auditData);
+
   return {
     header: {
       title: 'ANALYTICS AUDIT REPORT',
-      generated: new Date().toLocaleString(),
-      url: auditData.url || 'N/A',
+      generated: regionalGeneratedLabel(),
+      url: auditData.url ?? 'N/A',
       healthScore: auditData.health_score ?? 0,
       status: auditData.status_label ?? auditData.overall_status ?? 'Unknown',
       statusDescription: auditData.status_description ?? auditData.recommendations?.[0] ?? 'N/A',
@@ -447,27 +553,110 @@ export function transformAuditData(
     evidence,
     recommendations,
     technical: {
-      issuesByCategory: auditData.technical_details?.issues_by_category || {},
+      issuesByCategory: auditData.technical_details?.issues_by_category ?? {},
     },
+    tagScan: tagScan ?? undefined,
+    deepScan: deepScan ?? undefined,
+    pageScan: pageScan ?? undefined,
   };
 }
 
-/**
- * Normalize URL to match component normalization logic
- */
-function normalizeUrl(raw?: string): string {
-  try {
-    let u = String(raw ?? '').trim();
-    if (!u) return '/';
-    if (!u.startsWith('http')) u = 'https://' + u;
-    const parsed = new URL(u);
-    const host = parsed.hostname.replace(/^www\./, '').toLowerCase();
-    let path = parsed.pathname || '/';
-    if (path !== '/' && path.endsWith('/')) path = path.slice(0, -1);
-    return `https://${host}${path}`;
-  } catch {
-    return raw ?? '/';
+function extractUrlFromEvidenceItem(item: string): string | null {
+  const marker = "__METADATA_SOURCE_URL__:";
+  const start = item.indexOf(marker);
+  if (start < 0) return null;
+  const rest = item.slice(start + marker.length);
+  const end = rest.indexOf("__");
+  if (end >= 0) return rest.slice(0, end);
+  return rest.endsWith("__") ? rest.slice(0, -2) : rest;
+}
+
+function extractSourceUrlFromEvidence(
+  scenario: AnalyticsPresenceScenario
+): string | null {
+  if (!scenario.evidence || !Array.isArray(scenario.evidence)) return null;
+  for (const item of scenario.evidence) {
+    if (typeof item !== 'string') continue;
+    const url = extractUrlFromEvidenceItem(item);
+    if (url) return url;
   }
+  return null;
+}
+
+function buildScenarioUrlMappingByPosition(
+  auditData: AnalyticsPresenceAudit
+): Map<number, string> {
+  const technicalDetails = (auditData.technical_details as Record<string, unknown>) ?? {};
+  const scenarioUrlMapping = (technicalDetails.scenario_url_mapping as Array<{
+    position?: number;
+    source_url?: string;
+  }>) ?? [];
+  const mappingByPosition = new Map<number, string>();
+  for (const mapping of scenarioUrlMapping) {
+    if (mapping.position !== undefined && mapping.source_url) {
+      mappingByPosition.set(mapping.position, mapping.source_url);
+    }
+  }
+  return mappingByPosition;
+}
+
+/**
+ * Resolve the audited page URL for a scenario row (multi-URL audits).
+ */
+export function resolveScenarioSourceUrl(
+  auditData: AnalyticsPresenceAudit,
+  scenario: AnalyticsPresenceScenario,
+  index: number
+): string {
+  return (
+    (scenario as AnalyticsPresenceScenario & { source_url?: string }).source_url ??
+    extractSourceUrlFromEvidence(scenario) ??
+    buildScenarioUrlMappingByPosition(auditData).get(index) ??
+    auditData.url ??
+    '/'
+  );
+}
+
+export function computeAuditExportMetrics(
+  auditData: AnalyticsPresenceAudit,
+  scenarios: AnalyticsPresenceScenario[],
+  getSourceUrl: (scenario: AnalyticsPresenceScenario, index: number) => string
+): { totalPagesScanned: number; totalIssuesFound: number } {
+  const evidenceSummary = (auditData.evidence_summary as Record<string, unknown>) ?? {};
+  const technicalDetails = (auditData.technical_details as Record<string, unknown>) ?? {};
+  const requestedUrls = Array.isArray(technicalDetails.requested_urls)
+    ? (technicalDetails.requested_urls as string[])
+    : [];
+
+  const uniqueUrls = new Set<string>();
+  requestedUrls.forEach((rawUrl) => {
+    const normalized = normalizeAuditUrl(String(rawUrl ?? '').trim());
+    if (normalized && normalized !== '/') uniqueUrls.add(normalized);
+  });
+
+  scenarios.forEach((scenario, index) => {
+    const url = normalizeAuditUrl(getSourceUrl(scenario, index));
+    if (url && url !== '/') uniqueUrls.add(url);
+  });
+
+  const coverageSummary =
+    (evidenceSummary.coverage_summary as Record<string, unknown> | undefined) ||
+    (technicalDetails.coverage_summary as Record<string, unknown> | undefined) ||
+    {};
+
+  const totalPagesScanned =
+    Number(evidenceSummary.requested_pages) ||
+    Number(evidenceSummary.total_pages_scanned) ||
+    Number(coverageSummary.urls_declared) ||
+    uniqueUrls.size ||
+    0;
+
+  const totalIssuesFound = scenarios.filter((scenario) => {
+    const status = String(scenario.status ?? '').toUpperCase();
+    return status === 'FAIL' || status === 'WARN' || status === 'ORPHAN';
+  }).length;
+
+  return { totalPagesScanned, totalIssuesFound };
 }
 
 function getExportStatusLabel(status: string | undefined | null): string {
@@ -483,7 +672,7 @@ function getExportStatusLabel(status: string | undefined | null): string {
 function getPagesByUrl(data: AuditExportData): Record<string, typeof data.pages> {
   const pagesByUrl: Record<string, typeof data.pages> = {};
   data.pages.forEach((page) => {
-    const url = normalizeUrl(page.url);
+    const url = normalizeAuditUrl(page.url);
     if (!pagesByUrl[url]) pagesByUrl[url] = [];
     pagesByUrl[url].push(page);
   });
@@ -497,7 +686,7 @@ function getPagesByUrl(data: AuditExportData): Record<string, typeof data.pages>
 function getScenarioIdToUrlMapping(data: AuditExportData): Record<string, string> {
   const scenarioIdToUrl: Record<string, string> = {};
   data.pages.forEach((page) => {
-    const url = normalizeUrl(page.url);
+    const url = normalizeAuditUrl(page.url);
     scenarioIdToUrl[page.scenarioId] = url;
   });
   return scenarioIdToUrl;
@@ -516,19 +705,14 @@ function getIssuesByUrl(
   const issuesByUrl: Record<string, typeof data.issues> = {};
 
   data.issues.forEach((issue) => {
-    // Try to find URL via scenarioId first (more reliable)
     let url: string | undefined;
-    if (issue.scenarioId && issue.scenarioId !== 'N/A') {
-      url = scenarioIdToUrl[issue.scenarioId];
-    }
 
-    // Fall back to page field if scenarioId mapping doesn't exist
-    if (!url) {
-      const pageUrl = normalizeUrl(issue.page);
-      // Only use this URL if it exists in pagesByUrl (was actually analyzed)
-      if (pagesByUrl[pageUrl]) {
-        url = pageUrl;
-      }
+    // Prefer explicit page URL (supports duplicate scenario IDs across multiple audited URLs)
+    const pageUrl = normalizeAuditUrl(issue.page);
+    if (pagesByUrl[pageUrl]) {
+      url = pageUrl;
+    } else if (issue.scenarioId && issue.scenarioId !== 'N/A') {
+      url = scenarioIdToUrl[issue.scenarioId];
     }
 
     // Only add issue if we found a valid URL that exists in pages
@@ -600,9 +784,9 @@ function groupDataByUrl(data: AuditExportData): Array<{
 
   // Build grouped data - ONLY for URLs that have pages
   return analyzedUrls.map((url) => {
-    const pages = pagesByUrl[url] || [];
-    const issues = issuesByUrl[url] || [];
-    const evidence = evidenceByUrl[url] || [];
+    const pages = pagesByUrl[url] ?? [];
+    const issues = issuesByUrl[url] ?? [];
+    const evidence = evidenceByUrl[url] ?? [];
 
     // Calculate summary for this URL
     const passedScenarios = pages.filter(p => p.status === 'PASS').length;
@@ -625,80 +809,292 @@ function groupDataByUrl(data: AuditExportData): Array<{
   });
 }
 
+function csvQuote(value: unknown): string {
+  return `"${String(value ?? '').replace(/"/g, '""')}"`;
+}
+
+function pushCsvMetric(
+  rows: string[],
+  label: string,
+  value: unknown,
+  opts?: { quote?: boolean; skipNull?: boolean }
+): void {
+  if (opts?.skipNull && value == null) return;
+  rows.push(
+    opts?.quote ? `${label},${csvQuote(value)}` : `${label},${value}`
+  );
+}
+
+function appendOptionalScenarioCountsCsv(
+  rows: string[],
+  summary: AuditExportData['summary']
+): void {
+  if (summary.totalScenarios !== undefined) {
+    rows.push(`Total Scenarios,${summary.totalScenarios}`);
+  }
+  if (summary.passedScenarios !== undefined) {
+    rows.push(`${summaryScenarioCountLabel('PASS')},${summary.passedScenarios}`);
+  }
+  if (summary.failedScenarios !== undefined) {
+    rows.push(`${summaryScenarioCountLabel('FAIL')},${summary.failedScenarios}`);
+  }
+  if (summary.warningScenarios !== undefined) {
+    rows.push(`${summaryScenarioCountLabel('WARN')},${summary.warningScenarios}`);
+  }
+}
+
+function appendTagScanCsvSection(
+  rows: string[],
+  tagScan: NonNullable<AuditExportData['tagScan']>
+): void {
+  rows.push('');
+  rows.push('=== TAG SCAN VERIFICATION ===');
+  rows.push('Metric,Value');
+  pushCsvMetric(rows, 'Completeness', tagScan.completenessLabel, { quote: true });
+  pushCsvMetric(rows, 'Validation', tagScan.validationLabel, { quote: true });
+  rows.push(`Exact validation run,${tagScan.exactValidationRun ? 'Yes' : 'No'}`);
+  if (tagScan.exactValidationPass != null) {
+    rows.push(`Exact validation pass,${tagScan.exactValidationPass ? 'Yes' : 'No'}`);
+  }
+  pushCsvMetric(rows, 'Container files checked', tagScan.containerFilesChecked, { skipNull: true });
+  pushCsvMetric(rows, 'Container files fetched', tagScan.containerFilesFetched, { skipNull: true });
+  pushCsvMetric(rows, 'Container files failed', tagScan.containerFilesFailed, { skipNull: true });
+  pushCsvMetric(rows, 'XDR items mapped', tagScan.xdrItemsMapped, { skipNull: true });
+  pushCsvMetric(rows, 'XDR items missing', tagScan.xdrItemsMissing, { skipNull: true });
+  pushCsvMetric(rows, 'XDR items needing review', tagScan.xdrItemsAmbiguous, { skipNull: true });
+  if (tagScan.parseStatus) {
+    pushCsvMetric(rows, 'Parse status', tagScan.parseStatus, { quote: true });
+  }
+  pushCsvMetric(rows, 'Disclaimer', tagScan.disclaimer, { quote: true });
+  if (tagScan.skippedItems.length === 0) return;
+  rows.push('');
+  rows.push('Skipped item,Reason,URL');
+  for (const item of tagScan.skippedItems) {
+    rows.push(
+      `${csvQuote(item.type ?? '')},${csvQuote(item.reason ?? item.message ?? '')},${csvQuote(item.url ?? '')}`
+    );
+  }
+}
+
+function appendDeepScanCsvSection(
+  rows: string[],
+  deepScan: NonNullable<AuditExportData['deepScan']>
+): void {
+  rows.push('');
+  rows.push('=== DEEP SCAN COVERAGE ===');
+  rows.push('Metric,Value');
+  if (deepScan.partialWarning) {
+    pushCsvMetric(rows, 'Warning', deepScan.partialWarning, { quote: true });
+  }
+  pushCsvMetric(rows, 'Completeness', deepScan.completenessLabel, { quote: true });
+  pushCsvMetric(rows, 'Validation', deepScan.validationLabel, { quote: true });
+  rows.push(`Exact validation run,${deepScan.exactValidationRun ? 'Yes' : 'No'}`);
+  if (deepScan.exactValidationPass != null) {
+    rows.push(`Exact validation pass,${deepScan.exactValidationPass ? 'Yes' : 'No'}`);
+  }
+  pushCsvMetric(rows, 'Pages found', deepScan.urlsDeclared, { skipNull: true });
+  pushCsvMetric(rows, 'Pages checked', deepScan.urlsChecked, { skipNull: true });
+  pushCsvMetric(rows, 'Pages could not check', deepScan.urlsFailed, { skipNull: true });
+  pushCsvMetric(rows, 'Interactions found', deepScan.interactionsDiscovered, { skipNull: true });
+  pushCsvMetric(rows, 'Interactions checked', deepScan.interactionsTerminal, { skipNull: true });
+  pushCsvMetric(rows, 'Not checked for safety', deepScan.interactionsSkipped, { skipNull: true });
+  pushCsvMetric(rows, 'Journeys completed', deepScan.journeysCompleted, { skipNull: true });
+  if (deepScan.inventoryCacheHit != null) {
+    const seeded =
+      deepScan.inventoryCacheSeeded != null
+        ? ` (${deepScan.inventoryCacheSeeded} seeded)`
+        : '';
+    rows.push(
+      `Inventory cache,${deepScan.inventoryCacheHit ? 'hit' : 'miss'}${seeded}`
+    );
+  }
+  pushCsvMetric(rows, 'Disclaimer', deepScan.disclaimer, { quote: true });
+}
+
+function appendPageScanCsvSection(
+  rows: string[],
+  pageScan: NonNullable<AuditExportData['pageScan']>
+): void {
+  rows.push('');
+  rows.push('=== PAGE SCAN COVERAGE (SELECTED PAGES ONLY) ===');
+  if (pageScan.partialWarning) {
+    pushCsvMetric(rows, 'Warning', pageScan.partialWarning, { quote: true });
+  }
+  pushCsvMetric(rows, 'Completeness', pageScan.completenessLabel, { quote: true });
+  pushCsvMetric(rows, 'Validation', pageScan.validationLabel, { quote: true });
+  pushCsvMetric(rows, 'Pages selected', pageScan.urlsDeclared, { skipNull: true });
+  pushCsvMetric(rows, 'Pages checked', pageScan.urlsChecked, { skipNull: true });
+  pushCsvMetric(rows, 'Pages could not check', pageScan.urlsFailed, { skipNull: true });
+  pushCsvMetric(rows, 'Disclaimer', pageScan.disclaimer, { quote: true });
+  if (!pageScan.pageRows?.length) return;
+  rows.push('Page URL,Status,Checks');
+  for (const row of pageScan.pageRows) {
+    rows.push(`${csvQuote(row.url)},${csvQuote(row.status)},${row.scenarioCount ?? ''}`);
+  }
+}
+
+function appendPageBasedResultsCsv(
+  rows: string[],
+  data: AuditExportData
+): void {
+  const urlGroups = groupDataByUrl(data);
+  rows.push('=== PAGE-BASED AUDIT RESULTS ===');
+  urlGroups.forEach((urlGroup, urlIndex) => {
+    const exportPages = urlGroup.pages.filter(
+      (page) => String(page.status ?? '').toUpperCase() !== 'INFO'
+    );
+    if (exportPages.length === 0) return;
+    rows.push(`--- URL ${urlIndex + 1}: ${csvQuote(urlGroup.url)} ---`);
+    rows.push('Page URL,Scenario ID,Scenario Title,Status,Severity,Details,Impact,Recommendation');
+    for (const page of exportPages) {
+      rows.push(
+        `${csvQuote(page.url)},${csvQuote(page.scenarioId)},${csvQuote(page.scenarioTitle)},${csvQuote(getExportStatusLabel(page.status))},${csvQuote(page.severity)},${csvQuote(page.details)},${csvQuote(page.impact)},${csvQuote(page.recommendation)}`
+      );
+    }
+    rows.push('');
+  });
+}
+
 /**
  * Generate CSV report
  */
 export function generateCSVReport(data: AuditExportData): Blob {
   const csvData: string[] = [];
-  const q = (v: any) => `"${String(v ?? '').replace(/"/g, '""')}"`;
 
-  // Header Section
   csvData.push(data.header.title);
-  csvData.push(`Generated:,${q(data.header.generated)}`);
-  csvData.push(`URL:,${q(data.header.url)}`);
+  pushCsvMetric(csvData, 'Generated:', data.header.generated, { quote: true });
+  pushCsvMetric(csvData, 'URL:', data.header.url, { quote: true });
   csvData.push(`Health Score:,${data.header.healthScore}/100`);
-  csvData.push(`Status:,${q(data.header.status)}`);
-  csvData.push(`Status Description:,${q(data.header.statusDescription)}`);
+  pushCsvMetric(csvData, 'Status:', data.header.status, { quote: true });
+  pushCsvMetric(csvData, 'Status Description:', data.header.statusDescription, { quote: true });
   csvData.push('');
 
-  // Summary Section
   csvData.push('=== AUDIT SUMMARY ===');
   csvData.push('Metric,Value');
   csvData.push(`Total Pages Scanned,${data.summary.totalPagesScanned}`);
   csvData.push(`Total Issues Found,${data.summary.totalIssuesFound}`);
-  if (data.summary.totalScenarios !== undefined) {
-    csvData.push(`Total Scenarios,${data.summary.totalScenarios}`);
-  }
-  if (data.summary.passedScenarios !== undefined) {
-    csvData.push(`${summaryScenarioCountLabel('PASS')},${data.summary.passedScenarios}`);
-  }
-  if (data.summary.failedScenarios !== undefined) {
-    csvData.push(`${summaryScenarioCountLabel('FAIL')},${data.summary.failedScenarios}`);
-  }
-  if (data.summary.warningScenarios !== undefined) {
-    csvData.push(`${summaryScenarioCountLabel('WARN')},${data.summary.warningScenarios}`);
-  }
+  appendOptionalScenarioCountsCsv(csvData, data.summary);
+  if (data.tagScan) appendTagScanCsvSection(csvData, data.tagScan);
+  if (data.deepScan) appendDeepScanCsvSection(csvData, data.deepScan);
+  if (data.pageScan) appendPageScanCsvSection(csvData, data.pageScan);
   csvData.push('');
+  appendPageBasedResultsCsv(csvData, data);
 
-  // Group data by URL
-  const urlGroups = groupDataByUrl(data);
-
-  // Page-Based Results Section - All URLs grouped
-  csvData.push('=== PAGE-BASED AUDIT RESULTS ===');
-  urlGroups.forEach((urlGroup, urlIndex) => {
-    const exportPages = urlGroup.pages.filter(
-      (page) => String(page.status || '').toUpperCase() !== 'INFO'
-    );
-    if (exportPages.length > 0) {
-      csvData.push(`--- URL ${urlIndex + 1}: ${q(urlGroup.url)} ---`);
-      csvData.push('Page URL,Scenario ID,Scenario Title,Status,Severity,Details,Impact,Recommendation');
-      exportPages.forEach((page) => {
-        csvData.push(
-          `${q(page.url)},${q(page.scenarioId)},${q(page.scenarioTitle)},${q(getExportStatusLabel(page.status))},${q(page.severity)},${q(page.details)},${q(page.impact)},${q(page.recommendation)}`
-        );
-      });
-      csvData.push('');
-    }
-  });
-
-  const csvContent = csvData.join('\r\n');
-  const BOM = '\uFEFF'; // UTF-8 BOM for Excel compatibility
-  return new Blob([BOM, csvContent], { type: 'text/csv;charset=utf-8' });
+  const BOM = '\uFEFF';
+  return new Blob([BOM, csvData.join('\r\n')], { type: 'text/csv;charset=utf-8' });
 }
 
-/**
- * Generate XLSX report with multiple sheets
- */
-export function generateXLSXReport(data: AuditExportData): Blob {
-  const wb = XLSX.utils.book_new();
+type SheetRow = (string | number)[];
 
-  // Sheet 1: Summary
-  const summaryData = [
+function pushSheetMetric(
+  rows: SheetRow[],
+  label: string,
+  value: string | number | null | undefined,
+  opts?: { skipNull?: boolean }
+): void {
+  if (opts?.skipNull && value == null) return;
+  rows.push([label, value ?? '']);
+}
+
+function appendOptionalScenarioCountsSheet(
+  rows: SheetRow[],
+  summary: AuditExportData['summary']
+): void {
+  if (summary.totalScenarios !== undefined) {
+    rows.push(['Total Scenarios', summary.totalScenarios]);
+  }
+  if (summary.passedScenarios !== undefined) {
+    rows.push([summaryScenarioCountLabel('PASS'), summary.passedScenarios]);
+  }
+  if (summary.failedScenarios !== undefined) {
+    rows.push([summaryScenarioCountLabel('FAIL'), summary.failedScenarios]);
+  }
+  if (summary.warningScenarios !== undefined) {
+    rows.push([summaryScenarioCountLabel('WARN'), summary.warningScenarios]);
+  }
+}
+
+function appendTagScanSheetSection(
+  rows: SheetRow[],
+  tagScan: NonNullable<AuditExportData['tagScan']>
+): void {
+  rows.push([]);
+  rows.push(['=== TAG SCAN VERIFICATION ===']);
+  rows.push(['Metric', 'Value']);
+  rows.push(['Completeness', tagScan.completenessLabel]);
+  rows.push(['Validation', tagScan.validationLabel]);
+  rows.push(['Exact validation run', tagScan.exactValidationRun ? 'Yes' : 'No']);
+  if (tagScan.exactValidationPass != null) {
+    rows.push(['Exact validation pass', tagScan.exactValidationPass ? 'Yes' : 'No']);
+  }
+  pushSheetMetric(rows, 'Container files checked', tagScan.containerFilesChecked, { skipNull: true });
+  pushSheetMetric(rows, 'Container files fetched', tagScan.containerFilesFetched, { skipNull: true });
+  pushSheetMetric(rows, 'Container files failed', tagScan.containerFilesFailed, { skipNull: true });
+  pushSheetMetric(rows, 'XDR items mapped', tagScan.xdrItemsMapped, { skipNull: true });
+  pushSheetMetric(rows, 'XDR items missing', tagScan.xdrItemsMissing, { skipNull: true });
+  pushSheetMetric(rows, 'XDR items needing review', tagScan.xdrItemsAmbiguous, { skipNull: true });
+  if (tagScan.parseStatus) rows.push(['Parse status', tagScan.parseStatus]);
+  rows.push(['Disclaimer', tagScan.disclaimer]);
+}
+
+function appendDeepScanSheetSection(
+  rows: SheetRow[],
+  deepScan: NonNullable<AuditExportData['deepScan']>
+): void {
+  rows.push([]);
+  rows.push(['=== DEEP SCAN COVERAGE ===']);
+  rows.push(['Metric', 'Value']);
+  if (deepScan.partialWarning) rows.push(['Warning', deepScan.partialWarning]);
+  rows.push(['Completeness', deepScan.completenessLabel]);
+  rows.push(['Validation', deepScan.validationLabel]);
+  rows.push(['Exact validation run', deepScan.exactValidationRun ? 'Yes' : 'No']);
+  if (deepScan.exactValidationPass != null) {
+    rows.push(['Exact validation pass', deepScan.exactValidationPass ? 'Yes' : 'No']);
+  }
+  pushSheetMetric(rows, 'Pages found', deepScan.urlsDeclared, { skipNull: true });
+  pushSheetMetric(rows, 'Pages checked', deepScan.urlsChecked, { skipNull: true });
+  pushSheetMetric(rows, 'Pages could not check', deepScan.urlsFailed, { skipNull: true });
+  pushSheetMetric(rows, 'Interactions found', deepScan.interactionsDiscovered, { skipNull: true });
+  pushSheetMetric(rows, 'Interactions checked', deepScan.interactionsTerminal, { skipNull: true });
+  pushSheetMetric(rows, 'Not checked for safety', deepScan.interactionsSkipped, { skipNull: true });
+  pushSheetMetric(rows, 'Journeys completed', deepScan.journeysCompleted, { skipNull: true });
+  if (deepScan.inventoryCacheHit != null) {
+    rows.push(['Inventory cache', deepScan.inventoryCacheHit ? 'hit' : 'miss']);
+  }
+  rows.push(['Disclaimer', deepScan.disclaimer]);
+}
+
+function appendPageScanSheetSection(
+  rows: SheetRow[],
+  pageScan: NonNullable<AuditExportData['pageScan']>
+): void {
+  rows.push([]);
+  rows.push(['=== PAGE SCAN COVERAGE (SELECTED PAGES ONLY) ===']);
+  if (pageScan.partialWarning) rows.push(['Warning', pageScan.partialWarning]);
+  rows.push(['Completeness', pageScan.completenessLabel]);
+  rows.push(['Validation', pageScan.validationLabel]);
+  pushSheetMetric(rows, 'Pages selected', pageScan.urlsDeclared, { skipNull: true });
+  pushSheetMetric(rows, 'Pages checked', pageScan.urlsChecked, { skipNull: true });
+  pushSheetMetric(rows, 'Pages could not check', pageScan.urlsFailed, { skipNull: true });
+  rows.push(['Disclaimer', pageScan.disclaimer]);
+  if (!pageScan.pageRows?.length) return;
+  rows.push(['Page URL', 'Status', 'Checks']);
+  for (const row of pageScan.pageRows) {
+    rows.push([row.url, row.status, row.scenarioCount ?? '']);
+  }
+}
+
+function buildXlsxSummarySheet(data: AuditExportData): SheetRow[] {
+  const summaryData: SheetRow[] = [
     [data.header.title],
     ['Generated:', data.header.generated],
     ['URL:', data.header.url],
-    ...(data.header.aepOrgId ? [['AEP Org ID:', data.header.aepOrgId]] : []),
-    ...(data.header.alloyVersions ? [['Alloy Version(s):', data.header.alloyVersions]] : []),
+  ];
+  if (data.header.aepOrgId) summaryData.push(['AEP Org ID:', data.header.aepOrgId]);
+  if (data.header.alloyVersions) {
+    summaryData.push(['Alloy Version(s):', data.header.alloyVersions]);
+  }
+  summaryData.push(
     ['Health Score:', `${data.header.healthScore}/100`],
     ['Status:', data.header.status],
     ['Status Description:', data.header.statusDescription],
@@ -706,57 +1102,165 @@ export function generateXLSXReport(data: AuditExportData): Blob {
     ['=== AUDIT SUMMARY ==='],
     ['Metric', 'Value'],
     ['Total Pages Scanned', data.summary.totalPagesScanned],
-    ['Total Issues Found', data.summary.totalIssuesFound],
-  ];
+    ['Total Issues Found', data.summary.totalIssuesFound]
+  );
+  appendOptionalScenarioCountsSheet(summaryData, data.summary);
+  if (data.tagScan) appendTagScanSheetSection(summaryData, data.tagScan);
+  if (data.deepScan) appendDeepScanSheetSection(summaryData, data.deepScan);
+  if (data.pageScan) appendPageScanSheetSection(summaryData, data.pageScan);
+  return summaryData;
+}
 
+function buildXlsxPageResultsSheet(data: AuditExportData): SheetRow[] {
+  const pageData: SheetRow[] = [
+    ['Page URL', 'Scenario ID', 'Scenario Title', 'Status', 'Severity', 'Details', 'Impact', 'Recommendation'],
+  ];
+  groupDataByUrl(data).forEach((urlGroup, urlIndex) => {
+    const excelPages = urlGroup.pages.filter(
+      (page) => String(page.status ?? '').toUpperCase() !== 'INFO'
+    );
+    if (excelPages.length === 0) return;
+    pageData.push([`URL ${urlIndex + 1}: ${urlGroup.url}`, '', '', '', '', '', '', '']);
+    for (const page of excelPages) {
+      pageData.push([
+        page.url,
+        page.scenarioId,
+        page.scenarioTitle,
+        getExportStatusLabel(page.status),
+        page.severity,
+        page.details,
+        page.impact,
+        page.recommendation,
+      ]);
+    }
+    pageData.push([]);
+  });
+  return pageData;
+}
+
+/**
+ * Generate XLSX report with multiple sheets
+ */
+export function generateXLSXReport(data: AuditExportData): Blob {
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(buildXlsxSummarySheet(data)), 'Summary');
+  XLSX.utils.book_append_sheet(
+    wb,
+    XLSX.utils.aoa_to_sheet(buildXlsxPageResultsSheet(data)),
+    'Page Results'
+  );
+  const wbout = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
+  return new Blob([wbout], {
+    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  });
+}
+
+function truncatePdfCell(value: string, max: number): string {
+  return value.length > max ? `${value.substring(0, max)}...` : value;
+}
+
+function buildPdfSummaryTable(data: AuditExportData): string[][] {
+  const summaryTableData = [
+    ['Metric', 'Value'],
+    ['Total Pages Scanned', String(data.summary.totalPagesScanned)],
+    ['Total Issues Found', String(data.summary.totalIssuesFound)],
+  ];
   if (data.summary.totalScenarios !== undefined) {
-    summaryData.push(['Total Scenarios', data.summary.totalScenarios]);
+    summaryTableData.push(['Total Scenarios', String(data.summary.totalScenarios)]);
   }
   if (data.summary.passedScenarios !== undefined) {
-    summaryData.push([summaryScenarioCountLabel('PASS'), data.summary.passedScenarios]);
+    summaryTableData.push([
+      summaryScenarioCountLabel('PASS'),
+      String(data.summary.passedScenarios),
+    ]);
   }
   if (data.summary.failedScenarios !== undefined) {
-    summaryData.push([summaryScenarioCountLabel('FAIL'), data.summary.failedScenarios]);
+    summaryTableData.push([
+      summaryScenarioCountLabel('FAIL'),
+      String(data.summary.failedScenarios),
+    ]);
   }
   if (data.summary.warningScenarios !== undefined) {
-    summaryData.push([summaryScenarioCountLabel('WARN'), data.summary.warningScenarios]);
+    summaryTableData.push([
+      summaryScenarioCountLabel('WARN'),
+      String(data.summary.warningScenarios),
+    ]);
   }
+  return summaryTableData;
+}
 
-  const summarySheet = XLSX.utils.aoa_to_sheet(summaryData);
-  XLSX.utils.book_append_sheet(wb, summarySheet, 'Summary');
-
-  // Group data by URL
-  const urlGroups = groupDataByUrl(data);
-
-  // Sheet 2: Page-Based Results - All URLs grouped
-  const pageData: any[][] = [['Page URL', 'Scenario ID', 'Scenario Title', 'Status', 'Severity', 'Details', 'Impact', 'Recommendation']];
-  urlGroups.forEach((urlGroup, urlIndex) => {
-    const excelPages = urlGroup.pages.filter(
-      (page) => String(page.status || '').toUpperCase() !== 'INFO'
-    );
-    if (excelPages.length > 0) {
-      pageData.push([`URL ${urlIndex + 1}: ${urlGroup.url}`, '', '', '', '', '', '', '']);
-      excelPages.forEach((page) => {
-        pageData.push([
-          page.url,
-          page.scenarioId,
-          page.scenarioTitle,
-          getExportStatusLabel(page.status),
-          page.severity,
-          page.details,
-          page.impact,
-          page.recommendation,
-        ]);
-      });
-      pageData.push([]); // Empty row separator
+function appendPdfUrlGroupTables(
+  pdf: jsPDF,
+  data: AuditExportData,
+  state: { yPosition: number; margin: number; pageHeight: number }
+): void {
+  const checkNewPage = (requiredHeight: number) => {
+    if (state.yPosition + requiredHeight > state.pageHeight - state.margin) {
+      pdf.addPage();
+      state.yPosition = state.margin;
+      return true;
     }
-  });
-  const pageSheet = XLSX.utils.aoa_to_sheet(pageData);
-  XLSX.utils.book_append_sheet(wb, pageSheet, 'Page Results');
+    return false;
+  };
+  const addSectionHeader = (text: string) => {
+    checkNewPage(15);
+    state.yPosition += 5;
+    pdf.setFontSize(12);
+    pdf.setFont('helvetica', 'bold');
+    pdf.text(String(text ?? ''), state.margin, state.yPosition);
+    state.yPosition += 10;
+  };
+  const addSubsectionHeader = (text: string) => {
+    checkNewPage(12);
+    state.yPosition += 5;
+    pdf.setFontSize(10);
+    pdf.setFont('helvetica', 'bold');
+    pdf.text(String(text ?? ''), state.margin, state.yPosition);
+    state.yPosition += 8;
+  };
 
-  // Generate blob
-  const wbout = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
-  return new Blob([wbout], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+  checkNewPage(40);
+  addSectionHeader('PAGE-BASED AUDIT RESULTS');
+  groupDataByUrl(data).forEach((urlGroup, urlIndex) => {
+    const exportPages = urlGroup.pages.filter(
+      (page) => String(page.status ?? '').toUpperCase() !== 'INFO'
+    );
+    if (exportPages.length === 0) return;
+    checkNewPage(20);
+    addSubsectionHeader(`URL ${urlIndex + 1}: ${urlGroup.url}`);
+    const pageTableData = [
+      ['Scenario ID', 'Scenario Title', 'Status', 'Severity', 'Details', 'Impact', 'Recommendation'],
+    ];
+    for (const page of exportPages) {
+      pageTableData.push([
+        page.scenarioId,
+        truncatePdfCell(page.scenarioTitle, 25),
+        getExportStatusLabel(page.status),
+        page.severity ?? '',
+        truncatePdfCell(page.details, 30),
+        truncatePdfCell(page.impact ?? '', 35),
+        truncatePdfCell(page.recommendation ?? '', 40),
+      ]);
+    }
+    pdf.autoTable({
+      startY: state.yPosition,
+      head: [pageTableData[0]],
+      body: pageTableData.slice(1),
+      margin: { left: state.margin, right: state.margin },
+      styles: { fontSize: 8 },
+      headStyles: { fillColor: [54, 96, 146], textColor: 255, fontStyle: 'bold' },
+      columnStyles: {
+        0: { cellWidth: 26 },
+        1: { cellWidth: 28 },
+        2: { cellWidth: 16 },
+        3: { cellWidth: 14 },
+        4: { cellWidth: 30 },
+        5: { cellWidth: 30 },
+        6: { cellWidth: 32 },
+      },
+    });
+    state.yPosition = pdf.lastAutoTable?.finalY || state.yPosition + 10;
+  });
 }
 
 /**
@@ -764,145 +1268,50 @@ export function generateXLSXReport(data: AuditExportData): Blob {
  */
 export async function generatePDFReport(data: AuditExportData): Promise<Blob> {
   const pdf = new jsPDF();
-  const pageHeight = pdf.internal.pageSize.getHeight();
   const margin = 20;
-  let yPosition = margin;
-
-  // Helper to add new page if needed
-  const checkNewPage = (requiredHeight: number) => {
-    if (yPosition + requiredHeight > pageHeight - margin) {
-      pdf.addPage();
-      yPosition = margin;
-      return true;
-    }
-    return false;
+  const state = {
+    yPosition: margin,
+    margin,
+    pageHeight: pdf.internal.pageSize.getHeight(),
   };
 
-  // Helper to add section header
-  const addSectionHeader = (text: string) => {
-    checkNewPage(15);
-    yPosition += 5;
-    pdf.setFontSize(12);
-    pdf.setFont('helvetica', 'bold');
-    pdf.text(String(text ?? ''), margin, yPosition);
-    yPosition += 10;
-  };
-
-  // Page 1: Header and Summary
   pdf.setFontSize(18);
   pdf.setFont('helvetica', 'bold');
-  pdf.text(data.header.title || 'ANALYTICS AUDIT REPORT', margin, yPosition);
-  yPosition += 10;
+  pdf.text(data.header.title ?? 'ANALYTICS AUDIT REPORT', margin, state.yPosition);
+  state.yPosition += 10;
 
   pdf.setFontSize(10);
   pdf.setFont('helvetica', 'normal');
-  pdf.text(`Generated: ${data.header.generated || ''}`, margin, yPosition);
-  yPosition += 7;
-  pdf.text(`URL: ${data.header.url || ''}`, margin, yPosition);
-  yPosition += 7;
-  pdf.text(`Health Score: ${data.header.healthScore}/100`, margin, yPosition);
-  yPosition += 7;
-  pdf.text(`Status: ${data.header.status || ''}`, margin, yPosition);
-  yPosition += 7;
-  pdf.text(`Status Description: ${data.header.statusDescription || ''}`, margin, yPosition);
-  yPosition += 15;
+  pdf.text(`Generated: ${data.header.generated ?? ''}`, margin, state.yPosition);
+  state.yPosition += 7;
+  pdf.text(`URL: ${data.header.url ?? ''}`, margin, state.yPosition);
+  state.yPosition += 7;
+  pdf.text(`Health Score: ${data.header.healthScore}/100`, margin, state.yPosition);
+  state.yPosition += 7;
+  pdf.text(`Status: ${data.header.status ?? ''}`, margin, state.yPosition);
+  state.yPosition += 7;
+  pdf.text(`Status Description: ${data.header.statusDescription ?? ''}`, margin, state.yPosition);
+  state.yPosition += 15;
 
-  // Summary Table
-  addSectionHeader('AUDIT SUMMARY');
-  const summaryTableData = [
-    ['Metric', 'Value'],
-    ['Total Pages Scanned', String(data.summary.totalPagesScanned)],
-    ['Total Issues Found', String(data.summary.totalIssuesFound)],
-  ];
+  state.yPosition += 5;
+  pdf.setFontSize(12);
+  pdf.setFont('helvetica', 'bold');
+  pdf.text('AUDIT SUMMARY', margin, state.yPosition);
+  state.yPosition += 10;
 
-  if (data.summary.totalScenarios !== undefined) {
-    summaryTableData.push(['Total Scenarios', String(data.summary.totalScenarios)]);
-  }
-  if (data.summary.passedScenarios !== undefined) {
-    summaryTableData.push([summaryScenarioCountLabel('PASS'), String(data.summary.passedScenarios)]);
-  }
-  if (data.summary.failedScenarios !== undefined) {
-    summaryTableData.push([summaryScenarioCountLabel('FAIL'), String(data.summary.failedScenarios)]);
-  }
-  if (data.summary.warningScenarios !== undefined) {
-    summaryTableData.push([summaryScenarioCountLabel('WARN'), String(data.summary.warningScenarios)]);
-  }
-
+  const summaryTableData = buildPdfSummaryTable(data);
   pdf.autoTable({
-    startY: yPosition,
+    startY: state.yPosition,
     head: [summaryTableData[0]],
     body: summaryTableData.slice(1),
     margin: { left: margin, right: margin },
     styles: { fontSize: 9 },
     headStyles: { fillColor: [54, 96, 146], textColor: 255, fontStyle: 'bold' },
   });
-  yPosition = pdf.lastAutoTable?.finalY || yPosition + 10;
+  state.yPosition = pdf.lastAutoTable?.finalY || state.yPosition + 10;
 
-  // Helper to add subsection header
-  const addSubsectionHeader = (text: string) => {
-    checkNewPage(12);
-    yPosition += 5;
-    pdf.setFontSize(10);
-    pdf.setFont('helvetica', 'bold');
-    pdf.text(String(text ?? ''), margin, yPosition);
-    yPosition += 8;
-  };
-
-  // Group data by URL
-  const urlGroups = groupDataByUrl(data);
-
-  // Page-Based Results Section - All URLs grouped
-  checkNewPage(40);
-  addSectionHeader('PAGE-BASED AUDIT RESULTS');
-  urlGroups.forEach((urlGroup, urlIndex) => {
-    const exportPages = urlGroup.pages.filter(
-      (page) => String(page.status || '').toUpperCase() !== 'INFO'
-    );
-    if (exportPages.length > 0) {
-      checkNewPage(20);
-      addSubsectionHeader(`URL ${urlIndex + 1}: ${urlGroup.url}`);
-      const pageTableData = [
-        ['Scenario ID', 'Scenario Title', 'Status', 'Severity', 'Details', 'Impact', 'Recommendation'],
-      ];
-      exportPages.forEach((page) => {
-        const recommendation = page.recommendation || '';
-        const impact = page.impact || '';
-        const sev = page.severity || '';
-        pageTableData.push([
-          page.scenarioId,
-          page.scenarioTitle.substring(0, 25) + (page.scenarioTitle.length > 25 ? '...' : ''),
-          getExportStatusLabel(page.status),
-          sev,
-          page.details.substring(0, 30) + (page.details.length > 30 ? '...' : ''),
-          impact.substring(0, 35) + (impact.length > 35 ? '...' : ''),
-          recommendation.substring(0, 40) + (recommendation.length > 40 ? '...' : ''),
-        ]);
-      });
-
-      pdf.autoTable({
-        startY: yPosition,
-        head: [pageTableData[0]],
-        body: pageTableData.slice(1),
-        margin: { left: margin, right: margin },
-        styles: { fontSize: 8 },
-        headStyles: { fillColor: [54, 96, 146], textColor: 255, fontStyle: 'bold' },
-        columnStyles: {
-          0: { cellWidth: 26 },
-          1: { cellWidth: 28 },
-          2: { cellWidth: 16 },
-          3: { cellWidth: 14 },
-          4: { cellWidth: 30 },
-          5: { cellWidth: 30 },
-          6: { cellWidth: 32 },
-        },
-      });
-      yPosition = pdf.lastAutoTable?.finalY || yPosition + 10;
-    }
-  });
-
-  // Generate blob
-  const pdfBlob = pdf.output('blob');
-  return pdfBlob;
+  appendPdfUrlGroupTables(pdf, data, state);
+  return pdf.output('blob');
 }
 
 /**

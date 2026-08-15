@@ -7,13 +7,13 @@ from unittest.mock import Mock, patch, MagicMock
 from datetime import datetime, timedelta
 import hashlib
 
-from auth import (
+from middleware.auth import (
     create_user, authenticate_user, get_user_by_email, get_user_by_id,
     get_users, update_user, delete_user, get_password_hash, verify_password,
     is_email_taken, change_user_password, reset_user_password
 )
 from models import UserDB
-from schemas import UserCreate
+from models import UserCreate
 
 
 @pytest.fixture
@@ -69,12 +69,16 @@ class TestPasswordHashing:
     
     @pytest.mark.unit
     def test_get_password_hash_consistency(self):
-        """Test that same password produces same hash"""
+        """Hashing is bcrypt-salted: same password gives different hashes, both verify"""
         password = "testpassword123"
         hashed1 = get_password_hash(password)
         hashed2 = get_password_hash(password)
-        
-        assert hashed1 == hashed2
+
+        # bcrypt salts every hash, so two hashes of the same password differ...
+        assert hashed1 != hashed2
+        # ...but both must verify against the original password.
+        assert verify_password(password, hashed1) is True
+        assert verify_password(password, hashed2) is True
     
     @pytest.mark.unit
     def test_get_password_hash_different_passwords(self):
@@ -106,12 +110,14 @@ class TestPasswordHashing:
     
     @pytest.mark.unit
     def test_verify_password_empty(self):
-        """Test password verification with empty password"""
-        password = ""
-        hashed = get_password_hash(password)
-        
-        # Empty password should still verify correctly
-        assert verify_password(password, hashed) is True
+        """Empty passwords are rejected: hashing raises, verification returns False"""
+        # get_password_hash refuses empty passwords outright
+        with pytest.raises(ValueError, match="Password is required"):
+            get_password_hash("")
+
+        # And verify_password treats an empty password as a non-match
+        hashed = get_password_hash("nonemptypassword")
+        assert verify_password("", hashed) is False
     
     @pytest.mark.unit
     def test_verify_password_special_characters(self):
@@ -507,14 +513,16 @@ class TestSecurityEdgeCases:
     
     @pytest.mark.unit
     def test_password_hash_salt_uniqueness(self):
-        """Test that password hashes are unique (if using salt)"""
+        """Test that password hashes are unique (salted bcrypt)"""
         password = "samepassword"
         hashed1 = get_password_hash(password)
         hashed2 = get_password_hash(password)
-        
-        # With current SHA-256 implementation, same password = same hash
-        # This is expected behavior, but in production should use bcrypt with salt
-        assert hashed1 == hashed2
+
+        # Current implementation is bcrypt with a per-hash salt, so hashes of
+        # the same password are unique while both still verify.
+        assert hashed1 != hashed2
+        assert verify_password(password, hashed1) is True
+        assert verify_password(password, hashed2) is True
     
     @pytest.mark.unit
     def test_sql_injection_prevention_email(self, mock_db_session):

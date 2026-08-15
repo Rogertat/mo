@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { Label } from "@/components/ui/label"
 import { Clock } from "lucide-react"
+import { canAuditAnySite, getStoredUserRole } from "@/lib/user-roles"
 
 interface AuditDepthStepProps {
   readonly projectName?: string
@@ -15,25 +16,23 @@ interface AuditDepthStepProps {
 
 export function AuditDepthStep({ projectName, onConfirm, onCancel, isLoading = false }: AuditDepthStepProps) {
   const [selectedDepth, setSelectedDepth] = useState("single")
-  const [isAdminUser, setIsAdminUser] = useState<boolean>(false)
+  const [canChooseExtendedDepth, setCanChooseExtendedDepth] = useState<boolean>(false)
 
   useEffect(() => {
     try {
-      const rawUser = sessionStorage.getItem("user") || localStorage.getItem("user")
-      const parsedUser = rawUser ? JSON.parse(rawUser) : null
-      const role = String(parsedUser?.role || "").trim().toLowerCase()
-      setIsAdminUser(role === "admin")
+      const role = getStoredUserRole()
+      setCanChooseExtendedDepth(canAuditAnySite(role))
     } catch {
-      setIsAdminUser(false)
+      setCanChooseExtendedDepth(false)
     }
   }, [])
 
   useEffect(() => {
-    if (isAdminUser) return
+    if (canChooseExtendedDepth) return
     if (["50", "100", "all"].includes(selectedDepth)) {
       setSelectedDepth("25")
     }
-  }, [isAdminUser, selectedDepth])
+  }, [canChooseExtendedDepth, selectedDepth])
 
   const handleConfirm = () => {
     if (isLoading) return // Prevent multiple clicks
@@ -90,7 +89,7 @@ export function AuditDepthStep({ projectName, onConfirm, onCancel, isLoading = f
               </Label>
             </div>
 
-            {isAdminUser && (
+            {canChooseExtendedDepth && (
               <>
                 <div className="flex items-start space-x-[5.4px] rounded-lg border border-gray-200 p-[8px] hover:bg-gray-50 transition-colors">
                   <RadioGroupItem value="50" id="depth-50" className="mt-0.5" />

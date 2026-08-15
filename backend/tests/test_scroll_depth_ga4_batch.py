@@ -1,6 +1,8 @@
 """Tests for GA4 batched collect scroll detection (scroll_depth_analyzer)."""
 
-from services.scroll_depth_analyzer import (
+import json
+
+from core.interaction.scroll_engine import (
     GA4_TYPE,
     _aa_beacon_pev2,
     _build_analysis_result,
@@ -9,7 +11,10 @@ from services.scroll_depth_analyzer import (
     _ga4_request_contains_scroll_event,
     _ga4_scroll_events_include_depth_at_least,
     _is_ga4_scroll_hit,
+    _parse_datalayer_scroll_percent,
     _parse_ga4_event_from_request,
+    compute_datalayer_scroll_milestones,
+    merge_scroll_datalayer_milestones,
     session_scroll_evidence_from_ga4_hits,
 )
 from urllib.parse import parse_qs
@@ -207,8 +212,41 @@ def test_adobe_launch_pass_requires_pev2_scroll_on_b_ss():
         }
     ]
     r = _build_analysis_result([], scroll, audit_mode="adobe_launch")
-    assert r["result"] == "PASS"
+    assert r["result"] == "WARN"
     assert r["adobe_analytics_scroll_pev2_count"] == 1
+    assert r["adobe_aa_scroll_milestones_all_met"] is False
+
+
+def test_adobe_launch_pass_when_all_pev2_milestones_present():
+    scroll = [
+        {
+            "type": _AA,
+            "url": "https://metrics.example.com/b/ss/rsid/1",
+            "aa_pev2": "scroll 25",
+            "is_aa_scroll_beacon": True,
+        },
+        {
+            "type": _AA,
+            "url": "https://metrics.example.com/b/ss/rsid/1",
+            "aa_pev2": "scroll 50",
+            "is_aa_scroll_beacon": True,
+        },
+        {
+            "type": _AA,
+            "url": "https://metrics.example.com/b/ss/rsid/1",
+            "aa_pev2": "scroll 75",
+            "is_aa_scroll_beacon": True,
+        },
+        {
+            "type": _AA,
+            "url": "https://metrics.example.com/b/ss/rsid/1",
+            "aa_pev2": "scroll 100",
+            "is_aa_scroll_beacon": True,
+        },
+    ]
+    r = _build_analysis_result([], scroll, audit_mode="adobe_launch")
+    assert r["result"] == "PASS"
+    assert r["adobe_aa_scroll_milestones_all_met"] is True
 
 
 def test_adobe_launch_fail_when_b_ss_without_scroll_pev2():
@@ -226,6 +264,26 @@ def test_adobe_launch_fail_when_b_ss_without_scroll_pev2():
     assert r["adobe_analytics_scroll_pev2_count"] == 0
 
 
+def test_adobe_launch_no_adobe_beacon_is_not_present_info():
+    """Launch mode with only GA4 (or empty) evidence → INFO, not FAIL."""
+    ga4_only = [
+        {
+            "type": "GA4",
+            "url": "https://www.google-analytics.com/g/collect?v=2&en=scroll",
+            "event_name": "Scroll Depth",
+            "is_scroll_event": True,
+            "percent": 50,
+        }
+    ]
+    r = _build_analysis_result([], ga4_only, audit_mode="adobe_launch")
+    assert r["result"] == "INFO"
+    assert r["adobe_analytics_scroll_count"] == 0
+    assert r["adobe_analytics_scroll_pev2_count"] == 0
+
+    empty = _build_analysis_result([], [], audit_mode="adobe_launch")
+    assert empty["result"] == "INFO"
+
+
 def test_adobe_mode_still_passes_any_b_ss_without_pev2_check():
     scroll = [
         {
@@ -238,6 +296,53 @@ def test_adobe_mode_still_passes_any_b_ss_without_pev2_check():
     r = _build_analysis_result([], scroll, audit_mode="adobe")
     assert r["result"] == "PASS"
     assert r["adobe_analytics_scroll_pev2_count"] == 0
+
+
+def test_aep_mode_requires_websdk_ee_or_interact_not_classic_aa():
+    """AEP Accurate requires /ee or /interact during scroll — classic /b/ss/ alone is Dark."""
+    aa_only = [
+        {
+            "type": _AA,
+            "url": "https://metrics.example.com/b/ss/rsid/1",
+            "aa_pev2": "scroll 75",
+            "is_aa_scroll_beacon": True,
+        }
+    ]
+    r = _build_analysis_result([], aa_only, audit_mode="aep_websdk")
+    assert r["result"] == "FAIL"
+    assert r["websdk_scroll_count"] == 0
+
+    # Page-view Edge during scroll is NOT enough — need scroll-shaped XDM.
+    pageview_edge = [
+        {
+            "type": "WebSDK",
+            "url": "https://edge.adobedc.net/ee/v1/interact?configId=x",
+            "post_data": '{"events":[{"xdm":{"eventType":"web.webpagedetails.pageViews"}}]}',
+            "is_scroll_event": False,
+        }
+    ]
+    r_pv = _build_analysis_result([], pageview_edge, audit_mode="aep_websdk")
+    assert r_pv["result"] == "FAIL"
+
+    websdk = [
+        {
+            "type": "WebSDK",
+            "url": "https://edge.adobedc.net/ee/v1/interact?configId=x",
+            "scroll_percent": 50,
+            "scroll_bucket": 50,
+            "is_scroll_event": True,
+            "post_data": '{"events":[{"xdm":{"eventType":"web.webinteraction.scroll"}}]}',
+        }
+    ]
+    r2 = _build_analysis_result([], websdk, audit_mode="aep_websdk")
+    assert r2["result"] == "PASS"
+    assert r2["websdk_scroll_count"] == 1
+
+
+def test_aep_mode_empty_scroll_is_fail():
+    r = _build_analysis_result([], [], audit_mode="aep_websdk")
+    assert r["result"] == "FAIL"
+    assert r["websdk_scroll_count"] == 0
 
 
 def test_aa_beacon_pev2_reads_query_string():
@@ -263,3 +368,46 @@ def test_adobe_aa_pev2_milestones_summary_matches_scroll_depths():
     r = _build_analysis_result([], scroll, audit_mode="adobe_launch")
     s = r["adobe_aa_scroll_milestones_summary"]
     assert "25%=yes" in s and "50%=yes" in s and "75%=yes" in s and "100%=yes" in s
+
+
+def test_parse_datalayer_scroll_percent_from_scroll_object():
+    push = {"event": "scrollInteraction", "scroll": {"percent": 75, "subtype": "Vertical scroll"}}
+    assert _parse_datalayer_scroll_percent(push) == 75
+
+
+def test_compute_datalayer_scroll_milestones_partial():
+    pushes = [
+        {"event": "scrollInteraction", "scroll": {"percent": 25}},
+        {"event": "scrollInteraction", "scroll": {"percent": 50}},
+    ]
+    meta = compute_datalayer_scroll_milestones(pushes)
+    assert meta["datalayer_scroll_milestones_all_met"] is False
+    assert meta["datalayer_scroll_milestones_met_count"] == 2
+
+
+def test_merge_scroll_datalayer_milestones_attaches_to_results():
+    base = {"result": "FAIL", "adobe_analytics_scroll_pev2_count": 0}
+    merged = merge_scroll_datalayer_milestones(
+        base,
+        [{"event": "scrollInteraction", "scroll": {"percent": 100}}],
+    )
+    assert merged["datalayer_scroll_milestones_all_met"] is True
+
+
+def test_websdk_extract_scroll_percent_from_web_interaction_name():
+    """Healed AEP scroll rules stamp milestones on web.webInteraction.name (25%/50%/…)."""
+    from core.interaction.scroll_engine import _extract_websdk_scroll_percent_from_request
+
+    post = json.dumps({
+        "events": [{
+            "xdm": {
+                "eventType": "web.webinteraction.scroll",
+                "web": {"webInteraction": {"name": "75%", "type": "other"}},
+            }
+        }]
+    })
+    out = _extract_websdk_scroll_percent_from_request(
+        "https://edge.adobedc.net/ee/v1/interact", post
+    )
+    assert out["scroll_percent"] == 75
+    assert out["scroll_bucket"] == 75

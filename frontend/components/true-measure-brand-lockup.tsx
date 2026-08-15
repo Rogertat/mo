@@ -1,8 +1,7 @@
 import trueMeasureLockupSvgUrl from "@/src/assets/xerago-truemeasure-lockup.svg"
 import trueMeasureMarkIconSvgUrl from "@/src/assets/xerago-truemeasure-mark.svg"
 import { cn } from "@/lib/utils"
-
-const LOCKUP_ALT = "Xerago TrueMeasure — Digital measurement assurance"
+import { useWhiteLabel } from "@/components/white-label/provider"
 
 export type TrueMeasureBrandVariant =
   | "sidebar-expanded"
@@ -11,20 +10,25 @@ export type TrueMeasureBrandVariant =
   | "hero"
   | "compact"
 
-export interface TrueMeasureBrandLockupProps {
+export type TrueMeasureBrandLockupProps = Readonly<{
   variant: TrueMeasureBrandVariant
   className?: string
-}
+}>
 
 /**
  * Full TrueMeasure lockup matches the login panel asset; collapsed nav uses the mark only.
  */
 export function TrueMeasureBrandLockup({ variant, className }: TrueMeasureBrandLockupProps) {
+  const { assetUrl, brandName, productName } = useWhiteLabel()
+  const customSidebar = assetUrl("sidebar_logo") || assetUrl("logo")
+  const customMark = assetUrl("favicon") || assetUrl("logo")
+  const alt = `${brandName || productName || "Brand"} — Digital measurement assurance`
+
   if (variant === "sidebar-collapsed") {
     return (
       <img
-        src={trueMeasureMarkIconSvgUrl}
-        alt="TrueMeasure"
+        src={customMark || trueMeasureMarkIconSvgUrl}
+        alt={brandName || "Brand"}
         className={cn("h-7 w-7 object-contain object-center", className)}
       />
     )
@@ -38,7 +42,7 @@ export function TrueMeasureBrandLockup({ variant, className }: TrueMeasureBrandL
   > = {
     "sidebar-expanded": {
       root: "flex min-w-0 flex-col",
-      img: "h-auto w-full max-w-[12.5rem] object-contain object-left",
+      img: "h-auto w-full max-w-[11rem] object-contain object-left",
       align: "text-left",
     },
     "welcome-inline": {
@@ -59,10 +63,11 @@ export function TrueMeasureBrandLockup({ variant, className }: TrueMeasureBrandL
   }
 
   const s = stacks[variant]
+  const src = customSidebar || trueMeasureLockupSvgUrl
 
   return (
     <div className={cn(s.root, s.align, className)}>
-      <img src={trueMeasureLockupSvgUrl} alt={LOCKUP_ALT} className={s.img} loading="lazy" decoding="async" />
+      <img src={src} alt={alt} className={s.img} loading="lazy" decoding="async" />
     </div>
   )
 }

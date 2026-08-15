@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { useParams, useSearchParams, useNavigate } from "react-router-dom";
+import { useRegionalTime } from "@/context/regional-time-context";
+import { Link, useParams, useSearchParams, useNavigate } from "react-router-dom";
 import {
   Card,
   CardContent,
@@ -13,6 +14,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Progress } from "@/components/ui/progress";
 import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
 import {
   CheckCircle,
   AlertTriangle,
@@ -25,11 +27,13 @@ import { toast } from "@/components/ui/use-toast";
 import {
   getImplementationStatus,
   ImplementationStatus,
+  ImplementationStep,
   pollImplementationStatus,
   PollImplementationResponse,
   fetchActiveImplementations,
 } from "@/lib/api/autotag-api";
-import { Link } from "react-router-dom";
+import { isStepMocked, MOCK_BADGE_LABEL } from "@/lib/deploy-step-view";
+import { deployBannerState } from "@/lib/aep-preflight-banner";
 import { Label } from "@/components/ui/label";
 import {
   Dialog,
@@ -70,6 +74,7 @@ interface Log {
 }
 
 export default function AutoTagProcessPage() {
+  const { formatTime } = useRegionalTime();
   const { id } = useParams();
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
@@ -103,15 +108,15 @@ export default function AutoTagProcessPage() {
   const [embedCode, setEmbedCode] = useState<string>("");
   const [aepDatastreamDev, setAepDatastreamDev] = useState<string>(() => {
     if (typeof window === "undefined") return "";
-    return sessionStorage.getItem("aep_datastream_dev") || "";
+    return sessionStorage.getItem("aep_datastream_dev") ?? "";
   });
   const [aepDatastreamStaging, setAepDatastreamStaging] = useState<string>(() => {
     if (typeof window === "undefined") return "";
-    return sessionStorage.getItem("aep_datastream_staging") || "";
+    return sessionStorage.getItem("aep_datastream_staging") ?? "";
   });
   const [aepDatastreamProd, setAepDatastreamProd] = useState<string>(() => {
     if (typeof window === "undefined") return "";
-    return sessionStorage.getItem("aep_datastream_prod") || "";
+    return sessionStorage.getItem("aep_datastream_prod") ?? "";
   });
   const [aepProceedToDatastream, setAepProceedToDatastream] = useState(false);
   const [pollData, setPollData] = useState<PollImplementationResponse | null>(
@@ -155,7 +160,7 @@ export default function AutoTagProcessPage() {
       level,
       message,
     };
-    setLogs((prevLogs) => [...prevLogs, newLog]);
+    setLogs((prevLogs: Log[]) => [...prevLogs, newLog]);
   };
 
   // Helper function to check if a step is completed
@@ -164,7 +169,7 @@ export default function AutoTagProcessPage() {
       (step) =>
         step.name.toLowerCase().includes(stepName.toLowerCase()) &&
         step.status === "completed"
-    ) || false;
+    ) ?? false;
   };
 
   // Helper function to create process status
@@ -181,7 +186,7 @@ export default function AutoTagProcessPage() {
         data_element_created: isStepCompleted(response.steps, "data element"),
         rules_created: isStepCompleted(response.steps, "rule"),
       },
-      logs: response.logs || [],
+      logs: response.logs ?? [],
     };
   };
 
@@ -189,23 +194,48 @@ export default function AutoTagProcessPage() {
     const steps = implementationStatus?.steps;
     if (!steps || !Array.isArray(steps) || steps.length === 0) return null;
 
+    const banner = deployBannerState(undefined, steps);
+
     return (
       <>
+        {banner.show ? (
+          <Alert variant="warning" className="mb-3">
+            <AlertTriangle className="h-4 w-4" />
+            <AlertDescription>
+              <strong>{banner.title}.</strong> {banner.message}
+            </AlertDescription>
+          </Alert>
+        ) : null}
         {steps.map((s) => {
-          const st = (s.status || "pending") as string;
+          const st = (s.status ?? "pending") as string;
           const isDone = st === "completed";
           const isErr = st === "error";
-          const Icon = isDone ? CheckCircle : isErr ? AlertTriangle : Clock;
-          const iconClass = isDone
-            ? "text-green-500"
-            : isErr
-            ? "text-red-500"
-            : "text-gray-400";
+          const Icon = (() => {
+            if (isDone) return CheckCircle
+            if (isErr) return AlertTriangle
+            return Clock
+          })()
+          const iconClass = (() => {
+            if (isDone) return "text-green-500"
+            if (isErr) return "text-red-500"
+            return "text-gray-400"
+          })()
           return (
             <div key={s.id || s.name} className="flex items-center gap-2">
               <Icon className={`h-5 w-5 ${iconClass}`} />
               <div className="flex-1">
-                <span>{s.name}</span>
+                <span className="inline-flex items-center gap-2">
+                  {s.name}
+                  {isStepMocked(s) ? (
+                    <Badge
+                      variant="inactive"
+                      size="sm"
+                      title="Simulated — AEP cloud step ran against the mock"
+                    >
+                      {MOCK_BADGE_LABEL}
+                    </Badge>
+                  ) : null}
+                </span>
                 {isErr && s.error ? (
                   <div className="text-xs text-red-600 mt-1 break-words">
                     {s.error}
@@ -404,19 +434,19 @@ export default function AutoTagProcessPage() {
       typeof implementationId === "string" &&
       implementationId.toLowerCase().startsWith("gtm_impl_");
     const isAepWebSdkImplementation =
-      !!implementationStatus?.steps?.some((s) =>
-        String(s?.id || "")
+      !!implementationStatus?.steps?.some((s: ImplementationStep) =>
+        String(s?.id ?? "")
           .toLowerCase()
           .includes("tenant_id")
       ) ||
-      !!implementationStatus?.steps?.some((s) =>
-        String(s?.name || "").toLowerCase().includes("tenant id")
+      !!implementationStatus?.steps?.some((s: ImplementationStep) =>
+        String(s?.name ?? "").toLowerCase().includes("tenant id")
       );
 
     if (isGtmImplementation) {
-      const gtmResults = (implementationStatus as any)?.results || {};
+      const gtmResults = (implementationStatus as any)?.results ?? {};
       const gtmDeployTypeLabel =
-        String(gtmResults?.deploy_type || "").toLowerCase() === "server"
+        String(gtmResults?.deploy_type ?? "").toLowerCase() === "server"
           ? "Server Side GTM Deploy"
           : "Client Side GTM Deploy";
       const tagsCreated = Number(gtmResults?.tags_count ?? 0);
@@ -427,7 +457,7 @@ export default function AutoTagProcessPage() {
       const variablesUpdated = Number(gtmResults?.variables_updated ?? 0);
       const eventsCovered = Number(gtmResults?.events_covered ?? 0);
       const isServerGtmSuccess =
-        String(gtmResults?.deploy_type || "").toLowerCase() === "server";
+        String(gtmResults?.deploy_type ?? "").toLowerCase() === "server";
 
       return (
         <div className="flex flex-col items-center justify-center space-y-8 py-12">
@@ -500,10 +530,10 @@ export default function AutoTagProcessPage() {
     if (!minifiedScriptUrl) {
       if (isAepWebSdkImplementation) {
         const schemaStep = implementationStatus?.steps?.find(
-          (s) => String(s?.id || "").toLowerCase() === "schema"
+          (s: ImplementationStep) => String(s?.id ?? "").toLowerCase() === "schema"
         );
         const datasetStep = implementationStatus?.steps?.find(
-          (s) => String(s?.id || "").toLowerCase() === "dataset"
+          (s: ImplementationStep) => String(s?.id ?? "").toLowerCase() === "dataset"
         );
         const schemaTitle = (schemaStep as any)?.result?.schema_title as string | undefined;
         const datasetName = (datasetStep as any)?.result?.dataset_name as string | undefined;
@@ -784,19 +814,19 @@ export default function AutoTagProcessPage() {
     const isGtmImplementation =
       typeof implementationId === "string" &&
       implementationId.toLowerCase().startsWith("gtm_impl_");
-    const hasServerStepIds = !!implementationStatus?.steps?.some((s) =>
+    const hasServerStepIds = !!implementationStatus?.steps?.some((s: ImplementationStep) =>
       [
         "configure_server_container",
         "ensure_server_client",
         "create_builtin_variable",
         "create_custom_trigger",
         "create_server_ga4_tag",
-      ].includes(String(s?.id || ""))
+      ].includes(String(s?.id ?? ""))
     );
     const isServerGtmImplementation =
       isGtmImplementation &&
       (
-        String((implementationStatus as any)?.results?.deploy_type || "").toLowerCase() === "server" ||
+        String((implementationStatus as any)?.results?.deploy_type ?? "").toLowerCase() === "server" ||
         hasServerStepIds
       );
 
@@ -843,7 +873,7 @@ export default function AutoTagProcessPage() {
                   Waiting for deployment logs...
                 </p>
               ) : (
-                logs.map((log, index) => {
+                logs.map((log: Log, index: number) => {
                   let logLevelColor;
                   if (log.level === "ERROR") {
                     logLevelColor = "text-red-600";
@@ -858,7 +888,7 @@ export default function AutoTagProcessPage() {
                   return (
                     <div key={`${log.timestamp}-${index}`} className="whitespace-pre-wrap">
                       <span className="text-gray-500">
-                        [{new Date(log.timestamp).toLocaleTimeString()}]
+                        [{formatTime(log.timestamp)}]
                       </span>{" "}
                       <span className={`font-semibold ${logLevelColor}`}>
                         {log.level}:
@@ -898,30 +928,10 @@ export default function AutoTagProcessPage() {
             </div>
 
             <div className="space-y-4">
-              {isGtmImplementation ? (
-                gtmStepsFromApi ? (
-                  renderBackendSteps()
-                ) : isServerGtmImplementation ? (
-                  renderBackendSteps() ?? (
-                    <p className="text-sm text-gray-500">Waiting for deployment steps...</p>
-                  )
-                ) : (
-                  gtmStagesFallback.map((label, idx) => {
-                    const done = completedSteps >= idx + 1;
-                    return (
-                      <div key={label} className="flex items-center gap-2">
-                        {done ? (
-                          <CheckCircle className="h-5 w-5 text-green-500" />
-                        ) : (
-                          <Clock className="h-5 w-5 text-gray-400" />
-                        )}
-                        <span>{label}</span>
-                      </div>
-                    );
-                  })
-                )
-              ) : (
-                renderBackendSteps() || (
+              {(() => {
+                if (!isGtmImplementation) {
+                  return (
+                    renderBackendSteps() || (
                   <>
                     <div className="flex items-center gap-2">
                       {status.steps.property_created ? (
@@ -959,8 +969,31 @@ export default function AutoTagProcessPage() {
                       <span>Rules Created</span>
                     </div>
                   </>
-                )
-              )}
+                    )
+                  )
+                }
+                if (gtmStepsFromApi) return renderBackendSteps()
+                if (isServerGtmImplementation) {
+                  return (
+                    renderBackendSteps() ?? (
+                      <p className="text-sm text-gray-500">Waiting for deployment steps...</p>
+                    )
+                  )
+                }
+                return gtmStagesFallback.map((label, idx) => {
+                  const done = completedSteps >= idx + 1;
+                  return (
+                    <div key={label} className="flex items-center gap-2">
+                      {done ? (
+                        <CheckCircle className="h-5 w-5 text-green-500" />
+                      ) : (
+                        <Clock className="h-5 w-5 text-gray-400" />
+                      )}
+                      <span>{label}</span>
+                    </div>
+                  );
+                })
+              })()}
             </div>
 
             {error && (

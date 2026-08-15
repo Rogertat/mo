@@ -1,0 +1,13 @@
+{
+  "host": "localhost:8001",
+  "seed_url": "http://localhost:8001",
+  "cached_at": 1784194157.6069791,
+  "urls": [
+    "http://localhost:8001/about.html",
+    "http://localhost:8001/blog-article.html",
+    "http://localhost:8001/blog.html",
+    "http://localhost:8001/contact.html",
+    "http://localhost:8001/index.html",
+    "http://localhost:8001/products.html"
+  ]
+}

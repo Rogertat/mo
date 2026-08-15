@@ -1,15 +1,15 @@
 
 config
+!backend/core/heal/launch/config/
+!backend/core/heal/launch/config/**
 backend/.env
 node_modules
 frontend/.env
 frontend/.env.local
 frontend/dist
 venv
-backend/Dockerfile
-docker-compose.yml
-frontend/Dockerfile
-nginx.conf
+# Root nginx only — frontend/nginx.conf must stay tracked for Docker builds
+/nginx.conf
 reference/*
 
 # Python cache files
@@ -21,7 +21,20 @@ __pycache__/
 
 # Log files
 backend/logs/
+logs/
 *.log
+*.har
+.coverage
+backend/output/
+backend/har_logs/
+*.exe
+
+# Scratch / one-off debug artifacts
+backend/scripts/_*
+backend/scripts/.last_audit_session.txt
+backend/.cache/
+discovered_urls_recursive_fast.csv
+md-files/
 adobe_aep_intergration.log
 adobe_aep_intergration.jsonl
 adobe_aep_integration.log
@@ -41,4 +54,79 @@ backend/logs/system/adobe_aep_integration.jsonl
 # OS files
 .DS_Store
 Thumbs.db
+
+# Virtual environments
+backend/venv/
+backend/venv1/
+.venv/
+backend/venv/*
+frontend/dist/index.html
+frontend/dist/*
 backend/venv1/*
+.kilo/*
+
+docs/tracking-discovery/datalayer/
+
+# CDP / nodriver POC artifacts
+poc/out/
+poc/.venv/
+poc/**/__pycache__/*
+
+
+backend/venv1/*
+.codecontrol.env
+policy-govern-issues.json
+.codecontrol/*
+
+policy.json
+docs/MASTER_AOP_AUDIT_FILLED.md
+run-backend.bat
+
+# White-label uploaded assets (runtime)
+backend/data/white_label/
+
+backend/poc/out/
+backend/experiments/cdp-arch/scan_report.json
+backend/experiments/cdp-arch/cdp_report.json
+launch_tag_scan_poc/*
+tag_scan_poc/*
+gtm_tag_scan_poc/*
+
+image.png
+backend/venv1/Lib/site-packages/_black_version.pyi
+backend/experiments/gtm_tag_scan_poc/*
+
+backend/experiments/launch_tag_scan_poc/*
+
+backend/experiments/poc/aep_poc/*
+
+backend/experiments/poc/*
+
+backend/experiments/tag_scan_poc/*
+dump.rdb
+backend/celerybeat-schedule.bak
+backend/celerybeat-schedule.dat
+backend/celerybeat-schedule.dir
+docs/domain/*
+docs/v1/audit-results-table/*
+docs/v1/audit-results-table.zip
+docs/v2/audit-issues-tickets/*
+# Local Sonar pull artifacts
+tmp_sonar_pull/
+
+# Coverage reports (generate locally / in CI — do not commit)
+backend/coverage.xml
+backend/coverage.xml.bak
+backend/htmlcov/
+frontend/coverage/
+.scannerwork/
+delete-all-audit-schedules.bat
+delete-all-schedules.bat
+run-backend.bat
+run-audit-beat.bat
+/run-backend.bat/*
+/run-audit-beat.bat/*
+.cursor/skills/*
+
+# Local DB dumps that previously contained live OAuth tokens / password hashes
+backend/scripts/db_tables_sample*.json

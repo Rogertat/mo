@@ -18,22 +18,21 @@ import { ArrowLeft, FileBarChart, ThumbsUp, AlertTriangle, EyeOff, Activity } fr
 
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
-import { Badge } from "@/components/ui/badge"
 import { AuditApiService, AnalyticsPresenceAudit } from "@/lib/audit-api"
 import { ProjectsApi, Project } from "@/lib/api/projects-api"
 import { cn } from "@/lib/utils"
+import { stripTrailingSlashes, stripUrlScheme } from "@/lib/safe-string"
 
 type PresetRange = "7d" | "3m" | "6m" | "custom"
 
 function normalizeDomainKey(raw: string): string {
-  let s = String(raw || "").trim().toLowerCase()
-  s = s.replace(/^https?:\/\//, "")
-  s = s.replace(/\/+$/, "")
+  let s = String(raw ?? "").trim().toLowerCase()
+  s = stripTrailingSlashes(stripUrlScheme(s))
   return s
 }
 
 function projectCreatedTime(p: Project): number {
-  const d = parseISO(String(p.created_date || ""))
+  const d = parseISO(String(p.created_date ?? ""))
   return isValid(d) ? d.getTime() : 0
 }
 
@@ -51,12 +50,12 @@ function uniqueProjectOptions(projects: Project[]): Array<{ id: number; label: s
     if (!byId.has(id)) byId.set(id, p)
   }
   const list = [...byId.values()]
-  const baseName = (p: Project) => (p.title || p.project_name || `Project ${p.id}`).trim()
+  const baseName = (p: Project) => (p.title ?? p.project_name ?? `Project ${p.id}`).trim()
   const norm = (s: string) => s.toLowerCase()
 
   const groupKey = (p: Project) => {
     const name = norm(baseName(p))
-    const dom = normalizeDomainKey(p.project_domain_url || "")
+    const dom = normalizeDomainKey(p.project_domain_url ?? "")
     if (dom) return `${name}||${dom}`
     return `${name}||__nodomain__||${p.id}`
   }
@@ -79,20 +78,20 @@ function uniqueProjectOptions(projects: Project[]): Array<{ id: number; label: s
   const merged = [...bestByGroup.values()]
   const rows = merged.map((p) => {
     const name = baseName(p)
-    const raw = String(p.project_domain_url || "").trim()
+    const raw = String(p.project_domain_url ?? "").trim()
     const displayDomain = raw
-      ? raw.replace(/^https?:\/\//i, "").replace(/\/+$/, "")
+      ? stripTrailingSlashes(stripUrlScheme(raw))
       : ""
     const label = displayDomain ? `${name} · ${displayDomain}` : name
     return { id: Number(p.id), label }
   })
   const labelCount = new Map<string, number>()
   for (const r of rows) {
-    labelCount.set(r.label, (labelCount.get(r.label) || 0) + 1)
+    labelCount.set(r.label, (labelCount.get(r.label) ?? 0) + 1)
   }
   return rows
     .map((r) =>
-      (labelCount.get(r.label) || 0) > 1 ? { ...r, label: `${r.label} (#${r.id})` } : r
+      (labelCount.get(r.label) ?? 0) > 1 ? { ...r, label: `${r.label} (#${r.id})` } : r
     )
     .sort((a, b) => a.label.localeCompare(b.label, undefined, { sensitivity: "base" }))
 }
@@ -141,7 +140,7 @@ function buildChartRows(audits: AnalyticsPresenceAudit[]) {
       warn: safeNumber(a.warning_scenarios),
       fail: safeNumber(a.failed_scenarios),
       total: safeNumber(a.total_scenarios),
-      overall_status: String(a.overall_status || ""),
+      overall_status: String(a.overall_status ?? ""),
       auditId: a.id,
     }
   })
@@ -233,19 +232,24 @@ export default function AuditTrendsPage() {
         try {
           const proj = await ProjectsApi.getProjectById(selectedProjectId)
           if (!cancelled) {
-            const raw = String((proj as any)?.project_domain_url || "").trim()
-            setProjectWebsite(raw ? (raw.startsWith("http") ? raw : `https://${raw}`) : "")
+            const raw = String((proj as any)?.project_domain_url ?? "").trim()
+            let website = ""
+            if (raw) {
+              website = raw.startsWith("http") ? raw : `https://${raw}`
+            }
+            setProjectWebsite(website)
           }
         } catch {
           if (!cancelled) setProjectWebsite("")
         }
-        const res = await AuditApiService.getProjectAudits(selectedProjectId)
+        // Backend default is 50; trends need full history (API max 500).
+        const res = await AuditApiService.getProjectAudits(selectedProjectId, { limit: 500 })
         if (cancelled) return
-        setProjectName(res.project_name || `Project ${selectedProjectId}`)
+        setProjectName(res.project_name ?? `Project ${selectedProjectId}`)
         setAllAudits(Array.isArray(res.audits) ? res.audits : [])
       } catch (e: any) {
         if (cancelled) return
-        setError(e?.message || "Failed to load periodic report.")
+        setError(e?.message ?? "Failed to load periodic report.")
       } finally {
         if (!cancelled) setLoading(false)
       }
@@ -276,21 +280,25 @@ export default function AuditTrendsPage() {
     const sRaw = toDate(customStart) ?? subMonths(now, 3)
     const eRaw = toDate(customEnd) ?? now
     // Include the full days the user selected (otherwise end date excludes audits later that same day).
-    const s = startOfDay(sRaw)
-    const e = endOfDay(eRaw)
+    let s = startOfDay(sRaw)
+    let e = endOfDay(eRaw)
+    // Inverted custom window → swap so charts never use a nonsense range.
+    if (s.getTime() > e.getTime()) {
+      s = startOfDay(eRaw)
+      e = endOfDay(sRaw)
+    }
     return { start: s, end: e }
   }, [preset, customStart, customEnd])
 
-  const { currentAudits, previousAudits } = React.useMemo(() => {
+  const { currentAudits } = React.useMemo(() => {
     const current = allAudits.filter((a) => {
       const d = toDate(a.created_date)
       return d ? withinRange(d, start, end) : false
     })
-    return { currentAudits: current, previousAudits: [] as AnalyticsPresenceAudit[] }
+    return { currentAudits: current }
   }, [allAudits, start, end])
 
   const currentSummary = React.useMemo(() => summarize(currentAudits), [currentAudits])
-  const previousSummary = React.useMemo(() => summarize(previousAudits), [previousAudits])
 
   const chartRows = React.useMemo(() => buildChartRows(currentAudits), [currentAudits])
   const johariVariance = React.useMemo(() => {
@@ -367,12 +375,15 @@ export default function AuditTrendsPage() {
     if (johariTrendRows.length === 0) return { domainMin: 0, domainTop: 100, ticks: [0, 25, 50, 75, 100] }
 
     const maxV = (johariTrendRows as any[]).reduce((m, r) => {
-      return Math.max(m, Number(r.healthy || 0), Number(r.inconsistent || 0), Number(r.blindSpot || 0))
+      return Math.max(m, Number(r.healthy ?? 0), Number(r.inconsistent ?? 0), Number(r.blindSpot ?? 0))
     }, 0)
 
     // Dynamic axis so close counts remain visually separable.
     // Keep a nice, predictable step based on scale.
-    const step = maxV <= 10 ? 1 : maxV <= 25 ? 5 : maxV <= 60 ? 10 : 25
+    let step = 25
+    if (maxV <= 10) step = 1
+    else if (maxV <= 25) step = 5
+    else if (maxV <= 60) step = 10
     const top = Math.max(step * 4, Math.ceil(maxV / step) * step)
     const ticks: number[] = []
     for (let t = 0; t <= top; t += step) ticks.push(t)
@@ -380,6 +391,18 @@ export default function AuditTrendsPage() {
   }, [johariTrendRows])
 
   const hasProject = selectedProjectId != null
+  const projectOptions = React.useMemo(() => {
+    const opts = uniqueProjectOptions(projects)
+    if (selectedProjectId == null) return opts
+    if (opts.some((o) => o.id === selectedProjectId)) return opts
+    // Deep-linked id may have been collapsed by name+domain dedupe — keep it selectable.
+    const fromList = projects.find((p) => Number(p.id) === selectedProjectId)
+    const label =
+      (fromList && (fromList.title || fromList.project_name)) ||
+      projectName ||
+      `Project ${selectedProjectId}`
+    return [{ id: selectedProjectId, label: String(label) }, ...opts]
+  }, [projects, selectedProjectId, projectName])
 
   const metricCardClass =
     "h-[106px] w-[213px] shrink-0 overflow-hidden rounded-lg border border-gray-200 bg-white p-0 shadow-md hover:translate-y-0 hover:border-gray-200 hover:shadow-md"
@@ -387,12 +410,12 @@ export default function AuditTrendsPage() {
   return (
     <div className="flex min-h-0 flex-col p-4 md:p-8">
       <div className="shrink-0 space-y-4">
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Button variant="outline" size="sm" onClick={() => navigate(-1)}>
             <ArrowLeft className="mr-2 h-4 w-4" />
             Back
           </Button>
-          <div>
+          <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="text-xl md:text-2xl font-bold tracking-tight flex items-center gap-2">
                 <FileBarChart className="h-6 w-6 shrink-0 text-muted-foreground" aria-hidden />
@@ -400,12 +423,13 @@ export default function AuditTrendsPage() {
               </h2>
             </div>
             <p className="text-sm text-gray-600">
-              {!hasProject
-                ? "Open Periodic Analysis from a project's Audit Results page."
-                : loading
-                  ? "Loading periodic analysis…"
-                  : projectWebsite
-                    ? (
+              {(() => {
+                if (!hasProject) {
+                  return "Select a project to view trends, or open Periodic Analysis from Audit Results."
+                }
+                if (loading) return "Loading periodic analysis…"
+                if (projectWebsite) {
+                  return (
                         <a
                           href={projectWebsite}
                           target="_blank"
@@ -415,9 +439,29 @@ export default function AuditTrendsPage() {
                         >
                           {projectWebsite}
                         </a>
-                      )
-                    : "—"}
+                  )
+                }
+                return projectName ?? "—"
+              })()}
             </p>
+          </div>
+          <div className="flex items-center gap-2">
+            <label htmlFor="audit-trends-project" className="sr-only">
+              Project
+            </label>
+            <select
+              id="audit-trends-project"
+              className="h-9 max-w-[min(100vw-2rem,22rem)] rounded-md border border-gray-200 bg-white px-3 text-sm"
+              value={selectedProjectId != null ? String(selectedProjectId) : "__none__"}
+              onChange={(e) => handleProjectSelect(e.target.value)}
+            >
+              <option value="__none__">Select a project…</option>
+              {projectOptions.map((o) => (
+                <option key={o.id} value={String(o.id)}>
+                  {o.label}
+                </option>
+              ))}
+            </select>
           </div>
         </div>
 
@@ -469,7 +513,7 @@ export default function AuditTrendsPage() {
         {!hasProject ? (
           <div className="flex min-h-[12rem] items-center justify-center rounded-lg border border-dashed border-gray-200 bg-muted/20 px-4 py-10">
             <p className="text-center text-sm text-gray-500">
-              Periodic Analysis is available per project. Open a project's Audit Results and click “Periodic Analysis”.
+              Choose a project above, or open a project’s Audit Results and click “Periodic Analysis”.
             </p>
           </div>
         ) : null}
@@ -535,12 +579,14 @@ export default function AuditTrendsPage() {
             <div
               className={cn(
                 "line-clamp-2 min-h-[2.25rem] text-[15px] font-bold leading-tight tabular-nums",
-                !johariVariance.hasEnoughInRange
-                  ? "text-gray-500"
-                  : (johariVariance.healthyPct ?? 0) >= 0 ||
-                      (johariVariance.first.healthy === 0 && (johariVariance.last.healthy ?? 0) > 0)
-                    ? "text-[#16a34a]"
-                    : "text-[#dc2626]"
+                (() => {
+                  if (!johariVariance.hasEnoughInRange) return "text-gray-500"
+                  const healthyUp =
+                    (johariVariance.healthyPct ?? 0) >= 0 ||
+                    (johariVariance.first.healthy === 0 &&
+                      (johariVariance.last.healthy ?? 0) > 0)
+                  return healthyUp ? "text-[#16a34a]" : "text-[#dc2626]"
+                })()
               )}
               title={
                 johariVariance.hasEnoughInRange
@@ -587,11 +633,12 @@ export default function AuditTrendsPage() {
             <div
               className={cn(
                 "line-clamp-2 min-h-[2.25rem] text-[15px] font-bold leading-tight tabular-nums",
-                !johariVariance.hasEnoughInRange
-                  ? "text-gray-500"
-                  : (johariVariance.inconsistentPct ?? 0) <= 0
+                (() => {
+                  if (!johariVariance.hasEnoughInRange) return "text-gray-500"
+                  return (johariVariance.inconsistentPct ?? 0) <= 0
                     ? "text-[#16a34a]"
                     : "text-[#dc2626]"
+                })()
               )}
               title={
                 johariVariance.hasEnoughInRange
@@ -641,11 +688,12 @@ export default function AuditTrendsPage() {
             <div
               className={cn(
                 "line-clamp-2 min-h-[2.25rem] text-[15px] font-bold leading-tight tabular-nums",
-                !johariVariance.hasEnoughInRange
-                  ? "text-gray-500"
-                  : (johariVariance.blindSpotPct ?? 0) <= 0
+                (() => {
+                  if (!johariVariance.hasEnoughInRange) return "text-gray-500"
+                  return (johariVariance.blindSpotPct ?? 0) <= 0
                     ? "text-[#16a34a]"
                     : "text-amber-600"
+                })()
               )}
               title={
                 johariVariance.hasEnoughInRange
@@ -700,7 +748,7 @@ export default function AuditTrendsPage() {
                   <Tooltip
                     formatter={(v: any) => [`${v}%`, "Health score"]}
                     labelFormatter={(_, payload) => {
-                      const p = payload?.[0]?.payload as any
+                      const p = payload?.[0]?.payload
                       if (p?.iso) return format(new Date(p.iso), "dd MMM yyyy, HH:mm")
                       const n = Number(p?.ts)
                       return Number.isFinite(n) ? format(new Date(n), "dd MMM yyyy, HH:mm") : "—"
@@ -745,9 +793,9 @@ export default function AuditTrendsPage() {
                   />
                   <Tooltip
                     cursor={false}
-                    formatter={(v: any, name: any) => [Number(v), String(name || "")]}
+                    formatter={(v: any, name: any) => [Number(v), String(name ?? "")]}
                     labelFormatter={(_, payload) => {
-                      const p = payload?.[0]?.payload as any
+                      const p = payload?.[0]?.payload
                       if (p?.iso) return format(new Date(p.iso), "dd MMM yyyy, HH:mm")
                       const n = Number(p?.ts)
                       return Number.isFinite(n) ? format(new Date(n), "dd MMM yyyy, HH:mm") : "—"

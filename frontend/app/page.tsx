@@ -3,17 +3,21 @@
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { asString } from "@/lib/as-string"
 // Import icons individually for better tree-shaking
-import { Tag, Target, Trash2, CheckCircle } from "lucide-react";
-import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
-import { Label } from "@/components/ui/label";
+import {
+  Trash2,
+  Globe,
+  Sparkles,
+  Square,
+  Lock,
+} from "lucide-react";
 import {
   Dialog,
   DialogContent,
   DialogDescription,
   DialogHeader,
-  DialogTitle,
-  DialogFooter
+  DialogTitle
 } from "@/components/ui/dialog";
 import {
   AlertDialog,
@@ -25,45 +29,44 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import React, { useEffect, useState, useMemo, useCallback, Suspense } from "react";
+import React, { useEffect, useState, useMemo, useCallback, useRef, Suspense } from "react";
 import {
-  getProjects,
-  getProjectById,
   type ProjectStage,
   type ProjectStatus,
-  getDashboardCounts,
-  getDeployStatusConfigurationsCount,
-  getXrapperValidatedProjectsCount,
-  getAutotagStats,
   getIndustries,
 } from "@/app/actions";
 import { ProjectsApi } from "@/lib/api/projects-api";
-import { useTips } from "@/context/tips-context";
 import { useToast } from "@/components/ui/use-toast";
-import { deferToIdle, deferNonCritical } from "@/lib/performance-utils";
-import { TrueMeasureBrandLockup } from "@/components/true-measure-brand-lockup";
-import { ScanResultStep } from "@/components/scan-result-step";
-import { AuditDepthDialog } from "@/components/audit-depth-dialog";
+import { getStoredUserFirstName } from "@/lib/dashboard-ui";
+import { AuditDepthDialog, type AuditDepthConfirmPayload } from "@/components/audit-depth-dialog";
 import { UrlListAuditDialog } from "@/components/url-list-audit-dialog";
-import { AuditApiService } from "@/lib/audit-api";
-import { getDetectedTools } from "@/lib/quick-scan-detected-tools";
+import { resolveDiscoveryModeForApi, type AuditType } from "@/lib/audit-api";
+import { ensureScanUrl, validateScanUrlInput } from "@/lib/audit-url-normalize";
+import {
+  buildMultiPlatformAuditPageUrl,
+  startAnalyticsPresenceAudit,
+} from "@/lib/audit-multi-platform";
+import { saveActiveAuditSession, sessionsToStoredPayload } from "@/lib/active-audit-session";
+import {
+  getDetectedTools,
+  isAepWebSdkDetectedFromScan,
+  persistDetectedAuditTypesForProject,
+} from "@/lib/quick-scan-detected-tools";
 import { resolveReAuditDialogTypesFromProject } from "@/lib/audit-reaudit-dialog-types";
-import { saveActiveAuditSession } from "@/lib/active-audit-session";
+import {
+  persistProjectSelectedTool,
+  resolveProjectAnalyticsToolFromSelection,
+} from "@/lib/project-analytics-tool";
+import { useDuplicateProjectToolDialog } from "@/hooks/use-duplicate-project-tool-dialog";
+import { useDiagnoseProjectRollback } from "@/hooks/use-diagnose-project-rollback";
 import { ApiError } from "@/lib/api-config";
+import {
+  canAuditAnySite,
+  getStoredUserRole,
+  isViewerRole,
+} from "@/lib/user-roles";
 import { useNavigate } from "react-router-dom";
-import { useForm } from "react-hook-form";
-import { zodResolver } from "@hookform/resolvers/zod";
-import * as z from "zod";
-
 const CreateProjectForm = React.lazy(() => import("@/components/create-project-form").then((mod) => ({ default: mod.CreateProjectForm })));
-const WelcomeCard = React.lazy(() => import("@/components/welcome-card").then((mod) => ({ default: mod.WelcomeCard })));
-const RecentProjectsSummary = React.lazy(() =>
-  import("@/components/recent-projects-summary").then((mod) => ({
-    default: mod?.RecentProjectsSummary || mod?.default || (() => <div className="p-4 text-center text-muted-foreground">Failed to load.</div>),
-  }))
-);
-const TipCard = React.lazy(() => import("@/components/ui/tip-card").then((mod) => ({ default: mod.TipCard })));
-const BentoGridItem = React.lazy(() => import("@/components/ui/bento-grid").then((mod) => ({ default: mod.BentoGridItem })));
 
 const LoadingFallback = () => <div className="p-4 text-center text-muted-foreground"><div className="animate-pulse space-y-4"><div className="h-4 bg-gray-200 rounded w-32 mx-auto" /><div className="h-32 bg-gray-200 rounded" /></div></div>;
 
@@ -109,7 +112,7 @@ interface Project {
 }
 
 const displayAnalyticsToolLabel = (toolRaw: unknown): string => {
-  const tool = String(toolRaw ?? "").trim();
+  const tool = asString(toolRaw);
   const lower = tool.toLowerCase();
   if (
     lower === "adobe experience platform web sdk" ||
@@ -152,9 +155,431 @@ const getStageColor = (stage: ProjectStage) => {
   }
 };
 
+
+function isDnsDomainErrorMessage(errorMessage: string): boolean {
+  const lower = errorMessage.toLowerCase()
+  return (
+    lower.includes("name not resolved") ||
+    lower.includes("err_name_not_resolved") ||
+    (lower.includes("domain") && lower.includes("could not be found")) ||
+    lower.includes("dns")
+  )
+}
+
+function dnsErrorToastDescription(errorMessage: string): string {
+  if (errorMessage.includes("Domain")) return errorMessage
+  return "The domain could not be found. Please check that the domain name is correct and exists."
+}
+
+function resolveAuditTypesFromDetectedTool(resolvedAnalyticsTool: string, isWebSdk: boolean): {
+  detectedAuditType: "adobe_launch" | "aep_websdk" | "gtm"
+  selectedAnalyticsType: "adobe_analytics" | "aep_websdk"
+} {
+  const resolvedLower = resolvedAnalyticsTool.toLowerCase()
+  if (resolvedLower.includes("experience platform web sdk")) {
+    return { detectedAuditType: "aep_websdk", selectedAnalyticsType: "aep_websdk" }
+  }
+  if (
+    resolvedLower.includes("google tag manager") ||
+    resolvedLower === "google analytics"
+  ) {
+    return { detectedAuditType: "gtm", selectedAnalyticsType: "adobe_analytics" }
+  }
+  return {
+    detectedAuditType: isWebSdk ? "aep_websdk" : "adobe_launch",
+    selectedAnalyticsType: isWebSdk ? "aep_websdk" : "adobe_analytics",
+  }
+}
+
+type ScanToast = (opts: {
+  title: string
+  description: string
+  variant?: "default" | "destructive"
+}) => void
+
+type QuickScanResultsHandlers = {
+  projectId: number
+  results: any
+  toast: ScanToast
+  handleDiagnoseConflict: (error: unknown) => boolean
+  setDetectedAuditType: (v: "adobe_launch" | "aep_websdk" | "gtm") => void
+  setSelectedAnalyticsType: (v: "adobe_analytics" | "aep_websdk") => void
+  setCreatedProject: React.Dispatch<
+    React.SetStateAction<{
+      id: number
+      name: string
+      url: string
+      analyticsTool?: string
+      detectedTools?: string
+    } | null>
+  >
+  setProjects: React.Dispatch<React.SetStateAction<Project[]>>
+  setIsCreatingProject: (v: boolean) => void
+}
+
+async function applyMultiToolScanDetection(
+  handlers: QuickScanResultsHandlers,
+  resolvedDetectedTools: string
+): Promise<void> {
+  const { projectId, setCreatedProject, setDetectedAuditType } = handlers
+  try {
+    await ProjectsApi.updateProject(projectId, {
+      detectedTools: resolvedDetectedTools,
+    })
+  } catch (toolUpdateError) {
+    console.warn("Failed to persist detected analytics tools:", toolUpdateError)
+  }
+  setCreatedProject((prev) =>
+    prev ? { ...prev, detectedTools: resolvedDetectedTools } : prev
+  )
+  const multiToolResolution = resolveReAuditDialogTypesFromProject({
+    id: projectId,
+    project_detected_tools: resolvedDetectedTools,
+  })
+  setDetectedAuditType(multiToolResolution.alignedReAuditType)
+}
+
+async function applySingleToolScanDetection(
+  handlers: QuickScanResultsHandlers,
+  resolvedAnalyticsTool: string,
+  resolvedDetectedTools: string,
+  isWebSdk: boolean
+): Promise<"conflict" | "ok"> {
+  const {
+    projectId,
+    handleDiagnoseConflict,
+    setDetectedAuditType,
+    setSelectedAnalyticsType,
+    setCreatedProject,
+    setProjects,
+    setIsCreatingProject,
+  } = handlers
+
+  const resolvedTypes = resolveAuditTypesFromDetectedTool(resolvedAnalyticsTool, isWebSdk)
+  setDetectedAuditType(resolvedTypes.detectedAuditType)
+  setSelectedAnalyticsType(resolvedTypes.selectedAnalyticsType)
+
+  try {
+    await ProjectsApi.updateProject(projectId, {
+      analyticsTool: resolvedAnalyticsTool,
+      detectedTools: resolvedDetectedTools,
+    })
+    setCreatedProject((prev) =>
+      prev
+        ? {
+            ...prev,
+            analyticsTool: resolvedAnalyticsTool,
+            detectedTools: resolvedDetectedTools,
+          }
+        : prev
+    )
+    setProjects((prev) =>
+      prev.map((p) =>
+        p.id === projectId
+          ? { ...p, analyticsTool: resolvedAnalyticsTool, detectedTools: resolvedDetectedTools }
+          : p
+      )
+    )
+  } catch (toolUpdateError) {
+    if (handleDiagnoseConflict(toolUpdateError)) {
+      setIsCreatingProject(false)
+      return "conflict"
+    }
+    console.warn("Failed to persist detected analytics tool:", toolUpdateError)
+  }
+  return "ok"
+}
+
+async function handleQuickScanCompleted(
+  handlers: QuickScanResultsHandlers,
+  scanUrl: string,
+  persistDetectedAuditTypes: (projectId: number, results: any) => void
+): Promise<"conflict" | "ok"> {
+  const { projectId, results, toast, setIsCreatingProject } = handlers
+  persistDetectedAuditTypes(projectId, results)
+
+  const detectedTools = getDetectedTools(results)
+  const hasAnyAnalytics = detectedTools.count > 0
+  console.info("[diagnose] Quick scan completed:", {
+    projectId,
+    url: scanUrl,
+    detectedToolCount: detectedTools.count,
+    detectedTools: detectedTools.tools.map((t) => t.value),
+    raw: {
+      gtm: results?.gtm_detected,
+      ga: results?.ga_detected,
+      launch: results?.launch_container_detected,
+      websdk: results?.websdk_detected,
+      tealium: results?.tealium_detected,
+      beacons: results?.beacon_count,
+    },
+  })
+  const isWebSdk = isAepWebSdkDetectedFromScan(results)
+  const resolvedDetectedTools =
+    detectedTools.count > 0
+      ? detectedTools.tools.map((tool) => tool.value).join(", ")
+      : "No analytics implemented"
+
+  if (detectedTools.count > 1) {
+    await applyMultiToolScanDetection(handlers, resolvedDetectedTools)
+  } else {
+    const resolvedAnalyticsTool =
+      detectedTools.count === 1 && detectedTools.tools[0]?.value
+        ? detectedTools.tools[0].value
+        : "No analytics implemented"
+    const outcome = await applySingleToolScanDetection(
+      handlers,
+      resolvedAnalyticsTool,
+      resolvedDetectedTools,
+      isWebSdk
+    )
+    if (outcome === "conflict") return "conflict"
+  }
+
+  if (!hasAnyAnalytics) {
+    console.info(
+      "[diagnose] No analytics tools detected — UI will show diagnostic message and disable Audit/Download."
+    )
+    toast({
+      title: "No analytics detected",
+      description:
+        "This site has no analytics implementation. You can continue with Design, but Audit/Download will stay disabled until analytics is implemented.",
+    })
+  }
+  setIsCreatingProject(false)
+  return "ok"
+}
+
+async function handleQuickScanFailedStatus(options: {
+  errorMessage: string
+  toast: ScanToast
+  abortDiagnoseScan: (opts?: { clearDomain?: boolean }) => Promise<void>
+}): Promise<"handled" | "throw"> {
+  const { errorMessage, toast, abortDiagnoseScan } = options
+  if (!isDnsDomainErrorMessage(errorMessage)) return "throw"
+
+  toast({
+    title: "Domain Not Found",
+    description: dnsErrorToastDescription(errorMessage),
+    variant: "default",
+  })
+  await abortDiagnoseScan({ clearDomain: true })
+  return "handled"
+}
+
+async function handleMissingScanSessionWarmup(options: {
+  startTime: number
+  interval: number
+  toast: ScanToast
+  abortDiagnoseScan: (opts?: { clearDomain?: boolean }) => Promise<void>
+  scheduleScanPoll: (fn: () => void, delay: number) => void
+  poll: () => void
+  isCancelled: () => boolean
+}): Promise<void> {
+  const {
+    startTime,
+    interval,
+    toast,
+    abortDiagnoseScan,
+    scheduleScanPoll,
+    poll,
+    isCancelled,
+  } = options
+  const elapsed = Date.now() - startTime
+  const warmupWindowMs = 10_000
+  if (elapsed < warmupWindowMs) {
+    console.warn(
+      "Scan session not found yet; treating as warm-up and continuing to poll."
+    )
+    if (!isCancelled()) {
+      scheduleScanPoll(poll, interval)
+    }
+    return
+  }
+  console.warn("Scan session not found - treating as expired after warm-up window.")
+  toast({
+    title: "Scan Session Expired",
+    description:
+      "The scan session is no longer available. Please try starting a new scan.",
+    variant: "default",
+  })
+  await abortDiagnoseScan({ clearDomain: true })
+}
+
+async function handleQuickScanPollError(options: {
+  error: unknown
+  startTime: number
+  interval: number
+  toast: ScanToast
+  abortDiagnoseScan: (opts?: { clearDomain?: boolean }) => Promise<void>
+  scheduleScanPoll: (fn: () => void, delay: number) => void
+  poll: () => void
+  isCancelled: () => boolean
+}): Promise<void> {
+  const {
+    error,
+    startTime,
+    interval,
+    toast,
+    abortDiagnoseScan,
+    scheduleScanPoll,
+    poll,
+    isCancelled,
+  } = options
+  if (isCancelled()) return
+
+  const errorMessage =
+    error instanceof Error ? error.message : "Failed to complete scan"
+
+  const isMissingSession =
+    error instanceof ApiError &&
+    error.status === 404 &&
+    errorMessage.toLowerCase().includes("scan session not found")
+
+  if (isMissingSession) {
+    await handleMissingScanSessionWarmup({
+      startTime,
+      interval,
+      toast,
+      abortDiagnoseScan,
+      scheduleScanPoll,
+      poll,
+      isCancelled,
+    })
+    return
+  }
+
+  if (isDnsDomainErrorMessage(errorMessage)) {
+    toast({
+      title: "Domain Not Found",
+      description: dnsErrorToastDescription(errorMessage),
+      variant: "default",
+    })
+    await abortDiagnoseScan({ clearDomain: true })
+    return
+  }
+
+  console.error("Scan error:", error)
+  await abortDiagnoseScan()
+  toast({
+    title: "Scan Error",
+    description: errorMessage,
+    variant: "destructive",
+  })
+}
+
+function generateProjectNameFromUrl(url: string): string {
+  try {
+    let domain = url.replace(/^https?:\/\//, "").replace(/^www\./, "")
+    domain = domain.split("/")[0]
+    domain = domain.split(":")[0]
+    const parts = domain.split(".")
+    const mainPart = parts[0] || domain
+    return mainPart.charAt(0).toUpperCase() + mainPart.slice(1)
+  } catch {
+    return "New"
+  }
+}
+
+const INDUSTRY_DOMAIN_KEYWORDS: Record<string, string[]> = {
+  Banking: [
+    "bank", "banking", "financial", "finance", "credit", "loan", "mortgage",
+    "investment", "wealth", "capital", "trading", "broker", "insurance", "hlb",
+  ],
+  "E-commerce": [
+    "shop", "store", "buy", "cart", "checkout", "product", "sale", "retail",
+    "merchant", "marketplace", "ecommerce", "e-commerce",
+  ],
+  Healthcare: [
+    "health", "medical", "hospital", "clinic", "pharmacy", "doctor", "patient",
+    "care", "wellness", "therapy",
+  ],
+  Education: [
+    "school", "university", "college", "education", "learn", "course", "student",
+    "academy", "training",
+  ],
+  Technology: [
+    "tech", "software", "app", "digital", "cloud", "data", "ai", "it", "developer",
+    "code", "cyber", "security", "secure", "network", "internet", "connect",
+    "connectivity", "broadband", "telecom", "fiber", "fibre", "mssp", "viewqwest",
+    "qwest",
+  ],
+  Retail: ["retail", "shop", "store", "boutique", "outlet", "mall"],
+  Travel: ["travel", "hotel", "flight", "trip", "vacation", "booking", "resort", "tour"],
+  "Food & Beverage": [
+    "food", "restaurant", "cafe", "dining", "beverage", "bar", "kitchen",
+  ],
+  "Real Estate": ["real estate", "property", "home", "house", "apartment", "rent", "lease"],
+  Entertainment: [
+    "entertainment", "movie", "music", "game", "sport", "event", "ticket",
+  ],
+}
+
+function matchIndustryFromDomain(
+  url: string,
+  industries: Array<{ id: number; name: string }>
+): { id: number; name: string } | null {
+  if (!url || industries.length === 0) return null
+  let domain = url.replace(/^https?:\/\//, "").replace(/^www\./, "")
+  domain = domain.split("/")[0].split(":")[0].toLowerCase()
+
+  for (const [industryName, keywords] of Object.entries(INDUSTRY_DOMAIN_KEYWORDS)) {
+    const matchedKeyword = keywords.find((keyword) => domain.includes(keyword))
+    if (!matchedKeyword) continue
+    const industry = industries.find(
+      (ind) => ind.name.toLowerCase() === industryName.toLowerCase()
+    )
+    if (industry) return industry
+  }
+  return null
+}
+
+function pickDiagnoseIndustry(
+  suggested: { id: number; name: string } | null,
+  industries: Array<{ id: number; name: string }>
+): { id: number; name: string } | null {
+  const fallback =
+    industries.find((industry) => industry.name.toLowerCase() === "other") ?? industries[0]
+  const industryName = suggested?.name ?? fallback?.name ?? ""
+  const industryId = suggested?.id ?? fallback?.id
+  if (!industryName || !industryId) return null
+  return { id: industryId, name: industryName }
+}
+
+async function createDiagnoseProjectForUrl(options: {
+  url: string
+  industries: Array<{ id: number; name: string }>
+  suggestIndustry: (url: string) => Promise<{ id: number; name: string } | null>
+  isStopped: () => boolean
+}): Promise<
+  | { ok: true; project: Awaited<ReturnType<typeof ProjectsApi.createProject>>; suggestedName: string }
+  | { ok: false; reason: "no_industry" | "stopped"; message?: string }
+> {
+  const suggestedName = generateProjectNameFromUrl(options.url)
+  const suggestedIndustry = await options.suggestIndustry(options.url)
+  const industry = pickDiagnoseIndustry(suggestedIndustry, options.industries)
+  if (!industry) {
+    return {
+      ok: false,
+      reason: "no_industry",
+      message: "No industries available. Please refresh the page.",
+    }
+  }
+  if (options.isStopped()) return { ok: false, reason: "stopped" }
+
+  const project = await ProjectsApi.createProject({
+    projectName: suggestedName,
+    platform: "Web",
+    prodUrl: options.url,
+    industry: industry.name,
+    industryId: industry.id,
+  })
+  return { ok: true, project, suggestedName }
+}
+
 export default function Dashboard() {
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
-  const [projects, setProjects] = useState<Project[]>([]);
+  const [, setProjects] = useState<Project[]>([]);
   const [isProjectsLoading, setIsProjectsLoading] = useState(true);
   const [isDetailsModalOpen, setIsDetailsModalOpen] = useState(false);
   const [selectedProject, setSelectedProject] = useState<Project | null>(null);
@@ -163,47 +588,52 @@ export default function Dashboard() {
   const [projectToDelete, setProjectToDelete] = useState<number | null>(null);
   const [showDeleteConfirmation, setShowDeleteConfirmation] = useState(false);
 
-  const [isWelcomeModalOpen, setIsWelcomeModalOpen] = useState(false);
-
-  const [dashboardCounts, setDashboardCounts] = useState({
-    total_websites: 0,
-    total_projects: 0,
-    total_goals: 0,
-  });
-  const [isProjectCountsLoading, setIsProjectCountsLoading] = useState(true);
-  const [isValidatedCountLoading, setIsValidatedCountLoading] = useState(true);
-  const [isDeployCountLoading, setIsDeployCountLoading] = useState(true);
-
-  const [configurationsCount, setConfigurationsCount] = useState(0);
-  const [validatedCount, setValidatedCount] = useState(0);
-  const [deployCount, setDeployCount] = useState(0);
-
   const navigate = useNavigate();
+
+  const broadcastProjectListChange = useCallback((type: "PROJECT_CREATED" | "PROJECT_DELETED", projectId?: number) => {
+    try {
+      const channel = new BroadcastChannel("project-updates");
+      channel.postMessage({ type, projectId, timestamp: new Date().toISOString() });
+      channel.close();
+    } catch {
+      // BroadcastChannel unavailable — RecentProjectsSummary will refresh on next navigation.
+    }
+  }, []);
   
-  // State for dynamic container
-  const [containerStep, setContainerStep] = useState<1 | 2>(1);
   const [domainUrl, setDomainUrl] = useState("");
   const [createdProject, setCreatedProject] = useState<{ id: number; name: string; url: string; analyticsTool?: string; detectedTools?: string } | null>(null);
-  const [selectedAnalyticsType, setSelectedAnalyticsType] = useState<"adobe_analytics" | "aep_websdk">("adobe_analytics");
+  const [, setSelectedAnalyticsType] = useState<"adobe_analytics" | "aep_websdk">("adobe_analytics");
   const [detectedAuditType, setDetectedAuditType] = useState<"adobe_launch" | "aep_websdk" | "gtm">("adobe_launch");
   const [scanResults, setScanResults] = useState<any>(null);
   const [isCreatingProject, setIsCreatingProject] = useState(false);
   const [industries, setIndustries] = useState<{ id: number; name: string }[]>([]);
-  const [isAnalyzingIndustry, setIsAnalyzingIndustry] = useState(false);
+  const [, setIsAnalyzingIndustry] = useState(false);
   const [isScanning, setIsScanning] = useState(false);
   const [scanProgress, setScanProgress] = useState(0);
   const [currentActivity, setCurrentActivity] = useState("");
+  const scanPollCancelledRef = useRef(false);
+  const scanPollTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const activeScanSessionIdRef = useRef<string | null>(null);
+  /** Set when user hits Stop during create/scan so late create does not keep going. */
+  const diagnoseStopRequestedRef = useRef(false);
+  const [isStoppingScan, setIsStoppingScan] = useState(false);
   const [showAuditDepthDialog, setShowAuditDepthDialog] = useState(false);
   const [showUrlListAuditDialog, setShowUrlListAuditDialog] = useState(false);
-  const [isAdminUser, setIsAdminUser] = useState(false);
+  const [urlListFromWizard, setUrlListFromWizard] = useState(false);
+  const [pendingWizardInfra] = useState(false);
+  const [diagnosisInteractionScope, setDiagnosisInteractionScope] = useState<string[]>([]);
+  const [userRole, setUserRole] = useState("");
+  const canAuditAnySiteUser = canAuditAnySite(userRole);
 
   useEffect(() => {
     if (domainUrl.trim()) return;
-    const rawUser = sessionStorage.getItem("user") || localStorage.getItem("user");
+    const rawUser = sessionStorage.getItem("user") ?? localStorage.getItem("user");
     if (!rawUser) return;
     try {
-      const parsed = JSON.parse(rawUser) as { allowed_domain?: string };
-      const allowedDomain = String(parsed?.allowed_domain || "").trim();
+      const parsed = JSON.parse(rawUser) as { allowed_domain?: string; role?: string };
+      const role = getStoredUserRole() || asString(parsed?.role).toLowerCase();
+      if (!isViewerRole(role)) return;
+      const allowedDomain = asString(parsed?.allowed_domain);
       if (allowedDomain) {
         setDomainUrl(allowedDomain);
       }
@@ -211,157 +641,84 @@ export default function Dashboard() {
       // Ignore bad storage payloads and keep manual entry behavior.
     }
   }, [domainUrl]);
+
+  const clearScanPoll = useCallback(() => {
+    scanPollCancelledRef.current = true;
+    if (scanPollTimeoutRef.current) {
+      clearTimeout(scanPollTimeoutRef.current);
+      scanPollTimeoutRef.current = null;
+    }
+  }, []);
+
+  const scheduleScanPoll = useCallback((fn: () => void, delay: number) => {
+    if (scanPollTimeoutRef.current) {
+      clearTimeout(scanPollTimeoutRef.current);
+    }
+    scanPollTimeoutRef.current = setTimeout(fn, delay);
+  }, []);
+
+  useEffect(() => () => clearScanPoll(), [clearScanPoll]);
   
-  // Form schema for project creation
-  const projectFormSchema = z.object({
-    projectName: z.string()
-      .min(3, "Project name must be at least 3 characters")
-      .max(100, "Project name must be less than 100 characters")
-      .regex(/^[a-zA-Z0-9\s]+$/, "Project name can only contain letters, numbers, and spaces")
-      .refine((val) => !/^(\s+|\s+)$/.test(val), "Project name cannot start or end with spaces"),
-    industry: z.string().min(1, "Please select an industry"),
-    industryId: z.number().optional(),
-  });
+  // Resolve role for diagnose permissions (website list lives on Audit dashboard).
+  useEffect(() => {
+    const rawUser = sessionStorage.getItem("user") ?? localStorage.getItem("user");
+    if (!rawUser) {
+      setIsProjectsLoading(false);
+      return;
+    }
+    try {
+      const parsed = JSON.parse(rawUser) as { role?: string };
+      const role = getStoredUserRole() || asString(parsed?.role).toLowerCase();
+      setUserRole(role);
+    } catch {
+      // Ignore invalid storage payload.
+    } finally {
+      setIsProjectsLoading(false);
+    }
+  }, []);
 
-  type ProjectFormValues = z.infer<typeof projectFormSchema>;
-
-  // Form for project creation
-  const projectForm = useForm<ProjectFormValues>({
-    resolver: zodResolver(projectFormSchema),
-    mode: "onBlur",
-    defaultValues: {
-      projectName: "",
-      industry: "",
-      industryId: undefined,
+  const { toast } = useToast();
+  const {
+    beginFlow: beginDiagnoseFlow,
+    clearFlow: clearDiagnoseFlow,
+    markFlowCommitted: markDiagnoseFlowCommitted,
+    setDepthDialogOpen,
+    handleDuplicateAcknowledge,
+    handleDepthDialogClose,
+    rollbackIfNeeded: rollbackDiagnoseProject,
+  } = useDiagnoseProjectRollback({
+    onRolledBack: async (projectId) => {
+      clearScanPoll();
+      activeScanSessionIdRef.current = null;
+      setIsScanning(false);
+      setIsCreatingProject(false);
+      setIsStoppingScan(false);
+      setShowAuditDepthDialog(false);
+      setCreatedProject(null);
+      setScanResults(null);
+      setProjects((prev) => prev.filter((p) => p.id !== projectId));
+      broadcastProjectListChange("PROJECT_DELETED", projectId);
     },
   });
-
-  // Critical: Fetch projects immediately (needed for main content)
-  useEffect(() => {
-    const fetchProjects = async () => {
-      try {
-        const rawUser = sessionStorage.getItem("user") || localStorage.getItem("user");
-        let ownerFilter: string | undefined;
-        if (rawUser) {
-          try {
-            const parsed = JSON.parse(rawUser) as { role?: string; email?: string };
-            const userRole = String(parsed?.role || "").toLowerCase();
-            setIsAdminUser(userRole === "admin");
-            if (userRole !== "admin" && parsed?.email) {
-              ownerFilter = parsed.email;
-            }
-          } catch {
-            // If user parsing fails, fall back to unfiltered call.
-          }
-        }
-
-        const fetchedProjects = await getProjects(ownerFilter);
-        setProjects(fetchedProjects);
-      } finally {
-        setIsProjectsLoading(false);
-      }
-    };
-    fetchProjects();
-  }, []);
-
-  // Non-critical: Defer dashboard counts (can load after initial render)
-  useEffect(() => {
-    const fetchCounts = async () => {
-      try {
-        const counts = await getDashboardCounts();
-        setDashboardCounts(counts);
-        console.log("Dashboard Counts API response:", counts);
-      } finally {
-        setIsProjectCountsLoading(false);
-      }
-    };
-    // Defer to idle to avoid blocking main thread
-    deferToIdle(fetchCounts);
-  }, []);
-
-  // Non-critical: Defer configurations count (can load after initial render)
-  useEffect(() => {
-    const fetchConfigurationsCount = async () => {
-      const count = await getDeployStatusConfigurationsCount();
-      setConfigurationsCount(count);
-      console.log("Deploy Status Configurations Count:", count);
-    };
-    // Defer to idle to avoid blocking main thread
-    deferToIdle(fetchConfigurationsCount);
-  }, []);
-
-  // Non-critical: Defer validated projects count (can load after initial render)
-  useEffect(() => {
-    const fetchValidatedCount = async () => {
-      try {
-        const { validated_projects_count } = await getXrapperValidatedProjectsCount();
-        setValidatedCount(validated_projects_count ?? 0);
-        console.log("Validated Projects Count:", validated_projects_count);
-      } finally {
-        setIsValidatedCountLoading(false);
-      }
-    };
-    // Defer to idle to avoid blocking main thread
-    deferToIdle(fetchValidatedCount);
-  }, []);
-
-  // Non-critical: Defer deploy count (can load after initial render)
-  useEffect(() => {
-    const fetchDeployCount = async () => {
-      try {
-        const stats = await getAutotagStats();
-        setDeployCount(stats.successful_integrations || 0);
-        console.log("Deploy Count:", stats.successful_integrations);
-      } catch (error) {
-        console.error("Error fetching deploy count:", error);
-        setDeployCount(0);
-      } finally {
-        setIsDeployCountLoading(false);
-      }
-    };
-    // Defer to idle to avoid blocking main thread
-    deferToIdle(fetchDeployCount);
-  }, []);
-
-  // Non-critical: Welcome modal can be deferred
-  useEffect(() => {
-    // Check localStorage - if already shown, don't show again
-    const hasSeenWelcomeBefore = localStorage.getItem("xelera:welcome_shown");
-
-    if (!hasSeenWelcomeBefore) {
-      // Defer welcome modal to avoid blocking initial render
-      deferNonCritical(() => {
-        setIsWelcomeModalOpen(true);
-      }, 3000); // Open after 3 seconds (deferred)
-    }
-  }, []); // Run only once on component mount
+  const { handleConflict: baseHandleConflict, dialog: duplicateProjectDialog } =
+    useDuplicateProjectToolDialog({
+      onAcknowledge: handleDuplicateAcknowledge,
+    });
+  const handleDiagnoseConflict = useCallback(
+    (error: unknown) => baseHandleConflict(error),
+    [baseHandleConflict]
+  );
 
   useEffect(() => {
-    // Use pagehide instead of beforeunload to allow bfcache
-    // This doesn't block back/forward cache restoration
-    const handlePageHide = () => {
-      // Only clear if it's a real navigation, not bfcache
-      if (document.visibilityState === 'hidden') {
-        localStorage.removeItem("xelera:welcome_shown");
-      }
-    };
-
-    window.addEventListener("pagehide", handlePageHide);
-
-    return () => {
-      window.removeEventListener("pagehide", handlePageHide);
-    };
-  }, []);
-
-  const { enableTips } = useTips();
-  const { toast } = useToast();
+    setDepthDialogOpen(showAuditDepthDialog);
+  }, [showAuditDepthDialog, setDepthDialogOpen]);
 
   // Fetch industries on mount
   useEffect(() => {
     const fetchIndustries = async () => {
       try {
         const fetchedIndustries = await getIndustries();
-        setIndustries(fetchedIndustries || []);
+        setIndustries(fetchedIndustries ?? []);
       } catch (error) {
         console.error("Failed to fetch industries:", error);
         toast({
@@ -374,161 +731,157 @@ export default function Dashboard() {
     fetchIndustries();
   }, []);
 
-  // Generate suggested project name from domain
-  const generateProjectName = (url: string): string => {
-    try {
-      // Remove protocol and www
-      let domain = url.replace(/^https?:\/\//, '').replace(/^www\./, '');
-      // Remove path and query
-      domain = domain.split('/')[0];
-      // Remove port
-      domain = domain.split(':')[0];
-      // Capitalize first letter of each part
-      const parts = domain.split('.');
-      const mainPart = parts[0] || domain;
-      return mainPart.charAt(0).toUpperCase() + mainPart.slice(1);
-    } catch {
-      return "New";
-    }
-  };
-
   // Suggest industry based on domain keywords
-  const suggestIndustryFromDomain = async (url: string): Promise<{ id: number; name: string } | null> => {
-    if (!url || industries.length === 0) return null;
-
+  const suggestIndustryFromDomain = async (
+    url: string
+  ): Promise<{ id: number; name: string } | null> => {
+    if (!url || industries.length === 0) return null
     try {
-      setIsAnalyzingIndustry(true);
-      
-      // Extract domain from URL
-      let domain = url.replace(/^https?:\/\//, '').replace(/^www\./, '');
-      domain = domain.split('/')[0].split(':')[0].toLowerCase();
-      
-      // Keyword mapping for industries
-      const industryKeywords: Record<string, string[]> = {
-        'Banking': ['bank', 'banking', 'financial', 'finance', 'credit', 'loan', 'mortgage', 'investment', 'wealth', 'capital', 'trading', 'broker', 'insurance', 'hlb'],
-        'E-commerce': ['shop', 'store', 'buy', 'cart', 'checkout', 'product', 'sale', 'retail', 'merchant', 'marketplace', 'ecommerce', 'e-commerce'],
-        'Healthcare': ['health', 'medical', 'hospital', 'clinic', 'pharmacy', 'doctor', 'patient', 'care', 'wellness', 'therapy'],
-        'Education': ['school', 'university', 'college', 'education', 'learn', 'course', 'student', 'academy', 'training'],
-        'Technology': ['tech', 'software', 'app', 'digital', 'cloud', 'data', 'ai', 'it', 'developer', 'code', 'cyber', 'security', 'secure', 'network', 'internet', 'connect', 'connectivity', 'broadband', 'telecom', 'fiber', 'fibre', 'mssp', 'viewqwest', 'qwest'],
-        'Retail': ['retail', 'shop', 'store', 'boutique', 'outlet', 'mall'],
-        'Travel': ['travel', 'hotel', 'flight', 'trip', 'vacation', 'booking', 'resort', 'tour'],
-        'Food & Beverage': ['food', 'restaurant', 'cafe', 'dining', 'beverage', 'bar', 'kitchen'],
-        'Real Estate': ['real estate', 'property', 'home', 'house', 'apartment', 'rent', 'lease'],
-        'Entertainment': ['entertainment', 'movie', 'music', 'game', 'sport', 'event', 'ticket'],
-      };
-
-      // Find matching industry
-      for (const [industryName, keywords] of Object.entries(industryKeywords)) {
-        const matchedKeyword = keywords.find(keyword => domain.includes(keyword));
-        if (matchedKeyword) {
-          const industry = industries.find(ind => 
-            ind.name.toLowerCase() === industryName.toLowerCase()
-          );
-          if (industry) {
-            return industry;
-          }
-        }
-      }
-
-      // If no direct match, try to fetch website content for better analysis
-      // This is a fallback - you could enhance this with an API call to fetch page content
-      return null;
+      setIsAnalyzingIndustry(true)
+      return matchIndustryFromDomain(url, industries)
     } catch (error) {
-      console.error("Error suggesting industry:", error);
-      return null;
+      console.error("Error suggesting industry:", error)
+      return null
     } finally {
-      setIsAnalyzingIndustry(false);
+      setIsAnalyzingIndustry(false)
     }
-  };
+  }
+
+  /** Tear down an in-flight diagnose and delete the orphan project when still uncommitted. */
+  const abortDiagnoseScan = useCallback(
+    async (opts?: { clearDomain?: boolean }) => {
+      diagnoseStopRequestedRef.current = true;
+      clearScanPoll();
+      activeScanSessionIdRef.current = null;
+      setIsScanning(false);
+      setIsCreatingProject(false);
+      setIsStoppingScan(false);
+      setScanProgress(0);
+      setCurrentActivity("");
+      setScanResults(null);
+      if (opts?.clearDomain) {
+        setDomainUrl("");
+      }
+      const rolledBack = await rollbackDiagnoseProject();
+      if (!rolledBack) {
+        clearDiagnoseFlow();
+        setCreatedProject(null);
+      }
+    },
+    [clearScanPoll, rollbackDiagnoseProject, clearDiagnoseFlow]
+  );
 
   // Handle Start Smart Scan button click (Step 1 -> Step 2, auto-creates project)
-  const handleStartSmartScan = async () => {
-    const url = domainUrl.trim();
-    if (!url) {
-      toast({
-        title: "Error",
-        description: "Please enter a domain URL",
-        variant: "destructive",
-      });
-      return;
-    }
-
-    // Clear previous scan results when starting a new scan
-    setScanResults(null);
-    setContainerStep(1);
-    setIsCreatingProject(true);
+  const handleStopQuickScan = async () => {
+    if (!isScanning && !isCreatingProject) return;
+    setIsStoppingScan(true);
+    diagnoseStopRequestedRef.current = true;
+    const sessionId = activeScanSessionIdRef.current;
     try {
-      // Generate suggested project name
-      const suggestedName = generateProjectName(url);
-      
-      // Suggest and auto-select industry based on domain keywords
-      const suggestedIndustry = await suggestIndustryFromDomain(url);
-      
-      // Use detected industry or safely fall back to "Other" before using the first available option.
-      const fallbackIndustry =
-        industries.find((industry) => industry.name.toLowerCase() === "other") || industries[0];
-      const industryName = suggestedIndustry?.name || fallbackIndustry?.name || "";
-      const industryId = suggestedIndustry?.id || fallbackIndustry?.id;
+      if (sessionId) {
+        const { AuditApiService } = await import("@/lib/audit-api");
+        await AuditApiService.cancelQuickScan(sessionId);
+      }
+    } catch (error) {
+      console.warn("Failed to cancel quick scan on server:", error);
+    } finally {
+      await abortDiagnoseScan();
+      setIsStoppingScan(false);
+      toast({
+        title: "Quick Scan stopped",
+        description: "The diagnosis scan was cancelled before it completed.",
+      });
+    }
+  };
 
-      if (!industryName || !industryId) {
-        toast({
-          title: "Error",
-          description: "No industries available. Please refresh the page.",
-          variant: "destructive",
-        });
-        setIsCreatingProject(false);
-        return;
+  const handleStartSmartScan = async () => {
+    const validation = validateScanUrlInput(domainUrl)
+    if (!validation.ok) {
+      toast({
+        title: domainUrl.trim() ? "Invalid URL" : "Error",
+        description: validation.error,
+        variant: "destructive",
+      })
+      return
+    }
+    const url = validation.url
+
+    diagnoseStopRequestedRef.current = false
+    setScanResults(null)
+    setIsCreatingProject(true)
+    console.info("[diagnose] Starting smart scan for URL:", url)
+    try {
+      const created = await createDiagnoseProjectForUrl({
+        url,
+        industries,
+        suggestIndustry: suggestIndustryFromDomain,
+        isStopped: () => diagnoseStopRequestedRef.current,
+      })
+      if (!created.ok) {
+        if (created.reason === "no_industry") {
+          toast({
+            title: "Error",
+            description: created.message,
+            variant: "destructive",
+          })
+        }
+        setIsCreatingProject(false)
+        return
       }
 
-      const project = await ProjectsApi.createProject({
-        projectName: suggestedName,
-        platform: "Web",
-        prodUrl: url,
-        industry: industryName,
-        industryId: industryId,
-      });
+      const { project, suggestedName } = created
+      console.info("[diagnose] Project created:", {
+        projectId: project.id,
+        domain: project.project_domain_url || url,
+      })
+
+      beginDiagnoseFlow(project.id)
+
+      if (diagnoseStopRequestedRef.current) {
+        await abortDiagnoseScan()
+        return
+      }
 
       setCreatedProject({
         id: project.id,
         name: project.name ?? project.project_name ?? suggestedName,
         url: project.project_domain_url || url,
-        // Do not default analytics tool while detection is in progress.
-        // It will be persisted after scan completes (or user selects tool if multiple detected).
         analyticsTool: project.project_analytics_tool,
         detectedTools: project.project_detected_tools,
-      });
+      })
 
-      // Refresh projects list
-      await refreshProjectsList();
-
-      // Start scanning immediately
-      setIsScanning(true);
-      setScanProgress(0);
-      setCurrentActivity("Initializing...");
-      
-      // Start the scan
-      startSmartScan(project.id, project.project_domain_url || url);
-    } catch (error: any) {
-      console.error("Failed to create project:", error);
+      refreshProjectsList().catch(() => {})
+      setIsScanning(true)
+      setScanProgress(0)
+      setCurrentActivity("Initializing...")
+      startSmartScan(project.id, project.project_domain_url || url)
+    } catch (error: unknown) {
+      console.error("[diagnose] Failed to create project:", error)
       toast({
         title: "Error",
-        description: error?.message || "Failed to create project. Please try again.",
+        description:
+          error instanceof Error ? error.message : "Failed to create project. Please try again.",
         variant: "destructive",
-      });
-      setIsCreatingProject(false);
+      })
+      setIsCreatingProject(false)
     }
-  };
+  }
+
+  const persistDetectedAuditTypes = useCallback((projectId: number, results: any) => {
+    // Shared with the create-project wizard — keeps RecentProjectsSummary + audit dashboard in sync.
+    persistDetectedAuditTypesForProject(projectId, results);
+  }, []);
 
   // Start smart scan and track progress
   const startSmartScan = async (projectId: number, url: string) => {
     try {
+      clearScanPoll();
+      scanPollCancelledRef.current = false;
+      activeScanSessionIdRef.current = null;
+
       const { AuditApiService } = await import("@/lib/audit-api");
       
-      // Ensure URL has protocol
-      let scanUrl = url.trim();
-      if (!scanUrl.startsWith('http://') && !scanUrl.startsWith('https://')) {
-        scanUrl = `https://${scanUrl}`;
-      }
+      const scanUrl = ensureScanUrl(url);
       
       // Start the quick scan
       const scanResponse = await AuditApiService.quickAnalyticsScan({
@@ -539,272 +892,139 @@ export default function Dashboard() {
       if (!scanResponse.scan_session_id) {
         throw new Error("Failed to start scan: No session ID returned");
       }
+      activeScanSessionIdRef.current = scanResponse.scan_session_id;
 
       // Poll for progress
       const maxDuration = 5 * 60 * 1000; // 5 minutes
       const startTime = Date.now();
       const interval = 500; // 500ms
+      const isCancelled = () => scanPollCancelledRef.current
 
       const poll = async () => {
+        if (isCancelled()) return;
+
         try {
           const status = await AuditApiService.getQuickScanStatus(
             scanResponse.scan_session_id
           );
 
-          setScanProgress(status.progress_percentage || 0);
-          setCurrentActivity(status.current_activity || "Scanning...");
+          if (isCancelled()) return;
+
+          setScanProgress(status.progress_percentage ?? 0);
+          setCurrentActivity(status.current_activity ?? "Scanning...");
+
+          if (status.status === "CANCELLED") {
+            setIsScanning(false);
+            setIsCreatingProject(false);
+            setIsStoppingScan(false);
+            activeScanSessionIdRef.current = null;
+            setCurrentActivity("Scan cancelled");
+            return;
+          }
 
           if (status.status === "COMPLETED") {
+            if (isCancelled()) return;
+
             setIsScanning(false);
             setScanProgress(100);
             setCurrentActivity("Scan complete");
             
-            // Get final results
             const results = await AuditApiService.getQuickScanResults(
               scanResponse.scan_session_id
             );
+
+            if (isCancelled()) return;
             
             setScanResults(results);
-            persistDetectedAuditTypes(projectId, results);
-            const isWebSdk = !!results?.websdk_detected;
-            const hasAdobe = !!results?.adobe_beacons_detected || !!results?.launch_container_detected;
-            const hasAnyAnalytics = isWebSdk || hasAdobe || !!results?.tealium_detected;
-
-            const detectedTools = getDetectedTools(results);
-            const resolvedDetectedTools = detectedTools.count > 0
-              ? detectedTools.tools.map((tool) => tool.value).join(", ")
-              : "No analytics implemented";
-            // Multiple stacks: do not persist a "selected" tool until the user picks one in ScanResultStep.
-            if (detectedTools.count > 1) {
-              try {
-                await ProjectsApi.updateProject(projectId, {
-                  detectedTools: resolvedDetectedTools,
-                });
-              } catch (toolUpdateError) {
-                console.warn("Failed to persist detected analytics tools:", toolUpdateError);
-              }
-            } else {
-              const resolvedAnalyticsTool =
-                detectedTools.count === 1 && detectedTools.tools[0]?.value
-                  ? detectedTools.tools[0].value
-                  : "No analytics implemented";
-
-              const resolvedLower = resolvedAnalyticsTool.toLowerCase();
-              if (resolvedLower.includes("experience platform web sdk")) {
-                setDetectedAuditType("aep_websdk");
-                setSelectedAnalyticsType("aep_websdk");
-              } else if (
-                resolvedLower.includes("google tag manager") ||
-                resolvedLower === "google analytics"
-              ) {
-                setDetectedAuditType("gtm");
-                setSelectedAnalyticsType("adobe_analytics");
-              } else {
-                setDetectedAuditType(isWebSdk ? "aep_websdk" : "adobe_launch");
-                setSelectedAnalyticsType(isWebSdk ? "aep_websdk" : "adobe_analytics");
-              }
-
-              try {
-                await ProjectsApi.updateProject(projectId, {
-                  analyticsTool: resolvedAnalyticsTool,
-                  detectedTools: resolvedDetectedTools,
-                });
-                setCreatedProject((prev) =>
-                  prev
-                    ? {
-                        ...prev,
-                        analyticsTool: resolvedAnalyticsTool,
-                        detectedTools: resolvedDetectedTools,
-                      }
-                    : prev
-                );
-                setProjects((prev) =>
-                  prev.map((p) =>
-                    p.id === projectId
-                      ? { ...p, analyticsTool: resolvedAnalyticsTool, detectedTools: resolvedDetectedTools }
-                      : p
-                  )
-                );
-              } catch (toolUpdateError) {
-                console.warn("Failed to persist detected analytics tool:", toolUpdateError);
-              }
-            }
-
-            if (!hasAnyAnalytics) {
-              toast({
-                title: "No analytics detected",
-                description:
-                  "This site has no analytics implementation. You can continue with Design, but Audit/Download will stay disabled until analytics is implemented.",
-              });
-            }
-            setIsCreatingProject(false);
-            setContainerStep(2); // Move to Step 2 (Scan Results)
+            const outcome = await handleQuickScanCompleted(
+              {
+                projectId,
+                results,
+                toast,
+                handleDiagnoseConflict,
+                setDetectedAuditType,
+                setSelectedAnalyticsType,
+                setCreatedProject,
+                setProjects,
+                setIsCreatingProject,
+              },
+              scanUrl,
+              persistDetectedAuditTypes
+            );
+            if (outcome === "conflict") return;
+            setShowAuditDepthDialog(true);
             return;
           }
 
           if (status.status === "FAILED") {
-            setIsScanning(false);
-            setIsCreatingProject(false);
-            
-            // Check if it's a DNS/domain error (user input issue, not system error)
-            const errorMessage = status.error || "Scan failed";
-            const isDnsError = (
-              errorMessage.toLowerCase().includes('name not resolved') ||
-              errorMessage.toLowerCase().includes('err_name_not_resolved') ||
-              errorMessage.toLowerCase().includes('domain') && errorMessage.toLowerCase().includes('could not be found') ||
-              errorMessage.toLowerCase().includes('dns')
-            );
-            
-            if (isDnsError) {
-              // Handle DNS errors gracefully - show user-friendly message and reset form
-              toast({
-                title: "Domain Not Found",
-                description: errorMessage.includes("Domain") 
-                  ? errorMessage 
-                  : `The domain could not be found. Please check that the domain name is correct and exists.`,
-                variant: "default",
-              });
-              // Reset to step 1 so user can enter a correct domain
-              setContainerStep(1);
-              setDomainUrl("");
-              setCreatedProject(null);
-              setScanResults(null);
-              return;
-            }
-            
-            // For other errors, throw normally
+            if (isCancelled()) return;
+
+            const errorMessage = status.error ?? "Scan failed";
+            const failedOutcome = await handleQuickScanFailedStatus({
+              errorMessage,
+              toast,
+              abortDiagnoseScan,
+            });
+            if (failedOutcome === "handled") return;
             throw new Error(errorMessage);
           }
 
           if (Date.now() - startTime < maxDuration) {
-            setTimeout(poll, interval);
-          } else {
-            setIsScanning(false);
-            setIsCreatingProject(false);
-            throw new Error("Scan timeout");
-          }
-        } catch (error: any) {
-          setIsScanning(false);
-          setIsCreatingProject(false);
-          
-          const errorMessage = error?.message || "Failed to complete scan";
-          
-          // Handle "Scan session not found" error with a short warm-up window
-          if (
-            error instanceof ApiError &&
-            error.status === 404 &&
-            errorMessage.toLowerCase().includes("scan session not found")
-          ) {
-            // During the first few seconds after starting the scan, the backend
-            // may still be initializing the session (or a different worker may
-            // not yet see it). Treat early 404s as transient and keep polling.
-            const elapsed = Date.now() - startTime;
-            const warmupWindowMs = 10_000; // 10 seconds
-
-            if (elapsed < warmupWindowMs) {
-              console.warn(
-                "Scan session not found yet; treating as warm-up and continuing to poll."
-              );
-              setTimeout(poll, interval);
-              return;
+            if (!isCancelled()) {
+              scheduleScanPoll(() => {
+                void poll();
+              }, interval);
             }
+            return;
+          }
 
-            // After the warm-up window, treat 404 as an expired/missing session
-            console.warn(
-              "Scan session not found - treating as expired after warm-up window."
-            );
-            toast({
-              title: "Scan Session Expired",
-              description:
-                "The scan session is no longer available. Please try starting a new scan.",
-              variant: "default",
-            });
-            // Reset to step 1 so user can start a new scan
-            setContainerStep(1);
-            setDomainUrl("");
-            setCreatedProject(null);
-            setScanResults(null);
-            return;
-          }
-          
-          // Handle DNS/domain errors gracefully
-          const isDnsError = (
-            errorMessage.toLowerCase().includes('name not resolved') ||
-            errorMessage.toLowerCase().includes('err_name_not_resolved') ||
-            errorMessage.toLowerCase().includes('domain') && errorMessage.toLowerCase().includes('could not be found') ||
-            errorMessage.toLowerCase().includes('dns')
-          );
-          
-          if (isDnsError) {
-            toast({
-              title: "Domain Not Found",
-              description: errorMessage.includes("Domain") 
-                ? errorMessage 
-                : "The domain could not be found. Please check that the domain name is correct and exists.",
-              variant: "default",
-            });
-            // Reset to step 1 so user can enter a correct domain
-            setContainerStep(1);
-            setDomainUrl("");
-            setCreatedProject(null);
-            setScanResults(null);
-            return;
-          }
-          
-          console.error("Scan error:", error);
-          toast({
-            title: "Scan Error",
-            description: errorMessage,
-            variant: "destructive",
+          if (isCancelled()) return;
+          throw new Error("Scan timeout");
+        } catch (error: unknown) {
+          await handleQuickScanPollError({
+            error,
+            startTime,
+            interval,
+            toast,
+            abortDiagnoseScan,
+            scheduleScanPoll,
+            poll: () => {
+              void poll();
+            },
+            isCancelled,
           });
         }
       };
 
-      poll();
-    } catch (error: any) {
-      setIsScanning(false);
-      setIsCreatingProject(false);
+      void poll();
+    } catch (error: unknown) {
       console.error("Failed to start scan:", error);
+
+      const status = error instanceof ApiError ? error.status : 0;
+      const errorMessage =
+        error instanceof Error
+          ? error.message
+          : "Failed to start scan. Please try again.";
+
+      await abortDiagnoseScan();
+
+      if (status === 429) {
+        toast({
+          title: "Too many scans running",
+          description:
+            "Another Quick Scan is still finishing. Wait a few seconds, then try Diagnose again.",
+          variant: "destructive",
+        });
+        return;
+      }
+
       toast({
         title: "Error",
-        description: error?.message || "Failed to start scan. Please try again.",
+        description: errorMessage,
         variant: "destructive",
       });
     }
   };
-
-  // Handle Smart Scan completion (no longer used as separate step, but kept for compatibility)
-  const handleSmartScanComplete = useCallback((results: any) => {
-    setScanResults(results);
-    setContainerStep(2);
-  }, []);
-
-  const persistDetectedAuditTypes = useCallback((projectId: number, results: any) => {
-    if (!projectId) return;
-    try {
-      const detected: Array<"adobe_launch" | "aep_websdk" | "gtm"> = [];
-      const hasLaunch = !!results?.launch_container_detected || !!results?.js_objects?.hasSatellite;
-      const hasWebSdk = !!results?.websdk_detected || !!results?.js_objects?.hasAlloy;
-      const hasGtm = !!results?.gtm_detected || !!results?.js_objects?.hasDataLayer || !!results?.js_objects?.hasGoogleTagManager;
-
-      if (hasLaunch) detected.push("adobe_launch");
-      if (hasWebSdk) detected.push("aep_websdk");
-      if (hasGtm) detected.push("gtm");
-
-      if (detected.length === 0) return;
-
-      const storageKey = "detected_audit_types_by_project";
-      const existingRaw = localStorage.getItem(storageKey);
-      const existing = existingRaw ? JSON.parse(existingRaw) : {};
-      existing[String(projectId)] = Array.from(new Set(detected));
-      localStorage.setItem(storageKey, JSON.stringify(existing));
-      if (typeof window !== "undefined") {
-        window.dispatchEvent(new CustomEvent("detected_audit_types_updated")); // keep in sync with RecentProjectsSummary
-      }
-    } catch (err) {
-      console.warn("Could not persist detected audit types:", err);
-    }
-  }, []);
 
   /** Scan results in localStorage + project tool — drives Select Audit Depth / URL list platform options */
   const dashboardAuditDialogResolution = useMemo(() => {
@@ -819,11 +1039,55 @@ export default function Dashboard() {
       project_analytics_tool: createdProject.analyticsTool,
       project_detected_tools: createdProject.detectedTools,
     });
-  }, [createdProject, containerStep, scanResults]);
+  }, [createdProject, scanResults]);
+
+  const applySelectedAnalyticsTool = useCallback(
+    async (projectId: number, analyticsTool: string) => {
+      const trimmed = asString(analyticsTool);
+      if (!projectId || !trimmed) return;
+      try {
+        await persistProjectSelectedTool(projectId, trimmed);
+        setCreatedProject((prev) =>
+          prev?.id === projectId ? { ...prev, analyticsTool: trimmed } : prev
+        );
+        setProjects((prev) =>
+          prev.map((p) => (p.id === projectId ? { ...p, analyticsTool: trimmed } : p))
+        );
+      } catch (error) {
+        if (handleDiagnoseConflict(error)) {
+          throw error;
+        }
+        console.error("Failed to persist selected analytics tool:", error);
+        toast({
+          title: "Could not save selected tool",
+          description:
+            error instanceof Error
+              ? error.message
+              : "The selected analytics tool could not be saved to this project.",
+          variant: "destructive",
+        });
+        throw error;
+      }
+    },
+    [toast, handleDiagnoseConflict]
+  );
 
   /** Shared path for dashboard “Run audit” after depth (or non-admin default 25-page audit). */
   const runDashboardPresenceAudit = useCallback(
-    async (depth: string, auditType?: string): Promise<boolean> => {
+    async (
+      depth: string,
+      auditTypes: AuditType[],
+      interactionScope?: string[],
+      showInfrastructureIssues = false,
+      urls?: string[],
+      discoveryMode = resolveDiscoveryModeForApi(),
+      scanType?: string,
+      tierScope?: {
+        mode?: string
+        tierKeys?: string[]
+        byTier?: Record<string, string[]>
+      }
+    ): Promise<boolean> => {
       if (!createdProject) {
         toast({
           title: "Error",
@@ -833,36 +1097,42 @@ export default function Dashboard() {
         return false;
       }
 
-      const cleanDepth = String(depth).trim();
-      if (!cleanDepth) {
+      if (!auditTypes.length) {
         toast({
           title: "Error",
-          description: "Please select an audit depth.",
+          description: "Select at least one platform to audit.",
           variant: "destructive",
         });
         return false;
       }
 
-      const cleanAuditType =
-        auditType === "aep_websdk"
-          ? "aep_websdk"
-          : auditType === "gtm"
-            ? "gtm"
-            : "launch";
+      const cleanDepth =
+        depth === "manual_entry" ? "single" : asString(depth);
+      if (!cleanDepth) {
+        toast({
+          title: "Error",
+          description: "Please select a scan type.",
+          variant: "destructive",
+        });
+        return false;
+      }
 
       try {
-        let auditUrl = createdProject.url;
-        if (!auditUrl.startsWith("http://") && !auditUrl.startsWith("https://")) {
-          auditUrl = `https://${auditUrl}`;
-        }
+        const auditUrl = ensureScanUrl(createdProject.url);
 
-        const result = await AuditApiService.runAnalyticsPresenceAudit({
-          project_id: createdProject.id,
+        const start = await startAnalyticsPresenceAudit({
+          projectId: createdProject.id,
           url: auditUrl,
-          enable_proxy_rotation: true,
-          max_concurrent: 3,
-          audit_depth: cleanDepth,
-          audit_type: cleanAuditType,
+          urls,
+          auditDepth: cleanDepth,
+          auditTypes,
+          interactionScope,
+          interactionScopeMode: tierScope?.mode,
+          interactionScopeTierKeys: tierScope?.tierKeys,
+          interactionScopeByTier: tierScope?.byTier,
+          showInfrastructureIssues,
+          discoveryMode: resolveDiscoveryModeForApi(discoveryMode),
+          scanType,
         });
 
         toast({
@@ -870,20 +1140,34 @@ export default function Dashboard() {
           description: "Your audit has been started successfully. Redirecting...",
         });
 
-        if (result.audit_session_id) {
+        const primaryPlatform = start.platforms[0] ?? auditTypes[0];
+        if (start.primarySessionId) {
           saveActiveAuditSession({
-            auditSessionId: result.audit_session_id,
-            auditId: result.audit_id ?? null,
+            auditSessionId: start.primarySessionId,
+            auditId: start.primaryAuditId ?? null,
             projectId: createdProject.id,
             auditDepth: cleanDepth,
-            auditType: String(cleanAuditType),
+            auditType: primaryPlatform,
+            auditGroupId: start.auditGroupId,
+            sessions: sessionsToStoredPayload(start.sessions),
+            activePlatform: primaryPlatform,
+            interactionScope,
+            showInfrastructureIssues,
           });
         }
 
         setTimeout(() => {
-          const auditPageUrl = `/audit?fromNewTab=true&projectId=${createdProject.id}&auditId=${result.audit_id ?? ""}&auditSessionId=${result.audit_session_id ?? ""}&auditDepth=${encodeURIComponent(cleanDepth)}&auditType=${encodeURIComponent(cleanAuditType)}`;
-          navigate(auditPageUrl);
+          navigate(
+            buildMultiPlatformAuditPageUrl({
+              projectId: createdProject.id,
+              auditDepth: cleanDepth,
+              auditTypes,
+              start,
+              interactionScope,
+            })
+          );
         }, 500);
+        clearDiagnoseFlow();
         return true;
       } catch (error: unknown) {
         console.error("Failed to start audit:", error);
@@ -896,59 +1180,14 @@ export default function Dashboard() {
         return false;
       }
     },
-    [createdProject, navigate, toast],
+    [createdProject, navigate, toast, clearDiagnoseFlow],
   );
-
-  // Open audit depth dialog (single / 10 / 25 / …; admins also see 50 / 100 / all).
-  // Non-admins skip the dialog and start a 25-page audit using the detected platform.
-  const handleRunAudit = () => {
-    if (!createdProject) {
-      toast({
-        title: "Error",
-        description: "Project information is missing. Please try again.",
-        variant: "destructive",
-      });
-      return;
-    }
-
-    const resolvedType = dashboardAuditDialogResolution.alignedReAuditType;
-    setDetectedAuditType(resolvedType);
-    if (!isAdminUser) {
-      void runDashboardPresenceAudit("25", resolvedType);
-      return;
-    }
-    setShowAuditDepthDialog(true);
-  };
-
-  const handleOpenUrlListAudit = () => {
-    if (!createdProject) {
-      toast({
-        title: "Error",
-        description: "Project information is missing. Please try again.",
-        variant: "destructive",
-      });
-      return;
-    }
-    setDetectedAuditType(dashboardAuditDialogResolution.alignedReAuditType);
-    setShowUrlListAuditDialog(true);
-  };
-
-  const handleStartWithKpi = useCallback(() => {
-    if (!createdProject?.id) {
-      toast({
-        title: "Error",
-        description: "Project information is missing. Please try again.",
-        variant: "destructive",
-      });
-      return;
-    }
-    navigate(`/audit?projectId=${createdProject.id}`);
-  }, [createdProject, navigate, toast]);
 
   const handleUrlListAuditConfirm = async (
     urls: string[],
-    selectedAuditType?: "adobe_launch" | "aep_websdk" | "gtm",
-    selectedAuditDepth?: "single" | "10" | "25" | "50" | "100" | "all" | "entire"
+    selectedAuditTypes: AuditType[],
+    selectedAuditDepth?: "single" | "10" | "25" | "50" | "100" | "all" | "entire",
+    interactionScope?: string[]
   ) => {
     if (!createdProject) {
       toast({
@@ -968,32 +1207,34 @@ export default function Dashboard() {
       return;
     }
 
-    // Honor the dialog's selection when present; fall back to the auto-detected
-    // platform only when the dialog did not surface a choice.
-    const resolvedAuditType = selectedAuditType ?? detectedAuditType;
-    const cleanAuditType =
-      resolvedAuditType === "aep_websdk"
-        ? "aep_websdk"
-        : resolvedAuditType === "gtm"
-          ? "gtm"
-          : "launch";
+    const scope = (interactionScope && interactionScope.length > 0
+      ? interactionScope
+      : diagnosisInteractionScope
+    ).filter(Boolean)
+    if (scope.length === 0) {
+      toast({
+        title: "Select interactions",
+        description: "Choose at least one interaction type to diagnose before starting the audit.",
+        variant: "destructive",
+      });
+      return;
+    }
 
+    const resolvedAuditTypes =
+      selectedAuditTypes.length > 0 ? selectedAuditTypes : [detectedAuditType];
     const resolvedAuditDepth = selectedAuditDepth === "entire" ? "all" : (selectedAuditDepth ?? "single");
 
     try {
-      let auditUrl = createdProject.url;
-      if (!auditUrl.startsWith("http://") && !auditUrl.startsWith("https://")) {
-        auditUrl = `https://${auditUrl}`;
-      }
+      const auditUrl = ensureScanUrl(createdProject.url);
 
-      const result = await AuditApiService.runAnalyticsPresenceAudit({
-        project_id: createdProject.id,
+      const start = await startAnalyticsPresenceAudit({
+        projectId: createdProject.id,
         url: auditUrl,
         urls,
-        enable_proxy_rotation: true,
-        max_concurrent: 3,
-        audit_depth: resolvedAuditDepth,
-        audit_type: cleanAuditType,
+        auditDepth: resolvedAuditDepth,
+        auditTypes: resolvedAuditTypes,
+        interactionScope: scope,
+        showInfrastructureIssues: urlListFromWizard ? pendingWizardInfra : false,
       });
 
       toast({
@@ -1001,66 +1242,88 @@ export default function Dashboard() {
         description: `Started audit for ${urls.length} URL${urls.length > 1 ? "s" : ""}. Redirecting...`,
       });
 
-      if (result.audit_session_id) {
+      setUrlListFromWizard(false);
+
+      const primaryPlatform = start.platforms[0] ?? resolvedAuditTypes[0];
+      if (start.primarySessionId) {
         saveActiveAuditSession({
-          auditSessionId: result.audit_session_id,
-          auditId: result.audit_id ?? null,
+          auditSessionId: start.primarySessionId,
+          auditId: start.primaryAuditId ?? null,
           projectId: createdProject.id,
           auditDepth: resolvedAuditDepth,
-          auditType: String(cleanAuditType),
+          auditType: primaryPlatform,
+          auditGroupId: start.auditGroupId,
+          sessions: sessionsToStoredPayload(start.sessions),
+          activePlatform: primaryPlatform,
+          interactionScope: scope,
         });
       }
 
       setTimeout(() => {
-        const auditPageUrl = `/audit?fromNewTab=true&projectId=${createdProject.id}&auditId=${result.audit_id ?? ""}&auditSessionId=${result.audit_session_id ?? ""}&auditDepth=${encodeURIComponent(resolvedAuditDepth)}&auditType=${encodeURIComponent(cleanAuditType)}`;
-        navigate(auditPageUrl);
+        navigate(
+          buildMultiPlatformAuditPageUrl({
+            projectId: createdProject.id,
+            auditDepth: resolvedAuditDepth,
+            auditTypes: resolvedAuditTypes,
+            start,
+            interactionScope: scope,
+          })
+        );
       }, 500);
     } catch (error: any) {
       console.error("Failed to start URL list audit:", error);
       toast({
         title: "Error",
-        description: `Failed to start URL list audit: ${error?.message || "Unknown error"}. Please try again.`,
+        description: `Failed to start URL list audit: ${error?.message ?? "Unknown error"}. Please try again.`,
         variant: "destructive",
       });
     }
   };
 
   // Handle Audit Depth Confirm (Dialog -> Redirect)
-  const handleAuditDepthConfirm = async (depth: string, auditType?: string) => {
-    const ok = await runDashboardPresenceAudit(depth, auditType);
+  const handleAuditDepthConfirm = async (
+    payload: AuditDepthConfirmPayload
+  ): Promise<boolean> => {
+    markDiagnoseFlowCommitted();
+    if (createdProject) {
+      const analyticsTool = resolveProjectAnalyticsToolFromSelection({
+        selectedToolIds: payload.selectedToolIds,
+        auditType: payload.auditType,
+      });
+      if (analyticsTool) {
+        try {
+          await applySelectedAnalyticsTool(createdProject.id, analyticsTool);
+        } catch {
+          return false;
+        }
+      }
+    }
+
+    const auditTypes =
+      payload.auditTypes && payload.auditTypes.length > 0
+        ? payload.auditTypes
+        : [(payload.auditType as AuditType) || detectedAuditType];
+
+    const ok = await runDashboardPresenceAudit(
+      payload.depth,
+      auditTypes,
+      payload.interactionScope,
+      payload.showInfrastructureIssues,
+      payload.urls,
+      resolveDiscoveryModeForApi(payload.discoveryMode),
+      payload.scanType,
+      {
+        mode: payload.interactionScopeMode,
+        tierKeys: payload.interactionScopeTierKeys,
+        byTier: payload.interactionScopeByTier,
+      }
+    );
     if (ok) {
       setShowAuditDepthDialog(false);
     }
+    return ok;
   };
 
-  // Handle create new project button (Step 2 -> Reset to Step 1)
-  const handleCreateNewProject = () => {
-    setContainerStep(1);
-    setDomainUrl("");
-    setCreatedProject(null);
-    setScanResults(null);
-    setIsScanning(false);
-    setScanProgress(0);
-    setCurrentActivity("");
-    projectForm.reset();
-  };
-
-  // Helper function to get dynamic heading based on step
-  const getStepHeading = (step: typeof containerStep) => {
-    switch (step) {
-      case 1:
-        return {
-          title: "website onboarding",
-          description: "Enter your website details to begin with analytics detection",
-        };
-      case 2:
-        return { title: "Diagnostic Report" };
-      default:
-        return { title: "Project Setup", description: "" };
-    }
-  };
-
-  // Circular Progress Component
   const CircularProgress = ({ progress, size = 40 }: { progress: number; size?: number }) => {
     const radius = (size - 8) / 2;
     const circumference = 2 * Math.PI * radius;
@@ -1102,72 +1365,12 @@ export default function Dashboard() {
   // Memoize callbacks to prevent unnecessary re-renders
   const handleProjectCreated = useCallback(async () => {
     setIsCreateModalOpen(false);
-    const updatedProjects = await getProjects();
-    setProjects(updatedProjects);
-  }, []);
+    broadcastProjectListChange("PROJECT_CREATED");
+  }, [broadcastProjectListChange]);
 
   const refreshProjectsList = useCallback(async () => {
-    const updatedProjects = await getProjects();
-    setProjects(updatedProjects);
-  }, []);
-
-  // After refreshProjectsList: used by scan step for multi-tool pick or implicit Google stack resolution
-  const handleToolSelected = useCallback(async (toolValue: string) => {
-    if (!createdProject) return;
-
-    if (createdProject.analyticsTool === toolValue) {
-      return;
-    }
-
-    try {
-      await ProjectsApi.updateProject(createdProject.id, {
-        analyticsTool: toolValue
-      });
-
-      setCreatedProject({
-        ...createdProject,
-        analyticsTool: toolValue
-      });
-
-      setProjects(prevProjects =>
-        prevProjects.map(p =>
-          p.id === createdProject.id ? { ...p, analyticsTool: toolValue } : p
-        )
-      );
-
-      setTimeout(async () => {
-        await refreshProjectsList();
-      }, 500);
-    } catch (error: any) {
-      console.error("Failed to update project:", error);
-      await refreshProjectsList();
-      toast({
-        title: "Error",
-        description: error?.message || "Failed to update project. Please try again.",
-        variant: "destructive",
-      });
-      throw error;
-    }
-  }, [createdProject, toast, refreshProjectsList]);
-
-  const handleViewProject = useCallback(async (projectId: number) => {
-    setLoadingDetails(true);
-    setDetailsError(null);
-    try {
-      const projectDetails = await getProjectById(projectId);
-      if (projectDetails) {
-        setSelectedProject(projectDetails);
-        setIsDetailsModalOpen(true);
-      } else {
-        setDetailsError("Project not found.");
-      }
-    } catch (err) {
-      setDetailsError("Failed to load project details.");
-      console.error(err);
-    } finally {
-      setLoadingDetails(false);
-    }
-  }, []);
+    broadcastProjectListChange("PROJECT_CREATED");
+  }, [broadcastProjectListChange]);
 
   const handleDeleteProject = useCallback((id: number) => {
     setProjectToDelete(id);
@@ -1182,12 +1385,7 @@ export default function Dashboard() {
       
       // Update local state to remove the deleted project
       setProjects(prev => prev.filter(p => p.id !== projectToDelete));
-      
-      // Update dashboard counts immediately
-      setDashboardCounts(prev => ({
-        ...prev,
-        total_projects: Math.max(0, prev.total_projects - 1)
-      }));
+      broadcastProjectListChange("PROJECT_DELETED", projectToDelete);
       
       // Close all dialogs
       setShowDeleteConfirmation(false);
@@ -1210,13 +1408,7 @@ export default function Dashboard() {
         variant: "destructive",
       });
     }
-  }, [toast, projectToDelete]);
-
-  const handleGetStarted = useCallback(() => {
-    setIsWelcomeModalOpen(false);
-    enableTips();
-    localStorage.setItem("xelera:welcome_shown", "true");
-  }, [enableTips]);
+  }, [toast, projectToDelete, broadcastProjectListChange]);
 
   // Memoize project details content to avoid re-rendering
   const projectDetailsContent = useMemo(() => {
@@ -1257,7 +1449,7 @@ export default function Dashboard() {
             </div>
             <div>
               <p className="text-sm text-muted-foreground">Industry</p>
-              <p className="font-medium">{selectedProject.industry || "N/A"}</p>
+              <p className="font-medium">{selectedProject.industry ?? "N/A"}</p>
             </div>
             <div>
               <p className="text-sm text-muted-foreground">Stage</p>
@@ -1342,148 +1534,161 @@ export default function Dashboard() {
           </Card>
         )}
 
-        {/* Delete Button */}
-        <div className="flex justify-end gap-4">
-          <Button
-            variant="destructive"
-            onClick={() => handleDeleteProject(selectedProject.id)}
-          >
-            Delete Project
-          </Button>
-        </div>
+        {/* Delete Button — hidden for read-only viewers */}
+        {!isViewerRole(userRole) ? (
+          <div className="flex justify-end gap-4">
+            <Button
+              variant="destructive"
+              onClick={() => handleDeleteProject(selectedProject.id)}
+            >
+              Delete Project
+            </Button>
+          </div>
+        ) : null}
       </div>
       );
     }
     return null;
-  }, [loadingDetails, detailsError, selectedProject, handleDeleteProject]);
+  }, [loadingDetails, detailsError, selectedProject, handleDeleteProject, userRole]);
+
+  const userFirstName = getStoredUserFirstName();
 
   return (
-    <div className="flex-1 space-y-6 p-4 md:p-8 pt-6 overflow-x-hidden max-w-full">
-      {/* Bento Grid Layout */}
-      <div className="grid grid-cols-12 gap-6">
-        {/* Combined Container: Project Setup */}
-        <div className="col-span-12 rounded-lg border border-gray-200 bg-white relative transition-all duration-200 hover:border-primary/40 hover:border-t-[3px] hover:border-t-primary hover:shadow-card-hover hover:-translate-y-0.5">
-            {/* Project Setup Container - Dynamic */}
-            <div className="px-6 pb-6 pt-6">
-              {isProjectsLoading ? (
-                <div className="flex min-h-[220px] flex-col justify-center">
-                  <h2 className="text-2xl font-semibold mb-2">Loading Dashboard</h2>
-                  <p className="text-sm text-muted-foreground mb-6">
-                    Loading projects and dashboard details...
-                  </p>
-                  <div className="space-y-4">
-                    <div className="h-4 w-40 animate-pulse rounded bg-muted" />
-                    <div className="h-10 w-full animate-pulse rounded-md bg-muted" />
-                    <div className="h-10 w-36 animate-pulse rounded-md bg-muted" />
-                  </div>
-                </div>
-              ) : (
-                <>
-                  {/* Step 1: Enter URL Input - Always visible */}
-                  <div className="flex flex-col">
-                    <div className="flex items-end gap-2 mb-4">
-                      <span className="text-2xl font-bold tracking-tight leading-none">Welcome to</span>
-                      <div className="relative top-[1px] min-w-0">
-                        <TrueMeasureBrandLockup variant="welcome-inline" />
-                      </div>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-3 sm:gap-4">
-                      <div className="min-w-0 flex-1">
-                        <input
-                          id="domainUrl"
-                          name="domainUrl"
-                          type="text"
-                          placeholder="Enter URL"
-                          autoComplete="off"
-                          autoCapitalize="none"
-                          spellCheck={false}
-                          value={domainUrl}
-                          onChange={(e) => setDomainUrl(e.target.value)}
-                          disabled={isScanning || isCreatingProject}
-                          className="h-10 w-full box-border px-4 text-sm leading-none rounded-md border border-gray-400 bg-white shadow-sm hover:border-gray-500 focus:outline-none focus:ring-2 focus:ring-primary/25 focus:ring-offset-2 focus:border-primary disabled:bg-gray-50 disabled:cursor-not-allowed"
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter' && !isScanning && !isCreatingProject) {
-                              handleStartSmartScan();
-                            }
-                          }}
-                        />
-                      </div>
-                      <div className="flex shrink-0 items-center gap-3">
-                        {isScanning && (
-                          <CircularProgress progress={scanProgress} size={40} />
-                        )}
-                        <Button 
-                          onClick={handleStartSmartScan}
-                          disabled={!domainUrl.trim() || isCreatingProject || isScanning}
-                          className="h-10 shrink-0 px-6 text-sm leading-none rounded-md shadow-sm disabled:opacity-50 disabled:cursor-not-allowed"
-                        >
-                          {isCreatingProject ? "Diagnosing..." : isScanning ? "Scanning..." : "Diagnose"}
-                        </Button>
-                      </div>
-                    </div>
-                  </div>
+    <div className="flex h-full min-h-full flex-col overflow-x-hidden bg-white">
+      <div className="flex min-h-0 w-full flex-1 flex-col px-6 py-8 md:px-10 md:py-10">
+        {/* Centered diagnose content */}
+        <div className="flex flex-1 flex-col items-center justify-center text-center">
+          {!showAuditDepthDialog ? (
+            <div className="mb-8 flex w-full max-w-[420px] items-center justify-center">
+              <img
+                src="/welcome.png"
+                alt="Website diagnosis illustration"
+                className="h-auto w-full max-w-[340px] object-contain select-none sm:max-w-[380px]"
+                draggable={false}
+              />
+            </div>
+          ) : null}
 
-                  {/* Step 2: Scan Results - Shown below Step 1 when scan is complete */}
-                  {containerStep === 2 && scanResults && (
-                    <div className="flex flex-col mt-6">
-                      <div className="mb-4">
-                        <h2 className="text-2xl font-semibold mb-2">{getStepHeading(2).title}</h2>
-                        <p className="text-sm text-muted-foreground">
-                          {getStepHeading(2).description}
-                        </p>
-                      </div>
-                      <ScanResultStep 
-                        scanResults={scanResults}
-                        onRunAudit={handleRunAudit}
-                        onUrlListAudit={handleOpenUrlListAudit}
-                        hideUrlListAudit={isAdminUser}
-                        isAdminUser={isAdminUser}
-                        onStartWithKpi={handleStartWithKpi}
-                        analyticsImplementationType={
-                          scanResults?.websdk_detected ? "aep_websdk" : "adobe_analytics"
-                        }
-                        projectId={createdProject?.id}
-                        onToolSelected={handleToolSelected}
-                      />
-                    </div>
+          <div className="w-full max-w-[640px] space-y-3">
+            {isProjectsLoading ? (
+              <>
+                <div className="h-4 w-40 rounded bg-gray-200/80 animate-pulse" />
+                <div className="h-12 w-full max-w-md rounded bg-gray-200/80 animate-pulse" />
+                <div className="h-4 w-full max-w-sm rounded bg-gray-200/80 animate-pulse" />
+              </>
+            ) : (
+              <>
+                <p className="text-sm font-medium text-[#5F6368] sm:text-base">
+                  Welcome back,{" "}
+                  <span className="font-semibold text-primary">{userFirstName}</span>
+                </p>
+                <h2 className="text-[34px] font-bold leading-[1.15] tracking-tight text-[#202124] sm:text-[40px] lg:text-[44px]">
+                  {isViewerRole(userRole) ? (
+                    <>Website diagnostics overview</>
+                  ) : (
+                    <>
+                      What site should we{" "}
+                      <span className="text-primary">diagnose?</span>
+                    </>
                   )}
-                </>
-              )}
-
-        </div>
-        </div>
-
-        {/* Stats Section - Metrics Cards */}
-        {dashboardCounts.total_projects > 0 && (
-          <div className="col-span-12 rounded-lg border border-gray-200 bg-white relative transition-all duration-200 hover:border-primary/40 hover:border-t-[3px] hover:border-t-primary hover:shadow-card-hover hover:-translate-y-0.5">
-            <div className="px-6 pb-6 pt-6">
-              <Suspense fallback={<LoadingFallback />}>
-                <WelcomeCard 
-                  dashboardCounts={dashboardCounts}
-                  deployCount={deployCount}
-                  validatedCount={validatedCount}
-                  isLoading={isProjectCountsLoading || isValidatedCountLoading || isDeployCountLoading}
-                />
-              </Suspense>
-            </div>
+                </h2>
+                <p className="mx-auto max-w-[480px] text-center text-[15px] leading-relaxed text-[#6B7280] sm:text-base">
+                  Enter your website URL and we&apos;ll run a comprehensive health
+                  check to identify issues and opportunities.
+                </p>
+              </>
+            )}
           </div>
-        )}
 
-        {/* Recent Projects Summary — only after at least one project exists */}
-        {dashboardCounts.total_projects > 0 && (
-          <div className="col-span-12 min-w-0 rounded-lg border border-gray-200 bg-white relative transition-all duration-200 hover:border-primary/40 hover:border-t-[3px] hover:border-t-primary hover:shadow-card-hover hover:-translate-y-0.5">
-            <div className="min-w-0 px-6 pb-6 pt-6">
-              <Suspense fallback={<LoadingFallback />}>
-                <RecentProjectsSummary 
-                  projects={projects} 
-                  isLoading={isProjectsLoading}
-                  onViewProject={handleViewProject}
-                  isAdminUser={isAdminUser}
+          {/* URL diagnose bar — viewers are read-only */}
+          {!isViewerRole(userRole) ? (
+            <div className="mt-8 w-full max-w-[720px]">
+              <div className="flex h-14 w-full items-center gap-3 rounded-full border border-[#E8ECEF] bg-white py-1.5 pl-3 pr-1.5 text-left shadow-[0_8px_30px_rgba(25,135,84,0.12)] ring-1 ring-primary/10">
+                <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-primary-50 text-primary">
+                  <Globe className="h-4 w-4" strokeWidth={1.75} />
+                </span>
+                <input
+                  id="domainUrl"
+                  name="domainUrl"
+                  type="text"
+                  placeholder="https://www.example.com"
+                  autoComplete="off"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  value={domainUrl}
+                  onChange={(e) => setDomainUrl(e.target.value)}
+                  disabled={isScanning || isCreatingProject}
+                  className="min-w-0 flex-1 bg-transparent text-[15px] text-[#374151] placeholder:text-[#9AA0A6] focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !isScanning && !isCreatingProject) {
+                      handleStartSmartScan();
+                    }
+                  }}
                 />
-              </Suspense>
+                {isScanning && <CircularProgress progress={scanProgress} size={32} />}
+                {isScanning || isStoppingScan || isCreatingProject ? (
+                  <Button
+                    type="button"
+                    onClick={() => void handleStopQuickScan()}
+                    disabled={isStoppingScan}
+                    variant="destructive"
+                    className="h-11 shrink-0 gap-1.5 rounded-full px-6 text-sm font-semibold shadow-none"
+                    title="Stop Quick Scan"
+                  >
+                    <Square className="h-3.5 w-3.5 fill-current" strokeWidth={1.5} />
+                    {isStoppingScan ? "Stopping..." : "Stop"}
+                  </Button>
+                ) : (
+                  <Button
+                    onClick={handleStartSmartScan}
+                    disabled={!domainUrl.trim()}
+                    className="h-11 shrink-0 gap-1.5 rounded-full bg-primary px-6 text-sm font-semibold text-white shadow-none hover:bg-primary-600 disabled:opacity-50"
+                  >
+                    <Sparkles className="h-4 w-4" strokeWidth={1.5} />
+                    Diagnose Site
+                  </Button>
+                )}
+              </div>
+              {isScanning && currentActivity ? (
+                <p className="mt-3 text-center text-xs text-[#5F6368]">
+                  {currentActivity}
+                </p>
+              ) : null}
             </div>
-          </div>
-        )}
+          ) : null}
+
+          {showAuditDepthDialog && createdProject ? (
+            <div className="mt-10 w-full text-left">
+              <AuditDepthDialog
+                variant="inline"
+                open={showAuditDepthDialog}
+                onClose={() => {
+                  setShowAuditDepthDialog(false)
+                  handleDepthDialogClose()
+                }}
+                onConfirm={handleAuditDepthConfirm}
+                projectName={createdProject?.name}
+                projectId={createdProject?.id}
+                defaultAuditType={detectedAuditType}
+                allowedAuditTypes={[...dashboardAuditDialogResolution.resolvedAllowedTypes]}
+                detectedToolsRaw={createdProject?.detectedTools}
+                projectAnalyticsTool={createdProject?.analyticsTool}
+                initialInteractionScope={diagnosisInteractionScope}
+                startStep={1}
+                skipReviewStep
+                baseUrl={createdProject?.url || domainUrl}
+                allowAnyDomain={canAuditAnySiteUser}
+                maxManualUrls={100}
+                preselectDetectedTools
+              />
+            </div>
+          ) : null}
+        </div>
+
+        <p className="mt-auto flex items-center justify-center gap-1.5 pb-2 pt-8 text-center text-xs text-[#9AA0A6]">
+          <Lock className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+          We respect your privacy. Your data is secure and never shared.
+        </p>
       </div>
 
       {/* Hidden Create Project Modal */}
@@ -1506,28 +1711,6 @@ export default function Dashboard() {
             </DialogContent>
           </Dialog>
 
-      {/* Tip Card for Dashboard */}
-          <Suspense fallback={null}>
-          <TipCard
-            id="dashboard-create-project"
-            title="Create your first or next project with ease"
-            position="top-right"
-            showDontShowAgain={true}
-          >
-            <ul className="space-y-2">
-              <li>
-                Whether this is your first time or you're setting up a new site,
-                begin by entering a project name, selecting the platform you
-                use, and connecting your domain.
-              </li>
-              <li>
-                Once saved, your project will appear at the top of the list
-                below, ready for integration, tracking, and validation.
-              </li>
-            </ul>
-          </TipCard>
-          </Suspense>
-
       {/* Project Details Modal */}
       <Dialog open={isDetailsModalOpen} onOpenChange={setIsDetailsModalOpen}>
   <DialogContent className="sm:max-w-[900px] max-h-[90vh] overflow-y-auto">
@@ -1541,85 +1724,6 @@ export default function Dashboard() {
     {projectDetailsContent}
   </DialogContent>
 </Dialog>
-
-{/* Welcome Modal */}
-<Dialog open={isWelcomeModalOpen} onOpenChange={setIsWelcomeModalOpen}>
-        <DialogContent className="sm:max-w-[500px]">
-          <DialogHeader>
-            <DialogTitle className="flex items-center justify-between text-xl font-semibold">
-              <div className="flex items-end gap-2">
-                <span>Welcome to</span>
-                <TrueMeasureBrandLockup variant="welcome-inline" className="max-w-[min(100%,20rem)]" />
-              </div>
-            </DialogTitle>
-            <DialogDescription className="text-base text-muted-foreground mb-6">
-              Start by selecting or creating a project. Once your project is
-              ready, follow these 3 simple steps:
-            </DialogDescription>
-          </DialogHeader>
-
-          <div className="space-y-6 py-4">
-            {/* Step 1: Design */}
-            <div className="flex items-start space-x-3">
-              <div className="flex-shrink-0">
-                <div className="w-8 h-8 rounded-full bg-green-100 flex items-center justify-center">
-                  <CheckCircle className="w-5 h-5 text-green-600" />
-                </div>
-              </div>
-              <div className="flex-1">
-                <h3 className="font-semibold text-base text-gray-900 mb-1">
-                  Step 1: Design
-                </h3>
-                <p className="text-sm text-muted-foreground mb-2">
-                  Define your Goals and KPIs, then download the spec file.
-                </p>
-              </div>
-            </div>
-
-            {/* Step 2: Auto-Tag */}
-            <div className="flex items-start space-x-3">
-              <div className="flex-shrink-0">
-                <div className="w-8 h-8 rounded-full bg-blue-100 flex items-center justify-center">
-                  <Tag className="w-5 h-5 text-blue-600" />
-                </div>
-              </div>
-              <div className="flex-1">
-                <h3 className="font-semibold text-base text-gray-900 mb-1">
-                  Step 2: Deploys Initiated
-                </h3>
-                <p className="text-sm text-muted-foreground mb-2">
-                  Configure and generate tags automatically. <br />
-                  Integrate them into your website using the provided code.
-                </p>
-              </div>
-            </div>
-
-            {/* Step 3: Run Xrapper */}
-            <div className="flex items-start space-x-3">
-              <div className="flex-shrink-0">
-                <div className="w-8 h-8 rounded-full bg-purple-100 flex items-center justify-center">
-                  <Target className="w-5 h-5 text-purple-600" />
-                </div>
-              </div>
-              <div className="flex-1">
-                <h3 className="font-semibold text-base text-gray-900 mb-1">
-                  Step 3: Validates Performed
-                </h3>
-                <p className="text-sm text-muted-foreground mb-2">
-                  Validate your implementation with automated tag checks. <br />
-                  Monitor real-time results, fix any issues, and finalize your
-                  setup.
-                </p>
-              </div>
-            </div>
-          </div>
-
-          <DialogFooter>
-            <Button onClick={handleGetStarted}>Get Started</Button>
-            <Button onClick={handleGetStarted}>Don't Show Message Again</Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
 
 {/* Delete Confirmation Dialog */}
 <AlertDialog open={showDeleteConfirmation} onOpenChange={setShowDeleteConfirmation}>
@@ -1643,28 +1747,39 @@ export default function Dashboard() {
   </AlertDialogContent>
 </AlertDialog>
 
-      {/* Audit Depth Dialog */}
-      <AuditDepthDialog
-        open={showAuditDepthDialog}
-        onClose={() => setShowAuditDepthDialog(false)}
-        onConfirm={handleAuditDepthConfirm}
-        projectName={createdProject?.name}
-        defaultAuditType={detectedAuditType}
-        allowedAuditTypes={[...dashboardAuditDialogResolution.resolvedAllowedTypes]}
-      />
-
       <UrlListAuditDialog
         open={showUrlListAuditDialog}
-        onClose={() => setShowUrlListAuditDialog(false)}
+        onClose={() => {
+          setShowUrlListAuditDialog(false);
+          setUrlListFromWizard(false);
+        }}
         onConfirm={handleUrlListAuditConfirm}
         baseUrl={createdProject?.url || domainUrl}
         maxUrls={100}
-        allowAuditTypeSelection={dashboardAuditDialogResolution.resolvedAllowedTypes.length > 1}
+        allowAuditTypeSelection={
+          !urlListFromWizard && dashboardAuditDialogResolution.resolvedAllowedTypes.length > 1
+        }
         defaultAuditType={detectedAuditType}
         allowedAuditTypes={[...dashboardAuditDialogResolution.resolvedAllowedTypes]}
-        manualEntryOnly={!isAdminUser}
+        manualEntryOnly={urlListFromWizard || !canAuditAnySiteUser}
+        allowAnyDomain={canAuditAnySiteUser}
+        projectId={createdProject?.id}
+        interactionScope={diagnosisInteractionScope}
+        onInteractionScopeChange={setDiagnosisInteractionScope}
+        hideInteractionPicker={urlListFromWizard}
+        dialogTitle={urlListFromWizard ? "Manual URL entry" : "URL List Audit"}
+        auditTypeLabel={
+          urlListFromWizard
+            ? (() => {
+                if (detectedAuditType === "gtm") return "Google Tag Manager (GTM)"
+                if (detectedAuditType === "aep_websdk") return "AEP Web SDK"
+                return "Adobe Launch"
+              })()
+            : undefined
+        }
       />
 
+      {duplicateProjectDialog}
     </div>
   );
 }

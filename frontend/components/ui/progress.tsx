@@ -28,11 +28,12 @@ const Progress = React.forwardRef<
       className={cn(
         "h-full w-full flex-1 transition-all",
         indicatorClassName ??
-          ((value || 0) <= 50
-            ? "bg-success"
-            : (value || 0) <= 80
-              ? "bg-warning"
-              : "bg-danger")
+          (() => {
+            const v = value || 0
+            if (v <= 50) return "bg-success"
+            if (v <= 80) return "bg-warning"
+            return "bg-danger"
+          })()
       )}
       style={{ transform: `translateX(-${100 - (value || 0)}%)` }}
     />

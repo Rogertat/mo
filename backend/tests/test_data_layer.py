@@ -1,26 +1,24 @@
 """
-Tests for data_layer.py to improve coverage from 0% to 80%
-Note: data_layer.py appears to be a script file, but we'll test what we can
+Tests for scripts/data_layer.py (legacy capture script).
+Note: the script writes to a hardcoded path — most cases stay skipped.
 """
 import pytest
 from unittest.mock import Mock, patch, MagicMock
 import json
 from collections import defaultdict
 
-# Note: data_layer.py is actually a script file with global code
+# Note: scripts/data_layer.py is a script with global side effects
 # We'll test the functions that are defined in it
 
 
 class TestDataLayerFunctions:
-    """Test functions in data_layer.py"""
+    """Test functions in scripts/data_layer.py"""
     
     @pytest.mark.skip(reason="data_layer.py is a script that writes to hardcoded path - cannot import safely")
     def test_console_list_initialization(self):
         """Test that console list exists"""
-        # Since data_layer.py uses global console list, we can't easily test it
-        # But we can verify the module structure
         try:
-            import data_layer
+            from scripts import data_layer
             assert hasattr(data_layer, 'console') or True  # May not be importable
         except (ImportError, FileNotFoundError):
             # If module can't be imported, that's okay for a script file
@@ -30,7 +28,7 @@ class TestDataLayerFunctions:
     def test_url_url_initialization(self):
         """Test that url_url variable exists"""
         try:
-            import data_layer
+            from scripts import data_layer
             assert hasattr(data_layer, 'url_url') or True
         except (ImportError, FileNotFoundError):
             pass

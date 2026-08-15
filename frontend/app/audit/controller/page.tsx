@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useMemo, useState } from "react"
+import { useCallback, useEffect, useMemo, useState } from "react"
 import { useNavigate, useSearchParams } from "react-router-dom"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -8,102 +8,94 @@ import { Badge } from "@/components/ui/badge"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { useToast } from "@/components/ui/use-toast"
+import { ScanTypePicker } from "@/components/ui/scan-type-picker"
+import { AuditWizardInteractionPicker } from "@/components/ui/audit-wizard-interaction-picker"
 import { AuditApiService, AuditSchedule } from "@/lib/audit-api"
+import { asString } from "@/lib/as-string"
 import {
   resolveReAuditDialogTypesFromProject,
   scheduleAuditTypeSelectOptions,
 } from "@/lib/audit-reaudit-dialog-types"
+import { ensureAuditInteractionFiltersLoaded } from "@/lib/audit-interaction-filter-config"
+import { getActiveFilterKeysSync } from "@/lib/audit-interaction-filter-taxonomy"
+import {
+  SCAN_TYPE_DEEP,
+  SCAN_TYPE_PAGE,
+  SCAN_TYPE_TAG,
+  auditDepthForScanType,
+  scanTypeAutoSelectsInteractions,
+  scanTypeLabel,
+  type ScanType,
+} from "@/lib/scan-types"
+import {
+  SCHEDULE_PAGE_SCAN_MAX_URLS,
+  isScheduleRunning,
+  scheduleStatusLabel,
+} from "@/lib/schedule-ui"
+import { toBackendAuditType } from "@/lib/audit-platform-ids"
 import { CalendarDays, Clock, XCircle, CheckCircle, ArrowLeft } from "lucide-react"
+import { getStoredUserRole, isViewerRole } from "@/lib/user-roles"
 
 type ScheduleFilter = "all" | "active" | "inactive"
 
 function inferAuditTypeFromTool(toolRaw: string): "launch" | "aep_websdk" | "gtm" {
-  const tool = String(toolRaw || "").trim().toLowerCase()
+  const tool = asString(toolRaw).toLowerCase()
   if (tool.includes("google tag manager") || tool === "gtm") return "gtm"
   if (tool.includes("web sdk") || tool.includes("aep")) return "aep_websdk"
   return "launch"
 }
 
 function isNoAnalyticsTool(toolRaw: string): boolean {
-  return String(toolRaw || "").trim().toLowerCase().includes("no analytics")
+  return asString(toolRaw).toLowerCase().includes("no analytics")
 }
 
-function parseBackendDateTime(value?: string | null): Date | null {
-  if (!value) return null
-  // Backend may return timezone-naive ISO strings. Treat those as UTC
-  // so dashboard-selected schedule times are displayed consistently.
-  const hasTimezone = /(?:Z|[+-]\d{2}:\d{2})$/.test(value)
-  const normalized = hasTimezone ? value : `${value}Z`
-  const date = new Date(normalized)
-  if (Number.isNaN(date.getTime())) return null
-  return date
-}
+import { useRegionalTime } from "@/context/regional-time-context"
+import {
+  dateTimeLocalToUtcIso,
+  isPastRegionalDateTimeInput,
+  parseBackendUtcDate,
+} from "@/lib/regional-time"
 
-function formatControllerDateTime(value?: string | null): string {
-  if (!value) return "--"
-  const date = parseBackendDateTime(value)
-  if (!date) return "--"
-  return date.toLocaleString(undefined, {
-    year: "numeric",
-    month: "short",
-    day: "2-digit",
-    hour: "numeric",
-    minute: "2-digit",
-    hour12: true,
-  })
-}
-
-function nowLocalDateTimeInput(): string {
-  const now = new Date()
-  const local = new Date(now.getTime() - now.getTimezoneOffset() * 60000)
-  return local.toISOString().slice(0, 16)
-}
-
-function isPastDateTimeInput(value: string): boolean {
-  if (!value) return false
-  return new Date(value).getTime() < Date.now()
-}
-
-function getScheduleTimingLabel(schedule: AuditSchedule): string {
+function getScheduleTimingLabel(
+  schedule: AuditSchedule,
+  formatDateTime: (value?: string | null) => string,
+): string {
   if (schedule.schedule_type === "interval_days") {
-    return `Next run: ${formatControllerDateTime(schedule.next_run_at || schedule.run_at)}`
+    return `Next run: ${formatDateTime(schedule.next_run_at ?? schedule.run_at)}`
   }
   if (schedule.last_run_at) {
-    return `Ran at: ${formatControllerDateTime(schedule.last_run_at)}`
+    return `Ran at: ${formatDateTime(schedule.last_run_at)}`
   }
-  return `Scheduled at: ${formatControllerDateTime(schedule.run_at || schedule.next_run_at)}`
+  return `Scheduled at: ${formatDateTime(schedule.run_at ?? schedule.next_run_at)}`
 }
 
-function formatStatusLabel(schedule: AuditSchedule): string {
-  const normalized = String(schedule.last_status || "scheduled").trim().toLowerCase()
+function resolveAllInteractionKeys(): string[] {
+  return getActiveFilterKeysSync().map((item) => item.key)
+}
 
-  // If user stops a schedule, backend currently marks it inactive while last_status
-  // may still stay as "scheduled". Show a clearer status in UI.
-  if (!schedule.is_active && !schedule.last_run_at && normalized === "scheduled") {
-    return "Cancelled"
-  }
-
-  if (!normalized) return "Scheduled"
-  if (["running", "triggered", "manual_triggered"].includes(normalized)) return "Running"
-  return normalized.charAt(0).toUpperCase() + normalized.slice(1)
+function showsInteractionPicker(scanType: ScanType): boolean {
+  return scanType === SCAN_TYPE_PAGE
 }
 
 export default function AuditControllerPage() {
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
   const { toast } = useToast()
+  const { formatDateTime, nowDateTimeInput, ianaTimeZone } = useRegionalTime()
 
-  const projectId = Number(searchParams.get("projectId") || "0")
-  const projectName = searchParams.get("projectName") || "Project"
-  const initialTargetUrl = searchParams.get("targetUrl") || ""
-  const analyticsTool = searchParams.get("analyticsTool") || ""
+  const projectId = Number(searchParams.get("projectId") ?? "0")
+  const projectName = searchParams.get("projectName") ?? "Project"
+  const initialTargetUrl = searchParams.get("targetUrl") ?? ""
+  const analyticsTool = searchParams.get("analyticsTool") ?? ""
   const noAnalytics = isNoAnalyticsTool(analyticsTool)
 
-  const [targetUrl, setTargetUrl] = useState<string>(initialTargetUrl)
+  const [targetUrl] = useState<string>(initialTargetUrl)
   const [scheduleType, setScheduleType] = useState<"once" | "interval_days">("once")
   const [runAt, setRunAt] = useState<string>("")
   const [intervalDays, setIntervalDays] = useState<number>(7)
   const [auditType, setAuditType] = useState<string>(inferAuditTypeFromTool(analyticsTool))
+  const [scanType, setScanType] = useState<ScanType>(SCAN_TYPE_PAGE)
+  const [interactionScope, setInteractionScope] = useState<string[]>([])
   const [targetUrlsText, setTargetUrlsText] = useState<string>("")
   const [hasEditedTargetUrls, setHasEditedTargetUrls] = useState<boolean>(false)
   const [runAtError, setRunAtError] = useState<string>("")
@@ -111,12 +103,13 @@ export default function AuditControllerPage() {
   const [schedules, setSchedules] = useState<AuditSchedule[]>([])
   const [summarySchedules, setSummarySchedules] = useState<AuditSchedule[]>([])
   const [page, setPage] = useState<number>(1)
-  const [pageSize] = useState<number>(5)
+  const [pageSize] = useState<number>(10)
   const [totalPages, setTotalPages] = useState<number>(1)
   const [totalCount, setTotalCount] = useState<number>(0)
   const [isLoading, setIsLoading] = useState<boolean>(false)
   const [isSaving, setIsSaving] = useState<boolean>(false)
   const [detectedTypesRevision, setDetectedTypesRevision] = useState(0)
+  const [runningNowScheduleId, setRunningNowScheduleId] = useState<number | null>(null)
 
   const invalidProject = !Number.isFinite(projectId) || projectId <= 0
 
@@ -145,22 +138,53 @@ export default function AuditControllerPage() {
     }
   }, [scheduleAuditTypeOptions, auditType])
 
-  const disableCreate = useMemo(() => noAnalytics || invalidProject || isSaving, [noAnalytics, invalidProject, isSaving])
+  // Approval gate: schedules mutate audit behavior — read-only viewers can
+  // look but never create/run/stop (the backend 403s anyway; this keeps the
+  // UI honest instead of surfacing "try again" errors).
+  const isViewerUser = isViewerRole(getStoredUserRole())
+  const disableCreate = useMemo(
+    () => isViewerUser || noAnalytics || invalidProject || isSaving,
+    [isViewerUser, noAnalytics, invalidProject, isSaving]
+  )
 
   const withUrlScheme = (value: string): string => {
-    const trimmed = String(value || "").trim()
+    const trimmed = asString(value)
     if (!trimmed) return ""
     return trimmed.startsWith("http://") || trimmed.startsWith("https://") ? trimmed : `https://${trimmed}`
   }
 
-  const parseTargetUrls = (): string[] => {
+  const parseTargetUrls = (maxUrls: number = SCHEDULE_PAGE_SCAN_MAX_URLS): string[] => {
     const parsed = targetUrlsText
       .split(/[\n,]/)
       .map((u) => u.trim())
       .filter(Boolean)
       .map(withUrlScheme)
-    return Array.from(new Set(parsed)).slice(0, 25)
+    return Array.from(new Set(parsed)).slice(0, maxUrls)
   }
+
+  const applyScanTypeChange = useCallback((next: ScanType) => {
+    setScanType(next)
+    if (next === SCAN_TYPE_TAG) {
+      setInteractionScope([])
+      return
+    }
+    if (scanTypeAutoSelectsInteractions(next) || next === SCAN_TYPE_DEEP) {
+      void ensureAuditInteractionFiltersLoaded().then(() => {
+        setInteractionScope(resolveAllInteractionKeys())
+      })
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!showsInteractionPicker(scanType)) return
+    void ensureAuditInteractionFiltersLoaded().then(() => {
+      setInteractionScope((prev) => (prev.length > 0 ? prev : resolveAllInteractionKeys()))
+    })
+  }, [scanType])
+
+  const handleInteractionScopeChange = useCallback((next: string[]) => {
+    setInteractionScope(next)
+  }, [])
 
   const matchesTargetDomain = (urlValue: string): boolean => {
     try {
@@ -175,16 +199,16 @@ export default function AuditControllerPage() {
   const loadSchedules = async (nextPage: number = page, filter: ScheduleFilter = scheduleFilter) => {
     if (invalidProject) return
     const response = await AuditApiService.getProjectAuditSchedules(projectId, true, nextPage, pageSize, filter)
-    setSchedules(response.schedules || [])
+    setSchedules(response.schedules ?? [])
     setPage(response.page || nextPage)
     setTotalPages(response.total_pages || 1)
-    setTotalCount(response.count || 0)
+    setTotalCount(response.count ?? 0)
   }
 
   const loadScheduleSummary = async () => {
     if (invalidProject) return
     const response = await AuditApiService.getProjectAuditSchedules(projectId, true, 1, 200, "all")
-    setSummarySchedules(response.schedules || [])
+    setSummarySchedules(response.schedules ?? [])
   }
 
   useEffect(() => {
@@ -219,13 +243,13 @@ export default function AuditControllerPage() {
     const applyAutoFill = async () => {
       // Priority 1: Latest schedule with URL list.
       const latestScheduleWithUrlList = [...summarySchedules]
-        .sort((a, b) => Number(b.id || 0) - Number(a.id || 0))
+        .sort((a, b) => Number(b.id ?? 0) - Number(a.id ?? 0))
         .find((schedule) => Array.isArray(schedule.target_urls) && schedule.target_urls.length > 0)
 
       if (latestScheduleWithUrlList && Array.isArray(latestScheduleWithUrlList.target_urls)) {
         const normalized = Array.from(
-          new Set(latestScheduleWithUrlList.target_urls.map((u) => withUrlScheme(String(u || "").trim())).filter(Boolean))
-        ).slice(0, 25)
+          new Set(latestScheduleWithUrlList.target_urls.map((u) => withUrlScheme(asString(u))).filter(Boolean))
+        ).slice(0, SCHEDULE_PAGE_SCAN_MAX_URLS)
         if (!isCancelled && normalized.length > 0) {
           setTargetUrlsText(normalized.join("\n"))
           return
@@ -244,8 +268,8 @@ export default function AuditControllerPage() {
             ? (latestAudit as any).technical_details.requested_urls
             : []
           const requestedUrls = Array.from(
-            new Set(requestedUrlsRaw.map((u: unknown) => withUrlScheme(String(u || "").trim())).filter(Boolean))
-          ).slice(0, 25)
+            new Set(requestedUrlsRaw.map((u: unknown) => withUrlScheme(asString(u))).filter(Boolean))
+          ).slice(0, SCHEDULE_PAGE_SCAN_MAX_URLS)
           if (!isCancelled && requestedUrls.length > 0) {
             setTargetUrlsText(requestedUrls.join("\n"))
             return
@@ -281,16 +305,14 @@ export default function AuditControllerPage() {
       toast({ title: "Target URL required", description: "Please provide a target URL.", variant: "destructive" })
       return
     }
-    const parsedTargetUrls = parseTargetUrls()
-    if (parsedTargetUrls.length === 0) {
-      toast({ title: "URL list required", description: "Please provide at least one URL to audit.", variant: "destructive" })
+    if (!auditType) {
+      toast({ title: "Tool required", description: "Select a platform for the scheduled audit.", variant: "destructive" })
       return
     }
-    const invalidDomainUrl = parsedTargetUrls.find((u) => !matchesTargetDomain(u))
-    if (invalidDomainUrl) {
+    if (showsInteractionPicker(scanType) && interactionScope.length === 0) {
       toast({
-        title: "Invalid URL domain",
-        description: "All URLs must belong to the same project domain.",
+        title: "Interactions required",
+        description: "Select at least one interaction for Page Scan.",
         variant: "destructive",
       })
       return
@@ -299,7 +321,7 @@ export default function AuditControllerPage() {
       toast({ title: "Date and time required", description: "Please choose date and time for a one-time schedule.", variant: "destructive" })
       return
     }
-    if (runAt && isPastDateTimeInput(runAt)) {
+    if (runAt && isPastRegionalDateTimeInput(runAt, ianaTimeZone)) {
       setRunAtError("Past time is not allowed.")
       toast({ title: "Invalid date/time", description: "Schedule time cannot be in the past.", variant: "destructive" })
       return
@@ -311,19 +333,73 @@ export default function AuditControllerPage() {
 
     try {
       setIsSaving(true)
+      let scopeToSend: string[] | undefined
+      if (scanType === SCAN_TYPE_TAG) {
+        scopeToSend = undefined
+      } else if (scanTypeAutoSelectsInteractions(scanType) || scanType === SCAN_TYPE_DEEP) {
+        await ensureAuditInteractionFiltersLoaded()
+        scopeToSend = resolveAllInteractionKeys()
+      } else {
+        scopeToSend = interactionScope
+      }
+
+      const entryUrl = withUrlScheme(targetUrl.trim())
+      let targetUrls: string[] = [entryUrl]
+      let auditDepth = auditDepthForScanType(scanType, "single")
+
+      if (scanType === SCAN_TYPE_PAGE) {
+        const parsedTargetUrls = parseTargetUrls(SCHEDULE_PAGE_SCAN_MAX_URLS)
+        if (parsedTargetUrls.length === 0) {
+          toast({
+            title: "URL list required",
+            description: "Please provide at least one URL to audit.",
+            variant: "destructive",
+          })
+          setIsSaving(false)
+          return
+        }
+        const invalidDomainUrl = parsedTargetUrls.find((u) => !matchesTargetDomain(u))
+        if (invalidDomainUrl) {
+          toast({
+            title: "Invalid URL domain",
+            description: "All URLs must belong to the same project domain.",
+            variant: "destructive",
+          })
+          setIsSaving(false)
+          return
+        }
+        targetUrls = parsedTargetUrls
+        // Explicit URL list + page scan: depth single (same as Schedule page / wizard).
+        auditDepth = "single"
+      }
+
       await AuditApiService.createAuditSchedule({
         project_id: projectId,
-        target_url: targetUrl.trim(),
-        target_urls: parsedTargetUrls,
-        audit_type: auditType,
-        audit_depth: "single",
+        target_url: targetUrls[0] || entryUrl,
+        target_urls: targetUrls,
+        // Canonical backend id (gtm | launch | aep_websdk) — never UI adobe_launch.
+        audit_type: toBackendAuditType(auditType),
+        audit_depth: auditDepth,
+        scan_type: scanType,
+        interaction_scope: scopeToSend?.length ? scopeToSend : undefined,
         schedule_type: scheduleType,
-        run_at: runAt ? new Date(runAt).toISOString() : undefined,
+        run_at: (() => {
+          if (scheduleType === "once") {
+            return dateTimeLocalToUtcIso(runAt, ianaTimeZone) ?? undefined
+          }
+          if (runAt) {
+            return dateTimeLocalToUtcIso(runAt, ianaTimeZone) ?? undefined
+          }
+          return undefined
+        })(),
         interval_days: scheduleType === "interval_days" ? intervalDays : undefined,
       })
       await loadSchedules(1, scheduleFilter)
       await loadScheduleSummary()
-      toast({ title: "Schedule created", description: "Audit controller schedule created successfully." })
+      toast({
+        title: "Schedule created",
+        description: "When it runs, the audit uses the same Page/Deep/Tag path as the Schedule page.",
+      })
     } catch (error) {
       console.error("Error creating audit schedule:", error)
       toast({ title: "Failed to create schedule", description: "Please check the form and try again.", variant: "destructive" })
@@ -333,6 +409,8 @@ export default function AuditControllerPage() {
   }
 
   const handleRunScheduleNow = async (schedule: AuditSchedule) => {
+    if (runningNowScheduleId === schedule.id) return
+    setRunningNowScheduleId(schedule.id)
     try {
       await AuditApiService.runAuditScheduleNow(schedule.id)
       await loadSchedules(page, scheduleFilter)
@@ -341,6 +419,8 @@ export default function AuditControllerPage() {
     } catch (error) {
       console.error("Error triggering scheduled audit:", error)
       toast({ title: "Failed to trigger scheduled audit", description: "Please try again.", variant: "destructive" })
+    } finally {
+      setRunningNowScheduleId(null)
     }
   }
 
@@ -381,16 +461,16 @@ export default function AuditControllerPage() {
     if (!schedule.is_active) return false
     const nextRun = schedule.next_run_at || schedule.run_at
     if (!nextRun) return false
-    const timestamp = parseBackendDateTime(nextRun)?.getTime() ?? Number.NaN
+    const timestamp = parseBackendUtcDate(nextRun)?.getTime() ?? Number.NaN
     return Number.isFinite(timestamp) && timestamp >= Date.now()
   }).length
   const completedScheduleCount = summarySchedules.filter((schedule) => {
     if (schedule.last_run_at) return true
-    const lastStatus = String(schedule.last_status || "").toLowerCase()
+    const lastStatus = asString(schedule.last_status).toLowerCase()
     return ["triggered", "manual_triggered", "completed"].includes(lastStatus)
   }).length
   const cancelledScheduleCount = summarySchedules.filter((schedule) => {
-    const lastStatus = String(schedule.last_status || "").toLowerCase()
+    const lastStatus = asString(schedule.last_status).toLowerCase()
     return (
       lastStatus === "cancelled" ||
       lastStatus === "stopped" ||
@@ -463,6 +543,24 @@ export default function AuditControllerPage() {
           </div>
           <div className="p-4 space-y-4">
             <p className="text-sm font-semibold text-gray-900">Create Schedule</p>
+            <ScanTypePicker value={scanType} onChange={applyScanTypeChange} required />
+            {showsInteractionPicker(scanType) && (
+              <div className="space-y-2">
+                <div>
+                  <label className="text-sm font-medium">
+                    Interactions <span className="text-red-500">*</span>
+                  </label>
+                  <p className="text-xs text-muted-foreground">
+                    Choose which interactions to validate on the scheduled run.
+                  </p>
+                </div>
+                <AuditWizardInteractionPicker
+                  value={interactionScope}
+                  onChange={handleInteractionScopeChange}
+                  auditType={auditType}
+                />
+              </div>
+            )}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             <div className="space-y-1">
               <label className="text-sm font-medium">Target URL</label>
@@ -482,26 +580,32 @@ export default function AuditControllerPage() {
               </select>
             </div>
             <div className="space-y-1">
-              <label className="text-sm font-medium">Date & Time</label>
+              <label className="text-sm font-medium">
+                {scheduleType === "once" ? "Date & Time" : "First run (optional)"}
+              </label>
               <Input
                 type="datetime-local"
                 value={runAt}
                 onChange={(e) => {
                   const next = e.target.value
-                  if (next && isPastDateTimeInput(next)) {
+                  if (next && isPastRegionalDateTimeInput(next, ianaTimeZone)) {
                     setRunAtError("Past time is not allowed.")
                     return
                   }
                   setRunAtError("")
                   setRunAt(next)
                 }}
-                min={nowLocalDateTimeInput()}
+                min={nowDateTimeInput()}
                 className={runAtError ? "border-red-500 focus-visible:ring-red-500" : ""}
               />
               {runAtError ? (
                 <p className="text-xs text-red-600">{runAtError}</p>
               ) : (
-                <p className="text-xs text-muted-foreground">Only current/future date-time can be selected.</p>
+                <p className="text-xs text-muted-foreground">
+                  {scheduleType === "once"
+                    ? "Only current/future date-time can be selected."
+                    : "Leave empty to start on the next scheduler sweep."}
+                </p>
               )}
             </div>
             <div className="space-y-1">
@@ -522,18 +626,34 @@ export default function AuditControllerPage() {
                 ))}
               </select>
             </div>
-            <div className="space-y-1 md:col-span-2">
-              <label className="text-sm font-medium">URL Audit List (max 25)</label>
-              <textarea
-                className="w-full min-h-[90px] rounded-md border border-input bg-muted px-3 py-2 text-sm text-muted-foreground cursor-not-allowed"
-                value={targetUrlsText}
-                readOnly
-                placeholder={`https://example.com/page-1\nhttps://example.com/page-2`}
-              />
-              <p className="text-xs text-muted-foreground">
-                Auto-filled from latest audited/scheduled URLs. Current count: {parseTargetUrls().length}/25
-              </p>
-            </div>
+            {scanType === SCAN_TYPE_PAGE ? (
+              <div className="space-y-1 md:col-span-2">
+                <label className="text-sm font-medium">
+                  Pages to include (max {SCHEDULE_PAGE_SCAN_MAX_URLS})
+                </label>
+                <textarea
+                  className="w-full min-h-[90px] rounded-md border border-input bg-background px-3 py-2 text-sm"
+                  value={targetUrlsText}
+                  onChange={(e) => {
+                    setHasEditedTargetUrls(true)
+                    setTargetUrlsText(e.target.value)
+                  }}
+                  placeholder={`https://example.com/page-1\nhttps://example.com/page-2`}
+                />
+                <p className="text-xs text-muted-foreground">
+                  Same as Schedule Page Scan — selected pages only (no site-wide crawl). Current
+                  count: {parseTargetUrls().length}/{SCHEDULE_PAGE_SCAN_MAX_URLS}
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-1 md:col-span-2">
+                <p className="text-xs text-muted-foreground rounded-md border border-blue-200 bg-blue-50 p-2.5 text-blue-900">
+                  {scanType === SCAN_TYPE_DEEP
+                    ? "Deep Scan uses the target URL as entry and discovers the site inventory (same as Schedule page)."
+                    : "Tag Scan audits tag configuration from the target URL (same as Schedule page)."}
+                </p>
+              </div>
+            )}
           </div>
 
           <div className="flex justify-end gap-2">
@@ -563,31 +683,41 @@ export default function AuditControllerPage() {
             <Table>
               <TableHeader>
                 <TableRow>
-                  <TableHead>Schedule Type</TableHead>
+                  <TableHead>Scan</TableHead>
                   <TableHead>Timing</TableHead>
                   <TableHead>Status</TableHead>
                   <TableHead className="text-right">Actions</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {isLoading ? (
+                {isLoading && (
                   <TableRow>
                     <TableCell colSpan={4} className="text-sm text-muted-foreground">
                       Loading schedules...
                     </TableCell>
                   </TableRow>
-                ) : schedules.length > 0 ? (
-                  schedules.map((schedule) => (
-                    (() => {
-                      const normalizedStatus = String(schedule.last_status || "").trim().toLowerCase()
-                      const isScheduleRunning = ["running", "triggered", "manual_triggered"].includes(normalizedStatus)
+                )}
+                {!isLoading && schedules.length > 0 &&
+                  schedules.map((schedule) => {
+                      const running = isScheduleRunning(schedule)
+                      let viewerStatusLabel = "Inactive"
+                      if (running) viewerStatusLabel = "Running"
+                      else if (schedule.is_active) viewerStatusLabel = "Active"
                       return (
                     <TableRow key={schedule.id}>
                       <TableCell className="font-medium text-xs">
-                        {schedule.schedule_type === "interval_days" ? `Every ${schedule.interval_days} day(s)` : "One-time schedule"}
+                        <div>{scanTypeLabel(schedule.scan_type ?? "page_scan")}</div>
+                        <div className="text-[11px] text-muted-foreground uppercase">
+                          {schedule.audit_type}
+                        </div>
+                        <div className="text-[11px] text-muted-foreground mt-0.5">
+                          {schedule.schedule_type === "interval_days"
+                            ? `Every ${schedule.interval_days} day(s)`
+                            : "One-time"}
+                        </div>
                       </TableCell>
                       <TableCell className="text-xs text-muted-foreground">
-                        <div>{getScheduleTimingLabel(schedule)}</div>
+                        <div>{getScheduleTimingLabel(schedule, formatDateTime)}</div>
                         {Array.isArray(schedule.target_urls) && schedule.target_urls.length > 0 && (
                           <div className="mt-1 space-y-0.5">
                             {schedule.target_urls.slice(0, 3).map((url, index) => (
@@ -603,10 +733,18 @@ export default function AuditControllerPage() {
                           </div>
                         )}
                       </TableCell>
-                      <TableCell className="text-xs">{formatStatusLabel(schedule)}</TableCell>
+                      <TableCell className="text-xs">{scheduleStatusLabel(schedule)}</TableCell>
                       <TableCell>
                         <div className="flex justify-end gap-1">
-                          {isScheduleRunning ? (
+                          {isViewerUser && (
+                            <span
+                              className="text-xs text-muted-foreground"
+                              title="Viewers have read-only access"
+                            >
+                              {viewerStatusLabel}
+                            </span>
+                          )}
+                          {!isViewerUser && running && (
                             <>
                               <Button size="sm" variant="outline" disabled>
                                 Running
@@ -615,29 +753,31 @@ export default function AuditControllerPage() {
                                 Stop
                               </Button>
                             </>
-                          ) : schedule.is_active ? (
+                          )}
+                          {!isViewerUser && !running && schedule.is_active && (
                             <>
                               <Button
                                 size="sm"
                                 variant="outline"
+                                disabled={runningNowScheduleId === schedule.id}
                                 onClick={() => handleRunScheduleNow(schedule)}
                               >
-                                Run now
+                                {runningNowScheduleId === schedule.id ? "Starting..." : "Run now"}
                               </Button>
                               <Button size="sm" variant="destructive" onClick={() => handleStopSchedule(schedule)}>
                                 Stop
                               </Button>
                             </>
-                          ) : (
+                          )}
+                          {!isViewerUser && !running && !schedule.is_active && (
                             <Badge variant="secondary">Inactive</Badge>
                           )}
                         </div>
                       </TableCell>
                     </TableRow>
                       )
-                    })()
-                  ))
-                ) : (
+                  })}
+                {!isLoading && schedules.length === 0 && (
                   <TableRow>
                     <TableCell colSpan={4} className="text-sm text-muted-foreground">
                       No schedules configured.

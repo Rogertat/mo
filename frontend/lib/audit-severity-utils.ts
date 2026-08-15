@@ -6,10 +6,10 @@ export function getDarkSeverityForCategory(
   category: string | undefined,
   status: string | undefined
 ): AuditSeverityLabel {
-  const normalizedStatus = String(status || "").toUpperCase()
+  const normalizedStatus = String(status ?? "").toUpperCase()
   if (normalizedStatus !== "FAIL" && normalizedStatus !== "WARN" && normalizedStatus !== "ORPHAN") return "NA"
 
-  const normalizedCategory = String(category || "").trim().toLowerCase()
+  const normalizedCategory = String(category ?? "").trim().toLowerCase()
   if (
     normalizedCategory === "tag presence audit" ||
     normalizedCategory === "library validation" ||
@@ -22,7 +22,8 @@ export function getDarkSeverityForCategory(
     normalizedCategory === "error detection" ||
     normalizedCategory === "form & engagement tracking audit" ||
     normalizedCategory === "internal search audit" ||
-    normalizedCategory === "tag firing behavior"
+    normalizedCategory === "tag firing behavior" ||
+    normalizedCategory === "tracking stability audit"
   ) {
     return "Medium"
   }

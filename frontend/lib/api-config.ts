@@ -1,3 +1,6 @@
+import { clearAuthSession, getAuthToken } from "./auth"
+import { stripTrailingSlashes } from "./safe-string"
+
 // API configuration and base URL with environment-specific settings
 type Environment = 'local' | 'development' | 'test' | 'production';
 
@@ -19,9 +22,9 @@ const getRuntimeApiUrl = (): string | undefined => {
 
 /** Normalize to `https://host/api` (no trailing slash). Handles `host/`, `host/api/`, etc. */
 export function normalizeApiBaseUrl(raw: string): string {
-  let url = String(raw || '').trim();
+  let url = String(raw ?? "").trim();
   if (!url) return '/api';
-  url = url.replace(/\/+$/, '');
+    url = stripTrailingSlashes(url)
   if (!url.endsWith('/api')) {
     url = `${url}/api`;
   }
@@ -32,6 +35,13 @@ export function normalizeApiBaseUrl(raw: string): string {
 export function normalizePythonApiRoot(apiBase: string): string {
   return normalizeApiBaseUrl(apiBase).replace(/\/api$/, '');
 }
+
+/** Per-operation timeouts — remote DB can exceed the default 10s client limit. */
+export const API_TIMEOUT_PROFILES = {
+  default: 10_000,
+  projectRead: 60_000,
+  projectWrite: 45_000,
+} as const;
 
 /** Join API base (`.../api`) with a path segment (`/projects` or `/public/...`). */
 export function joinApiPath(apiBase: string, path: string): string {
@@ -147,7 +157,9 @@ const getBaseUrl = (): string => resolveApiBaseUrl();
 const getPythonApiUrl = (): string => {
   const pythonRoot = normalizePythonApiRoot(getBaseUrl());
   if (typeof window !== 'undefined' && import.meta.env.DEV && import.meta.env.VITE_DEBUG_API) {
-    const source = getRuntimeApiUrl() ? 'env.js' : import.meta.env.VITE_API_URL ? 'VITE_API_URL' : 'environment config';
+    let source = 'environment config'
+    if (getRuntimeApiUrl()) source = 'env.js'
+    else if (import.meta.env.VITE_API_URL) source = 'VITE_API_URL'
     console.log(`🐍 Python API URL (${source}): ${pythonRoot}`);
   }
   return pythonRoot;
@@ -250,6 +262,7 @@ function isSessionAuthFailureDetail(detail: string): boolean {
   return (
     d === 'Invalid token' ||
     d === 'Invalid token subject' ||
+    d === 'Token expired' ||
     d === 'Missing bearer token' ||
     d === 'User not found' ||
     d === 'User is inactive'
@@ -260,12 +273,7 @@ function tryClearAuthSessionAfter401(detail: string): boolean {
   if (!isSessionAuthFailureDetail(detail)) return false;
   if (typeof window === 'undefined') return false;
   try {
-    localStorage.removeItem('authToken');
-    localStorage.removeItem('user');
-    sessionStorage.removeItem('authToken');
-    sessionStorage.removeItem('user');
-    sessionStorage.removeItem('sessionExpiry');
-    sessionStorage.removeItem('loginTime');
+    clearAuthSession();
     console.warn('[api] Cleared auth storage after session/auth failure. Detail:', detail);
     if (!authSessionRedirectScheduled) {
       const path = window.location.pathname;
@@ -287,17 +295,9 @@ export function getAuthRequestHeaders(
     "Content-Type": "application/json",
     ...(extra || {}),
   }
-  try {
-    const raw =
-      sessionStorage.getItem("authToken") ||
-      localStorage.getItem("authToken") ||
-      ""
-    const token = raw.replace(/^Bearer\s+/i, "").trim()
-    if (token) {
-      headers.Authorization = `Bearer ${token}`
-    }
-  } catch {
-    // ignore storage access errors
+  const token = getAuthToken()
+  if (token) {
+    headers.Authorization = `Bearer ${token}`
   }
   return headers
 }
@@ -333,18 +333,9 @@ export class ApiClient {
       signal: controller.signal,
     };
 
-    // Attach auth token automatically when available.
-    try {
-      const raw =
-        sessionStorage.getItem("authToken") ||
-        localStorage.getItem("authToken") ||
-        ""
-      const token = raw.replace(/^Bearer\s+/i, "").trim() || undefined
-      if (token) {
-        ;(requestConfig.headers as Record<string, string>)["Authorization"] = `Bearer ${token}`
-      }
-    } catch {
-      // ignore storage access errors
+    const token = getAuthToken()
+    if (token) {
+      ;(requestConfig.headers as Record<string, string>)["Authorization"] = `Bearer ${token}`
     }
 
     try {

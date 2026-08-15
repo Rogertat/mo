@@ -137,7 +137,6 @@ function calculateScanStatus(
   const hasGtmOrGa =
     !!scanResults.gtm_detected ||
     !!scanResults.ga_detected ||
-    !!scanResults.js_objects?.hasDataLayer ||
     !!scanResults.js_objects?.hasGoogleTagManager ||
     !!scanResults.js_objects?.hasGtag
 
@@ -154,8 +153,11 @@ function getImplementationLabel(scanResults: QuickScanResponse) {
   const hasTealium = !!scanResults.tealium_detected || !!scanResults.js_objects?.hasUtag
   const hasLaunch = !!scanResults.launch_container_detected || !!scanResults.js_objects?.hasSatellite
   const hasWebSdk = !!scanResults.websdk_detected || !!scanResults.js_objects?.hasAlloy
-  const hasGtm = !!scanResults.gtm_detected || !!scanResults.js_objects?.hasDataLayer || !!scanResults.js_objects?.hasGoogleTagManager
   const hasGa = !!scanResults.ga_detected || !!scanResults.js_objects?.hasGtag
+  const hasGtm =
+    !!scanResults.gtm_detected ||
+    !!scanResults.js_objects?.hasGoogleTagManager ||
+    hasGa
 
   // Check for combinations with GTM/GA first (most specific)
   if (hasGtm && hasLaunch && hasWebSdk) {
@@ -301,7 +303,9 @@ export function ScanResultStep({
   const scanStatus = calculateScanStatus(scanResults, analyticsImplementationType)
   const implLabel = getImplementationLabel(scanResults)
   const detectedTools = getDetectedTools(scanResults)
+  const isBlocked = !!scanResults.page_blocked
   const needsSelection = detectedTools.count > 1 && !selectedTool
+  const canRunAudit = !needsSelection
 
   const handleToolSelect = async (toolValue: string) => {
     setSelectedTool(toolValue)
@@ -321,6 +325,28 @@ export function ScanResultStep({
   return (
     <div className="flex-1 bg-white overflow-hidden flex flex-col">
       <div className="w-full space-y-4 flex-1 flex flex-col min-h-0">
+        {/* Blocked-page warning: the site served a bot/security wall, not its real
+            content, so tool detection may be incomplete. Shown above the status so a
+            near-empty tool list is never mistaken for "this site has no analytics". */}
+        {isBlocked && (
+          <div className="p-3 bg-amber-50 border border-amber-300 rounded-lg">
+            <div className="flex items-start gap-2">
+              <span className="text-amber-600 text-sm font-semibold flex-shrink-0">⚠</span>
+              <div className="flex-1">
+                <p className="text-sm font-semibold text-amber-800">
+                  This site blocked our scanner{scanResults.block_vendor ? ` (${scanResults.block_vendor})` : ""}
+                  {scanResults.block_status ? ` — HTTP ${scanResults.block_status}` : ""}
+                </p>
+                <p className="text-sm text-amber-700 mt-0.5">
+                  {scanResults.block_reason ??
+                    "The site's bot protection refused automated access."}{" "}
+                  Detected tools below may be incomplete — this does <span className="font-semibold">not</span> mean the site has no analytics.
+                </p>
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* Scan Results - Status Message Only */}
         <div className="flex items-center">
           {/* Status-Specific Messaging */}
@@ -413,13 +439,14 @@ export function ScanResultStep({
                         <Button
                           type="button"
                           onClick={onRunAudit}
-                          className="bg-[#22c55e] hover:bg-[#16a34a] text-white font-medium px-4 py-1.5 h-9 text-[13px] rounded-lg shadow-sm transition-colors flex-shrink-0 sm:self-center"
+                          disabled={!canRunAudit}
+                          className="bg-[#22c55e] hover:bg-[#16a34a] text-white font-medium px-4 py-1.5 h-9 text-[13px] rounded-lg shadow-sm transition-colors flex-shrink-0 sm:self-center disabled:opacity-50"
                         >
                           Run full audit
                         </Button>
                       </div>
                     </Card>
-                    <Card className="p-4 border-2 border-green-200 bg-green-50/50 hover:bg-green-50 transition-colors">
+                    {/* <Card className="p-4 border-2 border-green-200 bg-green-50/50 hover:bg-green-50 transition-colors">
                       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
                         <p className="text-sm text-gray-700 leading-relaxed flex-1">
                           If you prefer to manually capture business goals and KPIs and have the analytics implementation done through the system, choose this option.
@@ -432,7 +459,7 @@ export function ScanResultStep({
                           Start with KPI
                         </Button>
                       </div>
-                    </Card>
+                    </Card> */}
                   </>
                 ) : (
                   <Card className="p-4 border-2 border-green-200 bg-green-50/50 hover:bg-green-50 transition-colors">
@@ -445,7 +472,8 @@ export function ScanResultStep({
                       <Button
                         type="button"
                         onClick={onRunAudit}
-                        className="bg-[#22c55e] hover:bg-[#16a34a] text-white font-medium px-4 py-1.5 h-9 text-[13px] rounded-lg shadow-sm transition-colors flex-shrink-0"
+                        disabled={!canRunAudit}
+                        className="bg-[#22c55e] hover:bg-[#16a34a] text-white font-medium px-4 py-1.5 h-9 text-[13px] rounded-lg shadow-sm transition-colors flex-shrink-0 disabled:opacity-50"
                       >
                         Run Audit of any 25 url
                       </Button>
@@ -460,8 +488,8 @@ export function ScanResultStep({
               <h3 className="text-base font-semibold mb-4">How would you like to proceed?</h3>
               <div
                 className={
-                  !isAdminUser && hideUrlListAudit
-                    ? "grid w-full max-w-2xl grid-cols-1 gap-4 md:mx-auto"
+                  hideUrlListAudit
+                    ? "mx-auto grid w-full max-w-2xl grid-cols-1 gap-4"
                     : "mx-auto grid w-full max-w-5xl grid-cols-1 gap-4 md:grid-cols-2"
                 }
               >
@@ -484,13 +512,14 @@ export function ScanResultStep({
                             e.stopPropagation()
                             onRunAudit()
                           }}
-                          className="bg-[#22c55e] hover:bg-[#16a34a] text-white font-medium px-4 py-1.5 h-9 text-[13px] rounded-lg shadow-sm transition-colors w-full"
+                          disabled={!canRunAudit}
+                          className="bg-[#22c55e] hover:bg-[#16a34a] text-white font-medium px-4 py-1.5 h-9 text-[13px] rounded-lg shadow-sm transition-colors w-full disabled:opacity-50"
                         >
                           Run full audit
                         </Button>
                       </div>
                     </Card>
-                    <Card
+                    {/* <Card
                       className="p-5 border-2 border-green-200 bg-green-50/50 hover:bg-green-50 transition-colors flex flex-col"
                       onClick={(e) => {
                         e.stopPropagation()
@@ -512,7 +541,7 @@ export function ScanResultStep({
                           Start with KPI
                         </Button>
                       </div>
-                    </Card>
+                    </Card> */}
                   </>
                 ) : (
                   <Card 
@@ -530,7 +559,8 @@ export function ScanResultStep({
                           onRunAudit()
                         }}
                         type="button"
-                        className="bg-[#22c55e] hover:bg-[#16a34a] text-white font-medium px-4 py-1.5 h-9 text-[13px] rounded-lg shadow-sm transition-colors w-full"
+                        disabled={!canRunAudit}
+                        className="bg-[#22c55e] hover:bg-[#16a34a] text-white font-medium px-4 py-1.5 h-9 text-[13px] rounded-lg shadow-sm transition-colors w-full disabled:opacity-50"
                       >
                         Run Audit of any 25 url
                       </Button>
@@ -545,7 +575,8 @@ export function ScanResultStep({
                       <div className="flex flex-col flex-1 gap-4">
                         <Button
                           onClick={onUrlListAudit}
-                          className="bg-[#22c55e] hover:bg-[#16a34a] text-white font-medium px-4 py-1.5 h-9 text-[13px] rounded-lg shadow-sm transition-colors w-full"
+                          disabled={!canRunAudit}
+                          className="bg-[#22c55e] hover:bg-[#16a34a] text-white font-medium px-4 py-1.5 h-9 text-[13px] rounded-lg shadow-sm transition-colors w-full disabled:opacity-50"
                         >
                           Choose and run Specific 25 URLs
                         </Button>

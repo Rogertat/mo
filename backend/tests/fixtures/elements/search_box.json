@@ -1,0 +1,20 @@
+{
+  "id": "search_box",
+  "description": "Search input control — control for existing search classification rules.",
+  "tag": "input",
+  "class": "search-input site-search",
+  "class_name": "search-input site-search",
+  "text": "",
+  "link_kind": "",
+  "href": null,
+  "selector": "form.search-form input.search-input",
+  "placement_id": "header_nav",
+  "parent_container": "header",
+  "aria_haspopup": "",
+  "aria_label": "Search",
+  "input_type": "search",
+  "name": "q",
+  "placeholder": "Search",
+  "interaction_kind": "search",
+  "nav_role": ""
+}

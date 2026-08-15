@@ -34,10 +34,10 @@ function selectionKey(s: IdentityNamespaceSelection) {
   return flagsKey(s.group, s.code);
 }
 
-type IdentityNamespaceSelectorProps = {
+type IdentityNamespaceSelectorProps = Readonly<{
   value?: IdentityNamespaceSelection[] | null;
   onChange?: (selection: IdentityNamespaceSelection[]) => void;
-};
+}>;
 
 export function IdentityNamespaceSelector({
   value: controlledValue,
@@ -200,16 +200,15 @@ export function IdentityNamespaceSelector({
     setOpen(false);
   };
 
-  const triggerLabel =
-    committed.length === 0
-      ? "Select identity namespace(s)"
-      : committed.length === 1
-        ? `${committed[0].name} (${committed[0].code})${
-            committed[0].primary ? " [Primary]" : ""
-          }${committed[0].secondary ? " [Secondary]" : ""}`
-        : `${committed.length} namespaces selected${
-            committed.some((c) => c.primary) ? " (1 primary)" : ""
-          }`;
+  let triggerLabel = "Select identity namespace(s)"
+  if (committed.length === 1) {
+    const primaryTag = committed[0].primary ? " [Primary]" : ""
+    const secondaryTag = committed[0].secondary ? " [Secondary]" : ""
+    triggerLabel = `${committed[0].name} (${committed[0].code})${primaryTag}${secondaryTag}`
+  } else if (committed.length > 1) {
+    const primaryNote = committed.some((c) => c.primary) ? " (1 primary)" : ""
+    triggerLabel = `${committed.length} namespaces selected${primaryNote}`
+  }
 
   return (
     <Popover
@@ -282,14 +281,12 @@ export function IdentityNamespaceSelector({
                         activeCode === entry.code && "bg-accent"
                       )}
                     >
-                      <div
-                        className="flex shrink-0 items-center pt-1.5 pl-1"
-                        onClick={(e) => e.stopPropagation()}
-                        onPointerDown={(e) => e.stopPropagation()}
-                      >
+                      <div className="flex shrink-0 items-center pt-1.5 pl-1">
                         <Checkbox
                           checked={checked}
                           aria-label={`Include ${entry.name}`}
+                          onClick={(e) => e.stopPropagation()}
+                          onPointerDown={(e) => e.stopPropagation()}
                           onCheckedChange={() =>
                             toggleRowInDraft(activeGroup, entry)
                           }

@@ -2,6 +2,8 @@
 
 import { useEffect } from 'react'
 
+function ignoreError(): void {}
+
 /**
  * Global error handler for ChunkLoadError
  * Handles chunk loading errors from webpack, Next.js, and React Server Components
@@ -15,9 +17,9 @@ export function ChunkErrorHandler() {
     const isChunkLoadError = (error: any): boolean => {
       if (!error) return false
       
-      const errorName = error.name || ''
+      const errorName = error.name ?? ''
       const errorMessage = error.message || error.toString() || ''
-      const errorStack = error.stack || ''
+      const errorStack = error.stack ?? ''
       const combined = errorMessage + errorStack
       
       // Check for ChunkLoadError by name
@@ -49,7 +51,7 @@ export function ChunkErrorHandler() {
     // Icon/vendor chunk failures (e.g. lucide-react) are non-fatal: don't auto-reload, just log
     const isIconOrVendorChunkError = (error: any): boolean => {
       if (!error) return false
-      const text = (error.message || '') + (error.stack || '')
+      const text = (error.message ?? '') + (error.stack ?? '')
       return /lucide-react|circle-check-big|icons\/.*\.js/i.test(text)
     }
 
@@ -70,7 +72,7 @@ export function ChunkErrorHandler() {
 
       let attempt = 1
       try {
-        const storedAttempts = Number.parseInt(sessionStorage.getItem('chunkReloadAttempts') || '0', 10)
+        const storedAttempts = Number.parseInt(sessionStorage.getItem('chunkReloadAttempts') ?? '0', 10)
         attempt = storedAttempts + 1
       } catch {
         // If we can't read, start at 1
@@ -90,7 +92,7 @@ export function ChunkErrorHandler() {
       }
 
       try {
-        const storedAttempts = Number.parseInt(sessionStorage.getItem('chunkReloadAttempts') || '0', 10)
+        const storedAttempts = Number.parseInt(sessionStorage.getItem('chunkReloadAttempts') ?? '0', 10)
         if (storedAttempts >= MAX_RELOAD_ATTEMPTS) {
           sessionStorage.removeItem('chunkReloadAttempts')
           return
@@ -105,9 +107,9 @@ export function ChunkErrorHandler() {
         if ('caches' in globalThis) {
           caches.keys().then(names => {
             for (const name of names) {
-              caches.delete(name).catch(() => {})
+              caches.delete(name).catch(ignoreError)
             }
-          }).catch(() => {})
+          }).catch(ignoreError)
         }
         globalThis.location.reload()
       }, delay)
@@ -128,7 +130,7 @@ export function ChunkErrorHandler() {
 
       let attempt = 1
       try {
-        const storedAttempts = Number.parseInt(sessionStorage.getItem('chunkReloadAttempts') || '0', 10)
+        const storedAttempts = Number.parseInt(sessionStorage.getItem('chunkReloadAttempts') ?? '0', 10)
         attempt = storedAttempts + 1
       } catch {
         // ignore
@@ -148,7 +150,7 @@ export function ChunkErrorHandler() {
       }
 
       try {
-        const storedAttempts = Number.parseInt(sessionStorage.getItem('chunkReloadAttempts') || '0', 10)
+        const storedAttempts = Number.parseInt(sessionStorage.getItem('chunkReloadAttempts') ?? '0', 10)
         if (storedAttempts >= MAX_RELOAD_ATTEMPTS) {
           sessionStorage.removeItem('chunkReloadAttempts')
           return
@@ -163,9 +165,9 @@ export function ChunkErrorHandler() {
         if ('caches' in globalThis) {
           caches.keys().then(names => {
             for (const name of names) {
-              caches.delete(name).catch(() => {})
+              caches.delete(name).catch(ignoreError)
             }
-          }).catch(() => {})
+          }).catch(ignoreError)
         }
         globalThis.location.reload()
       }, delay)

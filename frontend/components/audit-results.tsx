@@ -19,8 +19,8 @@ import {
   ChevronUp,
   ChevronDown
 } from "lucide-react"
-import React, { useState, useEffect, useMemo, useCallback } from "react"
-import { Dialog, DialogContent } from "@/components/ui/dialog"
+import React, { useState, useEffect, useMemo } from "react"
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
 import { Progress } from "@/components/ui/progress"
 import { 
   AuditApiService, 
@@ -30,6 +30,7 @@ import {
 } from "@/lib/audit-api"
 import { auditWebSocket } from "@/services/audit-websocket"
 import { scenarioStatusDisplayLabel } from "@/lib/scenario-status-display"
+import { formatRegionalDate, regionalGeneratedLabel } from "@/lib/regional-time"
 
 // Advanced type definitions with strict typing
 export interface TagPerformance {
@@ -101,10 +102,10 @@ function transformToRenderableContent(content: any): RenderableContent {
 function DetailsRenderer({
   title,
   renderContent,
-}: {
+}: Readonly<{
   readonly title: string;
   renderContent: () => RenderableContent;
-}): React.ReactElement | null {
+}>): React.ReactElement | null {
   const content = useMemo(() => {
     const rawContent = renderContent();
     return transformToRenderableContent(rawContent);
@@ -201,11 +202,11 @@ interface IssueCategory {
   issues: Issue[];
 }
 
-interface AuditResultsProps {
-  readonly onBack: () => void
-  readonly auditId?: number
-  readonly projectId?: number
-}
+type AuditResultsProps = Readonly<{
+  onBack: () => void
+  auditId?: number
+  projectId?: number
+}>
 
 // Comprehensive Audit Data Transformation Utility
 const transformAuditData = (
@@ -256,7 +257,7 @@ const transformAuditData = (
         activeTags: 0,
         failedTags: 0,
         coverageRate: 0,
-        lastAudit: new Date().toLocaleDateString(),
+        lastAudit: formatRegionalDate(new Date()),
         dataQuality: 0,
         tagLoadSpeed: 0,
         errorRate: 0,
@@ -455,7 +456,7 @@ export function AuditResults({ onBack, auditId, projectId }: AuditResultsProps) 
     activeTags: 0,
     failedTags: 0,
     coverageRate: 0,
-    lastAudit: new Date().toLocaleDateString(),
+    lastAudit: formatRegionalDate(new Date()),
     dataQuality: 0,
     tagLoadSpeed: 0,
     errorRate: 0,
@@ -625,7 +626,7 @@ export function AuditResults({ onBack, auditId, projectId }: AuditResultsProps) 
     
     // Header Section
     csvData.push("ANALYTICS AUDIT REPORT");
-    csvData.push(`Generated: ${new Date().toLocaleString()}`);
+    csvData.push(regionalGeneratedLabel());
     csvData.push(`URL: ${auditData.url || 'N/A'}`);
     csvData.push(`Health Score: ${auditData.health_score || 0}/100`);
     csvData.push(`Status: ${auditData.overall_status || 'Unknown'}`);
@@ -879,12 +880,17 @@ export function AuditResults({ onBack, auditId, projectId }: AuditResultsProps) 
               </div>
             </div>
             
-            {/* Real-time scenario updates */}
-            {realtimeScenarios.size > 0 && (
+            {/* Real-time scenario updates — Not Present (INFO) stays out of the live UI. */}
+            {(() => {
+              const recentVisible = Array.from(realtimeScenarios.values())
+                .filter((scenario) => String(scenario.status ?? "").toUpperCase() !== "INFO")
+                .slice(-3)
+              if (recentVisible.length === 0) return null
+              return (
               <div className="mt-3 pt-3 border-t border-blue-200">
                 <div className="text-xs text-blue-600 mb-2">Recent Updates:</div>
                 <div className="space-y-1 max-h-20 overflow-y-auto">
-                  {Array.from(realtimeScenarios.values()).slice(-3).map((scenario) => {
+                  {recentVisible.map((scenario) => {
                     let statusColor: string;
                     if (scenario.status === 'PASS') {
                       statusColor = 'bg-green-500';
@@ -902,7 +908,8 @@ export function AuditResults({ onBack, auditId, projectId }: AuditResultsProps) 
                   })}
                 </div>
               </div>
-            )}
+              )
+            })()}
           </CardContent>
         </Card>
       )}
@@ -1603,6 +1610,7 @@ export function AuditResults({ onBack, auditId, projectId }: AuditResultsProps) 
 
         <Dialog open={isModalOpen} onOpenChange={setIsModalOpen}>
           <DialogContent>
+            <DialogTitle className="sr-only">Issue details</DialogTitle>
             {selectedIssue ? (
               <div>
                 {selectedIssue?.details && (

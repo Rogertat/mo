@@ -24,13 +24,13 @@ import {
 
 type Step = "choose" | "connect" | "connected"
 
-type AuditCmsConnectDialogProps = {
+type AuditCmsConnectDialogProps = Readonly<{
   open: boolean
   onOpenChange: (open: boolean) => void
   existingConnection: CmsConnectionState | null
   onConnected: (connection: CmsConnectionState) => void
   onDisconnect?: () => void
-}
+}>
 
 export function AuditCmsConnectDialog({
   open,
@@ -82,11 +82,13 @@ export function AuditCmsConnectDialog({
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <Plug className="h-5 w-5 text-indigo-600" aria-hidden />
-            {step === "connected"
-              ? "CMS connected"
-              : step === "connect"
-                ? `Connect ${platform ? cmsPlatformLabel(platform) : "CMS"}`
-                : "Choose a CMS platform"}
+            {(() => {
+              if (step === "connected") return "CMS connected"
+              if (step === "connect") {
+                return `Connect ${platform ? cmsPlatformLabel(platform) : "CMS"}`
+              }
+              return "Choose a CMS platform"
+            })()}
           </DialogTitle>
           <DialogDescription>
             {step === "choose" &&

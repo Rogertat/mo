@@ -9,7 +9,7 @@ import tempfile
 import shutil
 import json
 
-from file_manager import LogFileManager
+from util.file_manager import LogFileManager
 
 
 @pytest.fixture
@@ -24,6 +24,12 @@ def temp_log_dir():
 def file_manager(temp_log_dir):
     """Create LogFileManager instance with temp directory"""
     return LogFileManager(base_log_dir=str(temp_log_dir))
+
+
+@pytest.fixture(autouse=True)
+def enable_response_logs(monkeypatch):
+    """Response dirs are opt-in; enable for file_manager tests that expect them."""
+    monkeypatch.setenv("ENABLE_RESPONSE_LOGS", "true")
 
 
 class TestLogFileManager:
@@ -42,6 +48,17 @@ class TestLogFileManager:
         # Check today's directory was created
         today = datetime.now().strftime("%Y-%m-%d")
         assert (temp_log_dir / "responses" / today).exists()
+
+    @pytest.mark.asyncio
+    async def test_create_directories_skips_responses_when_disabled(
+        self, file_manager, temp_log_dir, monkeypatch
+    ):
+        monkeypatch.setenv("ENABLE_RESPONSE_LOGS", "false")
+        await file_manager.create_directories()
+
+        assert (temp_log_dir / "system").exists()
+        assert (temp_log_dir / "archive").exists()
+        assert not (temp_log_dir / "responses").exists()
     
     @pytest.mark.asyncio
     async def test_create_directories_exception(self, temp_log_dir):
@@ -265,7 +282,7 @@ class TestLogFileManager:
     async def test_analyze_directory_exception(self, file_manager):
         """Test analyzing directory with exception"""
         # Use path that causes exception
-        with patch('file_manager.Path.rglob', side_effect=Exception("Test error")):
+        with patch('util.file_manager.Path.rglob', side_effect=Exception("Test error")):
             info = await file_manager._analyze_directory(Path("/test"))
             
             assert "size_mb" in info
@@ -325,7 +342,7 @@ class TestLogFileManager:
     async def test_export_logs_exception(self, file_manager):
         """Test exporting logs with exception"""
         # Mock shutil.make_archive to raise exception
-        with patch('file_manager.shutil.make_archive', side_effect=Exception("Test error")):
+        with patch('util.file_manager.shutil.make_archive', side_effect=Exception("Test error")):
             with pytest.raises(Exception):
                 await file_manager.export_logs()
     
