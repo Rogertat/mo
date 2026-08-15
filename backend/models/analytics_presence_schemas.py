@@ -2,13 +2,8 @@ from typing import List, Optional, Dict, Any, Union
 from pydantic import BaseModel, Field, field_validator, model_validator
 from datetime import datetime
 
-from core.audit.diagnosis_capabilities import (
-    normalize_audit_types,
-    normalize_capabilities_audit_type,
-)
-from core.audit.scan_types import validate_scan_request
 from core.constants.discovery import DEFAULT_DISCOVERY_MODE
-from core.interaction.discovery.discovery_engine import normalize_discovery_mode
+
 
 class AnalyticsPresenceScenarioBase(BaseModel):
     scenario_id: str = Field(..., max_length=100, description="Scenario identifier (e.g., scenario_1)")
@@ -176,16 +171,22 @@ class AnalyticsPresenceAuditRequest(BaseModel):
     @field_validator("audit_type")
     @classmethod
     def _normalize_audit_type(cls, value: str) -> str:
+        from core.audit.diagnosis_capabilities import normalize_capabilities_audit_type
+
         return normalize_capabilities_audit_type(value or "launch") or "launch"
 
     @field_validator("discovery_mode")
     @classmethod
     def _normalize_discovery_mode(cls, value: str) -> str:
+        from core.interaction.discovery.discovery_engine import normalize_discovery_mode
+
         return normalize_discovery_mode(value)
 
     @field_validator("audit_types")
     @classmethod
     def _normalize_audit_types(cls, value: Optional[List[str]]) -> Optional[List[str]]:
+        from core.audit.diagnosis_capabilities import normalize_audit_types
+
         if value is None:
             return value
         return normalize_audit_types(value)
@@ -206,6 +207,8 @@ class AnalyticsPresenceAuditRequest(BaseModel):
 
     @model_validator(mode="after")
     def _validate_scan_contract(self) -> "AnalyticsPresenceAuditRequest":
+        from core.audit.scan_types import validate_scan_request
+
         validate_scan_request(self)
         return self
 

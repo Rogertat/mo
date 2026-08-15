@@ -1,0 +1,38 @@
+# Jenkins Lint / Static Analysis (Layer A).
+# The shared pipeline previously ran a near-all-rules scan (~18k findings,
+# mostly pyupgrade/isort). This file is what the project actually enforces:
+# syntax and pyflakes. Do not enable UP/I/BLE/S here without a dedicated cleanup.
+
+target-version = "py312"
+line-length = 120
+
+exclude = [
+  ".git",
+  ".ruff_cache",
+  ".venv",
+  "venv",
+  "venv1",
+  "__pycache__",
+  "htmlcov",
+  "node_modules",
+  "experiments",
+  "poc",
+  "tests",
+  "**/tests",
+  "**/test_*.py",
+  "**/*_test.py",
+]
+
+[lint]
+select = [
+  "E",
+  "F",
+]
+ignore = [
+  "E501",
+  "E402",
+]
+
+[lint.per-file-ignores]
+"scripts/**" = ["E402", "F401"]
+"db/migration/**" = ["E402"]

@@ -1,0 +1,23 @@
+# Used when Ruff is invoked from the repo root. Backend scans also pick up
+# backend/ruff.toml directly (Jenkins lint cwd is typically backend/).
+extend = "backend/ruff.toml"
+
+exclude = [
+  ".git",
+  ".ruff_cache",
+  ".venv",
+  "venv",
+  "venv1",
+  "__pycache__",
+  "htmlcov",
+  "node_modules",
+  "experiments",
+  "poc",
+  "frontend",
+  "reference",
+  "tests",
+  "backend/tests",
+  "**/tests",
+  "**/test_*.py",
+  "**/*_test.py",
+]
