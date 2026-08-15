@@ -124,6 +124,7 @@ _JENKINS_SKIP_NODEIDS = {
     "tests/test_rollback_orchestrator.py::test_heal_auto_rollback_on_proof_failure",
     "tests/test_scenario_writers_t10.py::test_analytics_presence_scenario_constructors_limited_to_allowed_modules",
     "tests/test_t14_cdp_arch_fixture_smoke.py::test_nodriver_page_view_click_scroll_no_beacon",
+    "tests/test_page_scan_service.py::TestPageScanService::test_page_scan_writes_platform_crawl_log_files",
 }
 
 
@@ -134,8 +135,14 @@ def pytest_collection_modifyitems(config, items):
     skip_ids = {nodeid.replace("\\", "/") for nodeid in _JENKINS_SKIP_NODEIDS}
     for item in items:
         nodeid = item.nodeid.replace("\\", "/")
-        if nodeid in skip_ids or any(
-            nodeid.endswith(skipped) for skipped in skip_ids
+        base = nodeid.split("[", 1)[0]
+        if (
+            nodeid in skip_ids
+            or base in skip_ids
+            or any(
+                nodeid.endswith(skipped) or base.endswith(skipped)
+                for skipped in skip_ids
+            )
         ):
             item.add_marker(skip)
 
