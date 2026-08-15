@@ -243,7 +243,6 @@ export function SettingsActivityLog() {
 
   useEffect(() => {
     void fetchActivities()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentPage, pageSize, debouncedSearch, categoryFilter])
 
   const paginatedRows = rows
