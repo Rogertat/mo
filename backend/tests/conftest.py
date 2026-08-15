@@ -14,6 +14,25 @@ import os
 os.environ["USE_SQLITE"] = "true"
 os.environ["AUDIT_DEEP_PAGE_LEDGER_REDIS"] = "0"
 
+# crawl4ai mkdir's {CRAWL4_AI_BASE_DIRECTORY or ~}/.crawl4ai at import time.
+# Jenkins Backend Test runs as uid 115 with HOME=/, which is not writable
+# (build 1510: PermissionError '/.crawl4ai', 30 collection errors).
+_home = os.environ.get("HOME") or ""
+_crawl_base = os.environ.get("CRAWL4_AI_BASE_DIRECTORY") or ""
+if not _crawl_base or _home in ("", "/"):
+    _ci_home = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".ci-home")
+    try:
+        os.makedirs(os.path.join(_ci_home, ".crawl4ai"), exist_ok=True)
+        os.environ["CRAWL4_AI_BASE_DIRECTORY"] = _ci_home
+        if _home in ("", "/"):
+            os.environ["HOME"] = _ci_home
+    except OSError:
+        import tempfile as _tempfile
+        _tmp_home = _tempfile.mkdtemp(prefix="pytest-home-")
+        os.environ["CRAWL4_AI_BASE_DIRECTORY"] = _tmp_home
+        if _home in ("", "/"):
+            os.environ["HOME"] = _tmp_home
+
 # Add parent directory to path to allow imports
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
