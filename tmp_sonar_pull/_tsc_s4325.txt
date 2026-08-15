@@ -1,7 +1,0 @@
-﻿app/audit/page.tsx(1132,18): error TS5076: '||' and '??' operations cannot be mixed without parentheses.
-components/app-sidebar.tsx(255,19): error TS5076: '||' and '??' operations cannot be mixed without parentheses.
-components/app-sidebar.tsx(262,22): error TS5076: '||' and '??' operations cannot be mixed without parentheses.
-components/audit-results-real.tsx(2265,30): error TS5076: '||' and '??' operations cannot be mixed without parentheses.
-lib/audit-auto-heal-service.ts(469,29): error TS5076: '||' and '??' operations cannot be mixed without parentheses.
-lib/audit-dashboard-rows.ts(82,5): error TS5076: '||' and '??' operations cannot be mixed without parentheses.
-lib/audit-heal-records.ts(467,7): error TS2869: Right operand of ?? is unreachable because the left operand is never nullish.
