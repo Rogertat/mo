@@ -70,7 +70,7 @@ describe("audit-heal-score-delta", () => {
       { "Form & Engagement Tracking Audit": 58 }
     )
     expect(formatCategoryScoreDeltaLine(delta)).toBe(
-      "Form & Engagement 40 → 58 (+18)"
+      "Form & Engagement Tracking 40 → 58 (+18)"
     )
   })
 })

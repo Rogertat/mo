@@ -7,7 +7,7 @@ from unittest.mock import Mock, patch, AsyncMock, MagicMock
 from fastapi import status, Request, HTTPException
 from fastapi.testclient import TestClient
 from fastapi.responses import JSONResponse
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 import json
 import uuid
 
@@ -250,7 +250,7 @@ class TestEndpointsEnhanced:
         # Set up token storage
         token_storage.update({
             "access_token": "test_token",
-            "expires_at": datetime.now() + timedelta(hours=1)
+            "expires_at": datetime.now(timezone.utc) + timedelta(hours=1)
         })
         
         response = client.get("/token/status")

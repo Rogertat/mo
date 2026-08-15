@@ -65,9 +65,9 @@ describe("classifyRowHealChannel", () => {
 })
 
 describe("ENV_CLASSIFY_LABEL", () => {
-  it("is hardcoded true so classify labels are visible in the UI", () => {
-    // Flip to false in audit-heal-channel.ts to hide CMS/Embed/Launch labels.
-    expect(ENV_CLASSIFY_LABEL).toBe(true)
+  it("is hardcoded false so classify labels stay hidden in the UI", () => {
+    // Flip to true in audit-heal-channel.ts to show CMS/Embed/Launch labels.
+    expect(ENV_CLASSIFY_LABEL).toBe(false)
   })
 })
 

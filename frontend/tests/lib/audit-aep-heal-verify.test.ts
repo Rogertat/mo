@@ -1,4 +1,3 @@
-import { describe, expect, it, vi, beforeEach, afterEach } from "vitest"
 import {
   buildAepHealVerificationResults,
   buildAepVerificationBanner,
@@ -27,9 +26,14 @@ function installBrowserStubs() {
     },
     key: (index: number) => Array.from(store.keys())[index] ?? null,
   }
-  vi.stubGlobal("window", globalThis)
-  vi.stubGlobal("localStorage", storage)
-  vi.stubGlobal("sessionStorage", storage)
+  Object.defineProperty(globalThis, "localStorage", {
+    value: storage,
+    configurable: true,
+  })
+  Object.defineProperty(globalThis, "sessionStorage", {
+    value: storage,
+    configurable: true,
+  })
 }
 
 describe("audit-aep-heal-verify", () => {
@@ -40,9 +44,7 @@ describe("audit-aep-heal-verify", () => {
   beforeEach(() => {
     installBrowserStubs()
     writeHealRecords(projectId, {})
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () => ({
+    global.fetch = jest.fn(async () => ({
         ok: true,
         json: async () => ({
           status: "ok",
@@ -59,12 +61,11 @@ describe("audit-aep-heal-verify", () => {
             ],
           },
         }),
-      }))
-    )
+      })) as unknown as typeof fetch
   })
 
   afterEach(() => {
-    vi.unstubAllGlobals()
+    jest.restoreAllMocks()
   })
 
   it("maps PASS /interact rows to verified heal status", () => {

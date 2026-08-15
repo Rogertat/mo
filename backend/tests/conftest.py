@@ -4,8 +4,15 @@ Shared pytest fixtures for all tests
 import pytest
 from unittest.mock import Mock, MagicMock
 from datetime import datetime
+from types import SimpleNamespace
 import sys
 import os
+
+# Isolate CI/local pytest from Jenkins host MySQL/Redis BEFORE any backend import.
+# db.engine reads USE_SQLITE at import time; durable page-ledger tests that need
+# Redis fail-loud delete AUDIT_DEEP_PAGE_LEDGER_REDIS themselves.
+os.environ["USE_SQLITE"] = "true"
+os.environ["AUDIT_DEEP_PAGE_LEDGER_REDIS"] = "0"
 
 # Add parent directory to path to allow imports
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -25,6 +32,65 @@ class _HealMappingRow:
         self.target_key = data.get("target_key")
         self.canonical_trigger = data.get("canonical_trigger")
         self.is_active = data.get("is_active", True)
+
+
+def _warm_tracking_blueprint_cache() -> None:
+    """Seed the blueprint registry from defaults so tests never open MySQL."""
+    from core.contract.blueprint.defaults import default_tracking_blueprint_rows
+    from core.contract.blueprint.models import TrackingBlueprintRegistry
+    import core.contract.blueprint.registry as blueprint_registry
+
+    rows = [SimpleNamespace(**row) for row in default_tracking_blueprint_rows()]
+    blueprint_registry._cached_registry = TrackingBlueprintRegistry.from_rows(rows)
+
+
+def _warm_audit_interaction_filter_cache() -> None:
+    """Seed interaction-filter cache from registry JSON so tests never open MySQL."""
+    from core.audit.interaction_filter_defaults import (
+        default_audit_interaction_filter_mapping_rows,
+        default_filter_keys,
+    )
+    from core.audit.interaction_filter_mappings import AuditInteractionFilters
+    import core.audit.interaction_filter_service as filter_service
+
+    key_rows = [SimpleNamespace(**row) for row in default_filter_keys()]
+    mapping_rows = [
+        SimpleNamespace(**row) for row in default_audit_interaction_filter_mapping_rows()
+    ]
+    filter_service._cached_filters = AuditInteractionFilters.from_rows(
+        key_rows, mapping_rows
+    )
+
+
+@pytest.fixture(scope="session", autouse=True)
+def isolate_test_datastore():
+    """Use SQLite and warm registries so CI does not need localhost MySQL."""
+    from sqlmodel import SQLModel
+
+    import models  # noqa: F401 — register metadata
+    from database import DatabaseSessionManager, engine
+
+    SQLModel.metadata.create_all(engine)
+    _warm_tracking_blueprint_cache()
+    _warm_audit_interaction_filter_cache()
+    try:
+        from core.contract.blueprint.registry import refresh_tracking_blueprint_registry
+        from core.audit.interaction_filter_service import refresh_audit_interaction_filters
+        from db.query.audit_interaction_filter_queries import (
+            seed_default_audit_interaction_filters,
+        )
+        from db.query.tracking_blueprint_queries import seed_default_tracking_blueprints
+
+        with DatabaseSessionManager() as session:
+            seed_default_audit_interaction_filters(session)
+            seed_default_tracking_blueprints(session)
+            refresh_audit_interaction_filters(session, seed=False)
+            refresh_tracking_blueprint_registry(session)
+    except Exception:
+        # Cache warming above is enough for unit tests that never write.
+        _warm_tracking_blueprint_cache()
+        _warm_audit_interaction_filter_cache()
+    yield
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -110,26 +176,26 @@ def sample_autotag_data():
 @pytest.fixture
 def mock_token_storage():
     """Mock token storage for testing"""
-    from datetime import datetime, timedelta
+    from datetime import datetime, timedelta, timezone
     
     return {
         "access_token": "test_token_123",
         "token_type": "Bearer",
         "expires_in": 3600,
-        "expires_at": datetime.now() + timedelta(hours=1)
+        "expires_at": datetime.now(timezone.utc) + timedelta(hours=1)
     }
 
 
 @pytest.fixture
 def mock_expired_token_storage():
     """Mock expired token storage for testing"""
-    from datetime import datetime, timedelta
+    from datetime import datetime, timedelta, timezone
     
     return {
         "access_token": "expired_token_123",
         "token_type": "Bearer",
         "expires_in": 3600,
-        "expires_at": datetime.now() - timedelta(hours=1)
+        "expires_at": datetime.now(timezone.utc) - timedelta(hours=1)
     }
 
 

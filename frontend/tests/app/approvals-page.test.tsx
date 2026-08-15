@@ -26,6 +26,11 @@ jest.mock("@/lib/user-roles", () => {
     getStoredUserRole: jest.fn(),
   }
 })
+jest.mock("@/lib/approval-mode", () => ({
+  isApprovalEnabled: () => true,
+  loadApprovalMode: () => Promise.resolve(true),
+  isDirectDeployAllowed: () => false,
+}))
 jest.mock("@/hooks/use-visible-interval", () => {
   const React = require("react")
   return {
