@@ -11,9 +11,18 @@ Re-export public names from ``app.py``, including the FastAPI instance
 
 from __future__ import annotations
 
+import sys
 from functools import lru_cache
 from importlib import import_module
+from pathlib import Path
 from typing import Any
+
+# pytest-cov --cov=. in Docker (WORKDIR /app) imports this directory as the
+# ``app`` package, so app.py loads as ``app.app``. Its top-level imports
+# (models, core, middleware, ...) need this directory on sys.path.
+_BACKEND_ROOT = str(Path(__file__).resolve().parent)
+if _BACKEND_ROOT not in sys.path:
+    sys.path.insert(0, _BACKEND_ROOT)
 
 
 @lru_cache(maxsize=1)
