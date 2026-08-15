@@ -18,7 +18,7 @@ def _credentials(**overrides):
         "api_key": "client-id",
         "ims_org": "71A2F92C57DB73627F000101@AdobeOrg",
         "technical_account_id": "account@techacct.adobe.com",
-        "company_id": "CO1234567890ABCDEF0123456789ABCD",
+        "company_id": "CO-TEST-COMPANY-ID",
     }
     base.update(overrides)
     return AdobeCredentials(**base)
