@@ -14,19 +14,35 @@ import os
 os.environ["USE_SQLITE"] = "true"
 os.environ["AUDIT_DEEP_PAGE_LEDGER_REDIS"] = "0"
 
-# crawl4ai mkdir's {CRAWL4_AI_BASE_DIRECTORY or ~}/.crawl4ai at import time.
-# Jenkins Backend Test runs as uid 115 with HOME=/, which is not writable
-# (build 1510: PermissionError '/.crawl4ai'). Do not overwrite HOME — Playwright
-# then looks for browsers under tests/.ci-home/.cache/ms-playwright and the
-# stage looks hung while coverage HTML is generated after tests finish.
+# Jenkins Linux: docker run --user 115:120 -w /app (HOME=/). Do not overwrite HOME
+# (Playwright then searches tests/.ci-home/.cache/ms-playwright). Point caches at
+# writable dirs instead — /tmp is world-writable in the python:3.11 image.
+if os.name != "nt":
+    _home = os.environ.get("HOME") or ""
+    if _home in ("", "/"):
+        os.environ.setdefault("TMPDIR", "/tmp")
+        os.environ.setdefault("XDG_CACHE_HOME", "/tmp")
+        os.environ.setdefault("XDG_DATA_HOME", "/tmp")
+        os.environ.setdefault("AUDIT_BROWSER_POOL_KEEP_WARM", "false")
+
 if not os.environ.get("CRAWL4_AI_BASE_DIRECTORY"):
-    _ci_home = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".ci-home")
-    try:
-        os.makedirs(os.path.join(_ci_home, ".crawl4ai"), exist_ok=True)
-        os.environ["CRAWL4_AI_BASE_DIRECTORY"] = _ci_home
-    except OSError:
+    _crawl_candidates = [
+        os.path.join(os.path.dirname(os.path.abspath(__file__)), ".ci-home"),
+        "/tmp/xdr-crawl4ai",
+    ]
+    _crawl_base = None
+    for _cand in _crawl_candidates:
+        try:
+            os.makedirs(os.path.join(_cand, ".crawl4ai"), exist_ok=True)
+            if os.access(_cand, os.W_OK):
+                _crawl_base = _cand
+                break
+        except OSError:
+            continue
+    if _crawl_base is None:
         import tempfile as _tempfile
-        os.environ["CRAWL4_AI_BASE_DIRECTORY"] = _tempfile.mkdtemp(prefix="crawl4ai-")
+        _crawl_base = _tempfile.mkdtemp(prefix="crawl4ai-")
+    os.environ["CRAWL4_AI_BASE_DIRECTORY"] = _crawl_base
 
 # Add parent directory to path to allow imports
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -152,6 +168,18 @@ def pytest_sessionfinish(session, exitstatus):
     session.config._xdr_exitstatus = int(exitstatus)
 
 
+def _jenkins_linux_container() -> bool:
+    """True for Jenkins Backend Test: docker -w /app --user 115, HOME=/."""
+    if os.name == "nt":
+        return False
+    try:
+        cwd = os.path.realpath(os.getcwd())
+    except Exception:
+        cwd = ""
+    home = os.environ.get("HOME") or ""
+    return cwd == "/app" or home in ("", "/")
+
+
 def _run_coro_timeout(coro, timeout_s: float) -> None:
     import asyncio
 
@@ -176,28 +204,70 @@ def _call_timeout(fn, timeout_s: float) -> None:
     worker.join(timeout=timeout_s)
 
 
+def _linux_descendant_pids(root_pid: int) -> list:
+    """Walk /proc/.../children (no psutil required on Jenkins Linux)."""
+    found = []
+    stack = [root_pid]
+    seen = {root_pid}
+    while stack:
+        pid = stack.pop()
+        path = "/proc/%s/task/%s/children" % (pid, pid)
+        try:
+            with open(path, encoding="ascii") as fh:
+                kids = [int(x) for x in fh.read().split() if x.isdigit()]
+        except Exception:
+            continue
+        for kid in kids:
+            if kid not in seen:
+                seen.add(kid)
+                found.append(kid)
+                stack.append(kid)
+    return found
+
+
 def _kill_pytest_child_processes(timeout_s: float = 5.0) -> None:
-    """Terminate Chromium / Playwright driver children of this pytest process."""
+    """SIGTERM then SIGKILL Chromium / Playwright driver children (Linux + psutil)."""
+    import signal
+    import time
+
     try:
         import psutil
     except ImportError:
-        return
-    try:
-        children = psutil.Process(os.getpid()).children(recursive=True)
-    except Exception:
-        return
-    for child in children:
+        psutil = None
+
+    if psutil is not None:
         try:
-            child.terminate()
+            children = psutil.Process(os.getpid()).children(recursive=True)
+        except Exception:
+            children = []
+        for child in children:
+            try:
+                child.terminate()
+            except Exception:
+                pass
+        try:
+            _gone, alive = psutil.wait_procs(children, timeout=timeout_s)
+        except Exception:
+            alive = children
+        for child in alive:
+            try:
+                child.kill()
+            except Exception:
+                pass
+        return
+
+    if os.name == "nt":
+        return
+    pids = _linux_descendant_pids(os.getpid())
+    for pid in pids:
+        try:
+            os.kill(pid, signal.SIGTERM)
         except Exception:
             pass
-    try:
-        _gone, alive = psutil.wait_procs(children, timeout=timeout_s)
-    except Exception:
-        alive = children
-    for child in alive:
+    time.sleep(min(1.0, timeout_s))
+    for pid in pids:
         try:
-            child.kill()
+            os.kill(pid, signal.SIGKILL)
         except Exception:
             pass
 
@@ -219,38 +289,44 @@ def close_pytest_runtime(*, force_exit: bool = True, exitstatus: int = 0) -> Non
     """Close browsers, child processes, and DB engines after the test session.
 
     Jenkins 1514 printed 4746 passed then docker never exited (~61 min) because
-    Playwright/nodriver Chromium children and non-daemon threads stayed alive.
-    Only touch modules already imported so cleanup cannot start new browsers.
+    Playwright/nodriver Chromium children stayed alive. On Linux /app always
+    force-exit after killing children — leftover threads are not the only hang.
     """
-    if "core.browser.nodriver_pool" in sys.modules:
-        try:
-            from core.browser.nodriver_pool import NodriverBrowserPool
+    jenkins_linux = _jenkins_linux_container()
 
-            _call_timeout(
-                lambda: _run_coro_timeout(
-                    NodriverBrowserPool.get().shutdown_all(), 8.0
-                ),
-                10.0,
-            )
-        except Exception:
-            pass
-    if "core.quick_scan.runner" in sys.modules:
-        try:
-            from core.quick_scan.runner import shutdown_quick_scan_worker
+    # Graceful Playwright shutdown from a new loop hangs on Linux. Skip it in
+    # the Jenkins container and kill child processes instead.
+    if not jenkins_linux:
+        if "core.browser.nodriver_pool" in sys.modules:
+            try:
+                from core.browser.nodriver_pool import NodriverBrowserPool
 
-            _call_timeout(shutdown_quick_scan_worker, 8.0)
-        except Exception:
-            pass
-    if "core.quick_scan.browser_pool" in sys.modules:
-        try:
-            from core.quick_scan.browser_pool import browser_pool
+                _call_timeout(
+                    lambda: _run_coro_timeout(
+                        NodriverBrowserPool.get().shutdown_all(), 8.0
+                    ),
+                    10.0,
+                )
+            except Exception:
+                pass
+        if "core.quick_scan.runner" in sys.modules:
+            try:
+                from core.quick_scan.runner import shutdown_quick_scan_worker
 
-            _call_timeout(
-                lambda: _run_coro_timeout(browser_pool.shutdown(), 8.0),
-                10.0,
-            )
-        except Exception:
-            pass
+                _call_timeout(shutdown_quick_scan_worker, 8.0)
+            except Exception:
+                pass
+        if "core.quick_scan.browser_pool" in sys.modules:
+            try:
+                from core.quick_scan.browser_pool import browser_pool
+
+                _call_timeout(
+                    lambda: _run_coro_timeout(browser_pool.shutdown(), 8.0),
+                    10.0,
+                )
+            except Exception:
+                pass
+
     if "database" in sys.modules or "db.engine" in sys.modules:
         try:
             from database import engine
@@ -263,24 +339,32 @@ def close_pytest_runtime(*, force_exit: bool = True, exitstatus: int = 0) -> Non
 
     leftover = _leftover_nondaemon_threads()
     for thread in leftover:
-        thread.join(timeout=2.0)
-    leftover = _leftover_nondaemon_threads()
-    if leftover:
-        sys.stderr.write(
-            "pytest leftover non-daemon threads %s after cleanup; forcing process exit\n"
-            % [t.name for t in leftover]
-        )
-        sys.stderr.flush()
-        if force_exit:
-            os._exit(int(exitstatus))
+        thread.join(timeout=1.0)
+
+    should_exit = force_exit and (
+        jenkins_linux or bool(_leftover_nondaemon_threads())
+    )
+    if should_exit:
+        try:
+            sys.stderr.write(
+                "pytest session cleanup complete; forcing process exit (linux=%s)\n"
+                % jenkins_linux
+            )
+            sys.stderr.flush()
+        except Exception:
+            pass
+        os._exit(int(exitstatus))
 
 
 @pytest.hookimpl(trylast=True)
 def pytest_unconfigure(config):
-    close_pytest_runtime(
-        force_exit=True,
-        exitstatus=int(getattr(config, "_xdr_exitstatus", 0)),
-    )
+    try:
+        close_pytest_runtime(
+            force_exit=True,
+            exitstatus=int(getattr(config, "_xdr_exitstatus", 0)),
+        )
+    except Exception:
+        pass
 
 
 class _HealMappingRow:
