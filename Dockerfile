@@ -113,13 +113,15 @@ COPY --from=builder /usr/local/lib/python3.12/site-packages/ /usr/local/lib/pyth
 # Celery / console scripts installed by pip
 COPY --from=builder /usr/local/bin/ /usr/local/bin/
 
-# python:3.12-slim-bookworm ships setuptools 70.3.0; overlay COPY can leave it beside
-# the upgraded wheel. Force-replace leftover msgpack 1.1.2 as well (Trivy 1517).
+# Trivy 1520 still saw setuptools 70.3.0 + msgpack 1.1.2 after pip upgrade:
+# COPY --from=builder leaves old *.dist-info, and ensurepip bundles the 70.3.0 wheel.
 RUN pip install --no-cache-dir --upgrade --force-reinstall \
       "setuptools>=78.1.1" \
       "msgpack>=1.2.1" \
-    && find /usr/local/lib/python3.12/site-packages -maxdepth 1 \
-         \( -name 'setuptools-70.*' -o -name 'msgpack-1.1.*' \) -exec rm -rf {} +
+    && find /usr -depth \( \
+         -name 'setuptools-70.*' -o -name 'msgpack-1.1.*' \
+         -o -name 'setuptools-70*.whl' -o -name 'msgpack-1.1*.whl' \
+       \) -exec rm -rf {} +
 
 # Copy the playwright browser binaries from its default cache location
 # Playwright typically installs to ~/.cache/ms-playwright
