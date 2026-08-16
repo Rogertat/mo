@@ -18,7 +18,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 # Upgrade pip and install core Python dependencies
 COPY ./requirements.txt /app/
-RUN pip install --upgrade pip setuptools wheel
+RUN pip install --upgrade pip "setuptools>=78.1.1" "wheel>=0.46.2"
 # Install all Python dependencies, including pydantic and playwright, in the builder.
 # They will install glibc-compatible binaries/wheels here.
 RUN pip install --no-cache-dir -r requirements.txt  && pip install pydantic[email]==2.7.4 pydantic-core==2.18.4 --no-deps
@@ -35,6 +35,7 @@ RUN git clone --depth 1 --branch v1.3.0 https://github.com/novnc/noVNC.git /opt/
 FROM python:3.12-slim-bookworm AS runtime
 
 # Set environment variables for VNC and noVNC
+ENV DEBIAN_FRONTEND=noninteractive
 ENV DISPLAY=:99
 ENV VNC_RESOLUTION=1280x800x24
 ENV VNC_PORT=5900
@@ -97,7 +98,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libxtst6 \
     # websockify
     websockify \
-    # Clean up apt caches immediately
+    && apt-get upgrade -y --no-install-recommends \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/* \
     # Nodriver looks for google-chrome; Debian ships chromium
