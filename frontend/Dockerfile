@@ -21,14 +21,13 @@ RUN npm run build
 # ----------------------------
 # 2) Runtime stage (Nginx)
 # ----------------------------
-FROM nginx:1.28.3-alpine AS production
+FROM nginx:1.28.3-alpine3.23 AS production
 
-# gettext for envsubst; apk upgrade patches Alpine libs (OpenSSL/c-ares).
-# Do not apk-add Alpine's nginx package — this image already ships official
-# nginx 1.28.3. A pin like nginx>=1.28.3-r6 fails or replaces the binary
-# (Jenkins 1519).
+# gettext for envsubst. Official nginx:1.28.3-alpine still ships Alpine
+# nginx 1.28.3-r1; Trivy 1520 HIGH CVEs are fixed in 1.28.3-r6 (apk, not app code).
 RUN apk add --no-cache gettext \
-    && apk upgrade --no-cache
+    && apk upgrade --no-cache \
+    && apk add --no-cache "nginx=1.28.3-r6"
 
 # Remove default nginx html and default server config
 RUN rm -rf /usr/share/nginx/html/* \
