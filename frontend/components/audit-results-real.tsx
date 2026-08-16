@@ -2299,19 +2299,6 @@ export function AuditResults({
       if (loadGen !== resultsLoadGenRef.current) return
 
       if (audit && audit.id) {
-<<<<<<< HEAD
-        setAuditData(audit)
-        const scenariosData = await AuditApiService.getAuditScenarios(audit.id)
-        
-        // Debug logging for scenarios
-        console.log('🔍 All Scenarios Debug:', scenariosData.map(s => ({
-          id: s.scenario_id,
-          title: s.scenario_title,
-          status: s.status
-        })));
-        
-        setScenarios(scenariosData)
-=======
         setSessionWaitHint(null)
         // Normalize recommendations to ensure it's always an array
         setAuditData({
@@ -2320,7 +2307,6 @@ export function AuditResults({
         })
         setError(null)
         setDisplayError(null)
->>>>>>> 54b64d9e015b6d83337dfaa5975a80c656fdf825
         setLoading(false)
 
         await loadScenariosForAuditId(audit.id)
@@ -2497,39 +2483,10 @@ export function AuditResults({
 
   const scoreAngle = overallScore !== null ? (overallScore / 100) * 180 : 0
 
-<<<<<<< HEAD
-  // Comprehensive category mapping function
-  const mapScenarioToCategory = (scenarioTitle: string, scenarioId: string): string => {
-    const title = scenarioTitle.toLowerCase();
-    const id = (scenarioId || '').toLowerCase();
-    
-    // Debug logging for Button Click Tracking
-    if (title.includes('button') || title.includes('click') || id.includes('comprehensive_cta_tracking')) {
-      console.log('🔍 Button Click Tracking Debug:', {
-        originalTitle: scenarioTitle,
-        title: title,
-        id: id,
-        includesButton: title.includes('button'),
-        includesClick: title.includes('click'),
-        includesButtonClick: title.includes('button click tracking')
-      });
-    }
-    
-    // Default analytics code presence in all pages
-    if (title.includes('analytics code') || title.includes('appmeasurement') || title.includes('launch') || title.includes('dtm') || title.includes('tag manager') || id.includes('analytics') || title.includes('default analytics')) {
-      return 'Default analytics code presence in all pages';
-    }
-    
-    // 404 Error Page Tagging
-    if (title.includes('404') || title.includes('error page') || id.includes('404') || title.includes('error page tagging')) {
-      return '404 Error Page Tagging';
-    }
-=======
   const diagnosisTimestamp = React.useMemo(() => {
     const raw = auditData?.created_date || new Date().toISOString()
     return parseBackendUtcDate(raw) ?? new Date()
   }, [auditData?.created_date])
->>>>>>> 54b64d9e015b6d83337dfaa5975a80c656fdf825
 
   const diagnosisDateLabel = formatDate(diagnosisTimestamp)
   const diagnosisTimeLabel = formatTime(diagnosisTimestamp)
@@ -2538,18 +2495,6 @@ export function AuditResults({
     return seconds == null ? null : formatAuditElapsedLabel(seconds)
   }, [auditData])
 
-<<<<<<< HEAD
-    // Multiple Server Call Check
-    if (title.includes('duplicate') || title.includes('multiple') || id.includes('server_call') || id.includes('duplicate') || title.includes('multiple server call')) {
-      return 'Multiple Server Call Check';
-    }
-    
-    // Button Click Tracking
-    if (title.includes('click') || title.includes('button') || id.includes('click') || id.includes('button') || title.includes('button click tracking')) {
-      console.log('✅ Button Click Tracking matched:', { originalTitle: scenarioTitle, title, id });
-      return 'Button Click Tracking';
-    }
-=======
   const AEP_UI_EXCLUDED_SCENARIO_IDS = new Set([
     'aep_websdk_ee_detected',
     'aep_websdk_loaded',
@@ -2567,7 +2512,6 @@ export function AuditResults({
         : scenarios.filter(
             (s) => !AEP_UI_EXCLUDED_SCENARIO_IDS.has(String(s.scenario_id ?? '').toLowerCase())
           );
->>>>>>> 54b64d9e015b6d83337dfaa5975a80c656fdf825
 
     // De-dupe redundant GA4 GTM warnings so we keep one row per URL.
     // If both are present, keep `ga4_duplicate_events` (more actionable) and hide `ga4_multiple_properties`.
@@ -2703,28 +2647,6 @@ export function AuditResults({
         variant: "destructive",
       })
     }
-<<<<<<< HEAD
-    
-    // ALWAYS extract from scenarios (not just as fallback)
-    if (scenarios && scenarios.length > 0) {
-      console.log('📊 [Audit Results] Processing scenarios:', scenarios);
-      scenarios.forEach((scenario) => {
-        // Only process WARN and FAIL scenarios for UI display
-        if (scenario.status !== 'PASS') {
-          const category = mapScenarioToCategory(
-            scenario.scenario_title || '', 
-            scenario.scenario_id || ''
-          );
-          
-          const issue = scenario.details || scenario.scenario_title || 'Issue detected';
-          
-          console.log('📊 [Audit Results] Adding scenario:', { 
-            category, 
-            issue, 
-            severity: scenario.status,
-            scenarioTitle: scenario.scenario_title,
-            scenarioId: scenario.scenario_id
-=======
   }, [
     auditData,
     scenariosForDisplay,
@@ -2973,7 +2895,6 @@ export function AuditResults({
               },
             ],
             allCategories: [],
->>>>>>> 54b64d9e015b6d83337dfaa5975a80c656fdf825
           });
         }
       });

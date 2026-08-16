@@ -85,12 +85,16 @@ def probe_family_cap() -> int:
     raw = os.getenv("AUDIT_CDP_MAX_PER_KEY")
     if raw is None or not str(raw).strip():
         raw = os.getenv("AUDIT_CDP_MAX_BUTTONS")
-    if raw is None or not str(raw).strip():
-        return 0
     try:
-        return max(0, int(raw))
+        current = max(0, int(raw)) if raw is not None and str(raw).strip() else 0
     except ValueError:
-        return 0
+        current = 0
+    try:
+        from core.audit.cdp_slice.fast_probes import effective_probe_cap
+
+        return effective_probe_cap(current)
+    except Exception:
+        return current
 
 
 def _norm(value: Any) -> str:

@@ -138,6 +138,7 @@ def test_plan_shared_tag_probes_covers_hover_and_click_families(monkeypatch):
 
     monkeypatch.delenv("AUDIT_CDP_MAX_PER_KEY", raising=False)
     monkeypatch.delenv("AUDIT_CDP_MAX_BUTTONS", raising=False)
+    monkeypatch.delenv("AUDIT_DEEP_FAST_PROBES", raising=False)
     spec = SimpleNamespace(action="hover", selector=".card", key="hover")
     controls = [
         {"tag": "a", "class_name": "card", "text": "Offer 1", "selector": "#c1"},

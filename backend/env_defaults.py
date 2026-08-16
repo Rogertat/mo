@@ -617,6 +617,37 @@ def env_cdp_scan_types_enabled() -> bool:
     return _env_truthy("CDP_SCAN_TYPES_ENABLED", "true")
 
 
+def env_audit_page_load_reconcile() -> bool:
+    """Opt-in: restamp FAIL page_load to PASS when a page-view beacon exists.
+
+    Default OFF so running scans are unchanged. Does not alter wait/miss
+    defaults or non-page_load interaction keys. Remove by unsetting this
+    flag and deleting ``core/audit/cdp_slice/page_load_reconcile.py``.
+    """
+    return _env_truthy("AUDIT_PAGE_LOAD_RECONCILE", "false")
+
+
+def env_audit_strict_interaction_kind() -> bool:
+    """Opt-in: non-page_load rows cannot PASS on a page-view-only hit.
+
+    Default OFF so running scans are unchanged. OTP/hover/click Accurates
+    that only stored ``en=page_view`` become FAIL (Dark Data). Page load
+    is not modified. Remove by unsetting this flag and deleting
+    ``core/audit/cdp_slice/strict_kind_gate.py``.
+    """
+    return _env_truthy("AUDIT_STRICT_INTERACTION_KIND", "false")
+
+
+def env_audit_deep_fast_probes() -> bool:
+    """Opt-in: cap Page/Deep Scan to 1 probe family per key.
+
+    Default OFF so running scans keep full coverage. Does not rewrite
+    ``AUDIT_RUN_AUDIT_BEACON_WAIT_S`` / miss defaults. Remove by unsetting
+    this flag and deleting ``core/audit/cdp_slice/fast_probes.py``.
+    """
+    return _env_truthy("AUDIT_DEEP_FAST_PROBES", "false")
+
+
 def env_cdp_browser_canary_percent() -> int:
     """Phase 10 prep: sticky CDP browser canary percentage (0–100). Default 0.
 

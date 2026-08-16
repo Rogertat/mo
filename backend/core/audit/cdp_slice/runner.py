@@ -258,12 +258,16 @@ def _discover_cap() -> int:
     raw = os.getenv("AUDIT_CDP_MAX_PER_KEY")
     if raw is None or not str(raw).strip():
         raw = os.getenv("AUDIT_CDP_MAX_BUTTONS")
-    if raw is None or not str(raw).strip():
-        return 0
     try:
-        return max(0, int(raw))
+        current = max(0, int(raw)) if raw is not None and str(raw).strip() else 0
     except ValueError:
-        return 0
+        current = 0
+    try:
+        from core.audit.cdp_slice.fast_probes import effective_discover_cap
+
+        return effective_discover_cap(current)
+    except Exception:
+        return current
 
 
 def _beacon_wait_s() -> float:
@@ -449,6 +453,66 @@ def _payload_evidence(beacon: Optional[Dict[str, Any]]) -> List[str]:
     if url:
         lines.insert(0, f"url={url[:240]}")
     return lines[:8]
+
+
+def _maybe_reconcile_page_load(
+    scenarios: List[Dict[str, Any]],
+    bucket: List[Dict[str, Any]],
+    platform: str,
+) -> List[Dict[str, Any]]:
+    """No-op unless AUDIT_PAGE_LOAD_RECONCILE is on. Isolated Phase 1 hook."""
+    try:
+        from env_defaults import env_audit_page_load_reconcile
+
+        if not env_audit_page_load_reconcile():
+            return scenarios
+        from core.audit.cdp_slice.page_load_reconcile import reconcile_page_load_scenarios
+
+        return reconcile_page_load_scenarios(
+            scenarios, bucket=bucket, platform=platform
+        )
+    except Exception:
+        return scenarios
+
+
+def _maybe_apply_strict_kind(
+    scenarios: List[Dict[str, Any]],
+    bucket: List[Dict[str, Any]],
+    platform: str,
+) -> List[Dict[str, Any]]:
+    """No-op unless AUDIT_STRICT_INTERACTION_KIND is on. Isolated Phase 2 hook."""
+    try:
+        from env_defaults import env_audit_strict_interaction_kind
+
+        if not env_audit_strict_interaction_kind():
+            return scenarios
+        from core.audit.cdp_slice.strict_kind_gate import apply_strict_interaction_kind
+
+        return apply_strict_interaction_kind(
+            scenarios, bucket=bucket, platform=platform
+        )
+    except Exception:
+        return scenarios
+
+
+def _maybe_postprocess_scenarios(
+    scenarios: List[Dict[str, Any]],
+    bucket: List[Dict[str, Any]],
+    platform: str,
+) -> List[Dict[str, Any]]:
+    """Phase 1 then Phase 2. Each hook is a no-op when its flag is off."""
+    scenarios = _maybe_reconcile_page_load(scenarios, bucket, platform)
+    return _maybe_apply_strict_kind(scenarios, bucket, platform)
+
+
+def _skip_fast_sibling_rows() -> bool:
+    """No-op unless AUDIT_DEEP_FAST_PROBES is on."""
+    try:
+        from core.audit.cdp_slice.fast_probes import skip_sibling_rows
+
+        return bool(skip_sibling_rows())
+    except Exception:
+        return False
 
 
 def _norm_text(value: Any) -> str:
@@ -2487,7 +2551,7 @@ async def _run_catalog_slice(
             tab,
             css_selector=spec.selector,
             prefix=spec.key,
-            max_items=0,
+            max_items=_discover_cap(),
             require_visible=True,
         )
         if (
@@ -2499,7 +2563,7 @@ async def _run_catalog_slice(
                 tab,
                 css_selector=spec.selector,
                 prefix=spec.key,
-                max_items=0,
+                max_items=_discover_cap(),
                 require_visible=False,
             )
         controls = _dedupe_controls(controls)
@@ -2545,6 +2609,8 @@ async def _run_catalog_slice(
     for entry in list(mapped_registry.values()):
         role = str(entry.get("shared_tag_role") or "")
         if role == "inherit":
+            if _skip_fast_sibling_rows():
+                continue
             rows = _inherited_scenarios_from_probe(
                 entry,
                 probe_rows_by_identity.get(str(entry.get("shared_tag_probe_identity") or ""))
@@ -2560,6 +2626,8 @@ async def _run_catalog_slice(
                 covered_keys.add(str(map_key or "").strip().lower())
             continue
         if role == "unprobed":
+            if _skip_fast_sibling_rows():
+                continue
             rows = _unprobed_family_scenarios(
                 entry,
                 platform=platform,
@@ -2599,7 +2667,7 @@ async def _run_catalog_slice(
             )
         )
 
-    return scenarios
+    return _maybe_postprocess_scenarios(scenarios, bucket, platform)
 
 
 async def _run_base_slice(
@@ -2783,6 +2851,8 @@ async def _run_base_slice(
             await cdp_runtime.restore_url_if_needed(tab, url)
         for entry in mapped_entries:
             role = str(entry.get("shared_tag_role") or "")
+            if _skip_fast_sibling_rows() and role in {"inherit", "unprobed"}:
+                continue
             if role == "inherit":
                 scenarios.extend(
                     _inherited_scenarios_from_probe(
@@ -2862,7 +2932,7 @@ async def _run_base_slice(
                 ),
             )
         )
-    return scenarios
+    return _maybe_postprocess_scenarios(scenarios, bucket, platform)
 
 
 async def run_cdp_interaction_slice(
@@ -3030,7 +3100,7 @@ async def run_cdp_interaction_slice(
                 from core.heal.aep.plan import stamp_heal_supported
 
                 scenarios = stamp_heal_supported(scenarios)
-            return scenarios
+            return _maybe_postprocess_scenarios(scenarios, bucket, platform)
 
         return await run_with_page_budget(_execute_page(), url=url)
     except PageBudgetExceeded as budget_exc:
