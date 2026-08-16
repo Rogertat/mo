@@ -20,7 +20,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 # Upgrade pip and install core Python dependencies
 COPY ./requirements.txt /app/
-RUN pip install --upgrade pip setuptools wheel
+RUN pip install --upgrade pip "setuptools>=78.1.1" "wheel>=0.46.2"
 # Install all Python dependencies, including pydantic and playwright, in the builder.
 # They will install glibc-compatible binaries/wheels here.
 RUN pip install --no-cache-dir -r requirements.txt  && pip install pydantic[email]==2.7.4 pydantic-core==2.18.4 --no-deps
@@ -37,6 +37,7 @@ RUN git clone --depth 1 --branch v1.3.0 https://github.com/novnc/noVNC.git /opt/
 FROM python:3.12-slim-bookworm AS runtime
 
 # Set environment variables for VNC and noVNC
+ENV DEBIAN_FRONTEND=noninteractive
 ENV DISPLAY=:99
 ENV VNC_RESOLUTION=1280x800x24
 ENV VNC_PORT=5900
@@ -99,7 +100,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libxtst6 \
     # websockify
     websockify \
-    # Clean up apt caches immediately
+    && apt-get upgrade -y --no-install-recommends \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/* \
     # Nodriver looks for google-chrome; Debian ships chromium
@@ -111,6 +112,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY --from=builder /usr/local/lib/python3.12/site-packages/ /usr/local/lib/python3.12/site-packages/
 # Celery / console scripts installed by pip
 COPY --from=builder /usr/local/bin/ /usr/local/bin/
+
+# python:3.12-slim-bookworm ships setuptools 70.3.0; overlay COPY can leave it beside
+# the upgraded wheel. Force-replace leftover msgpack 1.1.2 as well (Trivy 1517).
+RUN pip install --no-cache-dir --upgrade --force-reinstall \
+      "setuptools>=78.1.1" \
+      "msgpack>=1.2.1" \
+    && find /usr/local/lib/python3.12/site-packages -maxdepth 1 \
+         \( -name 'setuptools-70.*' -o -name 'msgpack-1.1.*' \) -exec rm -rf {} +
 
 # Copy the playwright browser binaries from its default cache location
 # Playwright typically installs to ~/.cache/ms-playwright
