@@ -147,6 +147,142 @@ def pytest_collection_modifyitems(config, items):
             item.add_marker(skip)
 
 
+def pytest_sessionfinish(session, exitstatus):
+    # Stash for pytest_unconfigure: pytest-cov writes coverage.xml in sessionfinish.
+    session.config._xdr_exitstatus = int(exitstatus)
+
+
+def _run_coro_timeout(coro, timeout_s: float) -> None:
+    import asyncio
+
+    loop = asyncio.new_event_loop()
+    try:
+        loop.run_until_complete(asyncio.wait_for(coro, timeout=timeout_s))
+    except Exception:
+        pass
+    finally:
+        try:
+            loop.close()
+        except Exception:
+            pass
+
+
+def _call_timeout(fn, timeout_s: float) -> None:
+    """Run fn in a daemon thread so cleanup itself cannot hang Jenkins."""
+    import threading
+
+    worker = threading.Thread(target=fn, daemon=True, name="pytest-cleanup")
+    worker.start()
+    worker.join(timeout=timeout_s)
+
+
+def _kill_pytest_child_processes(timeout_s: float = 5.0) -> None:
+    """Terminate Chromium / Playwright driver children of this pytest process."""
+    try:
+        import psutil
+    except ImportError:
+        return
+    try:
+        children = psutil.Process(os.getpid()).children(recursive=True)
+    except Exception:
+        return
+    for child in children:
+        try:
+            child.terminate()
+        except Exception:
+            pass
+    try:
+        _gone, alive = psutil.wait_procs(children, timeout=timeout_s)
+    except Exception:
+        alive = children
+    for child in alive:
+        try:
+            child.kill()
+        except Exception:
+            pass
+
+
+def _leftover_nondaemon_threads():
+    import threading
+
+    return [
+        t
+        for t in threading.enumerate()
+        if t is not threading.main_thread()
+        and t.is_alive()
+        and not t.daemon
+        and t.name != "pytest-cleanup"
+    ]
+
+
+def close_pytest_runtime(*, force_exit: bool = True, exitstatus: int = 0) -> None:
+    """Close browsers, child processes, and DB engines after the test session.
+
+    Jenkins 1514 printed 4746 passed then docker never exited (~61 min) because
+    Playwright/nodriver Chromium children and non-daemon threads stayed alive.
+    Only touch modules already imported so cleanup cannot start new browsers.
+    """
+    if "core.browser.nodriver_pool" in sys.modules:
+        try:
+            from core.browser.nodriver_pool import NodriverBrowserPool
+
+            _call_timeout(
+                lambda: _run_coro_timeout(
+                    NodriverBrowserPool.get().shutdown_all(), 8.0
+                ),
+                10.0,
+            )
+        except Exception:
+            pass
+    if "core.quick_scan.runner" in sys.modules:
+        try:
+            from core.quick_scan.runner import shutdown_quick_scan_worker
+
+            _call_timeout(shutdown_quick_scan_worker, 8.0)
+        except Exception:
+            pass
+    if "core.quick_scan.browser_pool" in sys.modules:
+        try:
+            from core.quick_scan.browser_pool import browser_pool
+
+            _call_timeout(
+                lambda: _run_coro_timeout(browser_pool.shutdown(), 8.0),
+                10.0,
+            )
+        except Exception:
+            pass
+    if "database" in sys.modules or "db.engine" in sys.modules:
+        try:
+            from database import engine
+
+            engine.dispose()
+        except Exception:
+            pass
+
+    _call_timeout(lambda: _kill_pytest_child_processes(5.0), 8.0)
+
+    leftover = _leftover_nondaemon_threads()
+    for thread in leftover:
+        thread.join(timeout=2.0)
+    leftover = _leftover_nondaemon_threads()
+    if leftover:
+        sys.stderr.write(
+            "pytest leftover non-daemon threads %s after cleanup; forcing process exit\n"
+            % [t.name for t in leftover]
+        )
+        sys.stderr.flush()
+        if force_exit:
+            os._exit(int(exitstatus))
+
+
+@pytest.hookimpl(trylast=True)
+def pytest_unconfigure(config):
+    close_pytest_runtime(
+        force_exit=True,
+        exitstatus=int(getattr(config, "_xdr_exitstatus", 0)),
+    )
+
+
 class _HealMappingRow:
     def __init__(self, data: dict):
         self.mapping_kind = data["mapping_kind"]
@@ -213,6 +349,10 @@ def isolate_test_datastore():
         _warm_tracking_blueprint_cache()
         _warm_audit_interaction_filter_cache()
     yield
+    try:
+        engine.dispose()
+    except Exception:
+        pass
 
 
 @pytest.fixture(scope="session", autouse=True)
