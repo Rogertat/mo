@@ -141,3 +141,5 @@ backend/celerybeat-schedule.dat
 backend/celerybeat-schedule.dat/*
 backend/projects.db
 docker-compose.yml
+.env/*
+
