@@ -3,6 +3,7 @@
 import React, { useEffect, useState, useMemo } from 'react';
 import { useNavigate, useLocation, useSearchParams } from 'react-router-dom';
 import { getAuthToken } from '@/lib/auth';
+import { canAccessWorkspaceAdminScreens, getStoredUserRole, isWorkspaceAdminPath } from '@/lib/user-roles';
 
 interface AuthGuardProps {
   readonly children: React.ReactNode;
@@ -87,6 +88,12 @@ const AuthGuard: React.FC<AuthGuardProps> = ({ children }) => {
       if (!token) {
         navigate('/login', { replace: true });
         setIsAuthenticated(false);
+        return;
+      }
+
+      if (isWorkspaceAdminPath(pathname) && !canAccessWorkspaceAdminScreens(getStoredUserRole())) {
+        navigate('/', { replace: true });
+        setIsAuthenticated(true);
         return;
       }
 

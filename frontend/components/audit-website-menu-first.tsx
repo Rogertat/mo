@@ -68,15 +68,17 @@ import {
   AUDIT_TIER_MARKER_KEYS,
   AUDIT_TIER_MARKERS,
   displayInteractionTypeName,
+  emptyIssueTierCounts,
   getInteractionScopeMode,
   interactionKeyForTierLookup,
   isTierBasedAudit,
   resolveInteractionTierMarker,
   withDisplayTierScope,
   type AuditTierMarkerKey,
+  type IssueTierCounts,
   type TierScopeSource,
 } from "@/lib/audit-tier-marker"
-import { InteractionTierMarker } from "@/components/interaction-tier-marker"
+import { InteractionTierMarker, IssueTierCountLines } from "@/components/interaction-tier-marker"
 import { loadAuditInteractionCatalog } from "@/lib/interaction-management"
 import { ensureAuditInteractionFiltersLoaded } from "@/lib/audit-interaction-filter-config"
 import { getFilterKeyLabelSync } from "@/lib/audit-interaction-filter-taxonomy"
@@ -1494,11 +1496,15 @@ function MenuPageScenarioTable({
   heal,
   auditType = "",
   audit = null,
+  tierFilters,
+  onTierFiltersChange,
 }: Readonly<{
   page: WebsiteMenuPageResult
   heal?: WebsiteMenuHealActions | null
   auditType?: string
   audit?: AnalyticsPresenceAudit | null
+  tierFilters: AuditTierMarkerKey[]
+  onTierFiltersChange: (next: AuditTierMarkerKey[]) => void
 }>) {
   const [selectedKeys, setSelectedKeys] = useState<Set<string>>(() => new Set())
   const [sortColumn, setSortColumn] = useState<ScenarioSortColumn | null>(null)
@@ -1508,7 +1514,6 @@ function MenuPageScenarioTable({
   const [issueTypeFilters, setIssueTypeFilters] = useState<string[]>([])
   const [statusFilters, setStatusFilters] = useState<string[]>([])
   const [interactionTypeFilters, setInteractionTypeFilters] = useState<string[]>([])
-  const [tierFilters, setTierFilters] = useState<AuditTierMarkerKey[]>([])
   const liveByTier = useLiveInteractionScopeByTier(audit)
   const [filterLabelsReady, setFilterLabelsReady] = useState(false)
 
@@ -1583,7 +1588,7 @@ function MenuPageScenarioTable({
     setIssueTypeFilters([])
     setStatusFilters([])
     setInteractionTypeFilters([])
-    setTierFilters([])
+    onTierFiltersChange([])
   }
 
   const toggleFilterValue = (
@@ -2019,10 +2024,10 @@ function MenuPageScenarioTable({
                                 <Checkbox
                                   checked={tierFilters.includes(marker.key)}
                                   onCheckedChange={() =>
-                                    setTierFilters((prev) =>
-                                      prev.includes(marker.key)
-                                        ? prev.filter((item) => item !== marker.key)
-                                        : [...prev, marker.key]
+                                    onTierFiltersChange(
+                                      tierFilters.includes(marker.key)
+                                        ? tierFilters.filter((item) => item !== marker.key)
+                                        : [...tierFilters, marker.key]
                                     )
                                   }
                                   className="rounded-md"
@@ -2728,13 +2733,50 @@ export function AuditWebsiteMenuFirst({
   const [menuSearch, setMenuSearch] = useState("")
   const [menuFiltersOpen, setMenuFiltersOpen] = useState(false)
   const [menuIssueStates, setMenuIssueStates] = useState<MenuIssueStateFilter[]>([])
+  const [tierFilters, setTierFilters] = useState<AuditTierMarkerKey[]>([])
+
+  const showTierMarkers =
+    isTierBasedAudit(auditForTiers) || getInteractionScopeMode(auditForTiers) === "tier"
+
+  const issuesByTier = useMemo<IssueTierCounts>(() => {
+    const raw = boxes.issues_by_tier
+    return {
+      ...emptyIssueTierCounts(),
+      tier_1: Number(raw?.tier_1) || 0,
+      tier_2: Number(raw?.tier_2) || 0,
+      tier_3: Number(raw?.tier_3) || 0,
+    }
+  }, [boxes.issues_by_tier])
+
+  const displayedIssuesByTier = useMemo<IssueTierCounts>(() => {
+    if (tierFilters.length === 0) return issuesByTier
+    return {
+      tier_1: tierFilters.includes("tier_1") ? issuesByTier.tier_1 : 0,
+      tier_2: tierFilters.includes("tier_2") ? issuesByTier.tier_2 : 0,
+      tier_3: tierFilters.includes("tier_3") ? issuesByTier.tier_3 : 0,
+    }
+  }, [issuesByTier, tierFilters])
+
+  const displayedTotalIssues = useMemo(() => {
+    if (tierFilters.length === 0) return boxes.total_issues_found
+    const assigned =
+      issuesByTier.tier_1 + issuesByTier.tier_2 + issuesByTier.tier_3
+    const unassigned = Math.max(0, Number(boxes.total_issues_found) - assigned)
+    let total = 0
+    if (tierFilters.includes("tier_1")) total += issuesByTier.tier_1
+    if (tierFilters.includes("tier_2")) total += issuesByTier.tier_2
+    if (tierFilters.includes("tier_3")) total += issuesByTier.tier_3
+    if (tierFilters.includes("not_applicable")) total += unassigned
+    return total
+  }, [boxes.total_issues_found, issuesByTier, tierFilters])
 
   const hasActiveMenuFilters =
-    menuSearch.trim().length > 0 || menuIssueStates.length > 0
+    menuSearch.trim().length > 0 || menuIssueStates.length > 0 || tierFilters.length > 0
 
   const clearMenuFilters = () => {
     setMenuSearch("")
     setMenuIssueStates([])
+    setTierFilters([])
   }
 
   const toggleMenuIssueState = (state: MenuIssueStateFilter) => {
@@ -2927,6 +2969,8 @@ export function AuditWebsiteMenuFirst({
           heal={heal}
           auditType={auditType}
           audit={auditForTiers}
+          tierFilters={tierFilters}
+          onTierFiltersChange={setTierFilters}
         />
       </div>
     )
@@ -3048,9 +3092,14 @@ export function AuditWebsiteMenuFirst({
               <AlertCircle className="h-6 w-6 text-[#C62828]" strokeWidth={1.5} aria-hidden />
             </div>
             <p className="mt-3 text-3xl font-extrabold leading-tight text-[#C62828]">
-              {boxes.total_issues_found}
+              {displayedTotalIssues}
             </p>
             <p className="mt-1 text-xs font-medium text-[#5F6368]">across scanned pages</p>
+            <IssueTierCountLines
+              show={showTierMarkers && boxes.issues_by_tier != null}
+              counts={displayedIssuesByTier}
+              selectedKeys={tierFilters}
+            />
           </div>
 
           <div className="flex min-h-[130px] min-w-0 flex-col rounded-lg border border-[#E5E7EB] bg-white p-5">
@@ -3145,9 +3194,9 @@ export function AuditWebsiteMenuFirst({
               >
                 <Filter className="h-4 w-4" strokeWidth={1.5} />
                 Filter
-                {menuIssueStates.length > 0 ? (
+                {menuIssueStates.length + tierFilters.length > 0 ? (
                   <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-md bg-[#198754] px-1.5 text-[10px] font-semibold text-white">
-                    {menuIssueStates.length}
+                    {menuIssueStates.length + tierFilters.length}
                   </span>
                 ) : null}
                 {menuFiltersOpen ? (
@@ -3158,7 +3207,10 @@ export function AuditWebsiteMenuFirst({
               </Button>
 
               {menuFiltersOpen ? (
-                <div className="absolute right-0 top-[calc(100%+8px)] z-30 w-[min(100vw-2rem,280px)] rounded-md border border-[#E5E7EB] bg-white p-4 shadow-lg">
+                <div className={cn(
+                  "absolute right-0 top-[calc(100%+8px)] z-30 rounded-md border border-[#E5E7EB] bg-white p-4 shadow-lg",
+                  showTierMarkers ? "w-[min(100vw-2rem,480px)]" : "w-[min(100vw-2rem,280px)]"
+                )}>
                   <div className="mb-4 flex items-center justify-between gap-3">
                     <button
                       type="button"
@@ -3179,23 +3231,56 @@ export function AuditWebsiteMenuFirst({
                     </button>
                   </div>
 
-                  <div className="space-y-3">
-                    <p className="text-[11px] font-semibold uppercase tracking-wide text-[#6B7280]">
-                      Issue state
-                    </p>
-                    {MENU_ISSUE_STATE_FILTERS.map((option) => (
-                      <label
-                        key={option.value}
-                        className="flex cursor-pointer items-center gap-2.5 text-sm text-[#374151]"
-                      >
-                        <Checkbox
-                          checked={menuIssueStates.includes(option.value)}
-                          onCheckedChange={() => toggleMenuIssueState(option.value)}
-                          className="rounded-md"
-                        />
-                        {option.label}
-                      </label>
-                    ))}
+                  <div className={cn("grid grid-cols-1 gap-4", showTierMarkers && "sm:grid-cols-2")}>
+                    <div className="space-y-3">
+                      <p className="text-[11px] font-semibold uppercase tracking-wide text-[#6B7280]">
+                        Issue state
+                      </p>
+                      {MENU_ISSUE_STATE_FILTERS.map((option) => (
+                        <label
+                          key={option.value}
+                          className="flex cursor-pointer items-center gap-2.5 text-sm text-[#374151]"
+                        >
+                          <Checkbox
+                            checked={menuIssueStates.includes(option.value)}
+                            onCheckedChange={() => toggleMenuIssueState(option.value)}
+                            className="rounded-md"
+                          />
+                          {option.label}
+                        </label>
+                      ))}
+                    </div>
+                    {showTierMarkers ? (
+                      <div className="space-y-3 sm:border-l sm:border-[#E5E7EB] sm:pl-4">
+                        <p className="text-[11px] font-semibold uppercase tracking-wide text-[#6B7280]">
+                          Tier
+                        </p>
+                        {AUDIT_TIER_MARKERS.map((marker) => (
+                          <label
+                            key={marker.key}
+                            className="flex cursor-pointer items-center gap-2.5 text-sm text-[#374151]"
+                          >
+                            <Checkbox
+                              checked={tierFilters.includes(marker.key)}
+                              onCheckedChange={() =>
+                                setTierFilters((prev) =>
+                                  prev.includes(marker.key)
+                                    ? prev.filter((item) => item !== marker.key)
+                                    : [...prev, marker.key]
+                                )
+                              }
+                              className="rounded-md"
+                            />
+                            <InteractionTierMarker marker={marker} />
+                            <span>
+                              {marker.key === "not_applicable"
+                                ? "Non relevant"
+                                : marker.label}
+                            </span>
+                          </label>
+                        ))}
+                      </div>
+                    ) : null}
                   </div>
                 </div>
               ) : null}

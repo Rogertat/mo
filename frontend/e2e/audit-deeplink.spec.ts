@@ -339,7 +339,7 @@ test.describe("Audit F — Deep-link / resume", () => {
 
     await page.goto("/audit")
 
-    await expect(page.getByRole("heading", { name: "Audit Dashboard" })).toBeVisible({
+    await expect(page.getByRole("heading", { name: "Sites & findings" })).toBeVisible({
       timeout: 30_000,
     })
     await expect(page.getByText(/Loading audit results/i)).toHaveCount(0)
@@ -357,7 +357,7 @@ test.describe("Audit F — Deep-link / resume", () => {
     await expect(page.getByRole("button", { name: /Back to Dashboard/i })).toBeVisible()
 
     await page.getByRole("button", { name: /Back to Dashboard/i }).click()
-    await expect(page.getByRole("heading", { name: "Audit Dashboard" })).toBeVisible({
+    await expect(page.getByRole("heading", { name: "Sites & findings" })).toBeVisible({
       timeout: 20_000,
     })
   })

@@ -86,6 +86,20 @@ const INTERACTION_FILTERS_PAYLOAD = {
   ],
 }
 
+const AUDIT_SCOPE_TIERS = [
+  { key: "tier_1", name: "Tier 1" },
+  { key: "tier_2", name: "Tier 2" },
+  { key: "tier_3", name: "Tier 3" },
+  { key: "not_applicable", name: "Non Relevant" },
+]
+
+const AUDIT_SCOPE_BY_TIER: Record<string, string[]> = {
+  tier_1: ["page_load", "click"],
+  tier_2: ["form_submit"],
+  tier_3: ["scroll"],
+  not_applicable: ["hover"],
+}
+
 type ProjectFixture = {
   id: number
   title: string
@@ -545,6 +559,43 @@ async function installAuditMocks(page: Page, options: AuditMockOptions = {}) {
       return true
     },
     async ({ route, path, method, url }) => {
+      if (!(path.includes("/interaction-management/audit-scope") && method === "GET")) {
+        return false
+      }
+      const mode = (url.searchParams.get("mode") || "default").toLowerCase()
+      const requested = url.searchParams.getAll("tier_keys").filter(Boolean)
+      const single = url.searchParams.get("tier_key")
+      if (single && !requested.includes(single)) requested.unshift(single)
+      if (mode === "tier") {
+        const tierKeys = requested.length ? requested : ["tier_1"]
+        const byTier: Record<string, string[]> = {}
+        const union: string[] = []
+        for (const key of tierKeys) {
+          const keys = AUDIT_SCOPE_BY_TIER[key] || []
+          byTier[key] = [...keys]
+          for (const item of keys) {
+            if (!union.includes(item)) union.push(item)
+          }
+        }
+        await fulfill(route, {
+          mode: "tier",
+          tier_keys: tierKeys,
+          by_tier: byTier,
+          interaction_keys: union,
+          total: union.length,
+          tiers: AUDIT_SCOPE_TIERS,
+        })
+        return true
+      }
+      await fulfill(route, {
+        mode: "default",
+        interaction_keys: ["page_load", "click", "form_submit"],
+        total: 3,
+        tiers: AUDIT_SCOPE_TIERS,
+      })
+      return true
+    },
+    async ({ route, path, method, url }) => {
       if (!(path.includes("/analytics-presence-audit/dashboard") && method === "GET")) {
         return false
       }
@@ -833,7 +884,7 @@ async function installAuditMocks(page: Page, options: AuditMockOptions = {}) {
 
 async function openAuditDashboard(page: Page) {
   await page.goto("/audit")
-  await expect(page.getByRole("heading", { name: "Audit Dashboard" })).toBeVisible({
+  await expect(page.getByRole("heading", { name: "Sites & findings" })).toBeVisible({
     timeout: 45_000,
   })
 }
@@ -882,8 +933,8 @@ test.describe("Audit A — Dashboard", () => {
     const row = page.getByRole("row").filter({ hasText: "Yet To Start Site" })
     await row.getByRole("button", { name: /^Audit$/i }).click()
 
-    await expect(page.getByText("Configure audit")).toBeVisible({ timeout: 20_000 })
-    await expect(page.getByText("Choose what to audit")).toBeVisible()
+    await expect(page.getByText(/^Diagnosing /)).toBeVisible({ timeout: 20_000 })
+    await expect(page.getByText("Which analytics stack should we inspect?")).toBeVisible()
   })
 
   test("View latest result opens Results for completed session", async ({ page }) => {
@@ -940,20 +991,23 @@ test.describe("Audit A — Dashboard", () => {
     await page.goto("/audit")
     await expect(page).toHaveURL(/auditSessionId=sess-running-103/, { timeout: 20_000 })
     await expect(page.getByLabel("Audit page progress")).toBeVisible({ timeout: 30_000 })
-    await expect(page.getByRole("heading", { name: "Audit Dashboard" })).toHaveCount(0)
+    await expect(page.getByRole("heading", { name: "Sites & findings" })).toHaveCount(0)
   })
 
-  test("viewer cannot start or cancel audit actions", async ({ page }) => {
+  test("viewer can start audit actions and has no heal controls", async ({ page }) => {
     await seedAuth(page, "viewer")
     await installAuditMocks(page, { role: "viewer" })
     await openAuditDashboard(page)
 
     await expect(page.getByText("Completed Site")).toBeVisible()
-    await expect(page.getByRole("button", { name: /^Audit$/i })).toHaveCount(0)
-    await expect(page.getByRole("button", { name: /^Cancel$/i })).toHaveCount(0)
+    await expect(
+      page.getByRole("row").filter({ hasText: "Completed Site" }).locator("button[title*='Start Audit']")
+    ).toBeVisible()
     await expect(
       page.getByRole("row").filter({ hasText: "Completed Site" }).getByTitle("View Latest Audit Result")
     ).toBeVisible()
+    await expect(page.getByRole("button", { name: /^Heal/i })).toHaveCount(0)
+    await expect(page.getByRole("button", { name: /Roll ?back/i })).toHaveCount(0)
   })
 })
 
@@ -969,9 +1023,9 @@ test.describe("Audit B — Start-scan wizard", () => {
       .getByRole("button", { name: /^Audit$/i })
       .click()
 
-    await expect(page.getByText("Configure audit")).toBeVisible({ timeout: 20_000 })
+    await expect(page.getByText(/^Diagnosing /)).toBeVisible({ timeout: 20_000 })
     const dialog = page.getByRole("dialog")
-    const continueBtn = dialog.getByRole("button", { name: /^Continue$/i })
+    const continueBtn = dialog.getByRole("button", { name: /^Continue to scan depth$/i })
     const adobeTool = dialog.getByRole("button", { name: /Adobe Analytics/i })
 
     // Detected tools may preselect; clearing selection must block Continue.
@@ -995,17 +1049,17 @@ test.describe("Audit B — Start-scan wizard", () => {
       .getByRole("button", { name: /^Audit$/i })
       .click()
 
-    await expect(page.getByText("Configure audit")).toBeVisible({ timeout: 20_000 })
+    await expect(page.getByText(/^Diagnosing /)).toBeVisible({ timeout: 20_000 })
     const dialog = page.getByRole("dialog")
-    const continueBtn = dialog.getByRole("button", { name: /^Continue$/i })
+    const continueBtn = dialog.getByRole("button", { name: /^Continue to scan depth$/i })
     if (await continueBtn.isDisabled()) {
       await dialog.getByRole("button", { name: /Adobe Analytics/i }).click()
     }
     await continueBtn.click()
 
-    await expect(page.getByText("Which scan do you need?")).toBeVisible({ timeout: 15_000 })
+    await expect(page.getByText("How deep should we inspect tracking?")).toBeVisible({ timeout: 15_000 })
     await page.locator("#scan-type-tag_scan").click()
-    await page.getByRole("button", { name: /^Start audit$/i }).click()
+    await page.getByRole("button", { name: /^Start Tag Scan$/i }).click()
 
     await expect(page).toHaveURL(/auditSessionId=sess-new-/, { timeout: 30_000 })
     await expect(page.getByLabel("Audit page progress")).toBeVisible({ timeout: 30_000 })
@@ -1027,18 +1081,18 @@ test.describe("Audit B — Start-scan wizard", () => {
       .getByRole("button", { name: /^Audit$/i })
       .click()
 
-    await expect(page.getByText("Configure audit")).toBeVisible({ timeout: 20_000 })
+    await expect(page.getByText(/^Diagnosing /)).toBeVisible({ timeout: 20_000 })
     const dialog = page.getByRole("dialog")
-    const continueBtn = dialog.getByRole("button", { name: /^Continue$/i })
+    const continueBtn = dialog.getByRole("button", { name: /^Continue to scan depth$/i })
     if (await continueBtn.isDisabled()) {
       await dialog.getByRole("button", { name: /Adobe Analytics/i }).click()
     }
     await continueBtn.click()
-    await expect(page.getByText("Which scan do you need?")).toBeVisible({ timeout: 15_000 })
+    await expect(page.getByText("How deep should we inspect tracking?")).toBeVisible({ timeout: 15_000 })
     await page.locator("#scan-type-tag_scan").click()
 
     const alertPromise = page.waitForEvent("dialog")
-    await page.getByRole("button", { name: /^Start audit$/i }).click()
+    await page.getByRole("button", { name: /^Start Tag Scan$/i }).click()
     const alert = await alertPromise
     expect(alert.message()).toMatch(/Failed to start audit/i)
     await alert.accept()
@@ -1050,7 +1104,7 @@ test.describe("Audit B — Start-scan wizard", () => {
     const yetRow = page.getByRole("row").filter({ hasText: "Yet To Start Site" })
     await expect(yetRow.getByText("Yet to start", { exact: true })).toBeVisible({ timeout: 15_000 })
     await yetRow.getByRole("button", { name: /^Audit$/i }).click()
-    await expect(page.getByText("Configure audit")).toBeVisible({ timeout: 20_000 })
+    await expect(page.getByText(/^Diagnosing /)).toBeVisible({ timeout: 20_000 })
   })
 
   test("Project Selection is required when dashboard row is not in project list", async ({
@@ -1078,7 +1132,7 @@ test.describe("Audit B — Start-scan wizard", () => {
     await expect(confirm).toBeEnabled()
     await confirm.click()
 
-    await expect(page.getByText("Configure audit")).toBeVisible({ timeout: 20_000 })
+    await expect(page.getByText(/^Diagnosing /)).toBeVisible({ timeout: 20_000 })
     await expect(page.getByText(/fresh\.example\.com/i).first()).toBeVisible()
   })
 
@@ -1095,22 +1149,22 @@ test.describe("Audit B — Start-scan wizard", () => {
 
     const dialog = page.getByRole("dialog").filter({ hasText: "Configure audit" })
     await expect(dialog).toBeVisible({ timeout: 20_000 })
-    const continueBtn = dialog.getByRole("button", { name: /^Continue$/i })
+    const continueBtn = dialog.getByRole("button", { name: /^Continue to scan depth$/i })
     if (await continueBtn.isDisabled()) {
       await dialog.getByRole("button", { name: /Adobe Analytics/i }).click()
     }
     await continueBtn.click()
 
-    await expect(page.getByText("Which scan do you need?")).toBeVisible({ timeout: 15_000 })
+    await expect(page.getByText("How deep should we inspect tracking?")).toBeVisible({ timeout: 15_000 })
     await page.locator("#scan-type-page_scan").click()
     await page.locator("#page-scan-single").click()
-    await dialog.getByRole("button", { name: /^Continue$/i }).click()
+    await dialog.getByRole("button", { name: /^Continue to interactions$/i }).click()
 
     await expect(page.getByText("Choose interactions to validate")).toBeVisible({
       timeout: 20_000,
     })
     await page.getByText("Select all interactions").click()
-    await page.getByRole("button", { name: /^Run audit$/i }).click()
+    await dialog.getByRole("button", { name: /^(Continue|Start audit|Run audit)$/i }).click()
 
     await expect(page).toHaveURL(/auditSessionId=sess-new-/, { timeout: 30_000 })
     await expect(page.getByLabel("Audit page progress")).toBeVisible({ timeout: 30_000 })
@@ -1118,6 +1172,50 @@ test.describe("Audit B — Start-scan wizard", () => {
     const body = state.lastRunBody as Record<string, unknown>
     expect(asString(body.scan_type)).toBe("page_scan")
     expect(body.urls == null || (Array.isArray(body.urls) && body.urls.length === 0)).toBe(true)
+  })
+
+  test("Page Scan by business priority sends tier snapshot", async ({ page }) => {
+    await seedAuth(page)
+    const state = await installAuditMocks(page)
+    await openAuditDashboard(page)
+
+    const yetRow = page.getByRole("row").filter({ hasText: "Yet To Start Site" })
+    await yetRow
+      .getByRole("button", { name: /Not Started \/ Cancelled|Start Audit|^Audit$/i })
+      .click()
+
+    const dialog = page.getByRole("dialog").filter({ hasText: "Configure audit" })
+    await expect(dialog).toBeVisible({ timeout: 20_000 })
+    const continueBtn = dialog.getByRole("button", { name: /^Continue to scan depth$/i })
+    if (await continueBtn.isDisabled()) {
+      await dialog.getByRole("button", { name: /Adobe Analytics/i }).click()
+    }
+    await continueBtn.click()
+
+    await expect(page.getByText("How deep should we inspect tracking?")).toBeVisible({ timeout: 15_000 })
+    await page.locator("#scan-type-page_scan").click()
+    await page.locator("#page-scan-single").click()
+    await dialog.getByRole("button", { name: /^Continue to interactions$/i }).click()
+
+    await expect(page.getByText("What should Page Scan check on the site?")).toBeVisible({
+      timeout: 20_000,
+    })
+    await dialog.getByText("By business priority").click()
+    await expect(dialog.getByText(/Tiers/i).first()).toBeVisible({ timeout: 15_000 })
+    await expect(dialog.getByText("Select all interactions")).toBeVisible({ timeout: 15_000 })
+    await dialog.getByText("Select all interactions").click()
+    await dialog.getByRole("button", { name: /^(Continue|Start audit|Run audit)$/i }).click()
+
+    await expect(page).toHaveURL(/auditSessionId=sess-new-/, { timeout: 30_000 })
+    expect(state.runCalls).toBe(1)
+    const body = state.lastRunBody as Record<string, unknown>
+    expect(asString(body.interaction_scope_mode)).toBe("tier")
+    expect(body.interaction_scope_tier_keys).toEqual(["tier_1"])
+    expect(body.interaction_scope_by_tier).toEqual({
+      tier_1: ["page_load", "click"],
+    })
+    expect(body.interaction_scope).toEqual(["page_load", "click"])
+    expect(asString(body.scan_type)).toBe("page_scan")
   })
 
   test("Deep Scan starts with deep_scan and site-wide depth", async ({ page }) => {
@@ -1133,18 +1231,18 @@ test.describe("Audit B — Start-scan wizard", () => {
 
     const dialog = page.getByRole("dialog").filter({ hasText: "Configure audit" })
     await expect(dialog).toBeVisible({ timeout: 20_000 })
-    const continueBtn = dialog.getByRole("button", { name: /^Continue$/i })
+    const continueBtn = dialog.getByRole("button", { name: /^Continue to scan depth$/i })
     if (await continueBtn.isDisabled()) {
       await dialog.getByRole("button", { name: /Adobe Analytics/i }).click()
     }
     await continueBtn.click()
 
-    await expect(page.getByText("Which scan do you need?")).toBeVisible({ timeout: 15_000 })
+    await expect(page.getByText("How deep should we inspect tracking?")).toBeVisible({ timeout: 15_000 })
     await page.locator("#scan-type-deep_scan").click()
     await expect(
-      page.getByText(/Deep Scan includes every supported interaction/i)
+      page.getByText(/These actions are included in Deep Scan automatically/i)
     ).toBeVisible()
-    await page.getByRole("button", { name: /^Start audit$/i }).click()
+    await page.getByRole("button", { name: /^Start Deep Scan$/i }).click()
 
     await expect(page).toHaveURL(/auditSessionId=sess-new-/, { timeout: 30_000 })
     await expect(page.getByLabel("Audit page progress")).toBeVisible({ timeout: 30_000 })
@@ -1166,18 +1264,18 @@ test.describe("Audit B — Start-scan wizard", () => {
 
     const dialog = page.getByRole("dialog").filter({ hasText: "Configure audit" })
     await expect(dialog).toBeVisible({ timeout: 20_000 })
-    const continueBtn = dialog.getByRole("button", { name: /^Continue$/i })
+    const continueBtn = dialog.getByRole("button", { name: /^Continue to scan depth$/i })
     if (await continueBtn.isDisabled()) {
       await dialog.getByRole("button", { name: /Adobe Analytics/i }).click()
     }
     await continueBtn.click()
 
-    await expect(page.getByText("Which scan do you need?")).toBeVisible({ timeout: 15_000 })
+    await expect(page.getByText("How deep should we inspect tracking?")).toBeVisible({ timeout: 15_000 })
     await page.locator("#scan-type-page_scan").click()
     await page.locator("#page-scan-manual").click()
     await expect(page.getByText("Manual URL list")).toBeVisible()
 
-    await expect(dialog.getByRole("button", { name: /^Continue$/i })).toBeDisabled()
+    await expect(dialog.getByRole("button", { name: /^Continue to interactions$/i })).toBeDisabled()
     expect(state.runCalls).toBe(0)
   })
 
@@ -1194,25 +1292,25 @@ test.describe("Audit B — Start-scan wizard", () => {
 
     const dialog = page.getByRole("dialog").filter({ hasText: "Configure audit" })
     await expect(dialog).toBeVisible({ timeout: 20_000 })
-    const continueBtn = dialog.getByRole("button", { name: /^Continue$/i })
+    const continueBtn = dialog.getByRole("button", { name: /^Continue to scan depth$/i })
     if (await continueBtn.isDisabled()) {
       await dialog.getByRole("button", { name: /Adobe Analytics/i }).click()
     }
     await continueBtn.click()
 
-    await expect(page.getByText("Which scan do you need?")).toBeVisible({ timeout: 15_000 })
+    await expect(page.getByText("How deep should we inspect tracking?")).toBeVisible({ timeout: 15_000 })
     await page.locator("#scan-type-page_scan").click()
     await page.locator("#page-scan-manual").click()
 
     const urlInput = dialog.getByPlaceholder("https://example.com/page").first()
     await urlInput.fill("https://fresh.example.com/about")
-    await dialog.getByRole("button", { name: /^Continue$/i }).click()
+    await dialog.getByRole("button", { name: /^Continue to interactions$/i }).click()
 
     await expect(page.getByText("Choose interactions to validate")).toBeVisible({
       timeout: 20_000,
     })
     await page.getByText("Select all interactions").click()
-    await page.getByRole("button", { name: /^Run audit$/i }).click()
+    await dialog.getByRole("button", { name: /^(Continue|Start audit|Run audit)$/i }).click()
 
     await expect(page).toHaveURL(/auditSessionId=sess-new-/, { timeout: 30_000 })
     expect(state.runCalls).toBe(1)
@@ -1258,10 +1356,10 @@ test.describe("Audit B — Start-scan wizard", () => {
     }
     await expect(dialog.getByText(/^2\//)).toBeVisible({ timeout: 5_000 })
 
-    await dialog.getByRole("button", { name: /^Continue$/i }).click()
-    await expect(page.getByText("Which scan do you need?")).toBeVisible({ timeout: 15_000 })
+    await dialog.getByRole("button", { name: /^Continue to scan depth$/i }).click()
+    await expect(page.getByText("How deep should we inspect tracking?")).toBeVisible({ timeout: 15_000 })
     await page.locator("#scan-type-tag_scan").click()
-    await page.getByRole("button", { name: /^Start audit$/i }).click()
+    await page.getByRole("button", { name: /^Start Tag Scan$/i }).click()
 
     await expect(page).toHaveURL(/auditGroupId=group-e2e-/, { timeout: 30_000 })
     await expect(page).toHaveURL(/auditSessionId=sess-new-/)
@@ -1285,7 +1383,7 @@ test.describe("Audit B — Start-scan wizard", () => {
 
     const dialog = page.getByRole("dialog").filter({ hasText: "Configure audit" })
     await expect(dialog).toBeVisible({ timeout: 20_000 })
-    const continueBtn = dialog.getByRole("button", { name: /^Continue$/i })
+    const continueBtn = dialog.getByRole("button", { name: /^Continue to scan depth$/i })
     if (await continueBtn.isDisabled()) {
       await dialog.getByRole("button", { name: /Adobe Analytics/i }).click()
     }
@@ -1335,7 +1433,7 @@ test.describe("Audit C — Progress", () => {
     await expect(page.getByRole("heading", { name: "Stop this inspect?" })).toBeVisible()
     await page.getByRole("button", { name: /^Stop inspect$/i }).last().click()
 
-    await expect(page.getByRole("heading", { name: "Audit Dashboard" })).toBeVisible({
+    await expect(page.getByRole("heading", { name: "Sites & findings" })).toBeVisible({
       timeout: 30_000,
     })
     expect(state.cancelCalls).toContain("sess-running-103")
@@ -1960,7 +2058,7 @@ test.describe("Audit D — Results", () => {
 
     await page.getByRole("button", { name: /Back to Dashboard/i }).click()
     await expect(page).toHaveURL(/\/audit\/?$/, { timeout: 15_000 })
-    await expect(page.getByRole("heading", { name: "Audit Dashboard" })).toBeVisible({
+    await expect(page.getByRole("heading", { name: "Sites & findings" })).toBeVisible({
       timeout: 30_000,
     })
     await expect(page.getByText(/Live results — audit still running/i)).toHaveCount(0)

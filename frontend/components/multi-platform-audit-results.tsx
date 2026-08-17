@@ -11,7 +11,7 @@ import {
   cancelAuditGroup,
   type AuditSessionMap,
 } from "@/lib/audit-multi-platform"
-import { getStoredUserRole, isViewerRole } from "@/lib/user-roles"
+import { canRunAudit, getStoredUserRole } from "@/lib/user-roles"
 
 const FINISHED_STATUSES = new Set([
   "COMPLETED",
@@ -129,7 +129,7 @@ export function MultiPlatformAuditResults({
               })}
             </TabsList>
           </Tabs>
-          {anyRunning && !isViewerRole(getStoredUserRole()) ? (
+          {anyRunning && canRunAudit(getStoredUserRole()) ? (
             <Button
               type="button"
               variant="outline"

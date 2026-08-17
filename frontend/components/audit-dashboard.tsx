@@ -62,7 +62,7 @@ import {
   anySourceIndicatesAepWebSdk,
   appendAepWebSdkToLabel,
 } from "@/lib/quick-scan-detected-tools"
-import { getStoredUserRole, isViewerRole } from "@/lib/user-roles"
+import { canRunAudit, getStoredUserRole } from "@/lib/user-roles"
 import { asString, firstString } from "@/lib/as-string"
 
 /** Project list item shape used by audit dashboard (includes latest_status, latest_health_score from API). */
@@ -280,8 +280,8 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
   const navigate = useNavigate()
   const { toast } = useToast()
   const { formatDate } = useRegionalTime()
-  // Approval gate: viewers observe everything read-only — no run/schedule/cancel.
-  const isViewerUser = isViewerRole(getStoredUserRole())
+  // Viewer, editor, and admin may Diagnose / re-audit / cancel. Heal stays gated elsewhere.
+  const canRunAuditUser = canRunAudit(getStoredUserRole())
   const [platformFilter, setPlatformFilter] = useState<string>("all")
   const [analyticsToolFilter, setAnalyticsToolFilter] = useState<string>("")
   const [statusFilter, setStatusFilter] = useState<string>("all-status")
@@ -1106,9 +1106,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
           <span className="text-sm text-[#9AA0A6]">—</span>
         </td>
         <td className={cn(auditTableCellClass, "text-center")}>
-          {isViewerUser ? (
-            <span className="text-[#9AA0A6]">—</span>
-          ) : (
+          {canRunAuditUser ? (
             <button
               type="button"
               className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-[#E5E7EB] text-[#9AA0A6] transition-colors hover:bg-[#D1D5DB] disabled:cursor-not-allowed disabled:opacity-50"
@@ -1128,6 +1126,8 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
             >
               <Play className="h-3.5 w-3.5 fill-current" />
             </button>
+          ) : (
+            <span className="text-[#9AA0A6]">—</span>
           )}
         </td>
       </tr>
@@ -1141,7 +1141,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
     showCancel: boolean
   }): React.ReactElement => {
     const { noAnalytics, auditDisabled, showCancel } = options
-    if (isViewerUser) {
+    if (!canRunAuditUser) {
       return <span className="block text-center text-[#9AA0A6]">—</span>
     }
 
@@ -1302,7 +1302,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
   return (
     <div className="max-w-full flex-1 space-y-6 bg-white p-4 pt-6 md:p-8">
       <h2 className="text-xl font-bold tracking-tight text-[#202124] md:text-2xl">
-        Audit Dashboard
+        Sites & findings
       </h2>
 
       {/* Summary Stats */}

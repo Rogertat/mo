@@ -534,6 +534,77 @@ def _scenario_source_url(scenario: Any, fallback: str = "") -> str:
     return str(raw or "").strip()
 
 
+_ISSUE_STATUSES = frozenset({"FAIL", "WARN", "ORPHAN", "FAILED"})
+_DISPLAY_TIER_KEYS = ("tier_1", "tier_2", "tier_3")
+_TIER_LOOKUP_ORDER = ("tier_1", "tier_2", "tier_3", "not_applicable")
+
+
+def _scenario_filter_row(scenario: Any) -> Dict[str, Any]:
+    if isinstance(scenario, dict):
+        return scenario
+    keys = (
+        "status",
+        "interaction_filter_key",
+        "final_interaction_filter_key",
+        "detected_interaction_filter_key",
+        "runtime_interaction_filter_key",
+        "scenario_id",
+        "scenario_title",
+        "tracking_event",
+        "category",
+        "details",
+        "detail",
+        "ui_details",
+    )
+    return {key: getattr(scenario, key, None) for key in keys}
+
+
+def _tier_lookup_aliases(cleaned: str) -> list[str]:
+    keys = [cleaned]
+    if cleaned == "page_view":
+        keys.append("page_load")
+    elif cleaned == "page_load":
+        keys.append("page_view")
+    return keys
+
+
+def _resolve_issue_tier_key(by_tier: Dict[str, Any], interaction_key: str) -> Optional[str]:
+    cleaned = str(interaction_key or "").strip().lower()
+    if not cleaned:
+        return None
+    aliases = _tier_lookup_aliases(cleaned)
+    for tier_key in _TIER_LOOKUP_ORDER:
+        keys = by_tier.get(tier_key)
+        if not isinstance(keys, list):
+            continue
+        lowered = {str(item or "").strip().lower() for item in keys}
+        if any(alias in lowered for alias in aliases):
+            return tier_key
+    return None
+
+
+def _count_issues_by_tier(audit: Any, scenarios: Iterable[Any]) -> Dict[str, int]:
+    counts = {key: 0 for key in _DISPLAY_TIER_KEYS}
+    technical = getattr(audit, "technical_details", None) or {}
+    if not isinstance(technical, dict):
+        technical = {}
+    mode = str(technical.get("interaction_scope_mode") or "").strip().lower()
+    if mode == "default":
+        return counts
+    by_tier = technical.get("interaction_scope_by_tier")
+    if not isinstance(by_tier, dict) or not by_tier:
+        return counts
+    for scenario in scenarios:
+        status = _scenario_status(scenario)
+        if status not in _ISSUE_STATUSES:
+            continue
+        key = _resolved_interaction_filter_key(_scenario_filter_row(scenario))
+        tier = _resolve_issue_tier_key(by_tier, key)
+        if tier in counts:
+            counts[tier] += 1
+    return counts
+
+
 def build_diagnostic_boxes(
     *,
     audit: Any,
@@ -562,6 +633,7 @@ def build_diagnostic_boxes(
 
     overview = accurate + mistracked + dark_data + unutilized
     total_issues_found = mistracked + dark_data + unutilized
+    issues_by_tier = _count_issues_by_tier(audit, scenario_list)
 
     evidence = getattr(audit, "evidence_summary", None) or {}
     if not isinstance(evidence, dict):
@@ -603,6 +675,7 @@ def build_diagnostic_boxes(
         "overall_status": overall_status,
         "total_pages_scanned": total_pages_scanned,
         "total_issues_found": total_issues_found,
+        "issues_by_tier": issues_by_tier,
         "diagnosis_on": diagnosis_on,
         "diagnosis_duration_seconds": duration_seconds,
         "overview": overview,

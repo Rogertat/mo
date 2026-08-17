@@ -170,7 +170,7 @@ test.describe("Home Diagnose", () => {
     await page.locator("#domainUrl").fill("https://example.com")
     await page.getByRole("button", { name: /^Diagnose$/i }).click()
 
-    await expect(page.getByText("Configure audit")).toBeVisible({
+    await expect(page.getByText(/^Diagnosing /)).toBeVisible({
       timeout: 30_000,
     })
   })
@@ -204,16 +204,15 @@ test.describe("Home Diagnose", () => {
     expect(state.deletedProjectIds).toContain(9001)
   })
 
-  test("viewer role hides Diagnose bar", async ({ page }) => {
+  test("viewer role can Diagnose", async ({ page }) => {
     await seedAuth(page, "viewer")
     await installDiagnoseHomeMocks(page)
 
     await page.goto("/")
-    await expect(page.getByText(/Website diagnostics overview/i)).toBeVisible({
+    await expect(page.locator("#domainUrl")).toBeVisible({
       timeout: 30_000,
     })
-    await expect(page.locator("#domainUrl")).toHaveCount(0)
-    await expect(page.getByRole("button", { name: /^Diagnose$/i })).toHaveCount(0)
+    await expect(page.getByRole("button", { name: /Diagnose/i })).toBeVisible()
   })
 
   test("invalid URL does not start Diagnose", async ({ page }) => {
@@ -230,6 +229,6 @@ test.describe("Home Diagnose", () => {
       })
     ).toBeVisible({ timeout: 10_000 })
     await expect(page.getByRole("button", { name: /^Diagnose$/i })).toBeVisible()
-    await expect(page.getByText("Configure audit")).toHaveCount(0)
+    await expect(page.getByText(/^Diagnosing /)).toHaveCount(0)
   })
 })

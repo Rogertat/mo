@@ -1,9 +1,7 @@
-"""Viewer = sees-ALL-read-only (roles & manager-approval gate).
+"""Viewer audit operators vs remaining read-only writes.
 
-Viewers observe every project but every mutating endpoint answers 403 —
-including the write holes the gap audit found (xrapper, heal interaction
-mappings, interaction filters, presence-audit delete/cancel, validation runs,
-web-proxy / pixel settings). Editors keep their own-projects-only scope.
+Viewers may Diagnose, run/re-audit, and schedule. Heal, rollback, configuration,
+project rename/delete, and validation stay 403. Editors keep owner-scoped reads.
 """
 
 import pytest
@@ -19,7 +17,14 @@ from models import ActivityLogDB, AuditDB, ProjectDB, UserDB
 
 ADMIN = UserDB(id=1, name="admin", email="admin@example.com", role="admin", hashed_password="x")
 EDITOR = UserDB(id=2, name="editor", email="editor@example.com", role="editor", hashed_password="x")
-VIEWER = UserDB(id=3, name="viewer", email="viewer@example.com", role="viewer", hashed_password="x")
+VIEWER = UserDB(
+    id=3,
+    name="viewer",
+    email="viewer@example.com",
+    role="viewer",
+    hashed_password="x",
+    allowed_domain="example.com",
+)
 
 
 @pytest.fixture
@@ -43,7 +48,7 @@ def _clear_overrides():
     app.dependency_overrides.clear()
 
 
-def _client(engine, user):
+def _client(engine, user, *, raise_server_exceptions=True):
     def _get_db_override():
         with Session(engine) as session:
             yield session
@@ -51,7 +56,7 @@ def _client(engine, user):
     app.dependency_overrides[get_db] = _get_db_override
     app.dependency_overrides[get_db_readonly] = _get_db_override
     app.dependency_overrides[get_current_user] = lambda: user
-    return TestClient(app, base_url="http://testserver")
+    return TestClient(app, base_url="http://testserver", raise_server_exceptions=raise_server_exceptions)
 
 
 # --------------------------------------------------------------------------- #
@@ -87,13 +92,26 @@ def test_editor_cannot_read_someone_elses_project(engine):
 # --------------------------------------------------------------------------- #
 # Write denial matrix (403 BEFORE ownership/side effects)
 # --------------------------------------------------------------------------- #
-VIEWER_WRITE_CALLS = [
-    ("post", "/api/projects", {"title": "New", "owner": "viewer@example.com"}),
+VIEWER_FORBIDDEN_WRITES = [
     ("put", "/api/projects/1", {"title": "Renamed"}),
     ("delete", "/api/projects/1", None),
     ("put", "/api/projects/1/status", {"xdr_status": 100}),
-    ("post", "/api/audits", {"project_id": 1, "audit_type": "quick"}),
     ("post", "/api/audit-logs", {"project_id": 1, "log_type": "audit"}),
+    ("delete", "/api/analytics-presence-audit/1", None),
+    ("put", "/api/settings/integrations/web-proxy", {"enabled": True}),
+    ("put", "/api/settings/integrations/inactive-pixel-archive", {"enabled": True}),
+    ("put", "/api/xrapper", {"project_id": 1}),
+    ("post", "/api/validation/validate-sync", {"project_id": 1}),
+    ("post", "/api/validation/abort", None),
+]
+
+VIEWER_AUDIT_WRITES = [
+    (
+        "post",
+        "/api/projects",
+        {"title": "New", "owner": "viewer@example.com", "project_domain_url": "https://example.com"},
+    ),
+    ("post", "/api/audits", {"project_id": 1, "audit_type": "quick"}),
     (
         "post",
         "/api/audit-schedules",
@@ -107,21 +125,22 @@ VIEWER_WRITE_CALLS = [
     ),
     ("post", "/api/audit-schedules/1/run-now", None),
     ("post", "/api/analytics-presence-audit/some-session/cancel", None),
-    ("delete", "/api/analytics-presence-audit/1", None),
-    ("put", "/api/settings/integrations/web-proxy", {"enabled": True}),
-    ("put", "/api/settings/integrations/inactive-pixel-archive", {"enabled": True}),
-    ("put", "/api/xrapper", {"project_id": 1}),
-    ("post", "/api/validation/validate-sync", {"project_id": 1}),
-    ("post", "/api/validation/abort", None),
 ]
 
 
-@pytest.mark.parametrize("method,path,body", VIEWER_WRITE_CALLS)
-def test_viewer_gets_403_on_every_mutation(engine, method, path, body):
+@pytest.mark.parametrize("method,path,body", VIEWER_FORBIDDEN_WRITES)
+def test_viewer_gets_403_on_non_audit_mutations(engine, method, path, body):
     client = _client(engine, VIEWER)
     resp = getattr(client, method)(path, json=body) if body is not None else getattr(client, method)(path)
     assert resp.status_code == 403, f"{method.upper()} {path} -> {resp.status_code}: {resp.text[:200]}"
     assert "read-only" in resp.json()["detail"].lower()
+
+
+@pytest.mark.parametrize("method,path,body", VIEWER_AUDIT_WRITES)
+def test_viewer_is_not_forbidden_on_audit_lifecycle_writes(engine, method, path, body):
+    client = _client(engine, VIEWER, raise_server_exceptions=False)
+    resp = getattr(client, method)(path, json=body) if body is not None else getattr(client, method)(path)
+    assert resp.status_code != 403, f"{method.upper()} {path} -> {resp.status_code}: {resp.text[:200]}"
 
 
 ADMIN_ONLY_CONFIG_CALLS = [

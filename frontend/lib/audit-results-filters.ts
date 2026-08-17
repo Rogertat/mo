@@ -26,6 +26,11 @@ import {
 } from "@/lib/audit-heal-records"
 import { scenarioStatusDisplayLabel } from "@/lib/scenario-status-display"
 import { readExpectedContract, type TrackingContract } from "@/lib/tracking-contract"
+import {
+  rowMatchesTierFilters,
+  type AuditTierMarkerKey,
+  type TierScopeSource,
+} from "@/lib/audit-tier-marker"
 
 export type DiscoveryMode = "off" | "inventory_only" | "prescriptive"
 
@@ -67,6 +72,7 @@ export type AuditResultsRowFilters = {
   issueType: string
   healChannels: string[]
   interactionTypes: string[]
+  tiers: AuditTierMarkerKey[]
   healFrom: string
   healTo: string
   searchText: string
@@ -110,6 +116,7 @@ export function defaultAuditResultsRowFilters(): AuditResultsRowFilters {
     issueType: "all",
     healChannels: [],
     interactionTypes: [],
+    tiers: [],
     healFrom: "",
     healTo: "",
     searchText: "",
@@ -123,6 +130,7 @@ export function isRowFiltersActive(filters: AuditResultsRowFilters): boolean {
     filters.issueType !== "all" ||
     filters.healChannels.length > 0 ||
     filters.interactionTypes.length > 0 ||
+    (filters.tiers?.length ?? 0) > 0 ||
     Boolean(filters.healFrom) ||
     Boolean(filters.healTo) ||
     Boolean(filters.searchText.trim())
@@ -456,7 +464,8 @@ export function rowMatchesAuditResultsFilters(
   row: AuditTableRow,
   filters: AuditResultsRowFilters,
   healRecords: Record<string, AuditHealRecord>,
-  url: string
+  url: string,
+  tierAudit?: TierScopeSource
 ): boolean {
   if (filters.issueType !== "all" && row.issueTypeLabel !== filters.issueType) {
     return false
@@ -468,6 +477,7 @@ export function rowMatchesAuditResultsFilters(
   ) {
     return false
   }
+  if (!rowMatchesTierFilters(row, filters.tiers ?? [], tierAudit)) return false
 
   const record = getRowHealRecord(healRecords, url, row.key)
   const healState = getRowHealState(record)
@@ -483,10 +493,13 @@ export function filterAuditTableRows(
   rows: AuditTableRow[],
   filters: AuditResultsRowFilters,
   healRecords: Record<string, AuditHealRecord>,
-  url: string
+  url: string,
+  tierAudit?: TierScopeSource
 ): AuditTableRow[] {
   if (!isRowFiltersActive(filters)) return rows
-  return rows.filter((row) => rowMatchesAuditResultsFilters(row, filters, healRecords, url))
+  return rows.filter((row) =>
+    rowMatchesAuditResultsFilters(row, filters, healRecords, url, tierAudit)
+  )
 }
 
 export function collectInteractionTypes(rows: AuditTableRow[]): string[] {
@@ -600,14 +613,15 @@ export function healableRowsInFilterScope(
   auditType: string,
   showInfrastructureIssues = false,
   interactionScope?: readonly string[],
-  deployPlatform?: string
+  deployPlatform?: string,
+  tierAudit?: TierScopeSource
 ): AuditTableRow[] {
   const url = asString(ug?.url)
   const allRows = applyAuditRowVisibility(
     buildUrlGroupTableRows(ug, johariFilter, goalMetrics, auditType),
     { showInfrastructureIssues, interactionScope }
   )
-  const filteredRows = filterAuditTableRows(allRows, rowFilters, healRecords, url)
+  const filteredRows = filterAuditTableRows(allRows, rowFilters, healRecords, url, tierAudit)
   return filteredRows.filter((row) => {
     if (isHealableAuditStatus(row.status)) return true
     const record = healRecords[healRecordStorageKey(url, row.key)]
@@ -635,7 +649,8 @@ export function collectHealableIssueEntries(
   auditType: string,
   showInfrastructureIssues = false,
   interactionScope?: readonly string[],
-  deployPlatform?: string
+  deployPlatform?: string,
+  tierAudit?: TierScopeSource
 ): ReadonlyArray<HealableIssueEntry> {
   const entries: HealableIssueEntry[] = []
 
@@ -651,7 +666,8 @@ export function collectHealableIssueEntries(
       auditType,
       showInfrastructureIssues,
       interactionScope,
-      deployPlatform
+      deployPlatform,
+      tierAudit
     ).forEach((row) => {
       entries.push({
         url,

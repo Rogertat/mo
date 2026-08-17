@@ -640,7 +640,7 @@ test.describe("Audit E — Multi-platform results", () => {
 
     await page.getByRole("button", { name: /^Cancel all$/i }).click()
 
-    await expect(page.getByRole("heading", { name: "Audit Dashboard" })).toBeVisible({
+    await expect(page.getByRole("heading", { name: "Sites & findings" })).toBeVisible({
       timeout: 30_000,
     })
     await expect(page).toHaveURL(/\/audit\/?$/)

@@ -27,6 +27,7 @@ from core.governance.deploy_authz import (
     release_consumed_request,
     require_admin,
     require_admin_deployer,
+    require_audit_operator,
     resolve_runnable_config,
 )
 
@@ -133,6 +134,18 @@ def test_deny_viewer_write_blocks_only_viewers():
         deny_viewer_write(VIEWER)
     assert _status(exc) == 403
     assert "read-only" in exc.value.detail.lower()
+
+
+def test_require_audit_operator_allows_admin_editor_viewer():
+    require_audit_operator(ADMIN)
+    require_audit_operator(EDITOR)
+    require_audit_operator(VIEWER)
+    with pytest.raises(HTTPException) as exc:
+        require_audit_operator(_user("publisher", "pub@example.com", 9))
+    assert _status(exc) == 403
+    with pytest.raises(HTTPException) as exc:
+        require_audit_operator(None)
+    assert _status(exc) == 403
 
 
 def test_role_check_is_case_insensitive():

@@ -5,6 +5,9 @@ import {
   resolveInteractionTierMarker,
   snapshotTierScopeApiFields,
   withDisplayTierScope,
+  countIssueRowsByTier,
+  visibleIssueTierDisplayKeys,
+  rowMatchesTierFilters,
 } from "@/lib/audit-tier-marker"
 
 describe("audit-tier-marker", () => {
@@ -102,5 +105,38 @@ describe("audit-tier-marker", () => {
       },
     })
     expect(snapshotTierScopeApiFields({ mode: "default", tierKeys: ["tier_1"] })).toEqual({})
+  })
+
+  it("counts FAIL/WARN/ORPHAN rows by T1 T2 T3", () => {
+    const rows = [
+      { status: "FAIL", interaction_filter_key: "page_load" },
+      { status: "WARN", interaction_filter_key: "form" },
+      { status: "ORPHAN", interaction_filter_key: "scroll" },
+      { status: "FAIL", interaction_filter_key: "button_click" },
+      { status: "PASS", interaction_filter_key: "page_load" },
+      { status: "FAIL", interaction_filter_key: "hover" },
+    ]
+    expect(countIssueRowsByTier(rows, audit)).toEqual({
+      tier_1: 2,
+      tier_2: 1,
+      tier_3: 1,
+    })
+  })
+
+  it("shows only selected T1/T2/T3 lines when a tier filter is active", () => {
+    expect(visibleIssueTierDisplayKeys([])).toEqual(["tier_1", "tier_2", "tier_3"])
+    expect(visibleIssueTierDisplayKeys(["tier_1"])).toEqual(["tier_1"])
+    expect(visibleIssueTierDisplayKeys(["tier_1", "tier_3"])).toEqual(["tier_1", "tier_3"])
+    expect(visibleIssueTierDisplayKeys(["not_applicable"])).toEqual([])
+  })
+
+  it("matches row filters by resolved tier", () => {
+    const failClick = { status: "FAIL", interaction_filter_key: "button_click" }
+    expect(rowMatchesTierFilters(failClick, [], audit)).toBe(true)
+    expect(rowMatchesTierFilters(failClick, ["tier_1"], audit)).toBe(true)
+    expect(rowMatchesTierFilters(failClick, ["tier_2"], audit)).toBe(false)
+    expect(
+      rowMatchesTierFilters({ interaction_filter_key: "form" }, ["tier_2"], audit)
+    ).toBe(true)
   })
 })

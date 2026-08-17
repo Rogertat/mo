@@ -7,7 +7,15 @@ export const AUDIT_TIER_MARKER_KEYS = [
   "not_applicable",
 ] as const
 
+export const ISSUE_TIER_DISPLAY_KEYS = ["tier_1", "tier_2", "tier_3"] as const
+
 export type AuditTierMarkerKey = (typeof AUDIT_TIER_MARKER_KEYS)[number]
+
+export type IssueTierDisplayKey = (typeof ISSUE_TIER_DISPLAY_KEYS)[number]
+
+export type IssueTierCounts = Record<IssueTierDisplayKey, number>
+
+const ISSUE_STATUSES = new Set(["FAIL", "WARN", "ORPHAN", "FAILED"])
 
 export type AuditTierMarker = {
   key: AuditTierMarkerKey
@@ -265,6 +273,78 @@ export function withDisplayTierScope(
       interaction_scope_by_tier: byTier,
     },
   }
+}
+
+export function emptyIssueTierCounts(): IssueTierCounts {
+  return { tier_1: 0, tier_2: 0, tier_3: 0 }
+}
+
+/** T1/T2/T3 lines to show on Total Issues Found. Empty filter → all three. */
+export function visibleIssueTierDisplayKeys(
+  selected: readonly AuditTierMarkerKey[] | null | undefined
+): IssueTierDisplayKey[] {
+  if (!selected || selected.length === 0) return [...ISSUE_TIER_DISPLAY_KEYS]
+  return ISSUE_TIER_DISPLAY_KEYS.filter((key) => selected.includes(key))
+}
+
+export function isIssueStatus(status: string | null | undefined): boolean {
+  return ISSUE_STATUSES.has(String(status ?? "").trim().toUpperCase())
+}
+
+export function interactionSourceFromAuditRow(row: {
+  interactionFilterKey?: string | null
+  interaction_filter_key?: string | null
+  scenario_id?: string | null
+  scenario_title?: string | null
+}): InteractionKeySource {
+  return {
+    interaction_filter_key: row.interactionFilterKey ?? row.interaction_filter_key,
+    scenario_id: row.scenario_id,
+    scenario_title: row.scenario_title,
+  }
+}
+
+export function rowMatchesTierFilters(
+  row: {
+    interactionFilterKey?: string | null
+    interaction_filter_key?: string | null
+    scenario_id?: string | null
+    scenario_title?: string | null
+  },
+  selected: readonly AuditTierMarkerKey[] | null | undefined,
+  audit: TierScopeSource
+): boolean {
+  if (!selected || selected.length === 0) return true
+  if (!isTierBasedAudit(audit)) return true
+  const marker = resolveInteractionTierMarker(
+    audit,
+    interactionKeyForTierLookup(interactionSourceFromAuditRow(row))
+  )
+  return Boolean(marker && selected.includes(marker.key))
+}
+
+export function countIssueRowsByTier(
+  rows: ReadonlyArray<{
+    status?: string | null
+    interactionFilterKey?: string | null
+    interaction_filter_key?: string | null
+    scenario_id?: string | null
+    scenario_title?: string | null
+  }>,
+  audit: TierScopeSource
+): IssueTierCounts {
+  const counts = emptyIssueTierCounts()
+  for (const row of rows) {
+    if (!isIssueStatus(row.status)) continue
+    const marker = resolveInteractionTierMarker(
+      audit,
+      interactionKeyForTierLookup(interactionSourceFromAuditRow(row))
+    )
+    if (marker?.key === "tier_1" || marker?.key === "tier_2" || marker?.key === "tier_3") {
+      counts[marker.key] += 1
+    }
+  }
+  return counts
 }
 
 export function snapshotTierScopeApiFields(input: {

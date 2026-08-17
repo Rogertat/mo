@@ -41,6 +41,7 @@ from core.governance.deploy_authz import (
     assert_viewer_url_allowed,
     deny_viewer_write,
     require_admin,
+    require_audit_operator,
 )
 from core.audit.orchestrator import AuditOrchestrator
 from core.audit.audit_thread_runner import run_audit_in_thread
@@ -1654,7 +1655,7 @@ def create_project(
     current_user: UserDB = Depends(get_current_user),
 ):
     """Create a new project"""
-    deny_viewer_write(current_user)
+    require_audit_operator(current_user)
     # Debug logging
     logger.info("📝 Creating project - Received data:")
     logger.info(f"  project_domain_url (raw): {project.project_domain_url}")
@@ -3737,7 +3738,7 @@ def create_audit(
     current_user: UserDB = Depends(get_current_user),
 ):
     """Create a new audit"""
-    deny_viewer_write(current_user)
+    require_audit_operator(current_user)
     # Verify project exists
     project = db.get(ProjectDB, audit.project_id)
     if project is None:
@@ -3890,7 +3891,7 @@ def create_audit_schedule(
     db: Session = Depends(get_db),
     current_user: UserDB = Depends(get_current_user),
 ):
-    deny_viewer_write(current_user)
+    require_audit_operator(current_user)
     _ensure_audit_schedule_schema(db)
 
     from core.audit.schedule_crud import (
@@ -3903,7 +3904,7 @@ def create_audit_schedule(
     project = db.get(ProjectDB, payload.project_id)
     if not project or not project.is_active:
         raise HTTPException(status_code=404, detail="Project not found or inactive")
-    _assert_project_access(project, current_user)
+    assert_project_read_access(project, current_user)
 
     if payload.schedule_type not in {"once", "interval_days"}:
         raise HTTPException(status_code=400, detail="schedule_type must be one of: once, interval_days")
@@ -4380,7 +4381,7 @@ def update_audit_schedule(
     db: Session = Depends(get_db),
     current_user: UserDB = Depends(get_current_user),
 ):
-    deny_viewer_write(current_user)
+    require_audit_operator(current_user)
     _ensure_audit_schedule_schema(db)
 
     from core.audit.schedule_crud import (
@@ -4395,7 +4396,7 @@ def update_audit_schedule(
 
     project = db.get(ProjectDB, schedule.project_id)
     if project is not None:
-        _assert_project_access(project, current_user)
+        assert_project_read_access(project, current_user)
 
     stopping_schedule = payload.is_active is False
     before = _schedule_snapshot_for_diff(schedule)
@@ -4489,7 +4490,7 @@ def delete_audit_schedule(
     current_user: UserDB = Depends(get_current_user),
 ):
     """Soft-delete alias: sets ``is_active=false``; preserves Website Audit Results history."""
-    deny_viewer_write(current_user)
+    require_audit_operator(current_user)
     _ensure_audit_schedule_schema(db)
 
     schedule = db.get(AuditScheduleDB, schedule_id)
@@ -4498,7 +4499,7 @@ def delete_audit_schedule(
 
     project = db.get(ProjectDB, schedule.project_id)
     if project is not None:
-        _assert_project_access(project, current_user)
+        assert_project_read_access(project, current_user)
 
     if not schedule.is_active:
         from core.audit.schedule_crud import log_schedule_crud, serialize_schedule_detail
@@ -4525,12 +4526,14 @@ async def run_audit_schedule_now(
     db: Session = Depends(get_db),
     current_user: UserDB = Depends(get_current_user),
 ):
-    deny_viewer_write(current_user)
+    require_audit_operator(current_user)
     _ensure_audit_schedule_schema(db)
 
     schedule = db.get(AuditScheduleDB, schedule_id)
     if not schedule:
         raise HTTPException(status_code=404, detail="Audit schedule not found")
+    project = db.get(ProjectDB, schedule.project_id)
+    assert_project_read_access(project, current_user)
     if not schedule.is_active:
         raise HTTPException(status_code=400, detail="Audit schedule is inactive")
 
@@ -6531,7 +6534,7 @@ def cancel_audit(
     current_user: UserDB = Depends(get_current_user),
 ):
     """Cancel a running audit by setting its status to CANCELLED"""
-    deny_viewer_write(current_user)
+    require_audit_operator(current_user)
     try:
         from sqlmodel import select
         
@@ -6587,7 +6590,7 @@ def retry_failed_pages(
     current_user: UserDB = Depends(get_current_user),
 ):
     """Requeue durable Deep Scan pages that failed so workers can retry them (Phase 7)."""
-    deny_viewer_write(current_user)
+    require_audit_operator(current_user)
     try:
         from sqlmodel import select
 

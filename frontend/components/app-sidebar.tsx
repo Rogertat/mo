@@ -7,6 +7,7 @@ import { useState, useEffect, useCallback } from "react"
 import { listDeployRequests } from "@/lib/api/approvals-api"
 import { approvalsNavForRole } from "@/lib/approvals-nav"
 import { isApprovalEnabled, loadApprovalMode } from "@/lib/approval-mode"
+import { canAccessWorkspaceAdminScreens, getStoredUserRole } from "@/lib/user-roles"
 import { useVisibleInterval } from "@/hooks/use-visible-interval"
 
 import {
@@ -53,7 +54,7 @@ export function AppSidebar() {
     }
   }, [pathname])
 
-  const normalizedRole = String(user?.role ?? "").trim().toLowerCase()
+  const normalizedRole = String(user?.role ?? "").trim().toLowerCase() || getStoredUserRole()
   const roleDisplayName = (() => {
     if (normalizedRole === "admin") return "Admin"
     if (normalizedRole === "editor") return "Editor"
@@ -61,7 +62,7 @@ export function AppSidebar() {
     return user?.role ?? "User"
   })()
 
-  const isAdmin = normalizedRole === "admin"
+  const isAdmin = canAccessWorkspaceAdminScreens(normalizedRole)
   const [pendingApprovals, setPendingApprovals] = useState(0)
   const [approvalGateOn, setApprovalGateOn] = useState(isApprovalEnabled)
   useEffect(() => {
@@ -84,13 +85,13 @@ export function AppSidebar() {
 
   const menuItems: SidebarNavItem[] = [
     {
-      title: "Dashboard",
+      title: "Inspect the Site",
       url: "/",
       icon: Home,
       matchPaths: ["/"],
     },
     {
-      title: "Audit",
+      title: "Sites & findings",
       url: "/audit",
       icon: FileSearch,
       matchPaths: ["/audit"],
@@ -112,25 +113,29 @@ export function AppSidebar() {
           },
         ]
       : []),
-    {
-      title: "Configuration",
-      url: "/configuration/integrations",
-      icon: Blocks,
-      matchPaths: ["/configuration"],
-    },
-    {
-      title: "Settings",
-      url: "/settings",
-      icon: Settings,
-      matchPaths: ["/settings"],
-    },
+    ...(isAdmin
+      ? [
+          {
+            title: "Configuration",
+            url: "/configuration/integrations",
+            icon: Blocks,
+            matchPaths: ["/configuration"],
+          },
+          {
+            title: "Settings",
+            url: "/settings",
+            icon: Settings,
+            matchPaths: ["/settings"],
+          },
+        ]
+      : []),
   ]
 
   const isMenuItemActive = (item: SidebarNavItem) => {
     if (item.url === "/" && pathname === "/") {
       return true
     }
-    // Keep Audit inactive on Schedule (and other sibling routes).
+    // Keep Sites & findings inactive on Schedule (and other sibling routes).
     if (item.url === "/audit" && pathname.startsWith("/schedule")) {
       return false
     }

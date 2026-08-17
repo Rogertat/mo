@@ -13,7 +13,10 @@ from sqlmodel import Session
 
 from db.engine import get_db, get_db_session
 from middleware.jwt_auth import get_current_user
-from core.governance.deploy_authz import assert_viewer_url_allowed, deny_viewer_write
+from core.governance.deploy_authz import (
+    assert_viewer_url_allowed,
+    require_audit_operator,
+)
 from models import ProjectDB, UserDB
 from models.base import utc_now
 from models.quick_scan_schemas import (
@@ -317,7 +320,7 @@ def cancel_quick_scan(
     current_user: UserDB = Depends(get_current_user),
 ):
     """Cancel an in-flight quick scan (diagnosis smart scan)."""
-    deny_viewer_write(current_user)
+    require_audit_operator(current_user)
     try:
         result = scan_status_manager.cancel_scan(scan_session_id)
     except Exception as exc:

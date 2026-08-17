@@ -259,6 +259,16 @@ import {
 } from "@/components/aep-rollback-progress-dialog"
 import { AuditAdobeHealBlockersDialog } from "@/components/audit-adobe-heal-blockers-dialog"
 import { AuditCoverageSummary } from "@/components/audit-coverage-summary"
+import { IssueTierCountLines } from "@/components/interaction-tier-marker"
+import {
+  countIssueRowsByTier,
+  emptyIssueTierCounts,
+  getInteractionScopeMode,
+  isIssueStatus,
+  isTierBasedAudit,
+  rowMatchesTierFilters,
+  withDisplayTierScope,
+} from "@/lib/audit-tier-marker"
 import {
   validateAdobeHealPrerequisites,
   resolveAdobeDefineGoalsContractConfirmed,
@@ -2958,6 +2968,13 @@ export function AuditResults({
     [isTagScanAudit, showInfrastructureIssues, activeInteractionScope]
   )
 
+  const mergedTierAudit = React.useMemo(
+    () => withDisplayTierScope(auditData),
+    [auditData]
+  )
+  const showTierMarkers =
+    isTierBasedAudit(mergedTierAudit) || getInteractionScopeMode(auditData) === "tier"
+
   const tagScanDraftBlueprint = React.useMemo(
     () => (isTagScanAudit ? readTagScanDraftBlueprint(auditData) : null),
     [auditData, isTagScanAudit]
@@ -3065,9 +3082,10 @@ export function AuditResults({
         resolvedAuditType,
         showInfrastructureIssues,
         activeInteractionScope,
-        deployPlatform
+        deployPlatform,
+        showTierMarkers ? mergedTierAudit : undefined
       ),
-    [urlGroups, johariFilter, rowFilters, healRecords, goalMetrics, resolvedAuditType, showInfrastructureIssues, activeInteractionScope, isTagScanAudit, deployPlatform]
+    [urlGroups, johariFilter, rowFilters, healRecords, goalMetrics, resolvedAuditType, showInfrastructureIssues, activeInteractionScope, isTagScanAudit, deployPlatform, showTierMarkers, mergedTierAudit]
   )
 
   const selectableForAutoHealEntries = React.useMemo(
@@ -4906,7 +4924,13 @@ export function AuditResults({
         if (row.healChannelLabel) healChannelTypes.add(row.healChannelLabel)
         if (row.interactionType) interactionTypeLabels.add(row.interactionType)
       })
-      const filteredRows = filterAuditTableRows(allRows, rowFilters, healRecords, url)
+      const filteredRows = filterAuditTableRows(
+        allRows,
+        rowFilters,
+        healRecords,
+        url,
+        showTierMarkers ? mergedTierAudit : undefined
+      )
       const summary = summarizeHealStates(filteredRows, healRecords, url)
       total += allRows.length
       showing += filteredRows.length
@@ -4922,7 +4946,7 @@ export function AuditResults({
       healUsers: collectHealUsers(healRecords),
       summary: { total, showing, active, rolledBack, healed },
     }
-  }, [urlGroups, johariFilter, rowFilters, healRecords, buildRowsForUrlGroup, applyRowsForAudit])
+  }, [urlGroups, johariFilter, rowFilters, healRecords, buildRowsForUrlGroup, applyRowsForAudit, showTierMarkers, mergedTierAudit])
 
   const diagnosisScopeBanner = React.useMemo(() => {
     const keys = activeInteractionScope ?? []
@@ -5074,14 +5098,22 @@ export function AuditResults({
 
     // Keep "Total Issues Found" aligned with visible issue rows (same scope /
     // infrastructure filters as the Issue Summary cards and URL tables).
-    const totalIssuesCount = urlGroups.reduce((total, urlGroup) => {
-      const visibleRows = applyRowsForAudit(buildRowsForUrlGroup(urlGroup, "all"))
-      const issuesInGroup = visibleRows.filter((row) => {
-        const status = String(row?.status ?? "").toUpperCase()
-        return status === "FAIL" || status === "WARN" || status === "ORPHAN"
-      }).length
-      return total + issuesInGroup
-    }, 0);
+    const issueRows = urlGroups.flatMap((urlGroup) =>
+      applyRowsForAudit(buildRowsForUrlGroup(urlGroup, "all")).filter((row) =>
+        isIssueStatus(row?.status)
+      )
+    )
+    const selectedTiers = rowFilters.tiers ?? []
+    const filteredIssueRows =
+      showTierMarkers && selectedTiers.length > 0
+        ? issueRows.filter((row) =>
+            rowMatchesTierFilters(row, selectedTiers, mergedTierAudit)
+          )
+        : issueRows
+    const totalIssuesCount = filteredIssueRows.length
+    const issuesByTier = showTierMarkers
+      ? countIssueRowsByTier(filteredIssueRows, mergedTierAudit)
+      : emptyIssueTierCounts()
 
     const evidencePages =
       Number(evidenceSummary.requested_pages) ||
@@ -5095,6 +5127,7 @@ export function AuditResults({
       totalPagesScanned,
       scanningTime: evidenceSummary.scanning_time ?? 'N/A',
       totalIssuesFound: totalIssuesCount,
+      issuesByTier,
       tagsDetected: evidenceSummary.tags_detected || technicalDetails.tags_detected || trackingIds.length,
       activeTags: evidenceSummary.active_tags ?? auditData?.passed_scenarios ?? 0,
       failedTags: evidenceSummary.failed_tags ?? auditData?.failed_scenarios ?? 0,
@@ -5104,7 +5137,7 @@ export function AuditResults({
       errorRate: evidenceSummary.error_rate ?? 0,
       trackingIds: trackingIds.length > 0 ? trackingIds.join(', ') : 'N/A'
     };
-  }, [auditData, trackingIds, urlGroups, applyRowsForAudit, buildRowsForUrlGroup]);
+  }, [auditData, trackingIds, urlGroups, applyRowsForAudit, buildRowsForUrlGroup, rowFilters.tiers, showTierMarkers, mergedTierAudit]);
 
   const johariCounts = React.useMemo(
     () =>
@@ -6653,6 +6686,11 @@ export function AuditResults({
               {auditMetrics.totalIssuesFound}
             </p>
             <p className="mt-1 text-xs font-medium text-[#5F6368]">across scanned pages</p>
+            <IssueTierCountLines
+              show={showTierMarkers}
+              counts={auditMetrics.issuesByTier}
+              selectedKeys={rowFilters.tiers}
+            />
           </div>
 
           <div className="flex min-h-[130px] min-w-0 flex-col rounded-lg border border-[#E5E7EB] bg-white p-5">
@@ -6862,6 +6900,7 @@ export function AuditResults({
               healChannels={rowFilterMeta.healChannels}
               interactionTypes={rowFilterMeta.interactionTypes}
               healUsers={rowFilterMeta.healUsers}
+              showTierFilter={showTierMarkers}
               summary={{
                 active: rowFilterMeta.summary.active,
                 rolledBack: rowFilterMeta.summary.rolledBack,
@@ -7055,7 +7094,8 @@ export function AuditResults({
                     applyRowsForAudit(buildRowsForUrlGroup(ug, johariFilter)),
                     rowFilters,
                     healRecords,
-                    url
+                    url,
+                    showTierMarkers ? mergedTierAudit : undefined
                   )
                   const totalScenarios = allRows.length
                   const failScenarios = allRows.filter(
@@ -7142,7 +7182,8 @@ export function AuditResults({
                               allRowsUnfiltered,
                               rowFilters,
                               healRecords,
-                              url
+                              url,
+                              showTierMarkers ? mergedTierAudit : undefined
                             )
 
                             const currentPage = Math.max(1, scenarioPageByUrl[ug.url] || 1)

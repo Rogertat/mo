@@ -3,7 +3,7 @@
 import { useState, useEffect, useMemo, useRef } from "react"
 import { useSearchParams } from "react-router-dom"
 import { Badge } from "@/components/ui/badge"
-import { ArrowLeft, CheckCircle, Loader2, Square, Gauge } from "lucide-react"
+import { ArrowLeft, Check, CheckCircle, Eye, Loader2, Square } from "lucide-react"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Button } from "@/components/ui/button"
 import {
@@ -39,8 +39,8 @@ import {
 import {
   INSPECT_PROGRESS_COPY,
   formatInspectProgressPercent,
+  formatInspectTargetUrl,
   inspectStatusLine,
-  pageCountPhrase,
   shortInspectPlatformLabel,
 } from "@/lib/inspect-progress-copy"
 import { readActiveAuditSession } from "@/lib/active-audit-session"
@@ -313,12 +313,21 @@ function pageLedgerStatusBadgeClass(status: string): string {
 import { formatRegionalTime } from "@/lib/regional-time"
 import { useRegionalTime } from "@/context/regional-time-context"
 
+function pageUnit(count: number): string {
+  return Math.max(0, Math.floor(Number(count) || 0)) === 1 ? "page" : "pages"
+}
+
+function parseStatusNote(note: string): { time: string; message: string } {
+  const match = /^\[([^\]]+)\]\s*(.*)$/.exec(note)
+  if (match) return { time: match[1], message: match[2] }
+  return { time: "", message: note }
+}
+
 function AuditPageProgressGrid({
   totalPlannedPages,
   plannedTotalResolved,
   completedPages,
   inProgressPages,
-  pagesCrawled,
   isCancelled,
 }: Readonly<{
   totalPlannedPages: number
@@ -328,49 +337,50 @@ function AuditPageProgressGrid({
   pagesCrawled: number
   isCancelled: boolean
 }>) {
+  const totalDisplay = plannedTotalResolved ? Math.max(1, totalPlannedPages) : null
   return (
     <div
       className={cn(
-        "grid grid-cols-3 gap-4 text-left sm:gap-6",
+        "grid grid-cols-1 overflow-hidden rounded-xl border border-[#E5E7EB] bg-white sm:grid-cols-3",
         isCancelled && "opacity-60"
       )}
       aria-label="Audit page progress"
     >
-      <div>
-        <p className="text-xs font-medium text-[#5F6368]">{INSPECT_PROGRESS_COPY.pagesMetric}</p>
-        {plannedTotalResolved ? (
-          <>
-            <p className="mt-1 text-xl font-semibold tabular-nums leading-none text-[#202124]">
-              {Math.max(1, totalPlannedPages)}
-            </p>
-            <p className="mt-1 text-xs text-[#5F6368]">
-              {pageCountPhrase(Math.max(1, totalPlannedPages))}
-            </p>
-          </>
-        ) : null}
-        {isCancelled && !plannedTotalResolved ? (
-          <p className="mt-1 text-xs text-[#5F6368]">{INSPECT_PROGRESS_COPY.countingPages}</p>
-        ) : null}
-        {!isCancelled && !plannedTotalResolved ? (
-          <p className="mt-1 flex items-center gap-1 text-xs text-[#5F6368]">
-            <Loader2 className="h-3 w-3 shrink-0 animate-spin text-gray-400" aria-hidden />
+      <div className="px-6 py-5 sm:border-r sm:border-[#E5E7EB]">
+        <p className="text-[11px] font-medium uppercase tracking-[0.08em] text-[#9CA3AF]">
+          {INSPECT_PROGRESS_COPY.pagesMetric}
+        </p>
+        {totalDisplay != null ? (
+          <p className="mt-2.5 text-[32px] font-semibold leading-none tracking-tight text-[#111827]">
+            {totalDisplay}{" "}
+            <span className="text-base font-normal text-[#9CA3AF]">{pageUnit(totalDisplay)}</span>
+          </p>
+        ) : isCancelled ? (
+          <p className="mt-3 text-sm text-[#6B7280]">{INSPECT_PROGRESS_COPY.countingPages}</p>
+        ) : (
+          <p className="mt-3 flex items-center gap-1.5 text-sm text-[#6B7280]">
+            <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-gray-400" aria-hidden />
             <span>{INSPECT_PROGRESS_COPY.countingPages}</span>
           </p>
-        ) : null}
+        )}
       </div>
-      <div>
-        <p className="text-xs font-medium text-[#5F6368]">{INSPECT_PROGRESS_COPY.checkingNow}</p>
-        <p className="mt-1 text-xl font-semibold tabular-nums leading-none text-blue-600">
-          {inProgressPages}
+      <div className="px-6 py-5 sm:border-r sm:border-[#E5E7EB]">
+        <p className="text-[11px] font-medium uppercase tracking-[0.08em] text-[#9CA3AF]">
+          {INSPECT_PROGRESS_COPY.checkingNow}
         </p>
-        <p className="mt-1 text-xs text-[#5F6368]">{pageCountPhrase(inProgressPages)}</p>
+        <p className="mt-2.5 text-[32px] font-semibold leading-none tracking-tight text-primary">
+          {inProgressPages}{" "}
+          <span className="text-base font-normal text-[#9CA3AF]">{pageUnit(inProgressPages)}</span>
+        </p>
       </div>
-      <div>
-        <p className="text-xs font-medium text-[#5F6368]">{INSPECT_PROGRESS_COPY.doneMetric}</p>
-        <p className="mt-1 text-xl font-semibold tabular-nums leading-none text-emerald-600">
-          {completedPages}
+      <div className="px-6 py-5">
+        <p className="text-[11px] font-medium uppercase tracking-[0.08em] text-[#9CA3AF]">
+          {INSPECT_PROGRESS_COPY.doneMetric}
         </p>
-        <p className="mt-1 text-xs text-[#5F6368]">{pageCountPhrase(completedPages)}</p>
+        <p className="mt-2.5 text-[32px] font-semibold leading-none tracking-tight text-primary">
+          {completedPages}{" "}
+          <span className="text-base font-normal text-[#9CA3AF]">{pageUnit(completedPages)}</span>
+        </p>
       </div>
     </div>
   )
@@ -382,6 +392,8 @@ type AuditLoadingProps = Readonly<{
   auditId?: number
   /** Platform being diagnosed (Adobe Launch / GTM / AEP). */
   auditType?: string
+  /** Site URL shown under the Diagnosis in progress heading. */
+  targetUrl?: string
   /** Interaction filter keys selected for this diagnosis. */
   interactionScope?: readonly string[]
   /** Navigate to the Diagnostic Score / Results page to watch results stream in live. */
@@ -455,6 +467,7 @@ export function AuditLoading({
   auditSessionId,
   auditId,
   auditType,
+  targetUrl,
   interactionScope,
   onViewLiveResults,
   onBack,
@@ -616,9 +629,16 @@ export function AuditLoading({
   const displayLogs = [
     ...customerLogScript
       .slice(0, effectiveVisibleCount)
-      .map((line, index) => `[${revealedAtRef.current[index] || fmtUtc()}] ${line}`),
-    ...statusNotes,
+      .map((line, index) => ({
+        time: revealedAtRef.current[index] || fmtUtc(),
+        message: line,
+      })),
+    ...statusNotes.map(parseStatusNote),
   ]
+
+  const inspectUrlLabel = formatInspectTargetUrl(
+    targetUrl || searchParams.get("url") || searchParams.get("targetUrl")
+  )
 
   const shouldClampToSinglePage = (resolvedTotal?: number) => {
     if (!isSinglePageScope) return false
@@ -1640,23 +1660,28 @@ export function AuditLoading({
   )
 
   return (
-    <div className="min-h-full w-full max-w-full space-y-3 overflow-x-hidden bg-white p-4 pt-6 md:p-8">
-      <div className="space-y-3">
-        <div className="flex flex-wrap items-center gap-2">
+    <div className="min-h-full w-full max-w-full overflow-x-hidden bg-[#F7F8FA] p-4 pt-6 md:p-8">
+      <div className="mx-auto max-w-5xl space-y-5">
+        <div className="flex items-start gap-3">
           {onBack ? (
             <Button
               variant="ghost"
               onClick={onBack}
               aria-label="Back to Dashboard"
-              className="mb-0 h-auto shrink-0 px-0 text-[#5F6368] hover:bg-transparent hover:text-[#202124]"
+              className="mt-0.5 h-9 w-9 shrink-0 rounded-md border border-[#E5E7EB] bg-white p-0 text-[#6B7280] hover:bg-white hover:text-[#111827]"
             >
               <ArrowLeft className="h-4 w-4" />
             </Button>
           ) : null}
           <div className="min-w-0">
-            <h1 className="text-xl font-bold tracking-tight text-[#202124] md:text-2xl">
-              Diagnosis in Progress
+            <h1 className="text-[28px] font-bold leading-tight tracking-tight text-[#111827]">
+              {INSPECT_PROGRESS_COPY.title}
             </h1>
+            {inspectUrlLabel ? (
+              <p className="mt-0.5 truncate text-sm text-[#9CA3AF]" title={inspectUrlLabel}>
+                {inspectUrlLabel}
+              </p>
+            ) : null}
           </div>
         </div>
 
@@ -1671,37 +1696,46 @@ export function AuditLoading({
           isCancelled={isCancelled}
         />
 
-        <div className="space-y-1.5">
-          <div className="flex items-center gap-2 text-sm text-[#5F6368]">
+        <div className="rounded-xl border border-[#E5E7EB] bg-white px-5 py-5">
+          <div className="flex items-start gap-2.5">
             {!isCancelled && !isAuditCompleteView ? (
-              <Loader2 className="h-4 w-4 animate-spin text-blue-600" />
-            ) : null}
-            <span>{statusLine}</span>
+              <span
+                className="mt-1.5 h-2.5 w-2.5 shrink-0 rounded-full bg-primary"
+                aria-hidden
+              />
+            ) : isAuditCompleteView ? (
+              <CheckCircle className="mt-0.5 h-4 w-4 shrink-0 text-primary" aria-hidden />
+            ) : (
+              <Square className="mt-0.5 h-4 w-4 shrink-0 text-[#EF4444]" aria-hidden />
+            )}
+            <p className="text-[15px] font-semibold leading-snug text-[#111827]">{statusLine}</p>
           </div>
-          <div className="h-2 w-full rounded bg-gray-100">
+          <div className="mt-4 h-2.5 w-full overflow-hidden rounded-full bg-primary-50">
             <div
-              className="h-2 rounded bg-blue-500 transition-all duration-500"
+              className="h-2.5 rounded-full bg-primary transition-all duration-500"
               style={{ width: `${Math.min(100, Math.max(0, progress))}%` }}
             />
           </div>
-          <div className="text-right text-xs font-medium text-[#5F6368]">
-            {formatInspectProgressPercent(progress)}
+          <div className="mt-2 flex items-start justify-between gap-4">
+            <p className="text-[13px] leading-relaxed text-[#9CA3AF]">
+              {INSPECT_PROGRESS_COPY.stayHere}
+            </p>
+            <span className="shrink-0 text-[13px] tabular-nums text-[#9CA3AF]">
+              {formatInspectProgressPercent(progress)}
+            </span>
           </div>
-          <p className="text-left text-xs leading-relaxed text-[#6B7280]">
-            {INSPECT_PROGRESS_COPY.stayHere}
-          </p>
           
           {/* Stop inspect + See live findings */}
           {!isCancelled && auditSessionId && (
-            <div className="mt-1 flex flex-wrap items-center justify-center gap-2">
+            <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
               <Button
                 onClick={handleCancelClick}
                 disabled={isCancelling || isRetryingPages}
-                variant="destructive"
+                variant="ghost"
                 size="sm"
-                className="flex h-8 items-center gap-1.5"
+                className="h-9 gap-1.5 rounded-md bg-[#FDECEC] px-3.5 font-medium text-[#E11D48] hover:bg-[#FAD4D4] hover:text-[#DC2626]"
               >
-                <Square className="h-3.5 w-3.5" />
+                <Square className="h-3.5 w-3.5 fill-current" />
                 {isCancelling ? INSPECT_PROGRESS_COPY.stopping : INSPECT_PROGRESS_COPY.stopInspect}
               </Button>
               {pagesNeedingRetry > 0 && !pageLedgerUnavailable ? (
@@ -1710,7 +1744,7 @@ export function AuditLoading({
                   disabled={isRetryingPages || isCancelling}
                   variant="outline"
                   size="sm"
-                  className="flex h-8 items-center gap-1.5 border-amber-300 text-amber-900 hover:bg-amber-50"
+                  className="h-9 gap-1.5 rounded-md border-amber-300 text-amber-900 hover:bg-amber-50"
                 >
                   {isRetryingPages ? "Retrying..." : `Retry failed pages (${pagesNeedingRetry})`}
                 </Button>
@@ -1718,27 +1752,60 @@ export function AuditLoading({
               {onViewLiveResults && (
                 <Button
                   onClick={onViewLiveResults}
-                  variant="outline"
+                  variant="ghost"
                   size="sm"
-                  className="flex h-8 items-center gap-1.5 border-blue-200 text-blue-700 hover:bg-blue-50 hover:text-blue-800"
+                  className="h-9 gap-1.5 rounded-md border border-[#E5E7EB] bg-white px-3.5 font-medium text-[#4B5563] hover:bg-gray-50 hover:text-[#111827]"
                 >
-                  <Gauge className="h-3.5 w-3.5" />
+                  <Eye className="h-4 w-4" />
                   {INSPECT_PROGRESS_COPY.seeLiveFindings}
                 </Button>
               )}
             </div>
           )}
-          {!isCancelled ? (
-            <ul className="mt-2 space-y-1 text-left text-xs leading-relaxed text-[#6B7280]">
-              <li>{INSPECT_PROGRESS_COPY.waitHelp}</li>
-              <li>{INSPECT_PROGRESS_COPY.liveHelp}</li>
-              <li>{INSPECT_PROGRESS_COPY.stopHelp}</li>
-            </ul>
-          ) : null}
+        </div>
+
+        <div>
+          <div className="mb-3 flex items-center gap-3">
+            <h3 className="shrink-0 text-[11px] font-medium uppercase tracking-[0.08em] text-[#9CA3AF]">
+              {INSPECT_PROGRESS_COPY.logTitle}
+            </h3>
+            <div className="h-px min-w-0 flex-1 bg-[#E5E7EB]" />
+          </div>
+          <ScrollArea
+            ref={scrollAreaRef}
+            className="h-64 rounded-xl border border-[#E5E7EB] bg-white md:h-80"
+          >
+            <div className="border-l-[3px] border-primary py-3">
+              {displayLogs.length === 0 ? (
+                <div className="px-5 py-2 font-mono text-[13px] text-[#9CA3AF]">
+                  {INSPECT_PROGRESS_COPY.logEmpty}
+                </div>
+              ) : (
+                displayLogs.map((log, index) => (
+                  <div
+                    key={`log-${index}-${log.message.substring(0, 40)}`}
+                    className="flex items-start gap-3 px-5 py-[5px] font-mono text-[13px] leading-6"
+                  >
+                    <span className="w-[108px] shrink-0 tabular-nums text-[#9CA3AF]">
+                      {String(log.time ?? "")
+                        .replace(/\s*AM\s*$/i, " am")
+                        .replace(/\s*PM\s*$/i, " pm")}
+                    </span>
+                    <Check
+                      className="mt-1 h-3.5 w-3.5 shrink-0 text-primary"
+                      strokeWidth={3}
+                      aria-hidden
+                    />
+                    <span className="min-w-0 text-[#374151]">{log.message}</span>
+                  </div>
+                ))
+              )}
+            </div>
+          </ScrollArea>
         </div>
 
         {pageLedger && pageLedger.page_count > 0 ? (
-          <div className="mt-3 border-t border-[#E5E7EB] pt-3">
+          <div className="rounded-xl border border-[#E5E7EB] bg-white px-5 py-5">
             <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
               <div>
                 <h3 className="text-sm font-semibold text-gray-700">
@@ -1877,25 +1944,6 @@ export function AuditLoading({
             ) : null}
           </div>
         ) : null}
-
-        <div className="mt-3 border-t border-[#E5E7EB] pt-3">
-          <h3 className="mb-2 text-sm font-semibold text-gray-700">
-            {INSPECT_PROGRESS_COPY.logTitle}
-          </h3>
-          <ScrollArea ref={scrollAreaRef} className="h-48 rounded-md border bg-gray-50 p-2.5 md:h-56">
-            <div className="space-y-0.5 font-mono text-xs">
-              {displayLogs.length === 0 ? (
-                <div className="text-gray-500">{INSPECT_PROGRESS_COPY.logEmpty}</div>
-              ) : (
-                displayLogs.map((log, index) => (
-                  <div key={`log-${index}-${log.substring(0, 40)}`} className="text-gray-700">
-                    {log}
-                  </div>
-                ))
-              )}
-            </div>
-          </ScrollArea>
-        </div>
 
         {/* Completion chip shown when audit is actually completed or cancelled */}
         {activity === "Completed" && (

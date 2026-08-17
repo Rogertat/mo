@@ -159,8 +159,8 @@ function LivePreview({ draft }: Readonly<{ draft: WhiteLabelConfig }>) {
   const sidebarPreviewW = Math.round(58 + ((layout.sidebarWidthPx - 200) / 120) * 42)
   const chatPreviewW = Math.round(36 + ((layout.chatWidthPx - 280) / 200) * 36)
   const navItems = [
-    "Dashboard",
-    "Audit",
+    "Inspect the Site",
+    "Sites & findings",
     "Approvals",
     "Configuration",
     "Settings",

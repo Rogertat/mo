@@ -263,6 +263,11 @@ export interface WebsiteMenuBoxes {
   overall_status?: string | null
   total_pages_scanned: number
   total_issues_found: number
+  issues_by_tier?: {
+    tier_1?: number
+    tier_2?: number
+    tier_3?: number
+  }
   diagnosis_on?: string | null
   diagnosis_duration_seconds?: number | null
   overview: number

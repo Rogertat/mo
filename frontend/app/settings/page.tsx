@@ -60,6 +60,12 @@ function parseSettingsTab(value: string | null): SettingsTab | null {
   return value as SettingsTab
 }
 
+const ROLE_CAPABILITY_BLURB: Record<UserRole, string> = {
+  viewer: "Can run audits and schedules. Cannot heal, roll back, or change configuration.",
+  editor: "Can run audits, heal, and roll back. Cannot open Configuration or Settings.",
+  admin: "Full access: audits, heal, rollback, configuration, and user management.",
+}
+
 export default function SettingsPage() {
   const { formatDateTime } = useRegionalTime()
   const [searchParams, setSearchParams] = useSearchParams()
@@ -919,6 +925,7 @@ export default function SettingsPage() {
                         <SelectItem value="viewer">Viewer</SelectItem>
                       </SelectContent>
                     </Select>
+                    <p className="text-xs text-[#6B7280]">{ROLE_CAPABILITY_BLURB[newUserRole]}</p>
                   </div>
                   <div className="space-y-2">
                     <Label htmlFor="newUserStatus">Status</Label>
@@ -1099,6 +1106,7 @@ export default function SettingsPage() {
                         <SelectItem value="viewer">Viewer</SelectItem>
                       </SelectContent>
                     </Select>
+                    <p className="text-xs text-[#6B7280]">{ROLE_CAPABILITY_BLURB[editRole]}</p>
                   </div>
                 </div>
 

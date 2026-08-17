@@ -25,16 +25,16 @@ export function ScanTypePicker({
       {!hideHeading ? (
         <div className="text-left">
           <h3 className="text-lg font-bold tracking-tight text-[#202124] sm:text-xl">
-            Which scan do you need?
+            How deep should we inspect tracking?
             {required ? <span className="text-red-500"> *</span> : null}
           </h3>
           <p className="mt-1 text-sm text-[#6B7280]">
-            Choose by evidence depth — Tag Scan is fastest; Deep Scan is most complete.
+            Pick one. Tag is a fast setup check. Page proves what fires on URLs you name. Deep checks the whole site and takes longer.
           </p>
         </div>
       ) : (
         <p className="text-left text-sm text-[#6B7280]">
-          Choose by evidence depth — Tag Scan is fastest; Deep Scan is most complete.
+          Pick one. Tag is a fast setup check. Page proves what fires on URLs you name. Deep checks the whole site and takes longer.
         </p>
       )}
 
@@ -70,12 +70,8 @@ export function ScanTypePicker({
                 </span>
               </div>
 
-              <div className="flex min-h-0 flex-1 flex-col gap-2 text-left">
+              <div className="flex min-h-0 flex-1 flex-col text-left">
                 <p className="text-xs leading-relaxed text-[#6B7280]">{option.description}</p>
-                <p className="text-xs leading-relaxed text-[#4B5563]">{option.learnHint}</p>
-                <p className="mt-auto pt-2 text-xs font-medium leading-snug text-[#198754]">
-                  {option.nextHint}
-                </p>
               </div>
             </label>
           )
