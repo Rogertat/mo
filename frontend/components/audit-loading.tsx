@@ -36,6 +36,13 @@ import {
   resolveAuditLogPlatformLabel,
   visibleCustomerLogCount,
 } from "@/lib/static-audit-logs"
+import {
+  INSPECT_PROGRESS_COPY,
+  formatInspectProgressPercent,
+  inspectStatusLine,
+  pageCountPhrase,
+  shortInspectPlatformLabel,
+} from "@/lib/inspect-progress-copy"
 import { readActiveAuditSession } from "@/lib/active-audit-session"
 import { getFilterKeyLabelSync } from "@/lib/audit-interaction-filter-taxonomy"
 import { cancelPollDecisionFromStatus } from "@/lib/audit-cancel-status"
@@ -330,38 +337,40 @@ function AuditPageProgressGrid({
       aria-label="Audit page progress"
     >
       <div>
-        <p className="text-xs font-medium text-[#5F6368]">Pages crawled</p>
+        <p className="text-xs font-medium text-[#5F6368]">{INSPECT_PROGRESS_COPY.pagesMetric}</p>
         {plannedTotalResolved ? (
           <>
             <p className="mt-1 text-xl font-semibold tabular-nums leading-none text-[#202124]">
               {Math.max(1, totalPlannedPages)}
             </p>
-            <p className="mt-1 text-xs text-[#5F6368]">Unique pages found</p>
+            <p className="mt-1 text-xs text-[#5F6368]">
+              {pageCountPhrase(Math.max(1, totalPlannedPages))}
+            </p>
           </>
         ) : null}
         {isCancelled && !plannedTotalResolved ? (
-          <p className="mt-1 text-xs text-[#5F6368]">Total pages not resolved</p>
+          <p className="mt-1 text-xs text-[#5F6368]">{INSPECT_PROGRESS_COPY.countingPages}</p>
         ) : null}
         {!isCancelled && !plannedTotalResolved ? (
           <p className="mt-1 flex items-center gap-1 text-xs text-[#5F6368]">
             <Loader2 className="h-3 w-3 shrink-0 animate-spin text-gray-400" aria-hidden />
-            <span>Resolving…</span>
+            <span>{INSPECT_PROGRESS_COPY.countingPages}</span>
           </p>
         ) : null}
       </div>
       <div>
-        <p className="text-xs font-medium text-[#5F6368]">In progress</p>
+        <p className="text-xs font-medium text-[#5F6368]">{INSPECT_PROGRESS_COPY.checkingNow}</p>
         <p className="mt-1 text-xl font-semibold tabular-nums leading-none text-blue-600">
           {inProgressPages}
         </p>
-        <p className="mt-1 text-xs text-[#5F6368]">Active page jobs</p>
+        <p className="mt-1 text-xs text-[#5F6368]">{pageCountPhrase(inProgressPages)}</p>
       </div>
       <div>
-        <p className="text-xs font-medium text-[#5F6368]">Completed</p>
+        <p className="text-xs font-medium text-[#5F6368]">{INSPECT_PROGRESS_COPY.doneMetric}</p>
         <p className="mt-1 text-xl font-semibold tabular-nums leading-none text-emerald-600">
           {completedPages}
         </p>
-        <p className="mt-1 text-xs text-[#5F6368]">Finished pages</p>
+        <p className="mt-1 text-xs text-[#5F6368]">{pageCountPhrase(completedPages)}</p>
       </div>
     </div>
   )
@@ -476,7 +485,9 @@ export function AuditLoading({
   const [totalUrls, setTotalUrls] = useState<number>(() =>
     hasManualMultiUrlInput ? Math.max(1, manualUrlCount ?? 1) : initialTotalUrlsFromDepth(depthKey)
   )
-  const [plannedTotalResolved, setPlannedTotalResolved] = useState<boolean>(false)
+  const [plannedTotalResolved, setPlannedTotalResolved] = useState<boolean>(
+    () => depthKey === "single" || (manualUrlCount != null && manualUrlCount > 0)
+  )
   const [completedUrls, setCompletedUrls] = useState<number>(0)
   const [inProgressUrls, setInProgressUrls] = useState<number>(0)
   const [currentUrlIndex, setCurrentUrlIndex] = useState<number>(0)
@@ -547,10 +558,16 @@ export function AuditLoading({
     [resolvedAuditType]
   )
 
+  const platformShort = useMemo(
+    () => shortInspectPlatformLabel(resolvedAuditType),
+    [resolvedAuditType]
+  )
+
   const customerLogScript = useMemo(
     () =>
       buildCustomerFacingAuditLogs({
         platformLabel,
+        platformShort,
         totalPages: (() => {
           if (plannedTotalResolved) return Math.max(1, totalUrls)
           if (hasManualMultiUrlInput) return Math.max(1, manualUrlCount ?? 1)
@@ -560,6 +577,7 @@ export function AuditLoading({
       }),
     [
       platformLabel,
+      platformShort,
       plannedTotalResolved,
       totalUrls,
       hasManualMultiUrlInput,
@@ -1239,6 +1257,14 @@ export function AuditLoading({
 
     const normalizedBackend = normalizeBackendProgressPercent(backendProgress)
     const logProgress = calculateProgressFromLogs(engineLogsRef.current)
+    const interactionTotal = Number(statusData?.current_page_total_interactions)
+    const hasInteractionProgress =
+      Number.isFinite(interactionTotal) && interactionTotal > 0
+
+    // Prefer the API's page + interaction progress when it is actively updating.
+    if (hasInteractionProgress && normalizedBackend != null) {
+      return maxProgressCandidate([normalizedBackend, logProgress])
+    }
 
     // Multi-page audits: blend page counters with log/backend signals so intra-page work still moves the bar.
     if (hasUrlCounters && tUrls > 1) {
@@ -1574,6 +1600,20 @@ export function AuditLoading({
     Math.max(0, totalPagesSafe - completedSafe)
   )
   const pagesCrawled = Math.min(totalPagesSafe, completedSafe + inProgressSafe)
+  const statusLine = inspectStatusLine({
+    isCancelled,
+    isCancelling,
+    isComplete: isAuditCompleteView,
+    progress,
+    completedPages: completedSafe,
+    totalPages: totalPagesSafe,
+    inProgressPages: inProgressSafe,
+    currentPage: currentUrlIndex,
+    elapsedMs: Date.now() - (auditStartedAtRef.current || Date.now()),
+    stage: progressStage || activity,
+    platformShort,
+    pageCountKnown: plannedTotalResolved || isSinglePageScope,
+  })
   const pageLedgerCounts = {
     all: pageLedger?.page_count ?? 0,
     queued: pageLedger?.queued ?? 0,
@@ -1622,7 +1662,9 @@ export function AuditLoading({
 
         <AuditPageProgressGrid
           totalPlannedPages={Math.max(1, totalUrls)}
-          plannedTotalResolved={plannedTotalResolved}
+          plannedTotalResolved={
+            plannedTotalResolved || isSinglePageScope || (manualUrlCount != null && manualUrlCount > 0)
+          }
           completedPages={completedSafe}
           inProgressPages={inProgressSafe}
           pagesCrawled={pagesCrawled}
@@ -1631,8 +1673,10 @@ export function AuditLoading({
 
         <div className="space-y-1.5">
           <div className="flex items-center gap-2 text-sm text-[#5F6368]">
-            <Loader2 className="h-4 w-4 animate-spin text-blue-600" />
-            <span>{activity}</span>
+            {!isCancelled && !isAuditCompleteView ? (
+              <Loader2 className="h-4 w-4 animate-spin text-blue-600" />
+            ) : null}
+            <span>{statusLine}</span>
           </div>
           <div className="h-2 w-full rounded bg-gray-100">
             <div
@@ -1641,10 +1685,13 @@ export function AuditLoading({
             />
           </div>
           <div className="text-right text-xs font-medium text-[#5F6368]">
-            {Math.round(progress)}%
+            {formatInspectProgressPercent(progress)}
           </div>
+          <p className="text-left text-xs leading-relaxed text-[#6B7280]">
+            {INSPECT_PROGRESS_COPY.stayHere}
+          </p>
           
-          {/* Stop Audit + Live Result actions */}
+          {/* Stop inspect + See live findings */}
           {!isCancelled && auditSessionId && (
             <div className="mt-1 flex flex-wrap items-center justify-center gap-2">
               <Button
@@ -1655,7 +1702,7 @@ export function AuditLoading({
                 className="flex h-8 items-center gap-1.5"
               >
                 <Square className="h-3.5 w-3.5" />
-                {isCancelling ? "Cancelling..." : "Stop Audit"}
+                {isCancelling ? INSPECT_PROGRESS_COPY.stopping : INSPECT_PROGRESS_COPY.stopInspect}
               </Button>
               {pagesNeedingRetry > 0 && !pageLedgerUnavailable ? (
                 <Button
@@ -1676,11 +1723,18 @@ export function AuditLoading({
                   className="flex h-8 items-center gap-1.5 border-blue-200 text-blue-700 hover:bg-blue-50 hover:text-blue-800"
                 >
                   <Gauge className="h-3.5 w-3.5" />
-                  Live Result
+                  {INSPECT_PROGRESS_COPY.seeLiveFindings}
                 </Button>
               )}
             </div>
           )}
+          {!isCancelled ? (
+            <ul className="mt-2 space-y-1 text-left text-xs leading-relaxed text-[#6B7280]">
+              <li>{INSPECT_PROGRESS_COPY.waitHelp}</li>
+              <li>{INSPECT_PROGRESS_COPY.liveHelp}</li>
+              <li>{INSPECT_PROGRESS_COPY.stopHelp}</li>
+            </ul>
+          ) : null}
         </div>
 
         {pageLedger && pageLedger.page_count > 0 ? (
@@ -1825,11 +1879,13 @@ export function AuditLoading({
         ) : null}
 
         <div className="mt-3 border-t border-[#E5E7EB] pt-3">
-          <h3 className="mb-2 text-sm font-semibold text-gray-700">Audit Log</h3>
+          <h3 className="mb-2 text-sm font-semibold text-gray-700">
+            {INSPECT_PROGRESS_COPY.logTitle}
+          </h3>
           <ScrollArea ref={scrollAreaRef} className="h-48 rounded-md border bg-gray-50 p-2.5 md:h-56">
             <div className="space-y-0.5 font-mono text-xs">
               {displayLogs.length === 0 ? (
-                <div className="text-gray-500">Preparing diagnosis log...</div>
+                <div className="text-gray-500">{INSPECT_PROGRESS_COPY.logEmpty}</div>
               ) : (
                 displayLogs.map((log, index) => (
                   <div key={`log-${index}-${log.substring(0, 40)}`} className="text-gray-700">
@@ -1846,7 +1902,7 @@ export function AuditLoading({
           <div className="pt-1">
             <div className="inline-flex items-center gap-2 rounded-full bg-green-100 px-3 py-1.5 text-sm font-medium text-green-700">
               <CheckCircle className="h-4 w-4" />
-              Audit Complete
+              {INSPECT_PROGRESS_COPY.completeChip}
             </div>
           </div>
         )}
@@ -1856,7 +1912,7 @@ export function AuditLoading({
           <div className="pt-1">
             <div className="inline-flex items-center gap-2 rounded-full bg-red-100 px-3 py-1.5 text-sm font-medium text-red-700">
               <Square className="h-4 w-4" />
-              Audit Cancelled
+              {INSPECT_PROGRESS_COPY.stoppedChip}
             </div>
           </div>
         )}
@@ -1866,20 +1922,20 @@ export function AuditLoading({
       <AlertDialog open={showCancelDialog} onOpenChange={setShowCancelDialog}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Stop Audit</AlertDialogTitle>
+            <AlertDialogTitle>{INSPECT_PROGRESS_COPY.stopTitle}</AlertDialogTitle>
             <AlertDialogDescription>
-              Are you sure you want to stop this audit? This action cannot be undone and any progress will be lost.
+              {INSPECT_PROGRESS_COPY.stopBody}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel onClick={handleCancelDialogClose}>
-              Cancel
+              {INSPECT_PROGRESS_COPY.keepRunning}
             </AlertDialogCancel>
             <AlertDialogAction 
               onClick={handleCancelConfirm}
               className="bg-red-600 hover:bg-red-700"
             >
-              Stop Audit
+              {INSPECT_PROGRESS_COPY.stopInspect}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

@@ -78,24 +78,32 @@ try:
         pool_pre_ping = True
         pool_reset_on_return = 'rollback'
     
-    engine = create_engine(
-        SQLALCHEMY_DATABASE_URL,
-        echo=False,  # Set to True for SQL debugging
-        pool_pre_ping=pool_pre_ping,  # Verify connections before use
-        pool_recycle=pool_recycle,  # Recycle connections to prevent stale connections
-        pool_timeout=pool_timeout,  # Wait for available connection
-        pool_size=pool_size,  # Base pool size
-        max_overflow=max_overflow,  # Additional connections during spikes
-        pool_reset_on_return=pool_reset_on_return,  # Reset connections on return
-        connect_args={
-            "connect_timeout": 10,             # Connection establishment timeout
-            "charset": "utf8mb4",
-            "read_timeout": 60,                # Increased from 30
-            "write_timeout": 60,               # Increased from 30
-            # REMOVE autocommit - this can cause issues
-            "sql_mode": "TRADITIONAL",
-        } if not SQLALCHEMY_DATABASE_URL.startswith("sqlite") else {}
-    )
+    sqlite_url = SQLALCHEMY_DATABASE_URL.startswith("sqlite")
+    if sqlite_url:
+        engine = create_engine(
+            SQLALCHEMY_DATABASE_URL,
+            echo=False,
+            connect_args={"check_same_thread": False},
+        )
+    else:
+        engine = create_engine(
+            SQLALCHEMY_DATABASE_URL,
+            echo=False,  # Set to True for SQL debugging
+            pool_pre_ping=pool_pre_ping,  # Verify connections before use
+            pool_recycle=pool_recycle,  # Recycle connections to prevent stale connections
+            pool_timeout=pool_timeout,  # Wait for available connection
+            pool_size=pool_size,  # Base pool size
+            max_overflow=max_overflow,  # Additional connections during spikes
+            pool_reset_on_return=pool_reset_on_return,  # Reset connections on return
+            connect_args={
+                "connect_timeout": 10,             # Connection establishment timeout
+                "charset": "utf8mb4",
+                "read_timeout": 60,                # Increased from 30
+                "write_timeout": 60,               # Increased from 30
+                # REMOVE autocommit - this can cause issues
+                "sql_mode": "TRADITIONAL",
+            },
+        )
     
     # Add connection pool event listeners for monitoring
     from sqlalchemy import event

@@ -249,6 +249,27 @@ def _append_inventory_item(
     sink.append(item)
 
 
+def _emit_interaction_progress(
+    on_progress: Optional[Any],
+    *,
+    total: int,
+    completed: int,
+    activity: str = "",
+) -> None:
+    if on_progress is None:
+        return
+    try:
+        on_progress(
+            {
+                "current_page_total_interactions": max(0, int(total)),
+                "current_page_completed_interactions": max(0, int(completed)),
+                "current_activity": activity,
+            }
+        )
+    except Exception:
+        logger.debug("cdp interaction progress callback failed", exc_info=True)
+
+
 def _discover_cap() -> int:
     """Optional discover cap. Default 0 = unlimited (return every matching control).
 
@@ -2395,6 +2416,7 @@ async def _run_catalog_slice(
     route_changes: Optional[List[Dict[str, Any]]] = None,
     include_site_chrome: Optional[bool] = None,
     audit_logger: Any = None,
+    on_progress: Optional[Any] = None,
 ) -> List[Dict[str, Any]]:
     from core.audit.site_chrome_scope import (
         filter_controls_for_site_chrome,
@@ -2581,6 +2603,15 @@ async def _run_catalog_slice(
                 scoped_keys=keys,
             )
 
+    collected = max(len(mapped_registry), len(inventory_sink or []), len(scenarios))
+    planned_total = max(collected, len(scenarios), 1)
+    _emit_interaction_progress(
+        on_progress,
+        total=planned_total,
+        completed=len(scenarios),
+        activity=f"Collected {collected} interactions",
+    )
+
     # Inventory every match; exercise one representative per component family.
     # Siblings inherit PASS when the representative proves the shared tag.
     assign_probe_roles(
@@ -2608,6 +2639,13 @@ async def _run_catalog_slice(
         probe_rows_by_identity[str(entry.get("identity") or "")] = rows
         for map_key in entry.get("mapped_keys") or set():
             covered_keys.add(str(map_key or "").strip().lower())
+        planned_total = max(planned_total, len(scenarios), collected)
+        _emit_interaction_progress(
+            on_progress,
+            total=planned_total,
+            completed=len(scenarios),
+            activity=f"Checking interactions {len(scenarios)}/{planned_total}",
+        )
 
     for entry in list(mapped_registry.values()):
         role = str(entry.get("shared_tag_role") or "")
@@ -2670,6 +2708,13 @@ async def _run_catalog_slice(
             )
         )
 
+    planned_total = max(planned_total, len(scenarios), collected)
+    _emit_interaction_progress(
+        on_progress,
+        total=planned_total,
+        completed=len(scenarios),
+        activity=f"Checking interactions {len(scenarios)}/{planned_total}",
+    )
     return _maybe_postprocess_scenarios(scenarios, bucket, platform)
 
 
@@ -2685,6 +2730,7 @@ async def _run_base_slice(
     consent_state: Optional[Dict[str, Any]] = None,
     route_changes: Optional[List[Dict[str, Any]]] = None,
     audit_logger: Any = None,
+    on_progress: Optional[Any] = None,
 ) -> List[Dict[str, Any]]:
     scenarios: List[Dict[str, Any]] = []
     label = PLATFORM_LABELS.get(platform, platform)
@@ -2745,6 +2791,13 @@ async def _run_base_slice(
             mapped_entries,
             ordered_keys=["button_click"],
             probe_cap=probe_family_cap(),
+        )
+        planned_total = max(len(mapped_entries) + len(scenarios), 1)
+        _emit_interaction_progress(
+            on_progress,
+            total=planned_total,
+            completed=len(scenarios),
+            activity=f"Collected {len(mapped_entries)} interactions",
         )
         probe_rows_by_identity: Dict[str, List[Dict[str, Any]]] = {}
         for entry in mapped_entries:
@@ -2852,6 +2905,13 @@ async def _run_base_slice(
             scenarios.append(row)
             probe_rows_by_identity[str(entry.get("identity") or "")] = [row]
             await cdp_runtime.restore_url_if_needed(tab, url)
+            planned_total = max(planned_total, len(scenarios))
+            _emit_interaction_progress(
+                on_progress,
+                total=planned_total,
+                completed=len(scenarios),
+                activity=f"Checking interactions {len(scenarios)}/{planned_total}",
+            )
         for entry in mapped_entries:
             role = str(entry.get("shared_tag_role") or "")
             if _skip_fast_sibling_rows() and role in {"inherit", "unprobed"}:
@@ -2935,6 +2995,13 @@ async def _run_base_slice(
                 ),
             )
         )
+    planned_total = max(len(scenarios), len(inventory_sink or []), 1)
+    _emit_interaction_progress(
+        on_progress,
+        total=planned_total,
+        completed=len(scenarios),
+        activity=f"Checking interactions {len(scenarios)}/{planned_total}",
+    )
     return _maybe_postprocess_scenarios(scenarios, bucket, platform)
 
 
@@ -2947,6 +3014,7 @@ async def run_cdp_interaction_slice(
     inventory_sink: Optional[List[Dict[str, Any]]] = None,
     entry_url: Optional[str] = None,
     include_site_chrome: Optional[bool] = None,
+    on_progress: Optional[Any] = None,
 ) -> List[Dict[str, Any]]:
     from core.audit.cdp_slice.waits import (
         PageBudgetExceeded,
@@ -3075,6 +3143,7 @@ async def run_cdp_interaction_slice(
                     route_changes=route_changes,
                     include_site_chrome=chrome_ok,
                     audit_logger=audit_logger,
+                    on_progress=on_progress,
                 )
             else:
                 scenarios = await _run_base_slice(
@@ -3088,6 +3157,7 @@ async def run_cdp_interaction_slice(
                     consent_state=consent_state,
                     route_changes=route_changes,
                     audit_logger=audit_logger,
+                    on_progress=on_progress,
                 )
 
             if audit_logger is not None:

@@ -5,7 +5,7 @@ import { Textarea } from "@/components/ui/textarea"
 import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
-import { Shield, Pencil, Trash2, Check, Search, Save, ChevronLeft, ChevronDown, ChevronUp, Network, GitBranch, Filter, RotateCcw, Globe } from "lucide-react"
+import { Shield, Pencil, Trash2, Check, Search, Save, ChevronLeft, ChevronDown, ChevronUp, Network, Filter, RotateCcw, Globe } from "lucide-react"
 import { Checkbox } from "@/components/ui/checkbox"
 import { useState, useEffect, useCallback } from "react"
 import { useSearchParams } from "react-router-dom"
@@ -29,7 +29,7 @@ import { Badge } from "@/components/ui/badge"
 import { SettingsActivityLog } from "@/components/settings-activity-log"
 import { RegionalSettings } from "@/components/settings/regional-settings"
 import { useRegionalTime } from "@/context/regional-time-context"
-import { HealInteractionMappingsSettings } from "@/components/heal-interaction-mappings-settings"
+// import { HealInteractionMappingsSettings } from "@/components/heal-interaction-mappings-settings"
 import { InteractionManagementPage } from "@/components/interaction-management/interaction-management-page"
 import { WhiteLabelingSettings } from "@/components/white-label/white-labeling"
 import { ProjectPagination } from "@/components/project-pagination"
@@ -50,7 +50,7 @@ const SETTINGS_TABS = new Set<SettingsTab>([
   "activity",
   "password",
   "regional",
-  "heal_mappings",
+  // "heal_mappings",
   "white_labeling",
   "interactions",
 ])
@@ -471,7 +471,7 @@ export default function SettingsPage() {
               Integrations
             </button>
 
-            {isAdmin && (
+            {/* {isAdmin && (
               <button
                 type="button"
                 onClick={() => selectSettingsTab("heal_mappings")}
@@ -484,7 +484,7 @@ export default function SettingsPage() {
               >
                 Heal Mappings
               </button>
-            )}
+            )} */}
 
             {isAdmin && (
               <button
@@ -1282,9 +1282,9 @@ export default function SettingsPage() {
 
       {settingsTab === "regional" && <RegionalSettings />}
 
-      {isAdmin && settingsTab === "heal_mappings" && (
+      {/* {isAdmin && settingsTab === "heal_mappings" && (
         <HealInteractionMappingsSettings />
-      )}
+      )} */}
 
       {isAdmin && settingsTab === "white_labeling" && (
         <WhiteLabelingSettings embedded />
@@ -1346,7 +1346,7 @@ export default function SettingsPage() {
                   </div>
                 </button>
 
-                {isAdmin ? (
+                {/* {isAdmin ? (
                   <button
                     type="button"
                     onClick={() => setSettingsTab("heal_mappings")}
@@ -1364,7 +1364,7 @@ export default function SettingsPage() {
                       </div>
                     </div>
                   </button>
-                ) : null}
+                ) : null} */}
               </div>
             </>
           ) : (

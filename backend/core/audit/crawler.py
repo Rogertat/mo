@@ -3,8 +3,10 @@ from collections import deque
 import gzip
 import json
 import logging
+import os
 import re
 import sys
+import tempfile
 import time
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
 from urllib.error import URLError
@@ -14,13 +16,50 @@ from xml.etree import ElementTree as ET
 import aiohttp
 from bs4 import BeautifulSoup
 from core.audit.deep_scan.link_extractor import extract_links_from_html
+
+
+def _dir_is_writable(path: str) -> bool:
+    try:
+        os.makedirs(path, exist_ok=True)
+        return os.access(path, os.W_OK)
+    except OSError:
+        return False
+
+
+def ensure_crawl4ai_writable_base() -> str:
+    """Point crawl4ai at a directory it can mkdir ``.crawl4ai`` under.
+
+    crawl4ai 0.9.x runs ``os.makedirs({CRAWL4_AI_BASE_DIRECTORY or Path.home()}/.crawl4ai)``
+    at import time. Jenkins pytest uses ``docker run --user 115:120`` with HOME=/,
+    which raises ``PermissionError: '/.crawl4ai'`` and aborts collection.
+    """
+    candidates = [
+        os.environ.get("CRAWL4_AI_BASE_DIRECTORY") or "",
+        os.environ.get("HOME") or "",
+        os.path.join(os.getcwd(), ".crawl4ai-home"),
+        tempfile.gettempdir(),
+        "/tmp",
+    ]
+    for root in candidates:
+        root = (root or "").strip()
+        if not root or root == "/":
+            continue
+        if _dir_is_writable(os.path.join(root, ".crawl4ai")):
+            os.environ["CRAWL4_AI_BASE_DIRECTORY"] = root
+            return root
+    fallback = tempfile.mkdtemp(prefix="crawl4ai-")
+    os.environ["CRAWL4_AI_BASE_DIRECTORY"] = fallback
+    return fallback
+
+
+ensure_crawl4ai_writable_base()
 try:
     from crawl4ai import AsyncWebCrawler, BrowserConfig, CacheMode, CrawlerRunConfig
     from crawl4ai.extraction_strategy import NoExtractionStrategy
     CRAWL4AI_AVAILABLE = True
     CRAWL4AI_IMPORT_ERROR = ""
-except ImportError as import_error:
-    # Keep crawler importable even when optional crawl4ai dependency is missing.
+except (ImportError, OSError) as import_error:
+    # Keep crawler importable when crawl4ai is missing or cannot write its cache dir.
     AsyncWebCrawler = None
     BrowserConfig = None
     CacheMode = None

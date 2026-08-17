@@ -43,14 +43,15 @@ class TestConnectionString:
     
     def test_create_connection_string_with_special_characters(self):
         """Test MySQL connection string with special characters in password"""
-        with patch.dict('db.engine.MYSQL_CONFIG', {
-            'host': 'localhost',
-            'user': 'root',
-            'password': 'pass@word#123',
-            'database': 'testdb',
-            'port': '3306'
-        }):
-            result = create_connection_string()
+        with patch.dict("os.environ", {"USE_SQLITE": "false"}):
+            with patch.dict('db.engine.MYSQL_CONFIG', {
+                'host': 'localhost',
+                'user': 'root',
+                'password': 'pass@word#123',
+                'database': 'testdb',
+                'port': '3306'
+            }):
+                result = create_connection_string()
             
             # Password should be URL encoded
             assert '%40' in result or '@' not in result.split(':')[-1].split('@')[0]

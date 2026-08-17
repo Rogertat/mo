@@ -17,9 +17,14 @@ module.exports = {
     '^@/lib/api-config$': '<rootDir>/tests/__mocks__/api-config.ts',
     '^@/lib/heal-proof-policy$': '<rootDir>/tests/__mocks__/heal-proof-policy.ts',
     '^@/lib/approval-mode-vite-env$': '<rootDir>/tests/__mocks__/approval-mode-vite-env.ts',
-    // lib/api/*.ts reach api-config relatively; without this they pull the real
-    // module, whose Vite `import.meta.env` jest cannot parse.
+    // lib/api/*.ts and lib/*.ts reach api-config relatively; without this they
+    // pull the real module, whose Vite `import.meta.env` jest cannot parse.
     '^\\.\\./api-config$': '<rootDir>/tests/__mocks__/api-config.ts',
+    '^\\./api-config$': '<rootDir>/tests/__mocks__/api-config.ts',
+    '^jspdf$': '<rootDir>/tests/__mocks__/jspdf.js',
+    '^jspdf-autotable$': '<rootDir>/tests/__mocks__/jspdf-autotable.js',
+    '^file-saver$': '<rootDir>/tests/__mocks__/file-saver.js',
+    '^@/app/actions$': '<rootDir>/tests/__mocks__/app-actions.js',
     '^@/(.*)$': '<rootDir>/$1',
     '\\.(css|less|sass|scss)$': '<rootDir>/tests/__mocks__/styleMock.js',
   },

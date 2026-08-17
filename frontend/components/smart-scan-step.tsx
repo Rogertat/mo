@@ -4,6 +4,13 @@ import { ScanSearch, CheckCircle2, Loader2, Square } from "lucide-react"
 import { useState, useEffect, useRef, useCallback } from "react"
 import { AuditApiService, QuickScanResponse } from "@/lib/audit-api"
 import { ensureScanUrl } from "@/lib/audit-url-normalize"
+import {
+  QUICK_SCAN_COPY,
+  quickScanActivityMessage,
+  quickScanFailureToast,
+  quickScanProgressTasks,
+} from "@/lib/quick-scan-copy"
+import { getDetectedTools } from "@/lib/quick-scan-detected-tools"
 import { useToast } from "@/components/ui/use-toast"
 import { Button } from "@/components/ui/button"
 
@@ -17,6 +24,8 @@ interface SmartScanStepProps {
 
 type TaskStatus = "pending" | "scanning" | "completed"
 type Task = { id: number; name: string; status: TaskStatus }
+
+const INITIAL_TASKS: Task[] = quickScanProgressTasks({ progress: 0 })
 
 const MAX_POLLING_DURATION = 5 * 60 * 1000 // 5 minutes
 const POLLING_INTERVAL = 1500 // 1.5s to reduce API noise during scan status polling
@@ -32,12 +41,8 @@ export function SmartScanStep({ projectId, url, onComplete, onCancelled }: Smart
   const [scanProgress, setScanProgress] = useState(0)
   const [isScanning, setIsScanning] = useState(true)
   const [isStopping, setIsStopping] = useState(false)
-  const [currentActivity, setCurrentActivity] = useState("Initializing...")
-  const [tasks, setTasks] = useState<Task[]>([
-    { id: 1, name: "Initializing browser...", status: "pending" },
-    { id: 2, name: "Loading page and detecting analytics...", status: "pending" },
-    { id: 3, name: "Analyzing JavaScript objects...", status: "pending" }, // Hidden from UI but runs automatically in background
-  ])
+  const [currentActivity, setCurrentActivity] = useState<string>(QUICK_SCAN_COPY.scanStart)
+  const [tasks, setTasks] = useState<Task[]>(INITIAL_TASKS)
   
   const pollingIntervalRef = useRef<NodeJS.Timeout | null>(null)
   const scanSessionIdRef = useRef<string | null>(null)
@@ -63,12 +68,8 @@ export function SmartScanStep({ projectId, url, onComplete, onCancelled }: Smart
   const resetState = useCallback(() => {
     setScanProgress(0)
     setIsScanning(true)
-    setCurrentActivity("Initializing...")
-    setTasks([
-      { id: 1, name: "Initializing browser...", status: "pending" },
-      { id: 2, name: "Loading page and detecting analytics...", status: "pending" },
-      { id: 3, name: "Analyzing JavaScript objects...", status: "pending" },
-    ])
+    setCurrentActivity(QUICK_SCAN_COPY.scanStart)
+    setTasks(INITIAL_TASKS)
     currentProgressRef.current = 0
     retryCountRef.current = 0
     pollingStartTimeRef.current = null
@@ -89,9 +90,21 @@ export function SmartScanStep({ projectId, url, onComplete, onCancelled }: Smart
   const handleScanComplete = useCallback((results: QuickScanResponse) => {
     stopProgressPolling()
     setIsScanning(false)
-    setTasks(prev => prev.map(task => ({ ...task, status: "completed" as TaskStatus })))
+    const hasSupportedPlatform = getDetectedTools(results).count > 0
+    setTasks(quickScanProgressTasks({
+      progress: 100,
+      isComplete: true,
+      hasSupportedPlatform,
+    }))
     currentProgressRef.current = 100
     setScanProgress(100)
+    setCurrentActivity(
+      quickScanActivityMessage({
+        status: "COMPLETED",
+        progress: 100,
+        hasSupportedPlatform,
+      })
+    )
     
     // Use timeout but store it for cleanup
     timeoutIdRef.current = setTimeout(() => {
@@ -103,9 +116,11 @@ export function SmartScanStep({ projectId, url, onComplete, onCancelled }: Smart
   const handleScanFailure = useCallback((error: string) => {
     stopProgressPolling()
     setIsScanning(false)
+    const failure = quickScanFailureToast(error)
+    setCurrentActivity(failure.description)
     toast({
-      title: "Scan Failed",
-      description: error || "Scan failed unexpectedly",
+      title: failure.title,
+      description: failure.description,
       variant: "destructive",
     })
     onCompleteRef.current({
@@ -157,10 +172,10 @@ export function SmartScanStep({ projectId, url, onComplete, onCancelled }: Smart
       setIsScanning(false)
       setIsStopping(false)
       isScanningRef.current = false
-      setCurrentActivity("Scan cancelled")
+      setCurrentActivity(QUICK_SCAN_COPY.userStopped)
       toast({
-        title: "Quick Scan stopped",
-        description: "The scan was cancelled before it completed.",
+        title: "Detection stopped",
+        description: QUICK_SCAN_COPY.userStopped,
       })
       onCancelledRef.current?.()
     }
@@ -259,10 +274,16 @@ export function SmartScanStep({ projectId, url, onComplete, onCancelled }: Smart
           currentProgressRef.current = newProgress
           setScanProgress(newProgress)
         }
-        setCurrentActivity(status.current_activity)
+        setCurrentActivity(
+          quickScanActivityMessage({
+            status: status.status,
+            progress: currentProgressRef.current,
+            phase: status.current_phase,
+            error: status.error,
+          })
+        )
         
-        // Update task statuses based on phase
-        updateTasksFromPhase(status.current_phase, currentProgressRef.current)
+        setTasks(quickScanProgressTasks({ progress: currentProgressRef.current }))
         
         // Check if completed
         if (status.status === "COMPLETED") {
@@ -278,7 +299,7 @@ export function SmartScanStep({ projectId, url, onComplete, onCancelled }: Smart
         } else if (status.status === "CANCELLED") {
           stopProgressPolling()
           setIsScanning(false)
-          setCurrentActivity("Scan cancelled")
+          setCurrentActivity(QUICK_SCAN_COPY.userStopped)
           onCancelledRef.current?.()
         } else if (status.status === "FAILED") {
           handleScanFailure(status.error ?? "Scan failed unexpectedly")
@@ -389,54 +410,6 @@ export function SmartScanStep({ projectId, url, onComplete, onCancelled }: Smart
       pollingIntervalRef.current = setInterval(pollStatus, POLLING_INTERVAL)
     }
 
-    // Helper function to update task 1 status
-    const updateTask1Status = (task: Task, phase: string, progress: number): Task => {
-      if (task.status === "completed" || progress >= 15) {
-        return { ...task, status: "completed" as TaskStatus }
-      }
-      if (phase === "initializing") {
-        return { ...task, status: "scanning" as TaskStatus }
-      }
-      return task
-    }
-
-    // Helper function to update task 2 status
-    const updateTask2Status = (task: Task, phase: string, progress: number): Task => {
-      if (task.status === "completed" || progress >= 70) {
-        return { ...task, status: "completed" as TaskStatus }
-      }
-      if (phase === "loading" && progress >= 15) {
-        return { ...task, status: "scanning" as TaskStatus }
-      }
-      return task
-    }
-
-    // Helper function to update task 3 status
-    const updateTask3Status = (task: Task, phase: string, progress: number): Task => {
-      if (task.status === "completed" || progress >= 90) {
-        return { ...task, status: "completed" as TaskStatus }
-      }
-      if (phase === "analyzing" && progress >= 70) {
-        return { ...task, status: "scanning" as TaskStatus }
-      }
-      return task
-    }
-
-    const updateTasksFromPhase = (phase: string, progress: number) => {
-      setTasks(prev => prev.map(task => {
-        if (task.id === 1) {
-          return updateTask1Status(task, phase, progress)
-        }
-        if (task.id === 2) {
-          return updateTask2Status(task, phase, progress)
-        }
-        if (task.id === 3) {
-          return updateTask3Status(task, phase, progress)
-        }
-        return task
-      }))
-    }
-
     runScan()
 
     // Cleanup on unmount or dependency change
@@ -501,9 +474,7 @@ export function SmartScanStep({ projectId, url, onComplete, onCancelled }: Smart
         </div>
 
         <div className="space-y-4">
-          {tasks
-            .filter(task => task.id !== 3) // Filter out task 3 (Analyzing JavaScript objects) from UI display
-            .map((task) => (
+          {tasks.map((task) => (
             <div
               key={task.id}
               className="flex items-center gap-4 p-4 bg-gray-50 rounded-lg border border-gray-200"

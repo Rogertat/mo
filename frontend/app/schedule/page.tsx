@@ -52,6 +52,7 @@ import {
   projectHasKnownTools,
   resolveScheduleToolOptions,
 } from "@/lib/schedule-diagnose"
+import { QUICK_SCAN_COPY } from "@/lib/quick-scan-copy"
 import {
   SCAN_TYPE_DEEP,
   SCAN_TYPE_PAGE,
@@ -566,9 +567,8 @@ export default function SchedulePage() {
           setToolOptions([])
           setDiagnoseStatus("no_tools")
           toast({
-            title: "No analytics detected",
-            description:
-              "This site has no supported analytics platform. Implement analytics first, then diagnose again.",
+            title: "No supported platform",
+            description: QUICK_SCAN_COPY.noSupportedPlatform,
           })
           return
         }

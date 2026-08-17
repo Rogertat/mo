@@ -72,8 +72,9 @@ export function ScanTypePicker({
 
               <div className="flex min-h-0 flex-1 flex-col gap-2 text-left">
                 <p className="text-xs leading-relaxed text-[#6B7280]">{option.description}</p>
+                <p className="text-xs leading-relaxed text-[#4B5563]">{option.learnHint}</p>
                 <p className="mt-auto pt-2 text-xs font-medium leading-snug text-[#198754]">
-                  {option.evidenceHint}
+                  {option.nextHint}
                 </p>
               </div>
             </label>

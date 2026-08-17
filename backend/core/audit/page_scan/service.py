@@ -12,6 +12,7 @@ import logging
 from typing import Any, Dict, List, Optional
 
 from core.audit.coverage.interaction_recorder import record_slice_interactions
+from core.audit.coverage.progress import ScanProgressTracker
 from core.audit.coverage.runtime_session import RuntimeScanSession
 from core.audit.scan_types import (
     SCAN_TYPE_PAGE,
@@ -137,6 +138,18 @@ class PageScanService:
 
             concurrency = min(_PAGE_SCAN_MAX_CONCURRENCY, max(1, len(urls_val)))
             semaphore = asyncio.Semaphore(concurrency)
+            progress = ScanProgressTracker(
+                audit_id=audit_id,
+                audit_session_id=audit_session_id,
+                total_pages=max(1, len(urls_val)),
+                scan_type=SCAN_TYPE_PAGE,
+            )
+            progress.start(
+                current_activity=(
+                    f"Checking {len(urls_val)} selected page"
+                    f"{'s' if len(urls_val) != 1 else ''}…"
+                )
+            )
 
             async def _collect_one(index: int, page_url: str) -> Dict[str, Any]:
                 if _is_cancelled(audit_session_id):
@@ -160,6 +173,9 @@ class PageScanService:
                             platforms=platforms,
                             interaction_scope=interaction_scope,
                             audit_logger=audit_logger,
+                            on_progress=progress.callback_for_page(
+                                page_url, index + 1
+                            ),
                         )
                     except Exception as page_err:
                         logger.warning(
@@ -176,6 +192,12 @@ class PageScanService:
                             "inventory": [],
                             "error": str(page_err),
                         }
+                    progress.complete_page(
+                        page_url,
+                        scenario_count=int(collection.get("scenario_count") or 0),
+                        passed_count=int(collection.get("passed_count") or 0),
+                        failed_count=int(collection.get("failed_count") or 0),
+                    )
                     return {
                         "index": index,
                         "url": page_url,
@@ -396,6 +418,7 @@ class PageScanService:
                     "page_scan_disclaimer",
                     "Selected pages only — this is not a full-site Deep Scan.",
                 )
+                from core.audit.coverage.progress import calculate_scan_progress_percentage
                 from core.audit.coverage.stamp import apply_classic_page_count_fields
 
                 declared = len(requested_urls) if requested_urls else 1
@@ -404,14 +427,22 @@ class PageScanService:
                     completed = sum(
                         1
                         for outcome in page_outcomes
-                        if isinstance(outcome, dict)
-                        and not outcome.get("cancelled")
-                        and outcome.get("collection") is not None
+                        if isinstance(outcome, dict) and not outcome.get("cancelled")
                     )
+
                 evidence["total_urls"] = declared
                 evidence["completed_urls"] = completed
+                evidence["pages_completed"] = completed
                 evidence["live_partial"] = not finished
                 evidence["urls_discovered"] = declared
+                evidence["progress_percentage"] = (
+                    100
+                    if finished
+                    else calculate_scan_progress_percentage(
+                        total_pages=declared,
+                        completed_pages=completed,
+                    )
+                )
                 apply_classic_page_count_fields(
                     evidence,
                     declared=declared,

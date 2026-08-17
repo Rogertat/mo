@@ -11,13 +11,13 @@ describe("static-audit-logs", () => {
       totalPages: 1,
       interactionLabels: ["Page Load", "Button click", "Scroll"],
     })
-    expect(lines[0]).toContain("Starting diagnosis for Adobe Launch")
-    expect(lines.some((l) => l.includes("Audit scope: 1 page"))).toBe(true)
-    expect(lines.some((l) => l.includes("Interactions selected: Page Load, Button click, Scroll"))).toBe(
+    expect(lines[0]).toContain("Started Adobe Launch inspect")
+    expect(lines.some((l) => l.includes("This run: 1 page"))).toBe(true)
+    expect(lines.some((l) => l.includes("Checking Page Load, Button click, Scroll"))).toBe(
       true
     )
-    expect(lines.some((l) => l.includes("Page 1 of 1 completed"))).toBe(true)
-    expect(lines[lines.length - 1]).toContain("Diagnosis completed successfully")
+    expect(lines.some((l) => l.includes("Page 1 of 1 done"))).toBe(true)
+    expect(lines[lines.length - 1]).toContain("Inspect complete. Open the findings.")
     expect(lines.some((l) => /^\s*INFO\b/.test(l))).toBe(false)
     // Must not leak probe/engine internals
     expect(lines.join("\n")).not.toMatch(/AppMeasurement|dataLayer|RSID|probe|selector/i)
@@ -25,7 +25,7 @@ describe("static-audit-logs", () => {
 
   it("resolves platform labels", () => {
     expect(resolveAuditLogPlatformLabel("adobe_launch")).toBe("Adobe Launch")
-    expect(resolveAuditLogPlatformLabel("gtm")).toContain("GTM")
+    expect(resolveAuditLogPlatformLabel("gtm")).toContain("Google Tag Manager")
     expect(resolveAuditLogPlatformLabel("aep_websdk")).toContain("Experience Platform")
   })
 

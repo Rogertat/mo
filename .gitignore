@@ -59,6 +59,9 @@ Thumbs.db
 backend/venv/
 backend/venv1/
 .venv/
+.crawl4ai/
+.crawl4ai-home/
+backend/tests/.ci-home/
 backend/venv/*
 frontend/dist/index.html
 frontend/dist/*
@@ -135,3 +138,9 @@ backend/scripts/db_tables_sample*.json
 true-measure_evidence_collection_prompt.md
 true-measure_live_evidence.md
 backend/celerybeat-schedule.dat
+backend/celerybeat-schedule.dat/*
+backend/projects.db
+*.env
+
+
+backend/.cache/*

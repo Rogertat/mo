@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
 import { QuickScanResponse } from "@/lib/audit-api"
 import { getDetectedTools } from "@/lib/quick-scan-detected-tools"
+import { QUICK_SCAN_COPY, isQuickScanDnsError } from "@/lib/quick-scan-copy"
 
 interface ScanResultStepProps {
   readonly scanResults: QuickScanResponse | null
@@ -20,90 +21,25 @@ interface ScanResultStepProps {
 }
 
 /**
- * Converts technical error messages into user-friendly explanations
+ * Converts technical error messages into user-facing Quick Scan copy.
  */
 function formatErrorMessage(error: string): { title: string; message: string; suggestion?: string } {
   const errorLower = error.toLowerCase()
-  
-  // Extract URL if present (format: "error at https://example.com/")
-  const urlRegex = /at\s+(https?:\/\/[^\s]+)/i;
-  const urlMatch = urlRegex.exec(error);
-  let url: URL | null = null
-  let hostname = 'the website'
-  
-  if (urlMatch) {
-    try {
-      url = new URL(urlMatch[1])
-      hostname = url.hostname
-    } catch {
-      // If URL parsing fails, try to extract hostname from the match
-      const hostRegex = /(?:https?:\/\/)?([^/\s]+)/;
-      const hostMatch = hostRegex.exec(urlMatch[1]);
-      if (hostMatch) {
-        hostname = hostMatch[1]
-      }
-    }
-  }
-  
-  // DNS Resolution Errors
-  if (errorLower.includes('err_name_not_resolved')) {
+
+  if (
+    isQuickScanDnsError(error) ||
+    errorLower.includes("invalid url") ||
+    errorLower.includes("protocol error")
+  ) {
     return {
-      title: "Domain Not Found",
-      message: `The domain "${hostname}" could not be found.`,
-      suggestion: "Please check that the domain name is spelled correctly and that the website exists."
+      title: "Domain not found",
+      message: QUICK_SCAN_COPY.dnsInvalidDomain,
     }
   }
-  
-  // Connection Refused
-  if (errorLower.includes('err_connection_refused')) {
-    return {
-      title: "Connection Refused",
-      message: `Unable to connect to "${hostname}".`,
-      suggestion: "The website may be down or blocking connections. Please try again later or verify the website is accessible."
-    }
-  }
-  
-  // Connection Timeout
-  if (errorLower.includes('err_connection_timed_out') || errorLower.includes('timeout')) {
-    return {
-      title: "Connection Timeout",
-      message: `The connection to "${hostname}" timed out.`,
-      suggestion: "The website took too long to respond. This could be due to network issues or the website being slow. Please try again."
-    }
-  }
-  
-  // SSL/Certificate Errors
-  if (errorLower.includes('err_ssl') || errorLower.includes('err_cert') || errorLower.includes('certificate')) {
-    return {
-      title: "Security Certificate Error",
-      message: `There's an issue with the security certificate for "${hostname}".`,
-      suggestion: "The website's SSL certificate may be invalid or expired. Please verify the website's security settings."
-    }
-  }
-  
-  // Internet Disconnected
-  if (errorLower.includes('err_internet_disconnected')) {
-    return {
-      title: "No Internet Connection",
-      message: "Unable to connect to the internet.",
-      suggestion: "Please check your internet connection and try again."
-    }
-  }
-  
-  // Invalid URL
-  if (errorLower.includes('invalid url') || errorLower.includes('protocol error')) {
-    return {
-      title: "Invalid URL",
-      message: "The provided URL is not valid.",
-      suggestion: "Please enter a valid domain name (e.g., example.com) without 'http://' or 'https://'."
-    }
-  }
-  
-  // Generic fallback - try to extract meaningful parts
+
   return {
-    title: "Scan Error",
-    message: error.length > 100 ? `${error.substring(0, 100)}...` : error,
-    suggestion: "Please verify the domain name is correct and try again. If the problem persists, contact support."
+    title: "Detection didn't finish",
+    message: QUICK_SCAN_COPY.failure,
   }
 }
 
@@ -215,7 +151,7 @@ function getImplementationLabel(scanResults: QuickScanResponse) {
     return "Adobe Launch Detected."
   }
 
-  return "No analytics implementation detected."
+  return QUICK_SCAN_COPY.noSupportedPlatform
 }
 
 export function ScanResultStep({

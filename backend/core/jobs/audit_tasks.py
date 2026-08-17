@@ -1822,11 +1822,31 @@ def scan_page_task(
     collection: Dict[str, Any] = {}
     try:
         try:
+            live_snap = ledger.snapshot()
+            from core.audit.coverage.progress import ScanProgressTracker
+
+            page_progress = ScanProgressTracker(
+                audit_id=int(audit_id or 0),
+                audit_session_id=audit_session_id,
+                total_pages=max(1, int(live_snap.page_count or 1)),
+                scan_type=str(worker_meta.get("scan_type") or "") or None,
+            )
+            page_progress.completed_pages = max(0, int(live_snap.completed_count or 0))
             collection = execute_page_collection(
                 url,
                 platforms=platforms,
                 interaction_scope=interaction_scope,
                 audit_logger=crawl_log,
+                on_progress=page_progress.callback_for_page(
+                    url, int(live_snap.completed_count or 0) + 1
+                ),
+            )
+            page_progress.complete_page(
+                url,
+                scenario_count=int(collection.get("scenario_count") or 0),
+                passed_count=int(collection.get("passed_count") or 0),
+                failed_count=int(collection.get("failed_count") or 0),
+                increment_completed=False,
             )
         except Exception as exc:
             log_durable_event(
