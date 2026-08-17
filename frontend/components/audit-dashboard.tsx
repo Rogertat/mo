@@ -1302,7 +1302,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
   return (
     <div className="max-w-full flex-1 space-y-6 bg-white p-4 pt-6 md:p-8">
       <h2 className="text-xl font-bold tracking-tight text-[#202124] md:text-2xl">
-        Audit Dashboard
+        Sites & findings
       </h2>
 
       {/* Summary Stats */}

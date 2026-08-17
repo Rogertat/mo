@@ -84,13 +84,13 @@ export function AppSidebar() {
 
   const menuItems: SidebarNavItem[] = [
     {
-      title: "Dashboard",
+      title: "Inspect the Site",
       url: "/",
       icon: Home,
       matchPaths: ["/"],
     },
     {
-      title: "Audit",
+      title: "Sites & findings",
       url: "/audit",
       icon: FileSearch,
       matchPaths: ["/audit"],
@@ -130,7 +130,7 @@ export function AppSidebar() {
     if (item.url === "/" && pathname === "/") {
       return true
     }
-    // Keep Audit inactive on Schedule (and other sibling routes).
+    // Keep Sites & findings inactive on Schedule (and other sibling routes).
     if (item.url === "/audit" && pathname.startsWith("/schedule")) {
       return false
     }

@@ -482,7 +482,7 @@ export default function AuditControllerPage() {
       <div className="space-y-1">
         <Button variant="ghost" onClick={() => navigate("/audit")} className="mb-2 px-0">
           <ArrowLeft className="mr-2 h-4 w-4" />
-          Back to Audit Dashboard
+          Back to Sites & findings
         </Button>
         <h2 className="text-xl md:text-2xl font-bold tracking-tight">Audit Scheduler</h2>
         <p className="text-sm text-muted-foreground">

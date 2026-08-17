@@ -884,7 +884,7 @@ async function installAuditMocks(page: Page, options: AuditMockOptions = {}) {
 
 async function openAuditDashboard(page: Page) {
   await page.goto("/audit")
-  await expect(page.getByRole("heading", { name: "Audit Dashboard" })).toBeVisible({
+  await expect(page.getByRole("heading", { name: "Sites & findings" })).toBeVisible({
     timeout: 45_000,
   })
 }
@@ -991,7 +991,7 @@ test.describe("Audit A — Dashboard", () => {
     await page.goto("/audit")
     await expect(page).toHaveURL(/auditSessionId=sess-running-103/, { timeout: 20_000 })
     await expect(page.getByLabel("Audit page progress")).toBeVisible({ timeout: 30_000 })
-    await expect(page.getByRole("heading", { name: "Audit Dashboard" })).toHaveCount(0)
+    await expect(page.getByRole("heading", { name: "Sites & findings" })).toHaveCount(0)
   })
 
   test("viewer cannot start or cancel audit actions", async ({ page }) => {
@@ -1430,7 +1430,7 @@ test.describe("Audit C — Progress", () => {
     await expect(page.getByRole("heading", { name: "Stop this inspect?" })).toBeVisible()
     await page.getByRole("button", { name: /^Stop inspect$/i }).last().click()
 
-    await expect(page.getByRole("heading", { name: "Audit Dashboard" })).toBeVisible({
+    await expect(page.getByRole("heading", { name: "Sites & findings" })).toBeVisible({
       timeout: 30_000,
     })
     expect(state.cancelCalls).toContain("sess-running-103")
@@ -2055,7 +2055,7 @@ test.describe("Audit D — Results", () => {
 
     await page.getByRole("button", { name: /Back to Dashboard/i }).click()
     await expect(page).toHaveURL(/\/audit\/?$/, { timeout: 15_000 })
-    await expect(page.getByRole("heading", { name: "Audit Dashboard" })).toBeVisible({
+    await expect(page.getByRole("heading", { name: "Sites & findings" })).toBeVisible({
       timeout: 30_000,
     })
     await expect(page.getByText(/Live results — audit still running/i)).toHaveCount(0)

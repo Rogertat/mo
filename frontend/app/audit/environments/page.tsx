@@ -692,7 +692,7 @@ export default function EnvironmentDetailsPage() {
           <p className="text-gray-500">No project selected</p>
           <Button onClick={() => navigate('/audit')} variant="outline">
             <ArrowLeft className="h-4 w-4 mr-2" />
-            Back to Audit Dashboard
+            Back to Sites & findings
           </Button>
         </div>
       </div>
