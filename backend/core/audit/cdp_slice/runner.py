@@ -506,11 +506,14 @@ def _maybe_postprocess_scenarios(
 
 
 def _skip_fast_sibling_rows() -> bool:
-    """No-op unless AUDIT_DEEP_FAST_PROBES is on."""
+    """Skip inherit/unprobed writes when every CTA was clicked."""
     try:
-        from core.audit.cdp_slice.fast_probes import skip_sibling_rows
+        from core.audit.cdp_slice.fast_probes import (
+            skip_inherited_sibling_rows,
+            skip_sibling_rows,
+        )
 
-        return bool(skip_sibling_rows())
+        return bool(skip_inherited_sibling_rows() or skip_sibling_rows())
     except Exception:
         return False
 

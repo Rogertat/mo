@@ -183,12 +183,27 @@ def assign_probe_roles(
     probe_cap: int,
 ) -> None:
     """Mark each mapped-registry entry as probe, inherit, or unprobed."""
+    click_every = False
+    try:
+        from core.audit.cdp_slice.fast_probes import click_every_cta_enabled
+
+        click_every = bool(click_every_cta_enabled())
+    except Exception:
+        click_every = False
+
     for entry in entries:
         control = entry.get("control") if isinstance(entry.get("control"), dict) else {}
         family = share_family(control)
         entry["shared_tag_family"] = family
-        entry["shared_tag_role"] = "unprobed"
-        entry["shared_tag_probe_identity"] = ""
+        if click_every:
+            entry["shared_tag_role"] = "probe"
+            entry["shared_tag_probe_identity"] = str(entry.get("identity") or "")
+        else:
+            entry["shared_tag_role"] = "unprobed"
+            entry["shared_tag_probe_identity"] = ""
+
+    if click_every:
+        return
 
     by_family: Dict[str, List[Dict[str, Any]]] = {}
     for entry in entries:

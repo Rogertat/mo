@@ -42,7 +42,8 @@ def test_share_family_groups_card_links_and_hover_targets():
     assert next(iter(families)).startswith("link:")
 
 
-def test_assign_probe_roles_one_probe_rest_inherit_when_capped():
+def test_assign_probe_roles_one_probe_rest_inherit_when_capped(monkeypatch):
+    monkeypatch.delenv("AUDIT_CLICK_EVERY_CTA", raising=False)
     entries = []
     for i, text in enumerate(["Get started", "Apply Now", "Know More"]):
         entries.append(
@@ -63,7 +64,8 @@ def test_assign_probe_roles_one_probe_rest_inherit_when_capped():
     assert roles.count("inherit") == 2
 
 
-def test_assign_probe_roles_prefers_cta_family_over_native_when_capped():
+def test_assign_probe_roles_prefers_cta_family_over_native_when_capped(monkeypatch):
+    monkeypatch.delenv("AUDIT_CLICK_EVERY_CTA", raising=False)
     entries = [
         {
             "identity": "cookie",
@@ -85,6 +87,7 @@ def test_assign_probe_roles_prefers_cta_family_over_native_when_capped():
 def test_choose_probe_control_all_families_when_uncapped(monkeypatch):
     monkeypatch.delenv("AUDIT_CDP_MAX_PER_KEY", raising=False)
     monkeypatch.delenv("AUDIT_CDP_MAX_BUTTONS", raising=False)
+    monkeypatch.delenv("AUDIT_CLICK_EVERY_CTA", raising=False)
     controls = [
         {"tag": "a", "class_name": "cmp-button", "text": "Apply Now", "selector": "#a"},
         {"tag": "a", "class_name": "cmp-button", "text": "Know More", "selector": "#b"},
@@ -139,6 +142,7 @@ def test_plan_shared_tag_probes_covers_hover_and_click_families(monkeypatch):
     monkeypatch.delenv("AUDIT_CDP_MAX_PER_KEY", raising=False)
     monkeypatch.delenv("AUDIT_CDP_MAX_BUTTONS", raising=False)
     monkeypatch.delenv("AUDIT_DEEP_FAST_PROBES", raising=False)
+    monkeypatch.delenv("AUDIT_CLICK_EVERY_CTA", raising=False)
     spec = SimpleNamespace(action="hover", selector=".card", key="hover")
     controls = [
         {"tag": "a", "class_name": "card", "text": "Offer 1", "selector": "#c1"},
@@ -150,31 +154,8 @@ def test_plan_shared_tag_probes_covers_hover_and_click_families(monkeypatch):
     assert len(probes) == 2
 
 
-
-def test_share_family_groups_aem_cmp_buttons():
-    a = {
-        "tag": "a",
-        "class_name": "cmp-button cmp-button--primary",
-        "text": "Get started",
-        "href": "/cards",
-    }
-    b = {
-        "tag": "a",
-        "class_name": "cmp-button",
-        "text": "Apply Now",
-        "href": "/apply",
-    }
-    assert share_family(a) == "aem_cmp_button"
-    assert share_family(b) == share_family(a)
-
-
-def test_share_family_keeps_native_button_separate_from_cmp():
-    native = {"tag": "button", "class_name": "", "text": "Accept cookies"}
-    cta = {"tag": "a", "class_name": "cmp-button", "text": "Know More"}
-    assert share_family(native) != share_family(cta)
-
-
-def test_assign_probe_roles_one_probe_rest_inherit_when_capped():
+def test_click_every_cta_probes_all_same_family_controls(monkeypatch):
+    monkeypatch.setenv("AUDIT_CLICK_EVERY_CTA", "true")
     entries = []
     for i, text in enumerate(["Get started", "Apply Now", "Know More"]):
         entries.append(
@@ -184,37 +165,49 @@ def test_assign_probe_roles_one_probe_rest_inherit_when_capped():
                     "tag": "a",
                     "class_name": "cmp-button",
                     "text": text,
-                    "selector": f"[data-cdp-audit-btn='btn:{i}']",
+                    "selector": f"#cta-{i}",
                 },
                 "mapped_keys": {"button_click"},
             }
         )
     assign_probe_roles(entries, ordered_keys=["button_click"], probe_cap=1)
-    roles = [e["shared_tag_role"] for e in entries]
-    assert roles.count("probe") == 1
-    assert roles.count("inherit") == 2
-
-
-def test_inherited_metadata_is_not_heal_eligible():
-    meta = inherited_metadata(
-        {"selector": "[data-cdp-audit-btn='btn:2']", "selector_unique": True},
-        family="aem_cmp_button",
-        probed_label="Get started",
-        sibling_labels=["Apply Now"],
-        sibling_count=3,
+    assert [e["shared_tag_role"] for e in entries] == ["probe", "probe", "probe"]
+    probes = choose_probe_control(
+        [e["control"] for e in entries], probe_cap=1
     )
-    assert meta["shared_tag_inherited"] is True
-    assert meta["heal_eligible"] is False
-    assert meta["selector"] == "[data-cdp-audit-btn='btn:2']"
+    assert [p["text"] for p in probes] == ["Get started", "Apply Now", "Know More"]
 
 
-def test_siblings_in_family_skips_probed_selector():
+def test_plan_shared_tag_probes_clicks_every_cta_when_flag_on(monkeypatch):
+    from types import SimpleNamespace
+
+    from core.celery_audit_consumer import _plan_shared_tag_probes
+
+    monkeypatch.setenv("AUDIT_CLICK_EVERY_CTA", "true")
+    spec = SimpleNamespace(action="click", selector="a.cmp-button", key="button_click")
     controls = [
-        {"tag": "a", "class_name": "cmp-button", "text": "A", "selector": "#a"},
-        {"tag": "a", "class_name": "cmp-button", "text": "B", "selector": "#b"},
+        {
+            "tag": "a",
+            "class_name": "cmp-button",
+            "text": "Book a Discovery Call",
+            "selector": "#a",
+        },
+        {
+            "tag": "a",
+            "class_name": "cmp-button",
+            "text": "View Front-end Services",
+            "selector": "#b",
+        },
+        {
+            "tag": "a",
+            "class_name": "cmp-button",
+            "text": "Let's Connect",
+            "selector": "#c",
+        },
     ]
-    sibs = siblings_in_family(
-        controls, family="aem_cmp_button", probed_selector="#a"
-    )
-    assert len(sibs) == 1
-    assert sibs[0]["text"] == "B"
+    probes = _plan_shared_tag_probes(spec, controls)
+    assert [p["text"] for p in probes] == [
+        "Book a Discovery Call",
+        "View Front-end Services",
+        "Let's Connect",
+    ]

@@ -20,10 +20,28 @@ def fast_probes_enabled() -> bool:
         return False
 
 
-def skip_sibling_rows() -> bool:
-    """When on, do not snapshot/write unprobed sibling INFO rows."""
-    return fast_probes_enabled()
+def click_every_cta_enabled() -> bool:
+    """When on, every visible in-scope CTA is clicked (not one per family)."""
+    try:
+        from env_defaults import env_audit_click_every_cta
 
+        return bool(env_audit_click_every_cta())
+    except Exception:
+        return False
+
+
+def skip_sibling_rows() -> bool:
+    """Never skip sibling CTA inventory.
+
+    Fast probes still cap *exercise* to one family representative. Each visible
+    CTA still gets its own report row (inherited PASS/INFO or unprobed INFO).
+    """
+    return False
+
+
+def skip_inherited_sibling_rows() -> bool:
+    """When every CTA is clicked, do not also emit inherited sibling rows."""
+    return click_every_cta_enabled()
 
 
 def effective_probe_cap(current: int) -> int:
@@ -32,13 +50,19 @@ def effective_probe_cap(current: int) -> int:
         current_n = max(0, int(current or 0))
     except (TypeError, ValueError):
         current_n = 0
+    if click_every_cta_enabled():
+        return current_n
     if not fast_probes_enabled():
         return current_n
     return FAST_PROBE_CAP
 
 
 def effective_discover_cap(current: int) -> int:
-    return effective_probe_cap(current)
+    """Inventory every visible match. Fast probes must not shrink discovery to 1."""
+    try:
+        return max(0, int(current or 0))
+    except (TypeError, ValueError):
+        return 0
 
 
 def effective_miss_s(current: float) -> float:

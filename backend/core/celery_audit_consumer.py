@@ -126,6 +126,21 @@ def _page_load_wait_s() -> float:
     return _env_float("AUDIT_RUN_AUDIT_PAGE_LOAD_WAIT_S", 6.0, minimum=0.5)
 
 
+def _page_parallel_cap() -> int:
+    """1 = sequential (flag off). >1 = in-flight Chromium cap for run_multi."""
+    try:
+        from core.audit.cdp_slice.page_parallel import (
+            page_parallel_enabled,
+            page_parallel_n,
+        )
+
+        if not page_parallel_enabled():
+            return 1
+        return max(1, int(page_parallel_n()))
+    except Exception:
+        return 1
+
+
 def _progress_every() -> int:
     # Persist interaction progress every N keys (always log; always flush milestones).
     return _env_int("AUDIT_RUN_AUDIT_PROGRESS_EVERY", 5, minimum=1)
@@ -797,7 +812,7 @@ async def _is_visible(tab, el) -> bool:
     return (right - left) > 0 and (bottom - top) > 0
 
 
-async def pick(tab, selector):
+async def _pick_nodes(tab, selector):
     try:
         nodes = await tab.query_selector_all(selector)
     except Exception as exc:
@@ -807,6 +822,28 @@ async def pick(tab, selector):
         if await _is_visible(tab, el):
             return el
     return None
+
+
+async def pick(tab, selector):
+    bound = False
+    timeout_s = 8.0
+    try:
+        from core.audit.cdp_slice.stay_on_page import pick_timeout_s, stay_on_page_enabled
+
+        bound = bool(stay_on_page_enabled())
+        timeout_s = float(pick_timeout_s())
+    except Exception:
+        bound = False
+    if bound:
+        from core.audit.cdp_slice.waits import bounded
+
+        return await bounded(
+            _pick_nodes(tab, selector),
+            timeout_s,
+            label="pick",
+            on_timeout="none",
+        )
+    return await _pick_nodes(tab, selector)
 
 
 def _is_page_level_spec(spec) -> bool:
@@ -910,6 +947,20 @@ async def act(tab, spec) -> Dict[str, Any]:
                 return {"exercised": False, "reason": "no_control"}
             ok = await cdp_runtime.form_engage(tab, selector)
             return {"exercised": bool(ok), "reason": "ok" if ok else "no_control"}
+        stay = False
+        try:
+            from core.audit.cdp_slice.stay_on_page import stay_on_page_enabled
+
+            stay = bool(stay_on_page_enabled())
+        except Exception:
+            stay = False
+        if stay and action not in {"hover", "fill"}:
+            from core.audit.cdp_slice.stay_on_page import click_staying_on_page
+
+            if not selector:
+                return {"exercised": False, "reason": "no_control"}
+            ok = await click_staying_on_page(tab, selector)
+            return {"exercised": bool(ok), "reason": "click" if ok else "no_control"}
         el = await pick(tab, selector)
         if el is None:
             return {"exercised": False, "reason": "no_control"}
@@ -958,7 +1009,7 @@ async def _detect_block_from_tab(tab: Any) -> Any:
         return BlockResult(False)
 
 
-async def _restore_url(tab: Any, url: str) -> None:
+async def _restore_url_unbounded(tab: Any, url: str) -> None:
     try:
         from core.audit.cdp_slice.runtime import restore_url_if_needed
 
@@ -971,6 +1022,32 @@ async def _restore_url(tab: Any, url: str) -> None:
                 await asyncio.sleep(0.8)
         except Exception:
             pass
+
+
+async def _restore_url(tab: Any, url: str) -> None:
+    bound = False
+    timeout_s = 8.0
+    try:
+        from core.audit.cdp_slice.stay_on_page import (
+            restore_timeout_s,
+            stay_on_page_enabled,
+        )
+
+        bound = bool(stay_on_page_enabled())
+        timeout_s = float(restore_timeout_s())
+    except Exception:
+        bound = False
+    if bound:
+        from core.audit.cdp_slice.waits import bounded
+
+        await bounded(
+            _restore_url_unbounded(tab, url),
+            timeout_s,
+            label="restore_url",
+            on_timeout="none",
+        )
+        return
+    await _restore_url_unbounded(tab, url)
 
 
 async def _start_chromium(headless: bool) -> Any:
@@ -1055,6 +1132,13 @@ async def visit_page(
         total_urls=total_urls,
         audit_type=platform_id,
     )
+    stay_on_page = False
+    try:
+        from core.audit.cdp_slice.stay_on_page import stay_on_page_enabled
+
+        stay_on_page = bool(stay_on_page_enabled())
+    except Exception:
+        stay_on_page = False
     _append_move(
         audit_id,
         "page_visit_start",
@@ -1067,6 +1151,7 @@ async def visit_page(
         beacon_wait_s=_beacon_wait_s(),
         beacon_miss_s=_beacon_miss_s(),
         page_load_wait_s=_page_load_wait_s(),
+        stay_on_page=stay_on_page,
     )
     _append_move(audit_id, "chromium_launch_start", url=url, headless=headless)
     browser = await _start_chromium(headless)
@@ -1098,6 +1183,12 @@ async def visit_page(
     try:
         _append_move(audit_id, "chromium_launch_ok", url=url, headless=headless)
         tab = await browser.get("about:blank")
+        try:
+            from core.audit.cdp_slice.stay_on_page import bind_diagnose_tab
+
+            tab = bind_diagnose_tab(tab)
+        except Exception:
+            pass
         await tab.send(cdp.network.enable())
         tab.add_handler(cdp.network.RequestWillBeSent, on_request)
         try:
@@ -1471,10 +1562,13 @@ async def visit_page(
                         skip_sibs = False
                         try:
                             from core.audit.cdp_slice.fast_probes import (
+                                skip_inherited_sibling_rows,
                                 skip_sibling_rows,
                             )
 
-                            skip_sibs = bool(skip_sibling_rows())
+                            skip_sibs = bool(
+                                skip_inherited_sibling_rows() or skip_sibling_rows()
+                            )
                         except Exception:
                             skip_sibs = False
                         family = share_family(probe_control)
@@ -2086,28 +2180,86 @@ async def run_multi(audit_id, req, *, audit_session_id: Optional[str] = None):
             completed_urls=0,
             discovered_urls=list(urls[:500]),
         )
-        scenario_offset = 0
+        inflight = _page_parallel_cap()
         total_n = 0
         total_passed = 0
-        for idx, url in enumerate(urls, start=1):
-            n, passed, scenario_offset = await visit_page(
-                url,
+        if inflight > 1 and page_total > 1:
+            from core.audit.cdp_slice.page_parallel import scenario_offset_for_page
+
+            _append_move(
                 audit_id,
-                scope,
-                platform_id,
-                scenario_offset,
-                audit_session_id=audit_session_id,
-                url_index=idx,
-                total_urls=page_total,
+                "multi_url_parallel",
+                inflight=inflight,
+                url_count=page_total,
             )
-            total_n += n
-            total_passed += passed
-            _stamp_run_audit_page_progress(
-                audit_id=audit_id,
-                audit_session_id=audit_session_id,
-                total_urls=page_total,
-                completed_urls=idx,
+            sem = asyncio.Semaphore(inflight)
+            counter_lock = asyncio.Lock()
+            completed = 0
+
+            async def _run_one(idx: int, page_url: str) -> None:
+                nonlocal completed, total_n, total_passed
+                async with sem:
+                    await asyncio.sleep(0.2 * ((idx - 1) % inflight))
+                    try:
+                        n, passed, _ = await visit_page(
+                            page_url,
+                            audit_id,
+                            scope,
+                            platform_id,
+                            scenario_offset_for_page(idx),
+                            audit_session_id=audit_session_id,
+                            url_index=idx,
+                            total_urls=page_total,
+                        )
+                    except Exception as page_exc:
+                        logger.exception(
+                            "run_audit parallel page failed audit_id=%s url=%s",
+                            audit_id,
+                            page_url,
+                        )
+                        _append_move(
+                            audit_id,
+                            "page_visit_failed",
+                            url=page_url,
+                            error=str(page_exc)[:500],
+                        )
+                        n, passed = 0, 0
+                    async with counter_lock:
+                        completed += 1
+                        total_n += n
+                        total_passed += passed
+                        done = completed
+                    _stamp_run_audit_page_progress(
+                        audit_id=audit_id,
+                        audit_session_id=audit_session_id,
+                        total_urls=page_total,
+                        completed_urls=done,
+                    )
+
+            await asyncio.gather(
+                *[_run_one(idx, url) for idx, url in enumerate(urls, start=1)]
             )
+        else:
+            scenario_offset = 0
+            for idx, url in enumerate(urls, start=1):
+                n, passed, scenario_offset = await visit_page(
+                    url,
+                    audit_id,
+                    scope,
+                    platform_id,
+                    scenario_offset,
+                    audit_session_id=audit_session_id,
+                    url_index=idx,
+                    total_urls=page_total,
+                )
+                total_n += n
+                total_passed += passed
+                _stamp_run_audit_page_progress(
+                    audit_id=audit_id,
+                    audit_session_id=audit_session_id,
+                    total_urls=page_total,
+                    completed_urls=idx,
+                )
         finalize_audit(
             audit_id,
             total_n,

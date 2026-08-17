@@ -8,6 +8,7 @@ from core.audit.cdp_slice.fast_probes import (
     effective_discover_cap,
     effective_miss_s,
     effective_probe_cap,
+    skip_inherited_sibling_rows,
     skip_sibling_rows,
 )
 from core.audit.cdp_slice.runner import _discover_cap
@@ -27,15 +28,31 @@ def test_flag_off_unlimited_cap_unchanged():
 
 def test_flag_on_caps_unlimited_to_one():
     with patch(
+        "core.audit.cdp_slice.fast_probes.click_every_cta_enabled",
+        return_value=False,
+    ), patch(
         "core.audit.cdp_slice.fast_probes.fast_probes_enabled",
         return_value=True,
     ):
         assert effective_probe_cap(0) == 1
-        assert effective_discover_cap(0) == 1
+        assert effective_discover_cap(0) == 0
         assert effective_probe_cap(5) == 1
 
 
-def test_flag_on_skips_sibling_rows():
+def test_click_every_cta_overrides_fast_probe_cap():
+    with patch(
+        "core.audit.cdp_slice.fast_probes.click_every_cta_enabled",
+        return_value=True,
+    ), patch(
+        "core.audit.cdp_slice.fast_probes.fast_probes_enabled",
+        return_value=True,
+    ):
+        assert effective_probe_cap(0) == 0
+        assert skip_inherited_sibling_rows() is True
+        assert skip_sibling_rows() is False
+
+
+def test_fast_probes_keeps_sibling_inventory_rows():
     with patch(
         "core.audit.cdp_slice.fast_probes.fast_probes_enabled",
         return_value=False,
@@ -45,7 +62,7 @@ def test_flag_on_skips_sibling_rows():
         "core.audit.cdp_slice.fast_probes.fast_probes_enabled",
         return_value=True,
     ):
-        assert skip_sibling_rows() is True
+        assert skip_sibling_rows() is False
 
     with patch(
         "core.audit.cdp_slice.fast_probes.fast_probes_enabled",
@@ -59,12 +76,16 @@ def test_flag_on_skips_sibling_rows():
 def test_probe_family_cap_respects_flag(monkeypatch):
     monkeypatch.delenv("AUDIT_CDP_MAX_PER_KEY", raising=False)
     monkeypatch.delenv("AUDIT_CDP_MAX_BUTTONS", raising=False)
+    monkeypatch.delenv("AUDIT_CLICK_EVERY_CTA", raising=False)
     with patch(
         "core.audit.cdp_slice.fast_probes.fast_probes_enabled",
         return_value=False,
     ):
         assert probe_family_cap() == 0
     with patch(
+        "core.audit.cdp_slice.fast_probes.click_every_cta_enabled",
+        return_value=False,
+    ), patch(
         "core.audit.cdp_slice.fast_probes.fast_probes_enabled",
         return_value=True,
     ):
@@ -83,4 +104,4 @@ def test_discover_cap_respects_flag(monkeypatch):
         "core.audit.cdp_slice.fast_probes.fast_probes_enabled",
         return_value=True,
     ):
-        assert _discover_cap() == 1
+        assert _discover_cap() == 0
