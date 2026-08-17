@@ -34,7 +34,7 @@ services:
     ports:
       - "8012:80"
     environment:
-      - API_URL=https://truemeasuretest.xerago.com/api
+      - API_URL=https://truemeasuredev.xerago.com/api
     deploy:
       replicas: 1
       restart_policy:
