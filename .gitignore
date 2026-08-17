@@ -143,3 +143,4 @@ backend/projects.db
 *.env
 
 
+backend/.cache/*
