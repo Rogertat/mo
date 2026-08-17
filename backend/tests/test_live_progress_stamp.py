@@ -50,6 +50,8 @@ def test_stamp_live_progress_counters_writes_ui_fields():
     evidence = audit.evidence_summary
     assert evidence["total_urls"] == 7
     assert evidence["completed_urls"] == 0
+    assert evidence["pages_completed"] == 0
+    assert evidence["progress_percentage"] == 0
     assert evidence["live_partial"] is True
     assert evidence["discovery_in_progress"] is True
     assert evidence["requested_pages"] == 7

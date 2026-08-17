@@ -26,6 +26,7 @@ from models.quick_scan_schemas import (
 )
 from core.governance.activity_log import log_activity, log_activity_for_actor
 from core.quick_scan.cache import result_cache
+from core.quick_scan.progress_copy import SCAN_START
 from core.quick_scan.runner import run_quick_scan_in_thread
 from util.url_protocol import ensure_url_with_protocol
 from core.quick_scan.stats import get_duration_stats
@@ -286,7 +287,7 @@ def get_quick_scan_status(scan_session_id: str):
             status="RUNNING",
             progress_percentage=0,
             current_phase="initializing",
-            current_activity="Preparing quick scan session...",
+            current_activity=SCAN_START,
             error="Scan session not found in current instance; treating as initializing.",
         )
 

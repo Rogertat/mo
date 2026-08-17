@@ -38,6 +38,13 @@ from core.quick_scan.detection import (
     compile_results,
     empty_failure_result,
 )
+from core.quick_scan.progress_copy import (
+    COOKIE_TAGS,
+    DONE,
+    PAGE_LOADED,
+    PLATFORM_CHECK,
+    SCAN_START,
+)
 from core.quick_scan.status_manager import scan_status_manager
 from core.quick_scan.url_utils import format_duration, normalize_url
 
@@ -103,7 +110,7 @@ class QuickAnalyticsScanService:
             _ensure_not_cancelled(scan_session_id)
             if scan_session_id:
                 scan_status_manager.update_progress(
-                    scan_session_id, 5, "initializing", "Initializing browser..."
+                    scan_session_id, 5, "initializing", SCAN_START
                 )
 
             original_url = url
@@ -114,7 +121,7 @@ class QuickAnalyticsScanService:
             _ensure_not_cancelled(scan_session_id)
             if scan_session_id:
                 scan_status_manager.update_progress(
-                    scan_session_id, 10, "initializing", "Starting browser..."
+                    scan_session_id, 10, "initializing", SCAN_START
                 )
 
             t0 = time.time()
@@ -133,12 +140,12 @@ class QuickAnalyticsScanService:
             _ensure_not_cancelled(scan_session_id)
             if scan_session_id:
                 scan_status_manager.update_progress(
-                    scan_session_id, 15, "loading", "Browser ready, loading page..."
+                    scan_session_id, 15, "loading", SCAN_START
                 )
 
             if scan_session_id:
                 scan_status_manager.update_progress(
-                    scan_session_id, 20, "loading", "Loading page and detecting analytics..."
+                    scan_session_id, 20, "loading", SCAN_START
                 )
 
             t1 = time.time()
@@ -148,7 +155,7 @@ class QuickAnalyticsScanService:
             _ensure_not_cancelled(scan_session_id)
             if scan_session_id:
                 scan_status_manager.update_progress(
-                    scan_session_id, 80, "analyzing", "Phase 3 complete: JavaScript analysis finished"
+                    scan_session_id, 80, "analyzing", PLATFORM_CHECK
                 )
 
             duration_seconds = time.time() - start_time
@@ -161,7 +168,7 @@ class QuickAnalyticsScanService:
             _ensure_not_cancelled(scan_session_id)
             if scan_session_id:
                 scan_status_manager.update_progress(
-                    scan_session_id, 90, "finalizing", "Finalizing results..."
+                    scan_session_id, 90, "finalizing", PLATFORM_CHECK
                 )
 
             logger.info(
@@ -245,7 +252,7 @@ class QuickAnalyticsScanService:
 
             if scan_session_id and not scan_status_manager.is_scan_cancelled(scan_session_id):
                 scan_status_manager.update_progress(
-                    scan_session_id, 100, "completed", "Scan complete"
+                    scan_session_id, 100, "completed", DONE
                 )
 
     async def _detect_analytics(
@@ -257,7 +264,7 @@ class QuickAnalyticsScanService:
         _ensure_not_cancelled(scan_session_id)
         if scan_session_id:
             scan_status_manager.update_progress(
-                scan_session_id, 30, "loading", "Page loaded, waiting for network..."
+                scan_session_id, 30, "loading", PAGE_LOADED
             )
 
         logger.debug("Loading page: %s", url)
@@ -294,7 +301,7 @@ class QuickAnalyticsScanService:
         _ensure_not_cancelled(scan_session_id)
         if scan_session_id:
             scan_status_manager.update_progress(
-                scan_session_id, 40, "loading", "Network idle, handling cookies..."
+                scan_session_id, 40, "loading", COOKIE_TAGS
             )
 
         t_signals = time.time()
@@ -313,7 +320,7 @@ class QuickAnalyticsScanService:
         _ensure_not_cancelled(scan_session_id)
         if scan_session_id:
             scan_status_manager.update_progress(
-                scan_session_id, 50, "loading", "Cookie consent handled, waiting for analytics..."
+                scan_session_id, 50, "loading", COOKIE_TAGS
             )
 
         t_cookies = time.time()
@@ -374,7 +381,7 @@ class QuickAnalyticsScanService:
         _ensure_not_cancelled(scan_session_id)
         if scan_session_id:
             scan_status_manager.update_progress(
-                scan_session_id, 60, "loading", "Checking for analytics scripts..."
+                scan_session_id, 60, "loading", PLATFORM_CHECK
             )
 
         js_check_early: Dict[str, Any] = {}
@@ -389,7 +396,7 @@ class QuickAnalyticsScanService:
         if not analytics_already_detected:
             if scan_session_id:
                 scan_status_manager.update_progress(
-                    scan_session_id, 62, "loading", "Waiting for analytics scripts to load..."
+                    scan_session_id, 62, "loading", PLATFORM_CHECK
                 )
             logger.debug("No analytics detected yet, waiting for scripts to load...")
             try:
@@ -399,7 +406,7 @@ class QuickAnalyticsScanService:
                 logger.debug("Analytics scripts detected after wait")
                 if scan_session_id:
                     scan_status_manager.update_progress(
-                        scan_session_id, 65, "loading", "Analytics scripts detected"
+                        scan_session_id, 65, "loading", PLATFORM_CHECK
                     )
             except Exception as exc:
                 if "timeout" in str(exc).lower() or "Page.wait_for_function" in str(exc):
@@ -408,12 +415,12 @@ class QuickAnalyticsScanService:
             logger.debug("Analytics already detected via beacons/scripts, skipping wait")
             if scan_session_id:
                 scan_status_manager.update_progress(
-                    scan_session_id, 65, "loading", "Analytics already detected"
+                    scan_session_id, 65, "loading", PLATFORM_CHECK
                 )
 
         if scan_session_id:
             scan_status_manager.update_progress(
-                scan_session_id, 67, "loading", "Simulating user interactions..."
+                scan_session_id, 67, "loading", PLATFORM_CHECK
             )
 
         await self._simulate_interactions()
@@ -431,14 +438,14 @@ class QuickAnalyticsScanService:
 
         if scan_session_id:
             scan_status_manager.update_progress(
-                scan_session_id, 69, "loading", "Finalizing beacon detection..."
+                scan_session_id, 69, "loading", PLATFORM_CHECK
             )
 
         state.second_pass_all_requests()
 
         if scan_session_id:
             scan_status_manager.update_progress(
-                scan_session_id, 70, "loading", "Phase 2 complete: Analytics detection finished"
+                scan_session_id, 70, "loading", PLATFORM_CHECK
             )
 
         # AEP Web SDK global (alloy / __alloyNS) often attaches a beat after the generic
@@ -527,7 +534,7 @@ class QuickAnalyticsScanService:
     ) -> Dict[str, Any]:
         if scan_session_id:
             scan_status_manager.update_progress(
-                scan_session_id, 72, "analyzing", "Starting JavaScript object analysis..."
+                scan_session_id, 72, "analyzing", PLATFORM_CHECK
             )
 
         logger.debug("Phase 3: Checking JavaScript objects for analytics...")
@@ -555,7 +562,7 @@ class QuickAnalyticsScanService:
 
         if scan_session_id:
             scan_status_manager.update_progress(
-                scan_session_id, 78, "analyzing", "JavaScript objects analyzed, compiling results..."
+                scan_session_id, 78, "analyzing", PLATFORM_CHECK
             )
 
         logger.debug("JavaScript check results: %s", js_check)

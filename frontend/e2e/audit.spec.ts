@@ -1328,12 +1328,12 @@ async function openProgressFromActiveSession(
 }
 
 test.describe("Audit C — Progress", () => {
-  test("Stop Audit requires confirm, cancels, and returns to Dashboard", async ({ page }) => {
+  test("Stop inspect requires confirm, cancels, and returns to Dashboard", async ({ page }) => {
     const state = await openProgressFromActiveSession(page)
 
-    await page.getByRole("button", { name: /^Stop Audit$/i }).click()
-    await expect(page.getByRole("heading", { name: "Stop Audit" })).toBeVisible()
-    await page.getByRole("button", { name: /^Stop Audit$/i }).last().click()
+    await page.getByRole("button", { name: /^Stop inspect$/i }).click()
+    await expect(page.getByRole("heading", { name: "Stop this inspect?" })).toBeVisible()
+    await page.getByRole("button", { name: /^Stop inspect$/i }).last().click()
 
     await expect(page.getByRole("heading", { name: "Audit Dashboard" })).toBeVisible({
       timeout: 30_000,
@@ -1365,10 +1365,10 @@ test.describe("Audit C — Progress", () => {
     expect(state.cancelCalls).toHaveLength(0)
   })
 
-  test("Live Result opens Results while running; Back to Progress returns", async ({ page }) => {
+  test("See live findings opens Results while running; Back to Progress returns", async ({ page }) => {
     await openProgressFromActiveSession(page)
 
-    await page.getByRole("button", { name: /^Live Result$/i }).click()
+    await page.getByRole("button", { name: /^See live findings$/i }).click()
 
     await expect(page.getByRole("button", { name: /Back to Progress/i })).toBeVisible({
       timeout: 45_000,
@@ -1378,7 +1378,7 @@ test.describe("Audit C — Progress", () => {
 
     await page.getByRole("button", { name: /Back to Progress/i }).click()
     await expect(page.getByLabel("Audit page progress")).toBeVisible({ timeout: 20_000 })
-    await expect(page.getByRole("button", { name: /^Live Result$/i })).toBeVisible()
+    await expect(page.getByRole("button", { name: /^See live findings$/i })).toBeVisible()
   })
 
   test("on completion, user lands on Results for the finished audit", async ({ page }) => {
@@ -1846,7 +1846,7 @@ test.describe("Audit D — Results", () => {
 
     await page.goto("/audit")
     await expect(page.getByLabel("Audit page progress")).toBeVisible({ timeout: 30_000 })
-    await page.getByRole("button", { name: /^Live Result$/i }).click()
+    await page.getByRole("button", { name: /^See live findings$/i }).click()
 
     await expect(page.getByText(/Live results — audit still running/i)).toBeVisible({
       timeout: 30_000,

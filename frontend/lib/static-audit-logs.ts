@@ -1,12 +1,15 @@
 /**
- * Customer-facing Audit Log lines for Diagnosis in Progress.
+ * Customer-facing "What's happening" lines for Diagnosis in Progress.
  *
  * These are intentionally high-level and static so customers see platform,
  * page, and interaction progress — not internal probe/engine details.
  */
 
+import { trackingKindLogLine } from "@/lib/inspect-progress-copy"
+
 export type CustomerAuditLogContext = {
   platformLabel: string
+  platformShort?: string
   totalPages: number
   interactionLabels: readonly string[]
 }
@@ -15,12 +18,12 @@ const PLATFORM_DISPLAY: Record<string, string> = {
   adobe_launch: "Adobe Launch",
   launch: "Adobe Launch",
   adobe: "Adobe Launch",
-  gtm: "Google Tag Manager (GTM)",
+  gtm: "Google Tag Manager",
   aep_websdk: "Adobe Experience Platform Web SDK",
   aep: "Adobe Experience Platform Web SDK",
 }
 
-/** Friendly platform name for Audit Log copy. */
+/** Friendly platform name for inspect log copy. */
 export function resolveAuditLogPlatformLabel(auditType?: string | null): string {
   const key = String(auditType ?? "")
     .trim()
@@ -41,17 +44,18 @@ function normalizePageCount(totalPages: number): number {
 
 function interactionSummary(labels: readonly string[]): string {
   const cleaned = labels.map((l) => String(l ?? "").trim()).filter(Boolean)
-  if (cleaned.length === 0) return "Full interaction set"
+  if (cleaned.length === 0) return ""
   if (cleaned.length <= 6) return cleaned.join(", ")
   return `${cleaned.slice(0, 5).join(", ")}, and ${cleaned.length - 5} more`
 }
 
 /**
- * Build an ordered customer-safe audit log script for the loading panel.
+ * Build an ordered customer-safe inspect log script for the loading panel.
  * Progress UI reveals these lines gradually — never raw engine/probe logs.
  */
 export function buildCustomerFacingAuditLogs(ctx: CustomerAuditLogContext): string[] {
   const platform = String(ctx.platformLabel ?? "selected analytics platform").trim()
+  const platformShort = String(ctx.platformShort ?? platform).trim() || platform
   const totalPages = normalizePageCount(ctx.totalPages)
   const labels = (ctx.interactionLabels ?? [])
     .map((l) => String(l ?? "").trim())
@@ -59,13 +63,15 @@ export function buildCustomerFacingAuditLogs(ctx: CustomerAuditLogContext): stri
   const summary = interactionSummary(labels)
 
   const lines: string[] = [
-    `Starting diagnosis for ${platform}`,
-    `Platform under review: ${platform}`,
-    `Audit scope: ${totalPages} page${totalPages === 1 ? "" : "s"}`,
-    `Interactions selected: ${summary}`,
-    "Preparing secure diagnosis session",
-    "Connecting to the site under review",
-    "Loading page inventory for this diagnosis",
+    `Started ${platformShort} inspect`,
+    `Checking ${platform}`,
+    `This run: ${totalPages} page${totalPages === 1 ? "" : "s"}`,
+    summary
+      ? `Checking ${summary}`
+      : "Checking the full interaction list",
+    "Preparing a safe session on the live site",
+    "Opening the site",
+    "Loading which pages to check",
   ]
 
   const reviewKinds =
@@ -75,20 +81,20 @@ export function buildCustomerFacingAuditLogs(ctx: CustomerAuditLogContext): stri
 
   for (let page = 1; page <= totalPages; page += 1) {
     lines.push(`Checking page ${page} of ${totalPages}`)
-    lines.push(`Confirming page is reachable and ready for diagnosis`)
+    lines.push("Confirming the page loaded")
     for (const kind of reviewKinds) {
-      lines.push(`Reviewing ${kind} coverage on page ${page}`)
+      lines.push(trackingKindLogLine(kind))
     }
-    lines.push(`Page ${page} of ${totalPages} completed`)
+    lines.push(`Page ${page} of ${totalPages} done`)
     lines.push(
-      `Progress: ${page} of ${totalPages} page${totalPages === 1 ? "" : "s"} completed`
+      `${page} of ${totalPages} page${totalPages === 1 ? "" : "s"} done`
     )
   }
 
-  lines.push("Aggregating diagnosis findings across pages")
-  lines.push("Preparing diagnostic score and issue summary")
-  lines.push("Finalizing customer-facing diagnosis report")
-  lines.push("Diagnosis completed successfully")
+  lines.push("Pages checked. Building your tracking findings.")
+  lines.push("Building your tracking findings")
+  lines.push("Preparing your findings")
+  lines.push("Inspect complete. Open the findings.")
 
   return lines
 }

@@ -12,6 +12,7 @@ from typing import Dict, Optional
 from sqlalchemy import text
 from sqlmodel import Session
 
+from core.quick_scan.progress_copy import DONE, SCAN_START
 from database import engine
 
 logger = logging.getLogger(__name__)
@@ -213,7 +214,7 @@ class QuickScanStatusManager:
                         "status": "RUNNING",
                         "progress_percentage": 0,
                         "current_phase": "initializing",
-                        "current_activity": "Initializing browser...",
+                        "current_activity": SCAN_START,
                         "error": None,
                         "results_json": None,
                         "scan_duration_seconds": None,
@@ -244,7 +245,7 @@ class QuickScanStatusManager:
                         "status": "RUNNING",
                         "progress_percentage": 0,
                         "current_phase": "initializing",
-                        "current_activity": "Initializing browser...",
+                        "current_activity": SCAN_START,
                         "error": None,
                         "results_json": None,
                         "start_time": now,
@@ -430,7 +431,7 @@ class QuickScanStatusManager:
                         "status": "COMPLETED",
                         "progress_percentage": 100,
                         "current_phase": "completed",
-                        "current_activity": "Scan complete",
+                        "current_activity": DONE,
                         "completed_time": now,
                         "last_update": now,
                         "results_json": json.dumps(results or {}),
@@ -458,7 +459,7 @@ class QuickScanStatusManager:
                         "status": "COMPLETED",
                         "progress_percentage": 100,
                         "current_phase": "completed",
-                        "current_activity": "Scan complete",
+                        "current_activity": DONE,
                         "completed_time": now,
                         "last_update": now,
                         "results_json": json.dumps(results or {}),

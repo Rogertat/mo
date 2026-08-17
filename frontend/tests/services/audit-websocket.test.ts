@@ -590,8 +590,12 @@ describe('AuditWebSocketService', () => {
 
   describe('Edge Cases', () => {
     test('maps progress stages to plain-language labels', () => {
-      expect(mapAuditProgressStage('DISCOVERING')).toBe('Discovering pages');
-      expect(mapAuditProgressStage('VERIFYING')).toBe('Verifying results');
+      expect(mapAuditProgressStage('DISCOVERING')).toBe(
+        "Site's open. Loading the page so we can check tracking."
+      );
+      expect(mapAuditProgressStage('VERIFYING')).toBe(
+        'Pages checked. Building your tracking findings.'
+      );
     });
 
     test('should handle multiple rapid connections', () => {
