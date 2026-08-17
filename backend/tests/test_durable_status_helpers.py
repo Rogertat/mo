@@ -76,6 +76,26 @@ def test_apply_ledger_to_realtime_status():
     assert status["progress_percentage"] == 40
 
 
+def test_apply_ledger_includes_current_page_interactions():
+    status = {
+        "status": "RUNNING",
+        "current_page_total_interactions": 20,
+        "current_page_completed_interactions": 5,
+    }
+    apply_ledger_to_realtime_status(
+        status,
+        {
+            "page_count": 10,
+            "queued": 4,
+            "leased": 2,
+            "completed": 1,
+            "failed": 0,
+        },
+        max_inflight=5,
+    )
+    assert status["progress_percentage"] == 12
+
+
 def test_apply_progress_event_to_evidence():
     evidence = apply_progress_event_to_evidence(
         {},

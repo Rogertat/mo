@@ -92,6 +92,13 @@ def stamp_live_progress_counters(
     discovery_in_progress: bool = False,
     discovered_urls: Optional[list[str]] = None,
     discovery_source: Optional[str] = None,
+    current_url_index: Optional[int] = None,
+    current_page_total_interactions: Optional[int] = None,
+    current_page_completed_interactions: Optional[int] = None,
+    total_scenarios: Optional[int] = None,
+    passed_scenarios: Optional[int] = None,
+    failed_scenarios: Optional[int] = None,
+    progress_percentage: Optional[int] = None,
 ) -> bool:
     """Persist mid-run counters the status/live UI reads from the audit row.
 
@@ -147,11 +154,42 @@ def stamp_live_progress_counters(
 
             evidence["total_urls"] = total_n
             evidence["completed_urls"] = completed_n
+            evidence["pages_completed"] = completed_n
             evidence["live_partial"] = True
             evidence["urls_discovered"] = total_n
             evidence["discovered_urls"] = total_n
             if current_activity:
                 evidence["current_activity"] = current_activity
+            if current_url_index is not None:
+                evidence["current_url_index"] = max(0, _as_int(current_url_index, 0))
+            if current_page_total_interactions is not None:
+                evidence["current_page_total_interactions"] = max(
+                    0, _as_int(current_page_total_interactions, 0)
+                )
+            if current_page_completed_interactions is not None:
+                evidence["current_page_completed_interactions"] = max(
+                    0, _as_int(current_page_completed_interactions, 0)
+                )
+            if total_scenarios is not None:
+                evidence["total_scenarios"] = max(0, _as_int(total_scenarios, 0))
+            if passed_scenarios is not None:
+                evidence["passed_scenarios"] = max(0, _as_int(passed_scenarios, 0))
+            if failed_scenarios is not None:
+                evidence["failed_scenarios"] = max(0, _as_int(failed_scenarios, 0))
+            if progress_percentage is None:
+                from core.audit.coverage.progress import calculate_scan_progress_percentage
+
+                progress_percentage = calculate_scan_progress_percentage(
+                    total_pages=total_n,
+                    completed_pages=completed_n,
+                    current_page_total_interactions=_as_int(
+                        evidence.get("current_page_total_interactions"), 0
+                    ),
+                    current_page_completed_interactions=_as_int(
+                        evidence.get("current_page_completed_interactions"), 0
+                    ),
+                )
+            evidence["progress_percentage"] = max(0, min(100, _as_int(progress_percentage, 0)))
             if scan_type:
                 evidence["scan_type"] = scan_type
             if discovery_source:

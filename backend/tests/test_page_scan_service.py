@@ -97,6 +97,7 @@ class TestPageScanService:
         first_kwargs = mock_collect.await_args_list[0].kwargs
         assert first_kwargs["interaction_scope"] == ["page_load", "button_click"]
         assert first_kwargs["platforms"] == ["launch"]
+        assert callable(first_kwargs.get("on_progress"))
         mock_session.record_declared_urls.assert_called_once()
         mock_session.finish.assert_called_once()
         finish_kwargs = mock_session.finish.call_args.kwargs

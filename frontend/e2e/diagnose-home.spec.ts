@@ -115,8 +115,11 @@ async function installDiagnoseHomeMocks(
         scan_session_id: "qs-e2e-1",
         status: state.status,
         progress_percentage: state.status === "COMPLETED" ? 100 : 40,
+        current_phase: state.status === "COMPLETED" ? "completed" : "loading",
         current_activity:
-          state.status === "COMPLETED" ? "Scan complete" : "Detecting tags...",
+          state.status === "COMPLETED"
+            ? "Stack found. Next you'll choose how deep to inspect tracking."
+            : "Cookie prompt's in the way — clearing it so tags can load.",
       })
     }
 
@@ -181,7 +184,7 @@ test.describe("Home Diagnose", () => {
     await page.getByRole("button", { name: /^Diagnose$/i }).click()
 
     // Wait until the scan session is active (not just project-create loading).
-    await expect(page.getByText("Detecting tags...")).toBeVisible({
+    await expect(page.getByText("Cookie prompt's in the way — clearing it so tags can load.")).toBeVisible({
       timeout: 20_000,
     })
 

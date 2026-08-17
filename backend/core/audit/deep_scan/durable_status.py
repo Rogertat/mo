@@ -95,8 +95,17 @@ def apply_ledger_to_realtime_status(
                 max_inflight=max_inflight,
             )
             if completed < page_count:
-                real_time_status["progress_percentage"] = int(
-                    (completed / page_count) * 100
+                from core.audit.coverage.progress import calculate_scan_progress_percentage
+
+                real_time_status["progress_percentage"] = calculate_scan_progress_percentage(
+                    total_pages=page_count,
+                    completed_pages=completed,
+                    current_page_total_interactions=int(
+                        real_time_status.get("current_page_total_interactions") or 0
+                    ),
+                    current_page_completed_interactions=int(
+                        real_time_status.get("current_page_completed_interactions") or 0
+                    ),
                 )
             else:
                 real_time_status["progress_percentage"] = 99

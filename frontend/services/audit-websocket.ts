@@ -5,22 +5,22 @@ import { getAuthToken } from '@/lib/auth';
 export function mapAuditProgressStage(state: string): string {
   switch (String(state || "").toUpperCase()) {
     case "CREATED":
-      return "Preparing scan"
+      return "You started an inspect — opening the site and preparing the site."
     case "DISCOVERING":
-      return "Discovering pages"
+      return "Site's open. Loading the page so we can check tracking."
     case "QUEUING_PAGES":
     case "SCANNING_PAGES":
       return "Checking pages"
     case "AGGREGATING":
-      return "Checking important journeys"
+      return "Pages checked. Building your tracking findings."
     case "VERIFYING":
-      return "Verifying results"
+      return "Pages checked. Building your tracking findings."
     case "COMPLETED":
     case "PARTIAL":
     case "FAILED":
-      return "Preparing report"
+      return "Inspect complete. Open the findings."
     default:
-      return "Preparing scan"
+      return "You started an inspect — opening the site and preparing the site."
   }
 }
 

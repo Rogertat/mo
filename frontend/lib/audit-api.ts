@@ -781,6 +781,12 @@ export class AuditApiService {
     progress_percentage: number;
     current_activity: string;
     health_score?: number;
+    total_urls?: number;
+    completed_urls?: number;
+    pages_completed?: number;
+    current_url_index?: number;
+    current_page_total_interactions?: number;
+    current_page_completed_interactions?: number;
     total_scenarios?: number;
     passed_scenarios?: number;
     failed_scenarios?: number;

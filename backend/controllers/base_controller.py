@@ -6309,6 +6309,9 @@ def get_audit_status(audit_session_id: str, db: Session = Depends(get_db_readonl
                     "Initializing...",
                 ):
                     real_time_status["current_activity"] = str(activity)
+                from core.audit.coverage.progress import overlay_progress_on_status
+
+                overlay_progress_on_status(real_time_status, evidence)
 
             # Also map discovery-shaped structured log fields when evidence is still empty.
             if real_time_status.get("total_urls") is None:
@@ -6398,14 +6401,19 @@ def get_audit_status(audit_session_id: str, db: Session = Depends(get_db_readonl
             and completed_for_progress is not None
         ):
             try:
-                t = int(total_for_progress)
-                c = int(completed_for_progress)
-                if t > 0 and c >= 0:
-                    real_time_status["progress_percentage"] = (
-                        99 if c >= t else int((c / t) * 100)
-                    )
-            except (TypeError, ValueError):
-                pass
+                from core.audit.coverage.progress import overlay_progress_on_status
+
+                overlay_progress_on_status(real_time_status)
+            except Exception:
+                try:
+                    t = int(total_for_progress)
+                    c = int(completed_for_progress)
+                    if t > 0 and c >= 0:
+                        real_time_status["progress_percentage"] = (
+                            99 if c >= t else int((c / t) * 100)
+                        )
+                except (TypeError, ValueError):
+                    pass
         
         # If audit exists in database, update status
         if audit:
@@ -6421,10 +6429,16 @@ def get_audit_status(audit_session_id: str, db: Session = Depends(get_db_readonl
                 # Audit completed successfully, use overall_status for business logic
                 real_time_status["status"] = audit.overall_status
                 real_time_status["health_score"] = audit.health_score
-                real_time_status["total_scenarios"] = audit.total_scenarios
-                real_time_status["passed_scenarios"] = audit.passed_scenarios
-                real_time_status["failed_scenarios"] = audit.failed_scenarios
-                real_time_status["warning_scenarios"] = audit.warning_scenarios
+                if audit.total_scenarios:
+                    real_time_status["total_scenarios"] = audit.total_scenarios
+                    real_time_status["passed_scenarios"] = audit.passed_scenarios
+                    real_time_status["failed_scenarios"] = audit.failed_scenarios
+                    real_time_status["warning_scenarios"] = audit.warning_scenarios
+                else:
+                    real_time_status.setdefault("total_scenarios", 0)
+                    real_time_status.setdefault("passed_scenarios", 0)
+                    real_time_status.setdefault("failed_scenarios", 0)
+                    real_time_status.setdefault("warning_scenarios", audit.warning_scenarios or 0)
                 
                 # Check for completion - if audit has any business result, it's completed
                 # Business results (PASS, WARN, FAIL, etc.) indicate the audit is finished

@@ -52,6 +52,12 @@ import {
   isAepWebSdkDetectedFromScan,
   persistDetectedAuditTypesForProject,
 } from "@/lib/quick-scan-detected-tools";
+import {
+  QUICK_SCAN_COPY,
+  isQuickScanDnsError,
+  quickScanActivityMessage,
+  quickScanFailureToast,
+} from "@/lib/quick-scan-copy";
 import { resolveReAuditDialogTypesFromProject } from "@/lib/audit-reaudit-dialog-types";
 import {
   persistProjectSelectedTool,
@@ -157,18 +163,7 @@ const getStageColor = (stage: ProjectStage) => {
 
 
 function isDnsDomainErrorMessage(errorMessage: string): boolean {
-  const lower = errorMessage.toLowerCase()
-  return (
-    lower.includes("name not resolved") ||
-    lower.includes("err_name_not_resolved") ||
-    (lower.includes("domain") && lower.includes("could not be found")) ||
-    lower.includes("dns")
-  )
-}
-
-function dnsErrorToastDescription(errorMessage: string): string {
-  if (errorMessage.includes("Domain")) return errorMessage
-  return "The domain could not be found. Please check that the domain name is correct and exists."
+  return isQuickScanDnsError(errorMessage)
 }
 
 function resolveAuditTypesFromDetectedTool(resolvedAnalyticsTool: string, isWebSdk: boolean): {
@@ -341,9 +336,8 @@ async function handleQuickScanCompleted(
       "[diagnose] No analytics tools detected — UI will show diagnostic message and disable Audit/Download."
     )
     toast({
-      title: "No analytics detected",
-      description:
-        "This site has no analytics implementation. You can continue with Design, but Audit/Download will stay disabled until analytics is implemented.",
+      title: "No supported platform",
+      description: QUICK_SCAN_COPY.noSupportedPlatform,
     })
   }
   setIsCreatingProject(false)
@@ -359,8 +353,8 @@ async function handleQuickScanFailedStatus(options: {
   if (!isDnsDomainErrorMessage(errorMessage)) return "throw"
 
   toast({
-    title: "Domain Not Found",
-    description: dnsErrorToastDescription(errorMessage),
+    title: "Domain not found",
+    description: QUICK_SCAN_COPY.dnsInvalidDomain,
     variant: "default",
   })
   await abortDiagnoseScan({ clearDomain: true })
@@ -398,9 +392,8 @@ async function handleMissingScanSessionWarmup(options: {
   }
   console.warn("Scan session not found - treating as expired after warm-up window.")
   toast({
-    title: "Scan Session Expired",
-    description:
-      "The scan session is no longer available. Please try starting a new scan.",
+    title: "Scan session expired",
+    description: QUICK_SCAN_COPY.failure,
     variant: "default",
   })
   await abortDiagnoseScan({ clearDomain: true })
@@ -451,8 +444,8 @@ async function handleQuickScanPollError(options: {
 
   if (isDnsDomainErrorMessage(errorMessage)) {
     toast({
-      title: "Domain Not Found",
-      description: dnsErrorToastDescription(errorMessage),
+      title: "Domain not found",
+      description: QUICK_SCAN_COPY.dnsInvalidDomain,
       variant: "default",
     })
     await abortDiagnoseScan({ clearDomain: true })
@@ -461,9 +454,10 @@ async function handleQuickScanPollError(options: {
 
   console.error("Scan error:", error)
   await abortDiagnoseScan()
+  const failure = quickScanFailureToast(errorMessage)
   toast({
-    title: "Scan Error",
-    description: errorMessage,
+    title: failure.title,
+    description: failure.description,
     variant: "destructive",
   })
 }
@@ -788,8 +782,8 @@ export default function Dashboard() {
       await abortDiagnoseScan();
       setIsStoppingScan(false);
       toast({
-        title: "Quick Scan stopped",
-        description: "The diagnosis scan was cancelled before it completed.",
+        title: "Detection stopped",
+        description: QUICK_SCAN_COPY.userStopped,
       });
     }
   };
@@ -853,7 +847,7 @@ export default function Dashboard() {
       refreshProjectsList().catch(() => {})
       setIsScanning(true)
       setScanProgress(0)
-      setCurrentActivity("Initializing...")
+      setCurrentActivity(QUICK_SCAN_COPY.scanStart)
       startSmartScan(project.id, project.project_domain_url || url)
     } catch (error: unknown) {
       console.error("[diagnose] Failed to create project:", error)
@@ -911,14 +905,21 @@ export default function Dashboard() {
           if (isCancelled()) return;
 
           setScanProgress(status.progress_percentage ?? 0);
-          setCurrentActivity(status.current_activity ?? "Scanning...");
+          setCurrentActivity(
+            quickScanActivityMessage({
+              status: status.status,
+              progress: status.progress_percentage ?? 0,
+              phase: status.current_phase,
+              error: status.error,
+            })
+          );
 
           if (status.status === "CANCELLED") {
             setIsScanning(false);
             setIsCreatingProject(false);
             setIsStoppingScan(false);
             activeScanSessionIdRef.current = null;
-            setCurrentActivity("Scan cancelled");
+            setCurrentActivity(QUICK_SCAN_COPY.userStopped);
             return;
           }
 
@@ -927,13 +928,21 @@ export default function Dashboard() {
 
             setIsScanning(false);
             setScanProgress(100);
-            setCurrentActivity("Scan complete");
             
             const results = await AuditApiService.getQuickScanResults(
               scanResponse.scan_session_id
             );
 
             if (isCancelled()) return;
+
+            const hasSupportedPlatform = getDetectedTools(results).count > 0
+            setCurrentActivity(
+              quickScanActivityMessage({
+                status: "COMPLETED",
+                progress: 100,
+                hasSupportedPlatform,
+              })
+            );
             
             setScanResults(results);
             const outcome = await handleQuickScanCompleted(

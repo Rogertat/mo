@@ -857,8 +857,8 @@ export function AuditDepthDialog({
 
             {selectedScanType === SCAN_TYPE_TAG ? (
               <div className="rounded-md border border-blue-200 bg-blue-50 p-2.5 text-xs text-blue-900">
-                Tag Scan inspects deployed tag containers automatically. You will not be asked to
-                select interactions.
+                Tag Scan checks the live container only. You won&apos;t pick interactions. Continue
+                to start.
               </div>
             ) : null}
 
