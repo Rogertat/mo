@@ -368,7 +368,7 @@ function AuditPageProgressGrid({
         <p className="text-[11px] font-medium uppercase tracking-[0.08em] text-[#9CA3AF]">
           {INSPECT_PROGRESS_COPY.checkingNow}
         </p>
-        <p className="mt-2.5 text-[32px] font-semibold leading-none tracking-tight text-[#22C55E]">
+        <p className="mt-2.5 text-[32px] font-semibold leading-none tracking-tight text-primary">
           {inProgressPages}{" "}
           <span className="text-base font-normal text-[#9CA3AF]">{pageUnit(inProgressPages)}</span>
         </p>
@@ -377,7 +377,7 @@ function AuditPageProgressGrid({
         <p className="text-[11px] font-medium uppercase tracking-[0.08em] text-[#9CA3AF]">
           {INSPECT_PROGRESS_COPY.doneMetric}
         </p>
-        <p className="mt-2.5 text-[32px] font-semibold leading-none tracking-tight text-[#22C55E]">
+        <p className="mt-2.5 text-[32px] font-semibold leading-none tracking-tight text-primary">
           {completedPages}{" "}
           <span className="text-base font-normal text-[#9CA3AF]">{pageUnit(completedPages)}</span>
         </p>
@@ -1700,19 +1700,19 @@ export function AuditLoading({
           <div className="flex items-start gap-2.5">
             {!isCancelled && !isAuditCompleteView ? (
               <span
-                className="mt-1.5 h-2.5 w-2.5 shrink-0 rounded-full bg-[#22C55E]"
+                className="mt-1.5 h-2.5 w-2.5 shrink-0 rounded-full bg-primary"
                 aria-hidden
               />
             ) : isAuditCompleteView ? (
-              <CheckCircle className="mt-0.5 h-4 w-4 shrink-0 text-[#22C55E]" aria-hidden />
+              <CheckCircle className="mt-0.5 h-4 w-4 shrink-0 text-primary" aria-hidden />
             ) : (
               <Square className="mt-0.5 h-4 w-4 shrink-0 text-[#EF4444]" aria-hidden />
             )}
             <p className="text-[15px] font-semibold leading-snug text-[#111827]">{statusLine}</p>
           </div>
-          <div className="mt-4 h-2.5 w-full overflow-hidden rounded-full bg-[#DCFCE7]">
+          <div className="mt-4 h-2.5 w-full overflow-hidden rounded-full bg-primary-50">
             <div
-              className="h-2.5 rounded-full bg-[#22C55E] transition-all duration-500"
+              className="h-2.5 rounded-full bg-primary transition-all duration-500"
               style={{ width: `${Math.min(100, Math.max(0, progress))}%` }}
             />
           </div>
@@ -1727,7 +1727,7 @@ export function AuditLoading({
           
           {/* Stop inspect + See live findings */}
           {!isCancelled && auditSessionId && (
-            <div className="mt-5 flex flex-wrap items-center gap-2.5">
+            <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
               <Button
                 onClick={handleCancelClick}
                 disabled={isCancelling || isRetryingPages}
@@ -1775,7 +1775,7 @@ export function AuditLoading({
             ref={scrollAreaRef}
             className="h-64 rounded-xl border border-[#E5E7EB] bg-white md:h-80"
           >
-            <div className="border-l-[3px] border-[#22C55E] py-3">
+            <div className="border-l-[3px] border-primary py-3">
               {displayLogs.length === 0 ? (
                 <div className="px-5 py-2 font-mono text-[13px] text-[#9CA3AF]">
                   {INSPECT_PROGRESS_COPY.logEmpty}
@@ -1792,7 +1792,7 @@ export function AuditLoading({
                         .replace(/\s*PM\s*$/i, " pm")}
                     </span>
                     <Check
-                      className="mt-1 h-3.5 w-3.5 shrink-0 text-[#22C55E]"
+                      className="mt-1 h-3.5 w-3.5 shrink-0 text-primary"
                       strokeWidth={3}
                       aria-hidden
                     />
