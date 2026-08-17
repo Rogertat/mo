@@ -1716,7 +1716,7 @@ export default function SchedulePage() {
                   {renderSortableHead("Scan", "scan")}
                   {renderSortableHead("Timing", "timing")}
                   {renderSortableHead("Status", "status")}
-                  <th className={cn(scheduleTableHeadClass, "text-right")}>Actions</th>
+                  <th className={cn(scheduleTableHeadClass, "text-center")}>Actions</th>
                 </tr>
               </thead>
               <tbody>
@@ -1796,8 +1796,8 @@ export default function SchedulePage() {
                           </div>
                         ) : null}
                       </td>
-                      <td className={cn(scheduleTableCellClass, "text-right")}>
-                        <div className="inline-flex items-center justify-end gap-1.5">
+                      <td className={cn(scheduleTableCellClass, "text-center")}>
+                        <div className="inline-flex items-center justify-center gap-1.5">
                           <button
                             type="button"
                             className="inline-flex h-8 w-8 items-center justify-center rounded-full text-[#198754] transition-colors hover:bg-[#E9F8EF] disabled:cursor-not-allowed disabled:opacity-50"

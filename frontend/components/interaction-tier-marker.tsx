@@ -1,5 +1,11 @@
 import { cn } from "@/lib/utils"
-import type { AuditTierMarker } from "@/lib/audit-tier-marker"
+import {
+  markerForTierKey,
+  visibleIssueTierDisplayKeys,
+  type AuditTierMarker,
+  type AuditTierMarkerKey,
+  type IssueTierCounts,
+} from "@/lib/audit-tier-marker"
 
 export function InteractionTierMarker({
   marker,
@@ -19,5 +25,32 @@ export function InteractionTierMarker({
     >
       {marker.label}
     </span>
+  )
+}
+
+export function IssueTierCountLines({
+  counts,
+  selectedKeys,
+  show,
+}: {
+  readonly counts: IssueTierCounts
+  readonly selectedKeys?: readonly AuditTierMarkerKey[]
+  readonly show: boolean
+}) {
+  if (!show) return null
+  const keys = visibleIssueTierDisplayKeys(selectedKeys)
+  if (keys.length === 0) return null
+  return (
+    <div className="mt-1.5 space-y-0.5">
+      {keys.map((key) => {
+        const marker = markerForTierKey(key)
+        if (!marker) return null
+        return (
+          <p key={key} className="text-xs font-medium tabular-nums text-[#5F6368]">
+            {marker.label}: {counts[key]}
+          </p>
+        )
+      })}
+    </div>
   )
 }

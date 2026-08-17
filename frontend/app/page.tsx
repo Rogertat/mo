@@ -1596,14 +1596,14 @@ export default function Dashboard() {
                     <>Website diagnostics overview</>
                   ) : (
                     <>
-                      What site should we{" "}
-                      <span className="text-primary">diagnose?</span>
+                      See what your site is actually{" "}
+                      <span className="text-primary">measuring</span>
                     </>
                   )}
                 </h2>
                 <p className="mx-auto max-w-[480px] text-center text-[15px] leading-relaxed text-[#6B7280] sm:text-base">
-                  Enter your website URL and we&apos;ll run a comprehensive health
-                  check to identify issues and opportunities.
+                  Enter a URL. We&apos;ll detect your analytics platforms, then
+                  surface interactions that are accurate, mistracked, dark data or never used.
                 </p>
               </>
             )}

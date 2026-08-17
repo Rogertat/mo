@@ -51,10 +51,11 @@ export function AuditWizardToolPicker({
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0 text-left">
           <h3 className="text-lg font-bold tracking-tight text-[#202124] sm:text-xl">
-            Choose what to audit
+            Which analytics stack should we inspect?
           </h3>
           <p className="mt-1 text-sm text-[#6B7280]">
-            Select the analytics platforms you want to audit.
+            Select the platforms found on this site. We&apos;ll only check those — so
+            findings stay relevant to the data you actually use.
           </p>
         </div>
         <span

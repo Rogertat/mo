@@ -9,7 +9,6 @@ import {
   CheckCircle,
   ChevronDown,
   ChevronUp,
-  Clock,
   Filter,
   Link2,
   RotateCcw,
@@ -20,6 +19,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Badge } from "@/components/ui/badge"
 import { Checkbox } from "@/components/ui/checkbox"
+import { Switch } from "@/components/ui/switch"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { useToast } from "@/components/ui/use-toast"
 import { cn } from "@/lib/utils"
@@ -38,6 +38,7 @@ import {
   fetchIntegrationCatalog,
   fetchIntegrationConnections,
   fetchIntegrationCredentials,
+  setIntegrationEnabled,
   type IntegrationCatalogItem,
 } from "@/lib/api/configuration-api"
 import { ApiError } from "@/lib/api-config"
@@ -112,6 +113,7 @@ export function Integrations({
   const [healthFilter, setHealthFilter] = useState("all")
   const [sortColumn, setSortColumn] = useState<ConnectedSortColumn | null>("synced")
   const [sortDirection, setSortDirection] = useState<SortDirection>("desc")
+  const [togglingKey, setTogglingKey] = useState<string | null>(null)
 
   const { data: catalogGroups = [] } = useQuery({
     queryKey: ["integrationCatalog"],
@@ -295,6 +297,8 @@ export function Integrations({
   }, [connectedIntegrations, query, healthFilter, statusFilter, sortColumn, sortDirection])
 
   const connectedCount = connectedIntegrations.filter((r) => r.status === "connected").length
+  const disabledCount = connectedIntegrations.filter((r) => r.status === "disabled").length
+  const configuredCount = connectedIntegrations.length
 
   const clearFilters = () => {
     setGroupFilter("all")
@@ -384,6 +388,24 @@ export function Integrations({
       return false
     } finally {
       setMarketingIsSubmitting(false)
+    }
+  }
+
+  async function onToggleEnabled(integration: string, enabled: boolean) {
+    if (togglingKey) return
+    try {
+      setTogglingKey(integration)
+      const out = await setIntegrationEnabled(integration, enabled)
+      if (!out?.ok) {
+        toast({ title: out?.message || "Update failed", variant: "destructive" })
+        return
+      }
+      toast({ title: out?.message || (enabled ? "Enabled" : "Disabled") })
+      await refreshConnectionState()
+    } catch (e) {
+      toast({ title: errMessage(e, "Update failed"), variant: "destructive" })
+    } finally {
+      setTogglingKey(null)
     }
   }
 
@@ -699,43 +721,34 @@ export function Integrations({
         </>
       ) : (
         <>
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-4">
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
             {[
               {
-                label: "Active connections",
+                label: "Active",
                 value: connectedCount,
-                delta: "↑ all healthy",
+                delta: "currently enabled",
                 deltaClass: "text-[#198754]",
                 icon: CheckCircle,
                 iconClass: "text-[#198754]",
                 filterKey: "connected" as const,
               },
               {
-                label: "Configured integrations",
-                value: connectedIntegrations.length,
-                delta: "including disabled",
-                deltaClass: "text-[#5F6368]",
-                icon: Link2,
-                iconClass: "text-[#4F7FFF]",
-                filterKey: "all-status" as const,
-              },
-              {
-                label: "Pending",
-                value: connectedIntegrations.filter((r) => r.status === "pending").length,
-                delta: "awaiting setup",
-                deltaClass: "text-[#5F6368]",
-                icon: Clock,
-                iconClass: "text-[#F59E0B]",
-                filterKey: "pending" as const,
-              },
-              {
                 label: "Disabled",
-                value: connectedIntegrations.filter((r) => r.status === "disabled").length,
+                value: disabledCount,
                 delta: "credentials retained",
                 deltaClass: "text-[#5F6368]",
                 icon: XCircle,
                 iconClass: "text-[#6B7280]",
                 filterKey: "disabled" as const,
+              },
+              {
+                label: "Overall total configured",
+                value: configuredCount,
+                delta: "active and disabled",
+                deltaClass: "text-[#5F6368]",
+                icon: Link2,
+                iconClass: "text-[#4F7FFF]",
+                filterKey: "all-status" as const,
               },
             ].map((k) => {
               const Icon = k.icon
@@ -776,7 +789,7 @@ export function Integrations({
 
           <div className="min-w-0 space-y-4">
             <div className="flex flex-row items-center justify-between gap-3">
-              <h3 className="text-base font-semibold text-[#202124]">All active connections</h3>
+              <h3 className="text-base font-semibold text-[#202124]">All configured connections</h3>
               <Badge variant="outline" className="rounded-md border-[#E5E7EB] text-[#5F6368]">
                 {filteredConnectedIntegrations.length}
                 {filteredConnectedIntegrations.length !== connectedIntegrations.length
@@ -789,13 +802,14 @@ export function Integrations({
             <div className="relative z-0 min-w-0 overflow-hidden rounded-lg border border-[#E5E7EB] bg-white">
               <table className="w-full table-fixed border-collapse">
                 <colgroup>
-                  <col className="w-[18%]" />
-                  <col className="w-[13%]" />
-                  <col className="w-[14%]" />
                   <col className="w-[16%]" />
-                  <col className="w-[8%]" />
-                  <col className="w-[11%]" />
-                  <col className="w-[20%]" />
+                  <col className="w-[12%]" />
+                  <col className="w-[12%]" />
+                  <col className="w-[14%]" />
+                  <col className="w-[7%]" />
+                  <col className="w-[10%]" />
+                  <col className="w-[12%]" />
+                  <col className="w-[17%]" />
                 </colgroup>
                 <thead>
                   <tr className="bg-[#F3F4F6]">
@@ -805,6 +819,7 @@ export function Integrations({
                     {renderSortableHead("Last synced", "synced")}
                     {renderSortableHead("Records", "records")}
                     {renderSortableHead("Health", "health")}
+                    <th className={cn(tableHeadClass, "text-center")}>Enabled</th>
                     <th className={cn(tableHeadClass, "text-right")}>Actions</th>
                   </tr>
                 </thead>
@@ -812,6 +827,9 @@ export function Integrations({
                   {filteredConnectedIntegrations.length ? (
                     filteredConnectedIntegrations.map((r, rowIndex) => {
                       const zebraBg = rowIndex % 2 === 1 ? "bg-[#F9FAFB]" : "bg-white"
+                      const isEnabled = r.status === "connected"
+                      const isPending = r.status === "pending"
+                      const isBusy = togglingKey === r.key
                       return (
                         <tr
                           key={r.key}
@@ -851,6 +869,20 @@ export function Integrations({
                               {r.health}
                             </Badge>
                           </td>
+                          <td className={tableCellClass}>
+                            <div className="flex items-center justify-center gap-2">
+                              <span className="text-xs font-medium text-[#5F6368]">
+                                {isPending ? "Pending" : isEnabled ? "On" : "Off"}
+                              </span>
+                              <Switch
+                                checked={isEnabled}
+                                disabled={isPending || isBusy}
+                                onCheckedChange={(checked) => onToggleEnabled(r.key, checked)}
+                                aria-label={`${isEnabled ? "Disable" : "Enable"} ${r.name}`}
+                                className="data-[state=checked]:bg-green-600"
+                              />
+                            </div>
+                          </td>
                           <td className={cn(tableCellClass, "text-right")}>
                             <div className="flex flex-wrap justify-end gap-1.5">
                               <Button
@@ -878,7 +910,7 @@ export function Integrations({
                   ) : (
                     <tr>
                       <td
-                        colSpan={7}
+                        colSpan={8}
                         className="border-b border-[#E5E7EB] px-4 py-8 text-center text-sm text-[#5F6368]"
                       >
                         {connectedIntegrations.length === 0

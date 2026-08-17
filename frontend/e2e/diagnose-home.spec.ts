@@ -170,7 +170,7 @@ test.describe("Home Diagnose", () => {
     await page.locator("#domainUrl").fill("https://example.com")
     await page.getByRole("button", { name: /^Diagnose$/i }).click()
 
-    await expect(page.getByText("Configure audit")).toBeVisible({
+    await expect(page.getByText(/^Diagnosing /)).toBeVisible({
       timeout: 30_000,
     })
   })
@@ -230,6 +230,6 @@ test.describe("Home Diagnose", () => {
       })
     ).toBeVisible({ timeout: 10_000 })
     await expect(page.getByRole("button", { name: /^Diagnose$/i })).toBeVisible()
-    await expect(page.getByText("Configure audit")).toHaveCount(0)
+    await expect(page.getByText(/^Diagnosing /)).toHaveCount(0)
   })
 })

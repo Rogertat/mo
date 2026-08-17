@@ -706,11 +706,10 @@ export function AuditDepthDialog({
         />
       ) : (
         <div className="space-y-1 text-left">
-          <h2 className="text-xl font-bold tracking-tight text-[#202124] sm:text-2xl">
-            Configure audit
-          </h2>
           {diagnosingDomain ? (
-            <p className="text-sm text-[#6B7280]">Diagnosing {diagnosingDomain}</p>
+            <h2 className="text-xl font-bold tracking-tight text-[#202124] sm:text-2xl">
+              Diagnosing {diagnosingDomain}
+            </h2>
           ) : null}
           <p className="text-xs text-[#6B7280]">
             Step {step} of {totalSteps} —{" "}
@@ -781,9 +780,9 @@ export function AuditDepthDialog({
             {selectedScanType === SCAN_TYPE_PAGE ? (
               <div className="space-y-4 text-left">
                 <div>
-                  <p className="text-base font-semibold text-[#202124]">Pages to include</p>
+                  <p className="text-base font-semibold text-[#202124]">Which pages should we open?</p>
                   <p className="mt-0.5 text-sm text-[#6B7280]">
-                    Choose which pages you want to audit.
+                    Page Scan only checks the URLs you pick. Choose the pages that matter for your reports.
                   </p>
                 </div>
                 <RadioGroup
@@ -806,9 +805,10 @@ export function AuditDepthDialog({
                       className="mt-0.5 h-4 w-4 border-gray-300 text-[#198754]"
                     />
                     <div className="min-w-0 text-left">
-                      <div className="text-sm font-semibold text-[#202124]">Current page</div>
+                      <div className="text-sm font-semibold text-[#202124]">This URL only</div>
                       <p className="mt-0.5 text-xs leading-relaxed text-[#6B7280]">
-                        Audit only the current entry URL
+                        Inspect tracking only on {diagnosingDomain ?? "this page"} — the page you just
+                        entered.
                       </p>
                     </div>
                   </label>
@@ -828,10 +828,10 @@ export function AuditDepthDialog({
                     />
                     <div className="min-w-0 text-left">
                       <div className="text-sm font-semibold text-[#202124]">
-                        Select pages (up to {pageUrlLimit})
+                        Add up to {pageUrlLimit} URLs
                       </div>
                       <p className="mt-0.5 text-xs leading-relaxed text-[#6B7280]">
-                        Enter URLs to include for the Page Scan
+                        Paste key pages (checkout, thank-you, login) so we can prove tracking there.
                       </p>
                     </div>
                   </label>
@@ -849,7 +849,7 @@ export function AuditDepthDialog({
                   />
                 ) : (
                   <div className="rounded-md border border-[#BFDBFE] bg-[#EFF6FF] px-3.5 py-2.5 text-xs text-[#1E40AF]">
-                    Page Scan checks selected pages only. It does not crawl the rest of the site.
+                    We will not crawl the rest of the site.
                   </div>
                 )}
               </div>
@@ -865,9 +865,13 @@ export function AuditDepthDialog({
             {selectedScanType === SCAN_TYPE_DEEP ? (
               <div className="space-y-4 text-left">
                 <div>
-                  <p className="text-base font-semibold text-[#202124]">Interaction catalog</p>
+                  <p className="text-base font-semibold text-[#202124]">
+                    What should Deep Scan check on the site?
+                  </p>
                   <p className="mt-0.5 text-sm text-[#6B7280]">
-                    Choose which interactions to include for Deep Scan.
+                    We&apos;ll open known pages and try user actions (clicks, forms, journeys). Use
+                    your standard list to start fast, or limit to business-priority tiers so the
+                    scan spends time on what matters most.
                   </p>
                 </div>
                 <RadioGroup
@@ -894,9 +898,10 @@ export function AuditDepthDialog({
                       className="mt-0.5 h-4 w-4 border-gray-300 text-[#198754]"
                     />
                     <div className="min-w-0 text-left">
-                      <div className="text-sm font-semibold text-[#202124]">Default audit</div>
+                      <div className="text-sm font-semibold text-[#202124]">Standard list</div>
                       <p className="mt-0.5 text-xs leading-relaxed text-[#6B7280]">
-                        Use all enabled Default interactions from Settings
+                        Check every interaction already enabled in Settings. Best if you want the
+                        usual full inspect and don&apos;t want to pick items now.
                       </p>
                     </div>
                   </label>
@@ -933,9 +938,13 @@ export function AuditDepthDialog({
                     />
                     <div className="min-w-0 flex-1 space-y-3">
                       <div>
-                        <div className="text-sm font-semibold text-[#202124]">Tier-based audit</div>
+                        <div className="text-sm font-semibold text-[#202124]">
+                          By business priority
+                        </div>
                         <p className="mt-0.5 text-xs leading-relaxed text-[#6B7280]">
-                          Pick one or more tiers and the interactions in each
+                          Check only the tiers you pick: T1 critical, T2 important, T3 lower. Use
+                          this to focus the scan — and later, the findings — on what hurts the
+                          business most.
                         </p>
                       </div>
                       {scopeMode === "tier" ? (
@@ -975,7 +984,8 @@ export function AuditDepthDialog({
                   )
                 ) : null}
                 <div className="rounded-md border border-[#BFDBFE] bg-[#EFF6FF] px-3.5 py-2.5 text-xs text-[#1E40AF]">
-                  Deep Scan includes interactions from the selected catalog automatically.
+                  These actions are included in Deep Scan automatically. You won&apos;t get a
+                  separate interactions step. Continue to start.
                 </div>
                 <p className="text-xs text-[#6B7280]">
                   {scopeLoading
@@ -991,9 +1001,13 @@ export function AuditDepthDialog({
           <div className="space-y-5 text-left">
             <div className="space-y-3">
               <div>
-                <p className="text-base font-semibold text-[#202124]">Interaction catalog</p>
+                <p className="text-base font-semibold text-[#202124]">
+                  What should Page Scan check on the site?
+                </p>
                 <p className="mt-0.5 text-sm text-[#6B7280]">
-                  Choose which interactions to validate.
+                  We&apos;ll open known pages and try user actions (clicks, forms, journeys). Use
+                  your standard list to start fast, or limit to business-priority tiers so the
+                  scan spends time on what matters most.
                 </p>
               </div>
               <RadioGroup
@@ -1020,9 +1034,10 @@ export function AuditDepthDialog({
                     className="mt-0.5 h-4 w-4 border-gray-300 text-[#198754]"
                   />
                   <div className="min-w-0">
-                    <div className="text-sm font-semibold text-[#202124]">Default audit</div>
+                    <div className="text-sm font-semibold text-[#202124]">Standard list</div>
                     <p className="mt-0.5 text-xs leading-relaxed text-[#6B7280]">
-                      Choose from enabled Default interactions.
+                      Check every interaction already enabled in Settings. Best if you want the
+                      usual full inspect and don&apos;t want to pick items now.
                     </p>
                   </div>
                 </label>
@@ -1059,9 +1074,13 @@ export function AuditDepthDialog({
                   />
                   <div className="min-w-0 flex-1 space-y-3">
                     <div>
-                      <div className="text-sm font-semibold text-[#202124]">Tier-based audit</div>
+                      <div className="text-sm font-semibold text-[#202124]">
+                        By business priority
+                      </div>
                       <p className="mt-0.5 text-xs leading-relaxed text-[#6B7280]">
-                        Select multiple tiers and pick interactions in each.
+                        Check only the tiers you pick: T1 critical, T2 important, T3 lower. Use
+                        this to focus the scan — and later, the findings — on what hurts the
+                        business most.
                       </p>
                     </div>
                     {scopeMode === "tier" ? (
@@ -1240,6 +1259,20 @@ export function AuditDepthDialog({
         showSkip={step === 1}
         showBack={step > 1 && !isInteractionLastStep}
         isLastStep={step >= totalSteps && !isInteractionLastStep}
+        continueLabel={
+          step === 1
+            ? "Continue to scan depth"
+            : step === 2 && selectedScanType === SCAN_TYPE_PAGE
+              ? "Continue to interactions"
+              : "Continue"
+        }
+        confirmLabel={
+          selectedScanType === SCAN_TYPE_TAG
+            ? "Start Tag Scan"
+            : selectedScanType === SCAN_TYPE_DEEP
+              ? "Start Deep Scan"
+              : "Start audit"
+        }
         continueDisabled={!canAdvanceFromStep(step)}
         confirmDisabled={confirmDisabled || !canAdvanceFromStep(step)}
         isLoading={isSubmitting}

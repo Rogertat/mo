@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useEffect, useMemo, useRef } from "react"
+import { useState, useEffect, useMemo, useRef, type ReactNode } from "react"
 import { useSearchParams } from "react-router-dom"
 import { Badge } from "@/components/ui/badge"
 import { ArrowLeft, CheckCircle, Loader2, Square, Gauge } from "lucide-react"
@@ -313,6 +313,45 @@ function pageLedgerStatusBadgeClass(status: string): string {
 import { formatRegionalTime } from "@/lib/regional-time"
 import { useRegionalTime } from "@/context/regional-time-context"
 
+function ProgressMetricCard({
+  label,
+  value,
+  hint,
+  valueClassName,
+  cardClassName,
+  children,
+}: Readonly<{
+  label: string
+  value?: number
+  hint?: string
+  valueClassName?: string
+  cardClassName?: string
+  children?: ReactNode
+}>) {
+  return (
+    <div
+      className={cn(
+        "min-h-[108px] rounded-xl border px-4 py-4 shadow-sm sm:min-h-[116px] sm:px-5 sm:py-5",
+        cardClassName
+      )}
+    >
+      <p className="text-xs font-medium leading-snug text-[#5F6368]">{label}</p>
+      {value != null ? (
+        <p
+          className={cn(
+            "mt-3 text-2xl font-semibold tabular-nums leading-none tracking-tight",
+            valueClassName
+          )}
+        >
+          {value}
+        </p>
+      ) : null}
+      {hint ? <p className="mt-1.5 text-xs leading-snug text-[#5F6368]">{hint}</p> : null}
+      {children}
+    </div>
+  )
+}
+
 function AuditPageProgressGrid({
   totalPlannedPages,
   plannedTotalResolved,
@@ -331,47 +370,42 @@ function AuditPageProgressGrid({
   return (
     <div
       className={cn(
-        "grid grid-cols-3 gap-4 text-left sm:gap-6",
+        "grid grid-cols-1 gap-3 text-left sm:grid-cols-3 sm:gap-4",
         isCancelled && "opacity-60"
       )}
       aria-label="Audit page progress"
     >
-      <div>
-        <p className="text-xs font-medium text-[#5F6368]">{INSPECT_PROGRESS_COPY.pagesMetric}</p>
-        {plannedTotalResolved ? (
-          <>
-            <p className="mt-1 text-xl font-semibold tabular-nums leading-none text-[#202124]">
-              {Math.max(1, totalPlannedPages)}
-            </p>
-            <p className="mt-1 text-xs text-[#5F6368]">
-              {pageCountPhrase(Math.max(1, totalPlannedPages))}
-            </p>
-          </>
-        ) : null}
+      <ProgressMetricCard
+        label={INSPECT_PROGRESS_COPY.pagesMetric}
+        value={plannedTotalResolved ? Math.max(1, totalPlannedPages) : undefined}
+        hint={plannedTotalResolved ? pageCountPhrase(Math.max(1, totalPlannedPages)) : undefined}
+        valueClassName="text-[#202124]"
+        cardClassName="border-[#E8EAED] bg-[#F8F9FA]"
+      >
         {isCancelled && !plannedTotalResolved ? (
-          <p className="mt-1 text-xs text-[#5F6368]">{INSPECT_PROGRESS_COPY.countingPages}</p>
+          <p className="mt-3 text-xs text-[#5F6368]">{INSPECT_PROGRESS_COPY.countingPages}</p>
         ) : null}
         {!isCancelled && !plannedTotalResolved ? (
-          <p className="mt-1 flex items-center gap-1 text-xs text-[#5F6368]">
-            <Loader2 className="h-3 w-3 shrink-0 animate-spin text-gray-400" aria-hidden />
+          <p className="mt-3 flex items-center gap-1.5 text-xs text-[#5F6368]">
+            <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-gray-400" aria-hidden />
             <span>{INSPECT_PROGRESS_COPY.countingPages}</span>
           </p>
         ) : null}
-      </div>
-      <div>
-        <p className="text-xs font-medium text-[#5F6368]">{INSPECT_PROGRESS_COPY.checkingNow}</p>
-        <p className="mt-1 text-xl font-semibold tabular-nums leading-none text-blue-600">
-          {inProgressPages}
-        </p>
-        <p className="mt-1 text-xs text-[#5F6368]">{pageCountPhrase(inProgressPages)}</p>
-      </div>
-      <div>
-        <p className="text-xs font-medium text-[#5F6368]">{INSPECT_PROGRESS_COPY.doneMetric}</p>
-        <p className="mt-1 text-xl font-semibold tabular-nums leading-none text-emerald-600">
-          {completedPages}
-        </p>
-        <p className="mt-1 text-xs text-[#5F6368]">{pageCountPhrase(completedPages)}</p>
-      </div>
+      </ProgressMetricCard>
+      <ProgressMetricCard
+        label={INSPECT_PROGRESS_COPY.checkingNow}
+        value={inProgressPages}
+        hint={pageCountPhrase(inProgressPages)}
+        valueClassName="text-blue-600"
+        cardClassName="border-blue-100 bg-blue-50/70"
+      />
+      <ProgressMetricCard
+        label={INSPECT_PROGRESS_COPY.doneMetric}
+        value={completedPages}
+        hint={pageCountPhrase(completedPages)}
+        valueClassName="text-emerald-600"
+        cardClassName="border-emerald-100 bg-emerald-50/70"
+      />
     </div>
   )
 }
@@ -1728,13 +1762,6 @@ export function AuditLoading({
               )}
             </div>
           )}
-          {!isCancelled ? (
-            <ul className="mt-2 space-y-1 text-left text-xs leading-relaxed text-[#6B7280]">
-              <li>{INSPECT_PROGRESS_COPY.waitHelp}</li>
-              <li>{INSPECT_PROGRESS_COPY.liveHelp}</li>
-              <li>{INSPECT_PROGRESS_COPY.stopHelp}</li>
-            </ul>
-          ) : null}
         </div>
 
         {pageLedger && pageLedger.page_count > 0 ? (

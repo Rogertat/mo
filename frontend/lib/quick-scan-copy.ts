@@ -8,7 +8,7 @@ export const QUICK_SCAN_COPY = {
   pageLoaded: "Site's open. Looking for the analytics stack on this page.",
   cookieTags: "Cookie prompt's in the way — clearing it so tags can load.",
   platformCheck:
-    "Checking GTM, Adobe Launch, and AEP. This tells us what we can inspect.",
+    "Checking analytics platforms. This tells us what we can inspect.",
   done: "Stack found. Next you'll choose how deep to inspect tracking.",
   noSupportedPlatform:
     "No supported platform on this URL yet. Add analytics, then run this again.",

@@ -13,6 +13,8 @@ type AuditConfigWizardFooterProps = {
   readonly confirmDisabled?: boolean
   readonly isLoading?: boolean
   readonly loadingLabel?: string
+  readonly continueLabel?: string
+  readonly confirmLabel?: string
   readonly onSkip?: () => void
   readonly onBack?: () => void
   readonly onContinue?: () => void
@@ -30,6 +32,8 @@ export function AuditConfigWizardFooter({
   confirmDisabled = false,
   isLoading = false,
   loadingLabel = "Working…",
+  continueLabel = "Continue",
+  confirmLabel = "Start audit",
   onSkip,
   onBack,
   onContinue,
@@ -85,7 +89,7 @@ export function AuditConfigWizardFooter({
               </>
             ) : (
               <>
-                Continue
+                {continueLabel}
                 <ArrowRight className="h-4 w-4" />
               </>
             )}
@@ -144,7 +148,7 @@ export function AuditConfigWizardFooter({
             </>
           ) : (
             <>
-              Start audit
+              {confirmLabel}
               <ArrowRight className="h-4 w-4" />
             </>
           )}
@@ -164,7 +168,7 @@ export function AuditConfigWizardFooter({
             </>
           ) : (
             <>
-              Continue
+              {continueLabel}
               <ArrowRight className="h-4 w-4" />
             </>
           )}

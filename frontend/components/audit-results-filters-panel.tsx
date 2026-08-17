@@ -30,6 +30,8 @@ import {
   type AuditResultsRowFilters,
 } from "@/lib/audit-results-filters"
 import { ENV_CLASSIFY_LABEL } from "@/lib/audit-heal-channel"
+import { AUDIT_TIER_MARKERS, type AuditTierMarkerKey } from "@/lib/audit-tier-marker"
+import { InteractionTierMarker } from "@/components/interaction-tier-marker"
 import { Calendar, ChevronDown, Filter, Search, X } from "lucide-react"
 
 type AuditResultsFiltersPanelProps = Readonly<{
@@ -79,6 +81,7 @@ type AuditResultsFiltersPanelProps = Readonly<{
   rollBackActionsLabel?: string
   autoHealAllLabel?: string
   rollBackAllLabel?: string
+  showTierFilter?: boolean
 }>
 
 const HEAL_STATUS_OPTIONS = [
@@ -132,6 +135,15 @@ function getInteractionTypeFilterLabel(selected: string[]): string {
   return `${selected.length} interaction types`
 }
 
+function getTierFilterLabel(selected: AuditTierMarkerKey[]): string {
+  if (selected.length === 0) return "All tiers"
+  if (selected.length === 1) {
+    const marker = AUDIT_TIER_MARKERS.find((item) => item.key === selected[0])
+    return marker?.label ?? selected[0]
+  }
+  return `${selected.length} tiers`
+}
+
 export function AuditResultsFiltersPanel({
   filters,
   onChange,
@@ -174,6 +186,7 @@ export function AuditResultsFiltersPanel({
   rollBackActionsLabel = "Roll Back",
   autoHealAllLabel = "Auto Heal All",
   rollBackAllLabel = "Roll Back All",
+  showTierFilter = false,
 }: AuditResultsFiltersPanelProps) {
   useRegionalTime()
   const active = isRowFiltersActive(filters)
@@ -532,6 +545,67 @@ export function AuditResultsFiltersPanel({
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
+
+        {showTierFilter ? (
+          <div className="space-y-1">
+            <label className="text-xs font-medium text-gray-900">Tier</label>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="h-9 w-full justify-between bg-white px-3 text-sm font-normal text-gray-700"
+                  title={
+                    (filters.tiers ?? []).length > 0
+                      ? (filters.tiers ?? [])
+                          .map(
+                            (key) =>
+                              AUDIT_TIER_MARKERS.find((marker) => marker.key === key)?.label ??
+                              key
+                          )
+                          .join(", ")
+                      : "All tiers"
+                  }
+                >
+                  <span
+                    className={`min-w-0 flex-1 truncate text-left ${
+                      (filters.tiers ?? []).length > 0 ? "text-gray-900" : "text-gray-500"
+                    }`}
+                  >
+                    {getTierFilterLabel(filters.tiers ?? [])}
+                  </span>
+                  <ChevronDown className="h-4 w-4 shrink-0 opacity-50" aria-hidden />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent
+                align="start"
+                className="max-h-64 w-[var(--radix-dropdown-menu-trigger-width)] overflow-y-auto"
+              >
+                {AUDIT_TIER_MARKERS.map((marker) => (
+                  <DropdownMenuCheckboxItem
+                    key={marker.key}
+                    checked={(filters.tiers ?? []).includes(marker.key)}
+                    onCheckedChange={(checked) => {
+                      const current = filters.tiers ?? []
+                      const next = checked
+                        ? [...current, marker.key]
+                        : current.filter((value) => value !== marker.key)
+                      update({ tiers: next })
+                    }}
+                    onSelect={(event) => event.preventDefault()}
+                  >
+                    <span className="flex items-center gap-2">
+                      <InteractionTierMarker marker={marker} />
+                      <span>
+                        {marker.key === "not_applicable" ? "Non relevant" : marker.label}
+                      </span>
+                    </span>
+                  </DropdownMenuCheckboxItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
+        ) : null}
 
         <div className="min-w-0 space-y-1">
           <label className="text-xs font-medium text-gray-900">Date range</label>

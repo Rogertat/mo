@@ -42,18 +42,16 @@ describe("scan-types", () => {
       duration: "~1–5 mins",
       description:
         "Use this to check whether the live container is set up correctly — tags, rules, and metadata.",
-      learnHint: "You'll learn: if the setup looks right.",
-      nextHint: "Next: you can start from here. No interaction pick.",
     })
     expect(byValue[SCAN_TYPE_PAGE]).toMatchObject({
       duration: "~2–8 mins",
-      learnHint: "You'll learn: what's missing, wrong, or unused on 1–5 pages.",
-      nextHint: "Next: choose those pages below, then which interactions to check.",
+      description:
+        "Use this to prove tracking on a few pages you care about. We'll open those URLs and check what actually fires.",
     })
     expect(byValue[SCAN_TYPE_DEEP]).toMatchObject({
       duration: "~30–60+ mins",
-      learnHint: "You'll learn: site-wide gaps, not just one URL.",
-      nextHint: "Allow extra time. Interactions are included by default.",
+      description:
+        "Use this for a full-site picture. We'll walk the known pages and check tracking, including clicks, forms, and journeys.",
     })
   })
 })

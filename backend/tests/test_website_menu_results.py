@@ -254,6 +254,32 @@ def test_labels_endpoint_returns_names_and_diagnostic_boxes():
     assert boxes["unutilized"] == 1
     assert boxes["overview"] == 6
     assert boxes["total_issues_found"] == 4  # WARN + FAIL + ORPHAN
+    assert boxes["issues_by_tier"] == {"tier_1": 0, "tier_2": 0, "tier_3": 0}
+
+
+def test_diagnostic_boxes_count_issues_by_tier():
+    from core.audit.website_menu_results import build_diagnostic_boxes
+
+    audit = SimpleNamespace(
+        url="https://www.xerago.ai/",
+        health_score=7,
+        overall_status="COMPLETED",
+        created_date=None,
+        evidence_summary={"total_pages_scanned": 1},
+        technical_details={
+            "interaction_scope_mode": "tier",
+            "interaction_scope_tier_keys": ["tier_1", "tier_2", "tier_3"],
+            "interaction_scope_by_tier": {
+                "tier_1": ["page_view", "signup"],
+                "tier_2": ["form", "cta"],
+                "tier_3": ["card_click"],
+            },
+        },
+        performance_metrics={},
+    )
+    boxes = build_diagnostic_boxes(audit=audit, scenarios=_sample_scenarios())
+    assert boxes["total_issues_found"] == 4
+    assert boxes["issues_by_tier"] == {"tier_1": 1, "tier_2": 1, "tier_3": 1}
 
 
 def test_diagnostic_boxes_include_audit_duration():

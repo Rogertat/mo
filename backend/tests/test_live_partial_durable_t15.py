@@ -120,7 +120,7 @@ def test_scan_page_task_calls_persist_one_url_live(monkeypatch):
     monkeypatch.setattr(
         audit_tasks,
         "execute_page_collection",
-        lambda url, platforms=None, interaction_scope=None: {
+        lambda url, platforms=None, interaction_scope=None, audit_logger=None, on_progress=None, **_kwargs: {
             "ok": True,
             "mode": "stub_no_browser",
             "url": url,

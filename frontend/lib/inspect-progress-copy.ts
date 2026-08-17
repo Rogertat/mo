@@ -22,11 +22,6 @@ export const INSPECT_PROGRESS_COPY = {
   stopBody:
     "We'll stop checking pages. Progress so far is discarded, and you can start again from the site URL.",
   keepRunning: "Keep running",
-  waitHelp: "Wait — we'll move to findings when this finishes.",
-  liveHelp:
-    "See live findings — open partial results as pages complete. Safe; the inspect keeps running.",
-  stopHelp:
-    "Stop — use only if you picked the wrong platform, pages, or scan depth.",
   logTitle: "What's happening",
   logEmpty: "Starting the inspect log…",
   completeChip: "Inspect complete",
