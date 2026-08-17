@@ -41,7 +41,7 @@ export function SmartScanStep({ projectId, url, onComplete, onCancelled }: Smart
   const [scanProgress, setScanProgress] = useState(0)
   const [isScanning, setIsScanning] = useState(true)
   const [isStopping, setIsStopping] = useState(false)
-  const [currentActivity, setCurrentActivity] = useState(QUICK_SCAN_COPY.scanStart)
+  const [currentActivity, setCurrentActivity] = useState<string>(QUICK_SCAN_COPY.scanStart)
   const [tasks, setTasks] = useState<Task[]>(INITIAL_TASKS)
   
   const pollingIntervalRef = useRef<NodeJS.Timeout | null>(null)
