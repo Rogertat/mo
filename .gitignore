@@ -140,6 +140,6 @@ true-measure_live_evidence.md
 backend/celerybeat-schedule.dat
 backend/celerybeat-schedule.dat/*
 backend/projects.db
-docker-compose.yml
-.env/*
+*.env
+
 
