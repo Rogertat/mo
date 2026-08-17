@@ -952,6 +952,12 @@ async def wait_for_expected_beacon(
             miss_timeout_s = float(env_audit_cdp_beacon_miss_seconds())
         except Exception:
             miss_timeout_s = 0.0
+    try:
+        from core.audit.cdp_slice.fast_probes import effective_miss_s
+
+        miss_timeout_s = effective_miss_s(float(miss_timeout_s or 0.0))
+    except Exception:
+        pass
     full_timeout = max(0.2, float(timeout_s))
     deadline = time.time() + full_timeout
     miss_deadline: Optional[float] = None

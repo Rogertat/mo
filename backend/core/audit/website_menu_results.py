@@ -1010,11 +1010,27 @@ def _interaction_type_label(row: Dict[str, Any]) -> str:
 
 
 def _metadata_display(row: Dict[str, Any]) -> str:
+    """CTA element text for the Metadata column; page URL only for page-load."""
     meta = row.get("element_metadata") if isinstance(row.get("element_metadata"), dict) else {}
-    for key in ("metadata_summary", "metadata", "section_label", "page_url"):
-        value = meta.get(key)
-        if value is not None and str(value).strip():
-            return str(value).strip()
+    for key in (
+        "control_label",
+        "cta_label",
+        "text",
+        "inner_text",
+        "display_label",
+        "interaction_label",
+        "metadata_summary",
+        "metadata",
+        "section_label",
+    ):
+        text = _nonempty_text(meta.get(key))
+        if text and not _looks_like_url(text):
+            return text
+    filter_key = str(row.get("interaction_filter_key") or "").strip().lower()
+    if filter_key in ("page_load", "page_view"):
+        page_url = _nonempty_text(meta.get("page_url"))
+        if page_url:
+            return page_url
     return "Not Applicable"
 
 

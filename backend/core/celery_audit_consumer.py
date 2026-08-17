@@ -126,6 +126,21 @@ def _page_load_wait_s() -> float:
     return _env_float("AUDIT_RUN_AUDIT_PAGE_LOAD_WAIT_S", 6.0, minimum=0.5)
 
 
+def _page_parallel_cap() -> int:
+    """1 = sequential (flag off). >1 = in-flight Chromium cap for run_multi."""
+    try:
+        from core.audit.cdp_slice.page_parallel import (
+            page_parallel_enabled,
+            page_parallel_n,
+        )
+
+        if not page_parallel_enabled():
+            return 1
+        return max(1, int(page_parallel_n()))
+    except Exception:
+        return 1
+
+
 def _progress_every() -> int:
     # Persist interaction progress every N keys (always log; always flush milestones).
     return _env_int("AUDIT_RUN_AUDIT_PROGRESS_EVERY", 5, minimum=1)
@@ -750,6 +765,12 @@ async def _wait_for_tracking(
     """
     wait = _beacon_wait_s() if wait_s is None else float(wait_s)
     miss = _beacon_miss_s() if miss_s is None else float(miss_s)
+    try:
+        from core.audit.cdp_slice.fast_probes import effective_miss_s
+
+        miss = effective_miss_s(miss)
+    except Exception:
+        pass
     wait = max(0.05, wait)
     miss = max(0.05, miss)
     loop = asyncio.get_running_loop()
@@ -791,7 +812,7 @@ async def _is_visible(tab, el) -> bool:
     return (right - left) > 0 and (bottom - top) > 0
 
 
-async def pick(tab, selector):
+async def _pick_nodes(tab, selector):
     try:
         nodes = await tab.query_selector_all(selector)
     except Exception as exc:
@@ -801,6 +822,28 @@ async def pick(tab, selector):
         if await _is_visible(tab, el):
             return el
     return None
+
+
+async def pick(tab, selector):
+    bound = False
+    timeout_s = 8.0
+    try:
+        from core.audit.cdp_slice.stay_on_page import pick_timeout_s, stay_on_page_enabled
+
+        bound = bool(stay_on_page_enabled())
+        timeout_s = float(pick_timeout_s())
+    except Exception:
+        bound = False
+    if bound:
+        from core.audit.cdp_slice.waits import bounded
+
+        return await bounded(
+            _pick_nodes(tab, selector),
+            timeout_s,
+            label="pick",
+            on_timeout="none",
+        )
+    return await _pick_nodes(tab, selector)
 
 
 def _is_page_level_spec(spec) -> bool:
@@ -904,6 +947,20 @@ async def act(tab, spec) -> Dict[str, Any]:
                 return {"exercised": False, "reason": "no_control"}
             ok = await cdp_runtime.form_engage(tab, selector)
             return {"exercised": bool(ok), "reason": "ok" if ok else "no_control"}
+        stay = False
+        try:
+            from core.audit.cdp_slice.stay_on_page import stay_on_page_enabled
+
+            stay = bool(stay_on_page_enabled())
+        except Exception:
+            stay = False
+        if stay and action not in {"hover", "fill"}:
+            from core.audit.cdp_slice.stay_on_page import click_staying_on_page
+
+            if not selector:
+                return {"exercised": False, "reason": "no_control"}
+            ok = await click_staying_on_page(tab, selector)
+            return {"exercised": bool(ok), "reason": "click" if ok else "no_control"}
         el = await pick(tab, selector)
         if el is None:
             return {"exercised": False, "reason": "no_control"}
@@ -952,7 +1009,7 @@ async def _detect_block_from_tab(tab: Any) -> Any:
         return BlockResult(False)
 
 
-async def _restore_url(tab: Any, url: str) -> None:
+async def _restore_url_unbounded(tab: Any, url: str) -> None:
     try:
         from core.audit.cdp_slice.runtime import restore_url_if_needed
 
@@ -965,6 +1022,32 @@ async def _restore_url(tab: Any, url: str) -> None:
                 await asyncio.sleep(0.8)
         except Exception:
             pass
+
+
+async def _restore_url(tab: Any, url: str) -> None:
+    bound = False
+    timeout_s = 8.0
+    try:
+        from core.audit.cdp_slice.stay_on_page import (
+            restore_timeout_s,
+            stay_on_page_enabled,
+        )
+
+        bound = bool(stay_on_page_enabled())
+        timeout_s = float(restore_timeout_s())
+    except Exception:
+        bound = False
+    if bound:
+        from core.audit.cdp_slice.waits import bounded
+
+        await bounded(
+            _restore_url_unbounded(tab, url),
+            timeout_s,
+            label="restore_url",
+            on_timeout="none",
+        )
+        return
+    await _restore_url_unbounded(tab, url)
 
 
 async def _start_chromium(headless: bool) -> Any:
@@ -1049,6 +1132,13 @@ async def visit_page(
         total_urls=total_urls,
         audit_type=platform_id,
     )
+    stay_on_page = False
+    try:
+        from core.audit.cdp_slice.stay_on_page import stay_on_page_enabled
+
+        stay_on_page = bool(stay_on_page_enabled())
+    except Exception:
+        stay_on_page = False
     _append_move(
         audit_id,
         "page_visit_start",
@@ -1061,6 +1151,7 @@ async def visit_page(
         beacon_wait_s=_beacon_wait_s(),
         beacon_miss_s=_beacon_miss_s(),
         page_load_wait_s=_page_load_wait_s(),
+        stay_on_page=stay_on_page,
     )
     _append_move(audit_id, "chromium_launch_start", url=url, headless=headless)
     browser = await _start_chromium(headless)
@@ -1092,6 +1183,12 @@ async def visit_page(
     try:
         _append_move(audit_id, "chromium_launch_ok", url=url, headless=headless)
         tab = await browser.get("about:blank")
+        try:
+            from core.audit.cdp_slice.stay_on_page import bind_diagnose_tab
+
+            tab = bind_diagnose_tab(tab)
+        except Exception:
+            pass
         await tab.send(cdp.network.enable())
         tab.add_handler(cdp.network.RequestWillBeSent, on_request)
         try:
@@ -1263,9 +1360,19 @@ async def visit_page(
                             hits = page_load_hits or []
                     else:
                         if not _is_page_level_spec(spec):
-                            sibling_controls = await _snapshot_shared_tag_controls(
-                                tab, str(getattr(spec, "selector", "") or "")
-                            )
+                            skip_sibs = False
+                            try:
+                                from core.audit.cdp_slice.fast_probes import (
+                                    skip_sibling_rows,
+                                )
+
+                                skip_sibs = bool(skip_sibling_rows())
+                            except Exception:
+                                skip_sibs = False
+                            if not skip_sibs:
+                                sibling_controls = await _snapshot_shared_tag_controls(
+                                    tab, str(getattr(spec, "selector", "") or "")
+                                )
                         for probe_control in _plan_shared_tag_probes(
                             spec, sibling_controls
                         ):
@@ -1452,80 +1559,95 @@ async def visit_page(
                         window=window_log,
                     )
                     if probe_control and sibling_controls:
+                        skip_sibs = False
+                        try:
+                            from core.audit.cdp_slice.fast_probes import (
+                                skip_inherited_sibling_rows,
+                                skip_sibling_rows,
+                            )
+
+                            skip_sibs = bool(
+                                skip_inherited_sibling_rows() or skip_sibling_rows()
+                            )
+                        except Exception:
+                            skip_sibs = False
                         family = share_family(probe_control)
                         probed_families.add(family)
-                        sibs = siblings_in_family(
-                            sibling_controls,
-                            family=family,
-                            probed_selector=str(probe_control.get("selector") or ""),
-                        )
-                        inherit_status = "PASS" if status == "PASS" else "INFO"
-                        for sib in sibs:
-                            n += 1
-                            if inherit_status == "PASS":
-                                passed += 1
-                                sib_details = inherited_pass_details(
-                                    key_label=str(spec.label or key),
-                                    probed_label=probe_label,
-                                    family=family,
-                                    count=len(sibs) + 1,
-                                )
-                            else:
-                                sib_details = inherited_info_details(
-                                    probed_label=probe_label,
-                                    family=family,
-                                    probe_status=status,
-                                )
-                            sib_id = f"scenario_{scenario_offset + n}"
-                            sib_label = str(sib.get("text") or spec.label)
-                            sib_meta = inherited_metadata(
-                                {
-                                    "selector": sib.get("selector"),
-                                    "control_label": sib_label,
-                                    "tag": sib.get("tag"),
-                                    "class_name": sib.get("class_name"),
-                                    "prefer_kind": prefer,
-                                },
+                        if not skip_sibs:
+                            sibs = siblings_in_family(
+                                sibling_controls,
                                 family=family,
-                                probed_label=probe_label,
-                                sibling_labels=[
-                                    str(item.get("text") or "") for item in sibs
-                                ],
-                                sibling_count=len(sibs) + 1,
+                                probed_selector=str(
+                                    probe_control.get("selector") or ""
+                                ),
                             )
-                            db.add(
-                                AnalyticsPresenceScenarioDB(
-                                    audit_id=audit_id,
-                                    scenario_id=sib_id,
-                                    scenario_title=f"{spec.label} - {sib_label}",
-                                    status=inherit_status,
-                                    source_url=url,
-                                    interaction_filter_key=key,
-                                    evidence=evidence_urls[:3]
-                                    if inherit_status == "PASS"
-                                    else [],
-                                    details=sib_details,
-                                    element_metadata=sib_meta,
+                            inherit_status = "PASS" if status == "PASS" else "INFO"
+                            for sib in sibs:
+                                n += 1
+                                if inherit_status == "PASS":
+                                    passed += 1
+                                    sib_details = inherited_pass_details(
+                                        key_label=str(spec.label or key),
+                                        probed_label=probe_label,
+                                        family=family,
+                                        count=len(sibs) + 1,
+                                    )
+                                else:
+                                    sib_details = inherited_info_details(
+                                        probed_label=probe_label,
+                                        family=family,
+                                        probe_status=status,
+                                    )
+                                sib_id = f"scenario_{scenario_offset + n}"
+                                sib_label = str(sib.get("text") or spec.label)
+                                sib_meta = inherited_metadata(
+                                    {
+                                        "selector": sib.get("selector"),
+                                        "control_label": sib_label,
+                                        "tag": sib.get("tag"),
+                                        "class_name": sib.get("class_name"),
+                                        "prefer_kind": prefer,
+                                    },
+                                    family=family,
+                                    probed_label=probe_label,
+                                    sibling_labels=[
+                                        str(item.get("text") or "") for item in sibs
+                                    ],
+                                    sibling_count=len(sibs) + 1,
                                 )
-                            )
-                            page_scenarios.append(
-                                {
-                                    "scenario_id": sib_id,
-                                    "scenario_title": f"{spec.label} - {sib_label}",
-                                    "status": inherit_status,
-                                    "interaction_filter_key": key,
-                                    "source_url": url,
-                                    "evidence": evidence_urls[:5]
-                                    if inherit_status == "PASS"
-                                    else [],
-                                    "window_since": run_since,
-                                    "prefer_kind": prefer,
-                                    "hit_ids": [_hit_id(h) for h in run_hits]
-                                    if inherit_status == "PASS"
-                                    else [],
-                                    "element_metadata": sib_meta,
-                                }
-                            )
+                                db.add(
+                                    AnalyticsPresenceScenarioDB(
+                                        audit_id=audit_id,
+                                        scenario_id=sib_id,
+                                        scenario_title=f"{spec.label} - {sib_label}",
+                                        status=inherit_status,
+                                        source_url=url,
+                                        interaction_filter_key=key,
+                                        evidence=evidence_urls[:3]
+                                        if inherit_status == "PASS"
+                                        else [],
+                                        details=sib_details,
+                                        element_metadata=sib_meta,
+                                    )
+                                )
+                                page_scenarios.append(
+                                    {
+                                        "scenario_id": sib_id,
+                                        "scenario_title": f"{spec.label} - {sib_label}",
+                                        "status": inherit_status,
+                                        "interaction_filter_key": key,
+                                        "source_url": url,
+                                        "evidence": evidence_urls[:5]
+                                        if inherit_status == "PASS"
+                                        else [],
+                                        "window_since": run_since,
+                                        "prefer_kind": prefer,
+                                        "hit_ids": [_hit_id(h) for h in run_hits]
+                                        if inherit_status == "PASS"
+                                        else [],
+                                        "element_metadata": sib_meta,
+                                    }
+                                )
                 if sibling_controls and probed_families:
                     seen_unprobed: set = set()
                     for ctrl in sibling_controls:
@@ -1691,6 +1813,169 @@ async def visit_page(
                 bound=late_bound,
                 passed=passed,
             )
+        try:
+            from env_defaults import env_audit_page_load_reconcile
+
+            if env_audit_page_load_reconcile():
+                from core.audit.cdp_slice.page_load_reconcile import (
+                    reconcile_page_load_scenarios,
+                )
+
+                before_status = {
+                    id(row): str(row.get("status") or "").upper()
+                    for row in page_scenarios
+                }
+                page_scenarios = reconcile_page_load_scenarios(
+                    page_scenarios,
+                    bucket=bucket,
+                    platform=platform_id,
+                )
+                reconciled_n = 0
+                for row in page_scenarios:
+                    meta = row.get("element_metadata") if isinstance(row, dict) else None
+                    if not isinstance(meta, dict) or not meta.get("page_load_reconciled"):
+                        continue
+                    if before_status.get(id(row)) == "PASS":
+                        continue
+                    if str(row.get("status") or "").upper() != "PASS":
+                        continue
+                    reconciled_n += 1
+                    passed += 1
+                    key = str(row.get("interaction_filter_key") or "page_load")
+                    evidence_urls = [
+                        str(item)
+                        for item in (row.get("evidence") or [])
+                        if str(item).strip()
+                    ]
+                    try:
+                        with get_db_session() as db:
+                            q = db.query(AnalyticsPresenceScenarioDB).filter(
+                                AnalyticsPresenceScenarioDB.audit_id == audit_id,
+                                AnalyticsPresenceScenarioDB.interaction_filter_key == key,
+                                AnalyticsPresenceScenarioDB.source_url == url,
+                            )
+                            scen = q.order_by(
+                                AnalyticsPresenceScenarioDB.id.desc()
+                            ).first()
+                            if scen is not None:
+                                scen.status = "PASS"
+                                scen.evidence = evidence_urls[:3]
+                                scen.details = str(row.get("details") or scen.details)
+                                extra_meta = dict(scen.element_metadata or {})
+                                extra_meta.update(meta)
+                                scen.element_metadata = extra_meta
+                                db.add(scen)
+                                db.commit()
+                    except Exception as exc:
+                        logger.debug(
+                            "page_load reconcile db update skipped: %s", exc
+                        )
+                    _append_move(
+                        audit_id,
+                        "page_load_reconciled",
+                        url=url,
+                        key=key,
+                        hit_count=len(evidence_urls),
+                        passed=passed,
+                    )
+                if reconciled_n:
+                    _append_move(
+                        audit_id,
+                        "page_load_reconcile_done",
+                        url=url,
+                        bound=reconciled_n,
+                        passed=passed,
+                    )
+        except Exception as exc:
+            logger.debug("page_load reconcile skipped: %s", exc)
+        try:
+            from env_defaults import env_audit_strict_interaction_kind
+
+            if env_audit_strict_interaction_kind():
+                from core.audit.cdp_slice.strict_kind_gate import (
+                    apply_strict_interaction_kind,
+                )
+
+                before_status = {
+                    id(row): str(row.get("status") or "").upper()
+                    for row in page_scenarios
+                }
+                page_scenarios = apply_strict_interaction_kind(
+                    page_scenarios,
+                    bucket=bucket,
+                    platform=platform_id,
+                )
+                gated_n = 0
+                for row in page_scenarios:
+                    meta = row.get("element_metadata") if isinstance(row, dict) else None
+                    if not isinstance(meta, dict) or not meta.get("strict_kind_gated"):
+                        continue
+                    if before_status.get(id(row)) != "PASS":
+                        continue
+                    if str(row.get("status") or "").upper() != "FAIL":
+                        continue
+                    gated_n += 1
+                    if passed > 0:
+                        passed -= 1
+                    key = str(row.get("interaction_filter_key") or "")
+                    scenario_id = str(row.get("scenario_id") or "")
+                    evidence_urls = [
+                        str(item)
+                        for item in (row.get("evidence") or [])
+                        if str(item).strip()
+                    ]
+                    try:
+                        with get_db_session() as db:
+                            q = db.query(AnalyticsPresenceScenarioDB).filter(
+                                AnalyticsPresenceScenarioDB.audit_id == audit_id,
+                                AnalyticsPresenceScenarioDB.source_url == url,
+                            )
+                            if scenario_id:
+                                q = q.filter(
+                                    AnalyticsPresenceScenarioDB.scenario_id
+                                    == scenario_id
+                                )
+                            elif key:
+                                q = q.filter(
+                                    AnalyticsPresenceScenarioDB.interaction_filter_key
+                                    == key
+                                )
+                            scen = q.order_by(
+                                AnalyticsPresenceScenarioDB.id.desc()
+                            ).first()
+                            if scen is not None:
+                                scen.status = "FAIL"
+                                scen.evidence = evidence_urls[:3]
+                                scen.details = str(row.get("details") or scen.details)
+                                extra_meta = dict(scen.element_metadata or {})
+                                extra_meta.update(meta)
+                                scen.element_metadata = extra_meta
+                                db.add(scen)
+                                db.commit()
+                    except Exception as exc:
+                        logger.debug(
+                            "strict kind gate db update skipped key=%s: %s",
+                            key,
+                            exc,
+                        )
+                    _append_move(
+                        audit_id,
+                        "strict_kind_gated",
+                        url=url,
+                        key=key,
+                        hit_count=len(evidence_urls),
+                        passed=passed,
+                    )
+                if gated_n:
+                    _append_move(
+                        audit_id,
+                        "strict_kind_gate_done",
+                        url=url,
+                        bound=gated_n,
+                        passed=passed,
+                    )
+        except Exception as exc:
+            logger.debug("strict kind gate skipped: %s", exc)
     finally:
         if browser is not None:
             _append_move(audit_id, "chromium_close_start", url=url, headless=headless)
@@ -1895,28 +2180,86 @@ async def run_multi(audit_id, req, *, audit_session_id: Optional[str] = None):
             completed_urls=0,
             discovered_urls=list(urls[:500]),
         )
-        scenario_offset = 0
+        inflight = _page_parallel_cap()
         total_n = 0
         total_passed = 0
-        for idx, url in enumerate(urls, start=1):
-            n, passed, scenario_offset = await visit_page(
-                url,
+        if inflight > 1 and page_total > 1:
+            from core.audit.cdp_slice.page_parallel import scenario_offset_for_page
+
+            _append_move(
                 audit_id,
-                scope,
-                platform_id,
-                scenario_offset,
-                audit_session_id=audit_session_id,
-                url_index=idx,
-                total_urls=page_total,
+                "multi_url_parallel",
+                inflight=inflight,
+                url_count=page_total,
             )
-            total_n += n
-            total_passed += passed
-            _stamp_run_audit_page_progress(
-                audit_id=audit_id,
-                audit_session_id=audit_session_id,
-                total_urls=page_total,
-                completed_urls=idx,
+            sem = asyncio.Semaphore(inflight)
+            counter_lock = asyncio.Lock()
+            completed = 0
+
+            async def _run_one(idx: int, page_url: str) -> None:
+                nonlocal completed, total_n, total_passed
+                async with sem:
+                    await asyncio.sleep(0.2 * ((idx - 1) % inflight))
+                    try:
+                        n, passed, _ = await visit_page(
+                            page_url,
+                            audit_id,
+                            scope,
+                            platform_id,
+                            scenario_offset_for_page(idx),
+                            audit_session_id=audit_session_id,
+                            url_index=idx,
+                            total_urls=page_total,
+                        )
+                    except Exception as page_exc:
+                        logger.exception(
+                            "run_audit parallel page failed audit_id=%s url=%s",
+                            audit_id,
+                            page_url,
+                        )
+                        _append_move(
+                            audit_id,
+                            "page_visit_failed",
+                            url=page_url,
+                            error=str(page_exc)[:500],
+                        )
+                        n, passed = 0, 0
+                    async with counter_lock:
+                        completed += 1
+                        total_n += n
+                        total_passed += passed
+                        done = completed
+                    _stamp_run_audit_page_progress(
+                        audit_id=audit_id,
+                        audit_session_id=audit_session_id,
+                        total_urls=page_total,
+                        completed_urls=done,
+                    )
+
+            await asyncio.gather(
+                *[_run_one(idx, url) for idx, url in enumerate(urls, start=1)]
             )
+        else:
+            scenario_offset = 0
+            for idx, url in enumerate(urls, start=1):
+                n, passed, scenario_offset = await visit_page(
+                    url,
+                    audit_id,
+                    scope,
+                    platform_id,
+                    scenario_offset,
+                    audit_session_id=audit_session_id,
+                    url_index=idx,
+                    total_urls=page_total,
+                )
+                total_n += n
+                total_passed += passed
+                _stamp_run_audit_page_progress(
+                    audit_id=audit_id,
+                    audit_session_id=audit_session_id,
+                    total_urls=page_total,
+                    completed_urls=idx,
+                )
         finalize_audit(
             audit_id,
             total_n,
