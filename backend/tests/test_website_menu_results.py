@@ -428,7 +428,7 @@ def test_label_urls_for_section_and_child():
     )
     assert signup["interaction_type"] == "Signup"
     assert signup["issue_type"] == "Dark Data"
-    assert signup["metadata"] == "Not Applicable"
+    assert signup["metadata"] == "Signup"
     assert signup["technical_fix"].startswith("Step 1:")
 
     missing = build_website_menu_label_urls(
@@ -558,6 +558,50 @@ def test_serialize_preserves_and_falls_back_details():
         )
     )
     assert aep_stored_gtm["details"] == "No AEP beacon observed after this interaction."
+
+
+def test_metadata_prefers_cta_text_over_page_url():
+    row = serialize_scenario_result(
+        SimpleNamespace(
+            id=12,
+            scenario_id="cdp_gtm_button_click_1",
+            scenario_title="Button click",
+            status="FAIL",
+            details=None,
+            ui_details=None,
+            recommendation="",
+            evidence=[],
+            source_url="https://www.aurarcm.com/services/mid-and-back-end-functions",
+            interaction_filter_key="button_click",
+            category=None,
+            element_metadata={
+                "control_label": "Request a Demo",
+                "page_url": "https://www.aurarcm.com/services/mid-and-back-end-functions",
+            },
+        )
+    )
+    assert row["metadata"] == "Request a Demo"
+
+    page_load = serialize_scenario_result(
+        SimpleNamespace(
+            id=13,
+            scenario_id="scenario_1",
+            scenario_title="Page load",
+            status="PASS",
+            details="GTM/GA4 page view beacon observed.",
+            ui_details=None,
+            recommendation="",
+            evidence=[],
+            source_url="https://www.aurarcm.com/services/mid-and-back-end-functions",
+            interaction_filter_key="page_load",
+            category=None,
+            element_metadata={
+                "control_label": "Page load",
+                "page_url": "https://www.aurarcm.com/services/mid-and-back-end-functions",
+            },
+        )
+    )
+    assert page_load["metadata"] == "Page load"
 
 
 def test_interaction_type_uses_taxonomy_name_not_page_url():

@@ -617,6 +617,79 @@ def env_cdp_scan_types_enabled() -> bool:
     return _env_truthy("CDP_SCAN_TYPES_ENABLED", "true")
 
 
+def env_audit_page_load_reconcile() -> bool:
+    """Opt-in: restamp FAIL page_load to PASS when a page-view beacon exists.
+
+    Default OFF so running scans are unchanged. Does not alter wait/miss
+    defaults or non-page_load interaction keys. Remove by unsetting this
+    flag and deleting ``core/audit/cdp_slice/page_load_reconcile.py``.
+    """
+    return _env_truthy("AUDIT_PAGE_LOAD_RECONCILE", "false")
+
+
+def env_audit_strict_interaction_kind() -> bool:
+    """Opt-in: non-page_load rows cannot PASS on a page-view-only hit.
+
+    Default OFF so running scans are unchanged. OTP/hover/click Accurates
+    that only stored ``en=page_view`` become FAIL (Dark Data). Page load
+    is not modified. Remove by unsetting this flag and deleting
+    ``core/audit/cdp_slice/strict_kind_gate.py``.
+    """
+    return _env_truthy("AUDIT_STRICT_INTERACTION_KIND", "false")
+
+
+def env_audit_deep_fast_probes() -> bool:
+    """Opt-in: cap Page/Deep Scan to 1 probe family per key.
+
+    Default OFF so running scans keep full coverage. Does not rewrite
+    ``AUDIT_RUN_AUDIT_BEACON_WAIT_S`` / miss defaults. Remove by unsetting
+    this flag and deleting ``core/audit/cdp_slice/fast_probes.py``.
+    """
+    return _env_truthy("AUDIT_DEEP_FAST_PROBES", "false")
+
+
+def env_audit_click_every_cta() -> bool:
+    """Opt-in: click every in-scope CTA and stamp its text on the row.
+
+    Default OFF. Overrides the fast-probe 1-family click cap. Inherited
+    sibling rows are not emitted (each CTA is scored from its own click).
+    """
+    return _env_truthy("AUDIT_CLICK_EVERY_CTA", "false")
+
+
+def env_audit_run_audit_page_parallel() -> bool:
+    """Opt-in: Diagnose Deep Scan runs up to N pages at once.
+
+    Default OFF so /run_audit stays one page at a time. Does not change
+    wait/miss defaults. Remove by unsetting this flag and deleting
+    ``core/audit/cdp_slice/page_parallel.py``.
+    """
+    return _env_truthy("AUDIT_RUN_AUDIT_PAGE_PARALLEL", "false")
+
+
+def env_audit_run_audit_page_parallel_n() -> int:
+    """In-flight page cap when ``AUDIT_RUN_AUDIT_PAGE_PARALLEL`` is on.
+
+    Default 5, clamped 1–8.
+    """
+    raw = _first_non_blank(os.getenv("AUDIT_RUN_AUDIT_PAGE_PARALLEL_N"), "5")
+    try:
+        value = int(str(raw).strip())
+    except ValueError:
+        return 5
+    return max(1, min(8, value))
+
+
+def env_audit_run_audit_stay_on_page() -> bool:
+    """Opt-in: Diagnose clicks do not navigate; pick/restore are timed out.
+
+    Default OFF so /run_audit keeps native ``el.click()`` and unbounded
+    ``tab.get``. Does not change wait/miss defaults. Remove by unsetting
+    this flag and deleting ``core/audit/cdp_slice/stay_on_page.py``.
+    """
+    return _env_truthy("AUDIT_RUN_AUDIT_STAY_ON_PAGE", "false")
+
+
 def env_cdp_browser_canary_percent() -> int:
     """Phase 10 prep: sticky CDP browser canary percentage (0–100). Default 0.
 

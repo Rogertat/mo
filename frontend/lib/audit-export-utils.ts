@@ -5,7 +5,7 @@
 
 import { saveAs } from 'file-saver';
 import { jsPDF } from 'jspdf';
-import { autoTable } from 'jspdf-autotable';
+import autoTable from 'jspdf-autotable';
 import { xlsxBlob } from '@/lib/xlsx-workbook';
 import type { AnalyticsPresenceAudit, AnalyticsPresenceScenario } from '@/lib/audit-api';
 import { getDarkSeverityForCategory } from '@/lib/audit-severity-utils';
