@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+﻿#!/usr/bin/env python3
 """
 CTA Tracking Engine - Comprehensive Button Click Detection
 Adapted from cta.py for integration with the audit system
@@ -60,9 +60,9 @@ async def handle_cookie_consent(page: Page) -> bool:
                     await button.click()
                     await asyncio.sleep(3)
                     return True
-            except:
+            except Exception:
                 continue
-    except:
+    except Exception:
         pass
     return False
 
@@ -112,7 +112,7 @@ async def filter_clickable_elements(buttons: List, page: Page) -> List:
             # Keep all buttons and links (even without text - they might be icon buttons)
             filtered.append(button)
             
-        except:
+        except Exception:
             # If we can't check, keep it to be safe
             filtered.append(button)
     
@@ -147,7 +147,7 @@ async def check_popup_exists(page: Page) -> bool:
             }
         """)
         return popup_exists
-    except:
+    except Exception:
         return False
 
 async def try_close_button(page: Page) -> bool:
@@ -172,7 +172,7 @@ async def try_close_button(page: Page) -> bool:
             if await button.is_visible(timeout=500):
                 await button.click(timeout=1000)
                 return True
-        except:
+        except Exception:
             continue
     return False
 
@@ -181,7 +181,7 @@ async def try_escape_key(page: Page) -> bool:
     try:
         await page.keyboard.press('Escape')
         return True
-    except:
+    except Exception:
         return False
 
 async def try_backdrop_click(page: Page) -> bool:
@@ -203,7 +203,7 @@ async def try_backdrop_click(page: Page) -> bool:
             }
         """)
         return backdrop_clicked
-    except:
+    except Exception:
         return False
 
 async def try_cancel_button(page: Page) -> bool:
@@ -226,7 +226,7 @@ async def try_cancel_button(page: Page) -> bool:
             if await button.is_visible(timeout=500):
                 await button.click(timeout=1000)
                 return True
-        except:
+        except Exception:
             continue
     return False
 
@@ -252,7 +252,7 @@ async def try_js_removal(page: Page) -> bool:
             }
         """)
         return True
-    except:
+    except Exception:
         return False
 
 async def escape_popup(page: Page) -> tuple[bool, Optional[str]]:
@@ -283,7 +283,7 @@ async def escape_popup(page: Page) -> tuple[bool, Optional[str]]:
                 popup_gone = not await check_popup_exists(page)
                 if popup_gone:
                     return True, method_name
-        except:
+        except Exception:
             continue
     
     return False, None
@@ -341,7 +341,7 @@ async def refresh_and_recover(page: Page, url: str) -> bool:
         await page.goto(url, wait_until="domcontentloaded", timeout=120000)
         try:
             await page.wait_for_load_state("networkidle", timeout=20000)
-        except:
+        except Exception:
             pass
         await asyncio.sleep(2)
         
@@ -352,7 +352,7 @@ async def refresh_and_recover(page: Page, url: str) -> bool:
         await asyncio.sleep(2)
         
         return True
-    except:
+    except Exception:
         return False
 
 async def detect_comprehensive_tracking(page: Page, analytics_events: List[Dict], url: str) -> Dict[str, Any]:
@@ -500,12 +500,12 @@ async def detect_comprehensive_tracking(page: Page, analytics_events: List[Dict]
             try:
                 button_text = await button.inner_text()
                 button_text = button_text.strip()[:50] if button_text else "No text"
-            except:
+            except Exception:
                 button_text = "Unable to get text"
             
             try:
                 tag_name = await button.evaluate('el => el.tagName.toLowerCase()')
-            except:
+            except Exception:
                 tag_name = "unknown"
             
             print(f"\nTarget Element: <{tag_name}> \"{button_text}\"")
@@ -571,7 +571,7 @@ async def detect_comprehensive_tracking(page: Page, analytics_events: List[Dict]
                                 await asyncio.sleep(2)
                                 popup_button_clicked = True
                                 break
-                        except:
+                        except Exception:
                             continue
                     
                     # Check if API calls were triggered (matching cta.py)
@@ -602,7 +602,7 @@ async def detect_comprehensive_tracking(page: Page, analytics_events: List[Dict]
                     # No popup detected
                     try:
                         await page.wait_for_load_state("networkidle", timeout=10000)
-                    except:
+                    except Exception:
                         pass
                     await asyncio.sleep(2)
                 

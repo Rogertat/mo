@@ -71,7 +71,7 @@ import {
   scheduleStatusDetailText,
   scheduleStatusLabel,
 } from "@/lib/schedule-ui"
-import { getStoredUserRole, isViewerRole } from "@/lib/user-roles"
+import { canRunAudit, getStoredUserRole } from "@/lib/user-roles"
 import { parseBackendUtcDate } from "@/lib/regional-time"
 import { scheduleAuditTypeSelectOptions } from "@/lib/audit-reaudit-dialog-types"
 import {
@@ -171,7 +171,7 @@ export default function SchedulePage() {
   const navigate = useNavigate()
   const { toast } = useToast()
   const { formatDateTime, nowDateTimeInput, ianaTimeZone } = useRegionalTime()
-  const isViewerUser = isViewerRole(getStoredUserRole())
+  const canRunAuditUser = canRunAudit(getStoredUserRole())
 
   const [schedules, setSchedules] = useState<AuditSchedule[]>([])
   const [projects, setProjects] = useState<Project[]>([])
@@ -946,7 +946,7 @@ export default function SchedulePage() {
             appear on Audit.
           </p>
         </div>
-        {!isViewerUser && (
+        {canRunAuditUser && (
           showCreate ? (
             <Button
               variant="outline"
@@ -967,7 +967,7 @@ export default function SchedulePage() {
         )}
       </div>
 
-      {showCreate && !isViewerUser && (
+      {showCreate && canRunAuditUser && (
         <Card className="rounded-lg border border-[#E5E7EB] bg-white shadow-sm">
           <CardHeader>
             <CardTitle className="text-base">Create Schedule</CardTitle>
@@ -1818,7 +1818,7 @@ export default function SchedulePage() {
                           >
                             <Eye className="h-4 w-4" strokeWidth={1.75} />
                           </button>
-                          {!isViewerUser &&
+                          {canRunAuditUser &&
                             !isScheduleRunning(schedule) &&
                             schedule.is_active && (
                               <button
@@ -1836,7 +1836,7 @@ export default function SchedulePage() {
                                 )}
                               </button>
                             )}
-                          {!isViewerUser &&
+                          {canRunAuditUser &&
                             (isScheduleRunning(schedule) || schedule.is_active) && (
                               <button
                                 type="button"

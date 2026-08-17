@@ -4,8 +4,8 @@
  */
 
 export const INSPECT_PROGRESS_COPY = {
-  stayHere:
-    "This can take a few minutes. Stay here, or use Live findings to watch results as they come in. Stop only if this is the wrong scan.",
+  title: "Diagnosis in progress",
+  stayHere: "This can take a few minutes. Stop only if this is the wrong scan.",
   firstSecondsPrefix: "You started an inspect — opening the site and preparing",
   connecting: "Site's open. Loading the page so we can check tracking.",
   wrappingUp: "Pages checked. Building your tracking findings.",
@@ -51,7 +51,22 @@ export function pageCountPhrase(count: number): string {
 
 export function formatInspectProgressPercent(progress: number): string {
   const pct = Math.max(0, Math.min(100, Math.round(Number(progress) || 0)))
-  return `About ${pct}% complete`
+  return `${pct}%`
+}
+
+/** Host + path for the Diagnosis in progress subtitle (no scheme, no trailing slash). */
+export function formatInspectTargetUrl(raw?: string | null): string {
+  const value = String(raw ?? "").trim()
+  if (!value) return ""
+  try {
+    const withScheme = /^https?:\/\//i.test(value) ? value : `https://${value}`
+    const parsed = new URL(withScheme)
+    const host = parsed.host.replace(/^www\./i, "")
+    const path = `${parsed.pathname}${parsed.search}${parsed.hash}`.replace(/\/$/, "")
+    return `${host}${path === "/" ? "" : path}`
+  } catch {
+    return value.replace(/^https?:\/\//i, "").replace(/^www\./i, "").replace(/\/$/, "")
+  }
 }
 
 function stageLooksLike(stage: string, ...needles: string[]): boolean {
@@ -115,7 +130,7 @@ export function inspectStatusLine(input: {
     (completed < total && progress >= 18 && elapsedMs >= FIRST_SECONDS_MS)
 
   if (checkingPage && !wrapping) {
-    return `Checking page ${currentPage} of ${total} — clicks, forms, and page load.`
+    return `Checking page ${currentPage} of ${total} — clicks, forms, and page load`
   }
 
   if (
@@ -135,7 +150,7 @@ export function inspectStatusLine(input: {
   }
 
   if (checkingPage) {
-    return `Checking page ${currentPage} of ${total} — clicks, forms, and page load.`
+    return `Checking page ${currentPage} of ${total} — clicks, forms, and page load`
   }
 
   const fallback = `${INSPECT_PROGRESS_COPY.firstSecondsPrefix} ${platform}.`

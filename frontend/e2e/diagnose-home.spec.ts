@@ -204,16 +204,15 @@ test.describe("Home Diagnose", () => {
     expect(state.deletedProjectIds).toContain(9001)
   })
 
-  test("viewer role hides Diagnose bar", async ({ page }) => {
+  test("viewer role can Diagnose", async ({ page }) => {
     await seedAuth(page, "viewer")
     await installDiagnoseHomeMocks(page)
 
     await page.goto("/")
-    await expect(page.getByText(/Website diagnostics overview/i)).toBeVisible({
+    await expect(page.locator("#domainUrl")).toBeVisible({
       timeout: 30_000,
     })
-    await expect(page.locator("#domainUrl")).toHaveCount(0)
-    await expect(page.getByRole("button", { name: /^Diagnose$/i })).toHaveCount(0)
+    await expect(page.getByRole("button", { name: /Diagnose/i })).toBeVisible()
   })
 
   test("invalid URL does not start Diagnose", async ({ page }) => {

@@ -994,17 +994,20 @@ test.describe("Audit A — Dashboard", () => {
     await expect(page.getByRole("heading", { name: "Sites & findings" })).toHaveCount(0)
   })
 
-  test("viewer cannot start or cancel audit actions", async ({ page }) => {
+  test("viewer can start audit actions and has no heal controls", async ({ page }) => {
     await seedAuth(page, "viewer")
     await installAuditMocks(page, { role: "viewer" })
     await openAuditDashboard(page)
 
     await expect(page.getByText("Completed Site")).toBeVisible()
-    await expect(page.getByRole("button", { name: /^Audit$/i })).toHaveCount(0)
-    await expect(page.getByRole("button", { name: /^Cancel$/i })).toHaveCount(0)
+    await expect(
+      page.getByRole("row").filter({ hasText: "Completed Site" }).locator("button[title*='Start Audit']")
+    ).toBeVisible()
     await expect(
       page.getByRole("row").filter({ hasText: "Completed Site" }).getByTitle("View Latest Audit Result")
     ).toBeVisible()
+    await expect(page.getByRole("button", { name: /^Heal/i })).toHaveCount(0)
+    await expect(page.getByRole("button", { name: /Roll ?back/i })).toHaveCount(0)
   })
 })
 

@@ -132,6 +132,17 @@ def deny_viewer_write(user: Any) -> None:
         raise HTTPException(status_code=403, detail=VIEWER_READONLY_DETAIL)
 
 
+AUDIT_OPERATOR_DETAIL = "This action requires an admin, editor, or viewer account."
+
+
+def require_audit_operator(user: Any) -> None:
+    """Admin, editor, and viewer may run audits. Does not grant heal or config."""
+    role = _role(user)
+    if role in {"admin", "editor", "viewer"}:
+        return
+    raise HTTPException(status_code=403, detail=AUDIT_OPERATOR_DETAIL)
+
+
 def normalize_domain_like_input(value: Optional[str]) -> Optional[str]:
     """Normalize URL/host input to a bare domain (lowercase, no scheme/path)."""
     if not value:

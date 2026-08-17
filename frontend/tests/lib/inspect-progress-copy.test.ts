@@ -2,6 +2,7 @@ import { describe, expect, it } from "@jest/globals"
 import {
   INSPECT_PROGRESS_COPY,
   formatInspectProgressPercent,
+  formatInspectTargetUrl,
   inspectStatusLine,
   pageCountPhrase,
   shortInspectPlatformLabel,
@@ -52,7 +53,7 @@ describe("inspect-progress-copy", () => {
         currentPage: 2,
         elapsedMs: 20_000,
       })
-    ).toBe("Checking page 2 of 4 — clicks, forms, and page load.")
+    ).toBe("Checking page 2 of 4 — clicks, forms, and page load")
     expect(
       inspectStatusLine({
         progress: 50,
@@ -74,11 +75,15 @@ describe("inspect-progress-copy", () => {
   })
 
   it("formats percent, page counts, platform, and tracking kinds", () => {
-    expect(formatInspectProgressPercent(27.4)).toBe("About 27% complete")
+    expect(formatInspectProgressPercent(27.4)).toBe("27%")
     expect(pageCountPhrase(1)).toBe("1 page")
     expect(pageCountPhrase(5)).toBe("5 pages")
     expect(shortInspectPlatformLabel("gtm")).toBe("GTM")
     expect(trackingKindLogLine("Page Load")).toBe("Checking page-load tracking")
     expect(trackingKindLogLine("Click interactions")).toBe("Checking click tracking")
+    expect(formatInspectTargetUrl("https://www.citibank.com/online-banking")).toBe(
+      "citibank.com/online-banking"
+    )
+    expect(formatInspectTargetUrl("https://example.com/")).toBe("example.com")
   })
 })

@@ -68,6 +68,7 @@ import { useDiagnoseProjectRollback } from "@/hooks/use-diagnose-project-rollbac
 import { ApiError } from "@/lib/api-config";
 import {
   canAuditAnySite,
+  canRunAudit,
   getStoredUserRole,
   isViewerRole,
 } from "@/lib/user-roles";
@@ -1592,14 +1593,8 @@ export default function Dashboard() {
                   <span className="font-semibold text-primary">{userFirstName}</span>
                 </p>
                 <h2 className="text-[34px] font-bold leading-[1.15] tracking-tight text-[#202124] sm:text-[40px] lg:text-[44px]">
-                  {isViewerRole(userRole) ? (
-                    <>Website diagnostics overview</>
-                  ) : (
-                    <>
-                      See what your site is actually{" "}
-                      <span className="text-primary">measuring</span>
-                    </>
-                  )}
+                  See what your site is actually{" "}
+                  <span className="text-primary">measuring</span>
                 </h2>
                 <p className="mx-auto max-w-[480px] text-center text-[15px] leading-relaxed text-[#6B7280] sm:text-base">
                   Enter a URL. We&apos;ll detect your analytics platforms, then
@@ -1609,8 +1604,8 @@ export default function Dashboard() {
             )}
           </div>
 
-          {/* URL diagnose bar — viewers are read-only */}
-          {!isViewerRole(userRole) ? (
+          {/* URL diagnose bar — admin, editor, and viewer may run audits */}
+          {canRunAudit(userRole || getStoredUserRole()) ? (
             <div className="mt-8 w-full max-w-[720px]">
               <div className="flex h-14 w-full items-center gap-3 rounded-full border border-[#E8ECEF] bg-white py-1.5 pl-3 pr-1.5 text-left shadow-[0_8px_30px_rgba(25,135,84,0.12)] ring-1 ring-primary/10">
                 <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-primary-50 text-primary">

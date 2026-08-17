@@ -35,7 +35,7 @@ import {
   resolveProjectAnalyticsToolFromSelection,
 } from "@/lib/project-analytics-tool"
 import { resolveReAuditDialogTypesFromProject } from "@/lib/audit-reaudit-dialog-types"
-import { canAuditAnySite, canDownloadAuditReport, getStoredUserRole, isViewerRole } from "@/lib/user-roles"
+import { canAuditAnySite, canDownloadAuditReport, canRunAudit, getStoredUserRole, isViewerRole } from "@/lib/user-roles"
 import { useDuplicateProjectToolDialog } from "@/hooks/use-duplicate-project-tool-dialog"
 import type { AuditType } from "@/lib/audit-api"
 import { EditProjectUrlsDialog } from "@/components/edit-project-urls-dialog"
@@ -106,7 +106,7 @@ function downloadReportTitle(noAnalytics: boolean, latestStatus?: string): strin
 
 type EnvironmentActionsProps = Readonly<{
   env: EnvironmentRow
-  isViewerUser: boolean
+  canRunAuditActions: boolean
   canDownloadReport: boolean
   cancellingDiagnosis: boolean
   envToCancel: EnvironmentRow | null
@@ -117,7 +117,7 @@ type EnvironmentActionsProps = Readonly<{
 
 function EnvironmentRowActions({
   env,
-  isViewerUser,
+  canRunAuditActions,
   canDownloadReport,
   cancellingDiagnosis,
   envToCancel,
@@ -137,7 +137,7 @@ function EnvironmentRowActions({
 
   return (
     <div className="flex gap-2">
-      {!isViewerUser ? (
+      {canRunAuditActions ? (
         <Button
           size="sm"
           variant="outline"
@@ -150,7 +150,7 @@ function EnvironmentRowActions({
           {env.latest_status === "Yet to start" ? "Audit" : "Re-Audit"}
         </Button>
       ) : null}
-      {!isViewerUser && showCancel ? (
+      {canRunAuditActions && showCancel ? (
         <Button
           size="sm"
           variant="destructive"
@@ -388,7 +388,8 @@ export default function EnvironmentDetailsPage() {
   const [healthSort, setHealthSort] = useState<"none" | "asc" | "desc">("none")
   const canDownloadReport = canDownloadAuditReport(getStoredUserRole())
   const canAuditAnySiteUser = canAuditAnySite(getStoredUserRole())
-  // Approval gate: viewers are read-only — no Edit URLs / Audit / Re-Audit.
+  const canRunAuditActions = canRunAudit(getStoredUserRole())
+  // Edit URLs stays admin/editor — viewers can run audits on existing URLs.
   const isViewerUser = isViewerRole(getStoredUserRole())
   const { handleConflict, dialog: duplicateProjectDialog } = useDuplicateProjectToolDialog()
 
@@ -847,7 +848,7 @@ export default function EnvironmentDetailsPage() {
                       <TableCell>
                         <EnvironmentRowActions
                           env={env}
-                          isViewerUser={isViewerUser}
+                          canRunAuditActions={canRunAuditActions}
                           canDownloadReport={canDownloadReport}
                           cancellingDiagnosis={cancellingDiagnosis}
                           envToCancel={envToCancel}

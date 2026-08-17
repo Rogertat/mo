@@ -36,6 +36,32 @@ export function canDownloadAuditReport(role: string): boolean {
   return isAdminRole(role) || isEditorRole(role)
 }
 
+/** Viewer, editor, and admin may Diagnose, run/re-audit, and schedule. */
+export function canRunAudit(role: unknown): boolean {
+  const normalized = normalizeRole(role)
+  return normalized === "admin" || normalized === "editor" || normalized === "viewer"
+}
+
+/** Heal and rollback stay editor/admin. Viewers cannot deploy. */
+export function canHealOrRollback(role: unknown): boolean {
+  const normalized = normalizeRole(role)
+  return normalized === "admin" || normalized === "editor"
+}
+
+/** Configuration and Settings are admin-only. Editors keep every other screen. */
+export function canAccessWorkspaceAdminScreens(role: unknown): boolean {
+  return normalizeRole(role) === "admin"
+}
+
+export function isWorkspaceAdminPath(pathname: string): boolean {
+  return (
+    pathname === "/configuration" ||
+    pathname.startsWith("/configuration/") ||
+    pathname === "/settings" ||
+    pathname.startsWith("/settings/")
+  )
+}
+
 export function getStoredUserRole(): string {
   if (typeof window === "undefined") return ""
   try {

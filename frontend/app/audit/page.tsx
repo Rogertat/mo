@@ -1087,8 +1087,17 @@ export default function AuditPage() {
     }
   }, [currentAuditId, handleCompletionNavigation, loadProjects])
 
+  const inspectTargetUrl = useMemo(() => {
+    const fromSelected =
+      selectedProject?.project_domain_url ?? selectedProject?.project_url
+    if (fromSelected) return String(fromSelected)
+    if (resolvedProjectId == null) return ""
+    const match = projects.find((p) => Number(p.id) === Number(resolvedProjectId))
+    return String(match?.project_domain_url ?? match?.project_url ?? "")
+  }, [selectedProject, resolvedProjectId, projects])
+
   return (
-    <div className="min-w-0 max-w-full flex-1 bg-white">
+    <div className={`min-w-0 max-w-full flex-1 ${view === "loading" ? "bg-[#F7F8FA]" : "bg-white"}`}>
       {view === "dashboard" && (
         <AuditDashboard
           onStartAudit={handleStartAudit}
@@ -1113,6 +1122,7 @@ export default function AuditPage() {
           auditSessionId={currentAuditSessionId ?? undefined}
           auditId={currentAuditId ?? undefined}
           auditType={chosenAuditType ?? activePlatform ?? undefined}
+          targetUrl={inspectTargetUrl}
           interactionScope={diagnosisInteractionScope}
           onViewLiveResults={currentAuditSessionId ? handleViewLiveResults : undefined}
           onBack={handleBackToDashboard}

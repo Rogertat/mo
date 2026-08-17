@@ -34,7 +34,7 @@ import {
 } from "@/lib/schedule-ui"
 import { toBackendAuditType } from "@/lib/audit-platform-ids"
 import { CalendarDays, Clock, XCircle, CheckCircle, ArrowLeft } from "lucide-react"
-import { getStoredUserRole, isViewerRole } from "@/lib/user-roles"
+import { canRunAudit, getStoredUserRole } from "@/lib/user-roles"
 
 type ScheduleFilter = "all" | "active" | "inactive"
 
@@ -138,13 +138,11 @@ export default function AuditControllerPage() {
     }
   }, [scheduleAuditTypeOptions, auditType])
 
-  // Approval gate: schedules mutate audit behavior — read-only viewers can
-  // look but never create/run/stop (the backend 403s anyway; this keeps the
-  // UI honest instead of surfacing "try again" errors).
-  const isViewerUser = isViewerRole(getStoredUserRole())
+  // Viewer, editor, and admin may create/run/stop schedules.
+  const canRunAuditUser = canRunAudit(getStoredUserRole())
   const disableCreate = useMemo(
-    () => isViewerUser || noAnalytics || invalidProject || isSaving,
-    [isViewerUser, noAnalytics, invalidProject, isSaving]
+    () => !canRunAuditUser || noAnalytics || invalidProject || isSaving,
+    [canRunAuditUser, noAnalytics, invalidProject, isSaving]
   )
 
   const withUrlScheme = (value: string): string => {
@@ -699,9 +697,6 @@ export default function AuditControllerPage() {
                 {!isLoading && schedules.length > 0 &&
                   schedules.map((schedule) => {
                       const running = isScheduleRunning(schedule)
-                      let viewerStatusLabel = "Inactive"
-                      if (running) viewerStatusLabel = "Running"
-                      else if (schedule.is_active) viewerStatusLabel = "Active"
                       return (
                     <TableRow key={schedule.id}>
                       <TableCell className="font-medium text-xs">
@@ -735,15 +730,7 @@ export default function AuditControllerPage() {
                       <TableCell className="text-xs">{scheduleStatusLabel(schedule)}</TableCell>
                       <TableCell>
                         <div className="flex justify-end gap-1">
-                          {isViewerUser && (
-                            <span
-                              className="text-xs text-muted-foreground"
-                              title="Viewers have read-only access"
-                            >
-                              {viewerStatusLabel}
-                            </span>
-                          )}
-                          {!isViewerUser && running && (
+                          {canRunAuditUser && running && (
                             <>
                               <Button size="sm" variant="outline" disabled>
                                 Running
@@ -753,7 +740,7 @@ export default function AuditControllerPage() {
                               </Button>
                             </>
                           )}
-                          {!isViewerUser && !running && schedule.is_active && (
+                          {canRunAuditUser && !running && schedule.is_active && (
                             <>
                               <Button
                                 size="sm"
@@ -768,7 +755,7 @@ export default function AuditControllerPage() {
                               </Button>
                             </>
                           )}
-                          {!isViewerUser && !running && !schedule.is_active && (
+                          {canRunAuditUser && !running && !schedule.is_active && (
                             <Badge variant="secondary">Inactive</Badge>
                           )}
                         </div>
