@@ -51,6 +51,7 @@ import {
   getDetectedTools,
   isAepWebSdkDetectedFromScan,
   persistDetectedAuditTypesForProject,
+  resolveDetectedToolsString,
 } from "@/lib/quick-scan-detected-tools";
 import {
   QUICK_SCAN_COPY,
@@ -1675,7 +1676,12 @@ export default function Dashboard() {
                 projectId={createdProject?.id}
                 defaultAuditType={detectedAuditType}
                 allowedAuditTypes={[...dashboardAuditDialogResolution.resolvedAllowedTypes]}
-                detectedToolsRaw={createdProject?.detectedTools}
+                detectedToolsRaw={
+                  createdProject?.detectedTools ??
+                  (scanResults && getDetectedTools(scanResults).count > 0
+                    ? resolveDetectedToolsString(scanResults)
+                    : undefined)
+                }
                 projectAnalyticsTool={createdProject?.analyticsTool}
                 initialInteractionScope={diagnosisInteractionScope}
                 startStep={1}

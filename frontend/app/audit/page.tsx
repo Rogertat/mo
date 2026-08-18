@@ -22,11 +22,13 @@ import {
   clearActiveAuditSession,
   buildAuditPageSearchParams,
   sessionsToStoredPayload,
+  shouldRetainActiveAuditSession,
 } from "@/lib/active-audit-session"
 import {
   buildMultiPlatformAuditPageUrl,
   mapGroupLookupToSessions,
   mapStoredSessionsToAuditSessionMap,
+  findLegacySiblingSessions,
   startAnalyticsPresenceAudit,
   type AuditRunStartResult,
   type AuditSessionMap,
@@ -67,6 +69,22 @@ function normalizeProjectProductionUrl(project: {
     return withScheme
   } catch {
     return null
+  }
+}
+
+function buildInitialSessionsFromUrl(
+  auditSessionId: string | null,
+  auditId: string | null,
+  auditType: AuditType | null
+): AuditSessionMap {
+  if (!auditSessionId || !auditId || !auditType) return {}
+  const parsedAuditId = Number.parseInt(auditId, 10)
+  if (!Number.isFinite(parsedAuditId)) return {}
+  return {
+    [auditType]: {
+      sessionId: auditSessionId,
+      auditId: parsedAuditId,
+    },
   }
 }
 
@@ -121,10 +139,21 @@ export default function AuditPage() {
   const [auditGroupId, setAuditGroupId] = useState<string | null>(initialAuditGroupId)
   const [currentAuditSessions, setCurrentAuditSessions] = useState<AuditSessionMap>(() => {
     const stored = readActiveAuditSession()
-    if (stored?.sessions) {
-      return mapStoredSessionsToAuditSessionMap(stored.sessions)
+    const storedSessions = stored?.sessions
+      ? mapStoredSessionsToAuditSessionMap(stored.sessions)
+      : {}
+    if (Object.keys(storedSessions).length > 1) {
+      return storedSessions
     }
-    return {}
+    const fromUrl = buildInitialSessionsFromUrl(
+      initialAuditSessionId,
+      initialAuditId,
+      normalizeAuditTypeValue(searchParams.get("auditType") ?? initialActivePlatform)
+    )
+    if (Object.keys(fromUrl).length > 0) {
+      return { ...fromUrl, ...storedSessions }
+    }
+    return storedSessions
   })
   const [activePlatform, setActivePlatform] = useState<AuditType>(() => {
     return (
@@ -172,14 +201,19 @@ export default function AuditPage() {
   const switchToResultsOnce = useCallback((auditId?: number | null) => {
     if (hasSwitchedToResultsRef.current) return
     hasSwitchedToResultsRef.current = true
-    if (!auditGroupId) {
+    const stored = readActiveAuditSession()
+    const multiSessionCount = Math.max(
+      Object.keys(currentAuditSessions).length,
+      Object.keys(stored?.sessions ?? {}).length
+    )
+    if (!shouldRetainActiveAuditSession(stored) && !auditGroupId && multiSessionCount <= 1) {
       clearActiveAuditSession()
     }
     if (auditId && auditId !== currentAuditId) {
       setCurrentAuditId(auditId)
     }
     setView("results")
-  }, [currentAuditId, auditGroupId])
+  }, [currentAuditId, auditGroupId, currentAuditSessions])
 
   const loadProjects = useCallback(async () => {
     if (!hasLoadedProjectsOnceRef.current) {
@@ -308,7 +342,14 @@ export default function AuditPage() {
         }
 
         if (audit && !isAuditLivePartial(audit) && completedStatuses.includes(status)) {
-          clearActiveAuditSession()
+          if (shouldRetainActiveAuditSession(stored)) {
+            saveActiveAuditSession({
+              ...stored,
+              auditId: audit.id ?? stored.auditId,
+            })
+          } else {
+            clearActiveAuditSession()
+          }
           if (audit.id) setCurrentAuditId(audit.id)
           setCurrentAuditSessionId(stored.auditSessionId)
           setAuditDepth(stored.auditDepth)
@@ -336,6 +377,102 @@ export default function AuditPage() {
     initialAuditId,
     navigate,
     switchToResultsOnce,
+  ])
+
+  // Legacy multi-platform (/run_audit per platform): restore GTM + Launch tabs.
+  useEffect(() => {
+    if (Object.keys(currentAuditSessions).length > 1) return
+    if (initialAuditGroupId) return
+
+    const urlProjectId = initialProjectId ? Number.parseInt(initialProjectId, 10) : null
+    const parsedAuditId = initialAuditId ? Number.parseInt(initialAuditId, 10) : null
+
+    const applyMultiPlatformSessions = (mapped: AuditSessionMap) => {
+      if (Object.keys(mapped).length <= 1) return false
+
+      const platformFromUrl =
+        normalizeAuditTypeValue(initialActivePlatform ?? searchParams.get("auditType")) ??
+        undefined
+      const resolvedPlatform =
+        platformFromUrl && mapped[platformFromUrl]
+          ? platformFromUrl
+          : (Object.keys(mapped)[0] as AuditType)
+
+      setCurrentAuditSessions(mapped)
+      setActivePlatform(resolvedPlatform)
+      setChosenAuditType(resolvedPlatform)
+      const slot = mapped[resolvedPlatform]
+      if (slot?.sessionId) setCurrentAuditSessionId(slot.sessionId)
+      if (slot?.auditId != null) {
+        setCurrentAuditId(slot.auditId)
+      } else if (parsedAuditId != null && !Number.isNaN(parsedAuditId)) {
+        setCurrentAuditId(parsedAuditId)
+      }
+
+      if (urlProjectId != null && !Number.isNaN(urlProjectId) && slot?.sessionId) {
+        saveActiveAuditSession({
+          auditSessionId: slot.sessionId,
+          auditId: slot.auditId ?? parsedAuditId ?? null,
+          projectId: urlProjectId,
+          auditDepth: initialDepth ?? "single",
+          auditType: resolvedPlatform,
+          sessions: sessionsToStoredPayload(mapped),
+          activePlatform: resolvedPlatform,
+        })
+      }
+      return true
+    }
+
+    const stored = readActiveAuditSession()
+    if (shouldRetainActiveAuditSession(stored) && stored?.sessions) {
+      if (
+        stored.projectId != null &&
+        urlProjectId != null &&
+        !Number.isNaN(urlProjectId) &&
+        stored.projectId !== urlProjectId
+      ) {
+        // fall through to API lookup
+      } else {
+        const mapped = mapStoredSessionsToAuditSessionMap(stored.sessions)
+        const urlSession = initialAuditSessionId
+        if (
+          !urlSession ||
+          Object.values(mapped).some((slot) => slot.sessionId === urlSession)
+        ) {
+          if (applyMultiPlatformSessions(mapped)) return
+        }
+      }
+    }
+
+    if (urlProjectId == null || Number.isNaN(urlProjectId)) return
+    if (parsedAuditId == null && !initialAuditSessionId) return
+
+    let cancelled = false
+    void AuditApiService.getProjectAudits(urlProjectId, { limit: 30 })
+      .then(({ audits }) => {
+        if (cancelled) return
+        const { sessions } = findLegacySiblingSessions(audits, {
+          auditId: parsedAuditId != null && !Number.isNaN(parsedAuditId) ? parsedAuditId : null,
+          auditSessionId: initialAuditSessionId,
+        })
+        applyMultiPlatformSessions(sessions)
+      })
+      .catch((error) => {
+        console.warn("Failed to hydrate legacy multi-platform sessions:", error)
+      })
+
+    return () => {
+      cancelled = true
+    }
+  }, [
+    currentAuditSessions,
+    initialAuditSessionId,
+    initialAuditId,
+    initialActivePlatform,
+    initialProjectId,
+    initialAuditGroupId,
+    initialDepth,
+    searchParams,
   ])
 
   // Hydrate multi-platform sessions from API when opening a deep link with auditGroupId only.
@@ -515,9 +652,7 @@ export default function AuditPage() {
     [currentAuditSessions]
   )
 
-  const isMultiPlatformView = Boolean(
-    auditGroupId && multiPlatformPlatforms.length > 1
-  )
+  const isMultiPlatformView = multiPlatformPlatforms.length > 1
   
   const inProgressSessionIds = useMemo(
     () => collectInProgressAuditSessionIds(projects),
@@ -920,13 +1055,21 @@ export default function AuditPage() {
       // Audit finished: this is no longer a "live" partial view.
       const firstTransition = !hasSwitchedToResultsRef.current
       setIsLiveResults(false)
+      const stored = readActiveAuditSession()
+      if (shouldRetainActiveAuditSession(stored)) {
+        saveActiveAuditSession({
+          ...stored!,
+          auditId: finalAuditId ?? stored?.auditId ?? null,
+          sessions: sessionsToStoredPayload(currentAuditSessions),
+        })
+      }
       switchToResultsOnce(finalAuditId ?? null)
       if (firstTransition) {
         playCompletionSound()
       }
       loadProjects().catch(() => {})
     },
-    [switchToResultsOnce, loadProjects]
+    [switchToResultsOnce, loadProjects, currentAuditSessions]
   )
 
   // "Live Result" from the progress page: open the Results page while the audit keeps

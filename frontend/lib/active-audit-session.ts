@@ -220,3 +220,35 @@ export function sessionsToStoredPayload(
 }
 
 
+
+export function countStoredPlatformSessions(
+
+  sessions?: Partial<Record<AuditType, StoredPlatformSession>>
+
+): number {
+
+  if (!sessions) return 0
+
+  return Object.values(sessions).filter((session) => Boolean(session?.sessionId)).length
+
+}
+
+
+
+/** Keep sessionStorage when a run spans multiple platforms (legacy /run_audit loop). */
+
+export function shouldRetainActiveAuditSession(
+
+  payload: ActiveAuditSessionPayload | null | undefined
+
+): boolean {
+
+  if (!payload) return false
+
+  if (payload.auditGroupId) return true
+
+  return countStoredPlatformSessions(payload.sessions) > 1
+
+}
+
+

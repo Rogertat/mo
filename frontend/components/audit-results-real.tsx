@@ -40,7 +40,7 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from "@/components/ui/tooltip"
-import React, { useState, useEffect, useLayoutEffect, useRef } from "react"
+import React, { useState, useEffect, useLayoutEffect, useRef, useMemo } from "react"
 import { Link, useNavigate, useSearchParams } from "react-router-dom"
 import { 
   AuditApiService, 
@@ -117,6 +117,11 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { useToast } from "@/components/ui/use-toast"
 import { resolveShowInfrastructureIssues } from "@/lib/audit-validation-scope"
+import type { AuditSessionMap } from "@/lib/audit-multi-platform"
+import {
+  mergeWebsiteMenuResults,
+  platformAuditSourcesFromSessions,
+} from "@/lib/merge-website-menu-results"
 // CMS Auto Heal gate (replaced by GTM configuration)
 // import {
 //   clearCmsConnection,
@@ -361,6 +366,8 @@ interface AuditResultsProps {
   readonly isLive?: boolean
   /** Called once when a live audit transitions to a finished state (so the parent can finalize). */
   readonly onRunFinished?: (finalAuditId?: number | null) => void
+  /** When set with 2+ platform audit ids, results are merged into one combined list. */
+  readonly platformSessions?: AuditSessionMap
 }
 
 // Issue categories mapping (7 categories)
@@ -1180,9 +1187,15 @@ export function AuditResults({
   preferredAuditType,
   isLive = false,
   onRunFinished,
+  platformSessions,
 }: AuditResultsProps) {
   const { toast } = useToast()
   const { formatDate, formatTime } = useRegionalTime()
+  const platformAuditSources = useMemo(
+    () => platformAuditSourcesFromSessions(platformSessions ?? {}),
+    [platformSessions]
+  )
+  const isCombinedPlatformResults = platformAuditSources.length > 1
   const runFinishedNotifiedRef = useRef(false)
   const healVerifyAbortRef = useRef<AbortController | null>(null)
   /** Stable snapshot for WebSocket callbacks — avoids reconnecting on every poll setAuditData. */
@@ -1907,6 +1920,44 @@ export function AuditResults({
       }
     }
 
+    const loadCombinedMenuFirst = async () => {
+      try {
+        const entries = await Promise.all(
+          platformAuditSources.map(async (source) => ({
+            menu: await AuditApiService.getResultsByWebsiteMenu(source.auditId),
+            source,
+          }))
+        )
+        if (loadGen !== resultsLoadGenRef.current) return
+        const merged = mergeWebsiteMenuResults(entries)
+        setWebsiteMenu(merged)
+        setError(null)
+        setDisplayError(null)
+        setLoading(false)
+        logUiResultsLoaded({
+          project_id: projectId ?? null,
+          count: entries.length,
+          status_summary: merged.boxes?.overall_status ?? null,
+          scan_id: null,
+          result_id: merged.audit_id ?? platformAuditSources[0]?.auditId ?? null,
+        })
+      } catch (err) {
+        if (loadGen !== resultsLoadGenRef.current) return
+        console.error("Error fetching combined website-menu results:", err)
+        logUiResultsError({
+          error: err instanceof Error ? err.message : "Failed to load audit results",
+          scan_id: null,
+        })
+        setError("Failed to load audit results")
+        setLoading(false)
+      }
+    }
+
+    if (isCombinedPlatformResults) {
+      void loadCombinedMenuFirst()
+      return
+    }
+
     if (auditId != null && Number.isFinite(Number(auditId))) {
       void loadMenuFirst(Number(auditId))
       return
@@ -1936,7 +1987,7 @@ export function AuditResults({
 
     setError("No audit data available. Please start a new audit.")
     setLoading(false)
-  }, [auditId, auditSessionId, projectId])
+  }, [auditId, auditSessionId, isCombinedPlatformResults, platformAuditSources, projectId])
 
   // If menu (or later audit data) loads, clear residual error.
   useEffect(() => {
@@ -5245,6 +5296,8 @@ export function AuditResults({
           onBack={onBack}
           auditType={resolvedAuditType}
           audit={auditData}
+          platformAuditSources={isCombinedPlatformResults ? platformAuditSources : undefined}
+          showPlatformColumn={isCombinedPlatformResults}
           heal={{
             healRecords,
             deployConfigured,

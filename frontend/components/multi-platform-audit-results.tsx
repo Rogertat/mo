@@ -1,9 +1,8 @@
 "use client"
 
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useMemo, useState } from "react"
 import { Loader2, CheckCircle2 } from "lucide-react"
 import { AuditResults } from "@/components/audit-results-real"
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Button } from "@/components/ui/button"
 import { AuditApiService, type AuditType } from "@/lib/audit-api"
 import {
@@ -53,11 +52,29 @@ export function MultiPlatformAuditResults({
   const [platformStatuses, setPlatformStatuses] = useState<Partial<Record<AuditType, string>>>({})
   const [isCancellingGroup, setIsCancellingGroup] = useState(false)
 
+  const orderedPlatforms = useMemo(
+    () => platforms.filter((platform) => Boolean(sessions[platform]?.sessionId)),
+    [platforms, sessions]
+  )
+
+  const primaryPlatform = useMemo(() => {
+    if (orderedPlatforms.includes("gtm")) return "gtm"
+    return orderedPlatforms[0] ?? activePlatform
+  }, [activePlatform, orderedPlatforms])
+
+  const primarySession = sessions[primaryPlatform]
+
+  useEffect(() => {
+    if (primaryPlatform && primaryPlatform !== activePlatform) {
+      onActivePlatformChange(primaryPlatform)
+    }
+  }, [activePlatform, onActivePlatformChange, primaryPlatform])
+
   useEffect(() => {
     let active = true
     const poll = async () => {
       const next: Partial<Record<AuditType, string>> = {}
-      for (const platform of platforms) {
+      for (const platform of orderedPlatforms) {
         const sessionId = sessions[platform]?.sessionId
         if (!sessionId) continue
         try {
@@ -81,7 +98,7 @@ export function MultiPlatformAuditResults({
       active = false
       window.clearInterval(timer)
     }
-  }, [platforms, sessions])
+  }, [orderedPlatforms, sessions])
 
   const handleCancelGroup = useCallback(async () => {
     if (isCancellingGroup) return
@@ -97,38 +114,45 @@ export function MultiPlatformAuditResults({
     }
   }, [isCancellingGroup, onGroupCancelled, sessions])
 
-  const anyRunning = platforms.some((platform) => {
+  const anyRunning = orderedPlatforms.some((platform) => {
     const status = platformStatuses[platform]
     return !status || !FINISHED_STATUSES.has(status)
   })
+
+  if (!primarySession?.sessionId) {
+    return (
+      <div className="flex min-h-full items-center justify-center bg-white p-8">
+        <p className="text-sm text-[#5F6368]">No audit sessions available.</p>
+      </div>
+    )
+  }
 
   return (
     <div className="flex min-h-full flex-col bg-white">
       <div className="sticky top-0 z-20 border-b border-[#E5E7EB] bg-white px-4 py-3 md:px-8">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <Tabs
-            value={activePlatform}
-            onValueChange={(value) => onActivePlatformChange(value as AuditType)}
-          >
-            <TabsList className="h-auto flex-wrap justify-start bg-transparent p-0">
-              {platforms.map((platform) => {
-                const status = platformStatuses[platform]
-                const isDone = status && FINISHED_STATUSES.has(status)
-                const isRunning = !isDone && status !== "CANCELLED" && status !== "FAILED"
-                return (
-                  <TabsTrigger key={platform} value={platform} className="gap-1.5">
-                    {AUDIT_PLATFORM_LABELS[platform]}
-                    {isRunning ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin text-[#198754]" />
-                    ) : null}
-                    {isDone && status !== "CANCELLED" && status !== "FAILED" ? (
-                      <CheckCircle2 className="h-3.5 w-3.5 text-[#198754]" />
-                    ) : null}
-                  </TabsTrigger>
-                )
-              })}
-            </TabsList>
-          </Tabs>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-sm font-medium text-[#202124]">Platforms</span>
+            {orderedPlatforms.map((platform) => {
+              const status = platformStatuses[platform]
+              const isDone = status && FINISHED_STATUSES.has(status)
+              const isRunning = !isDone && status !== "CANCELLED" && status !== "FAILED"
+              return (
+                <span
+                  key={platform}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-[#E5E7EB] bg-[#F9FAFB] px-3 py-1 text-xs font-medium text-[#202124]"
+                >
+                  {AUDIT_PLATFORM_LABELS[platform]}
+                  {isRunning ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin text-[#198754]" />
+                  ) : null}
+                  {isDone && status !== "CANCELLED" && status !== "FAILED" ? (
+                    <CheckCircle2 className="h-3.5 w-3.5 text-[#198754]" />
+                  ) : null}
+                </span>
+              )
+            })}
+          </div>
           {anyRunning && canRunAudit(getStoredUserRole()) ? (
             <Button
               type="button"
@@ -145,23 +169,15 @@ export function MultiPlatformAuditResults({
       </div>
 
       <div className="flex-1">
-        {platforms.map((platform) => {
-          const session = sessions[platform]
-          if (!session?.sessionId) return null
-          const isActive = platform === activePlatform
-          return (
-            <div key={platform} className={isActive ? "block" : "hidden"}>
-              <AuditResults
-                onBack={onBack}
-                auditId={session.auditId ?? undefined}
-                auditSessionId={session.sessionId}
-                projectId={projectId}
-                isLive={isLive}
-                onRunFinished={onRunFinished}
-              />
-            </div>
-          )
-        })}
+        <AuditResults
+          onBack={onBack}
+          auditId={primarySession.auditId ?? undefined}
+          auditSessionId={primarySession.sessionId}
+          projectId={projectId}
+          isLive={isLive}
+          onRunFinished={onRunFinished}
+          platformSessions={sessions}
+        />
       </div>
     </div>
   )

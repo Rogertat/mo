@@ -18,6 +18,7 @@ type DashboardAudit = AnalyticsPresenceAudit & {
 
 type DashboardRow = Record<string, unknown> & {
   audit_row_id?: string
+  audit_id?: number
   audit_group_id?: string
   is_multi_platform?: boolean
   latest_status?: string | null
@@ -25,12 +26,15 @@ type DashboardRow = Record<string, unknown> & {
   latest_scan_type?: ScanType | null
   latest_scan_type_label?: string
   group_audit_session_ids?: string[]
+  audits?: Array<{ id?: number; audit_session_id?: string }>
   /** True when technical_details marks a Beat/scheduler or schedule-linked run. */
   is_scheduled?: boolean
   latest_schedule_id?: number | string | null
   latest_enqueue_trigger?: string | null
   latest_execution_source?: string | null
 }
+
+export type AuditDashboardTableRow = DashboardRow
 
 type AuditProvenance = {
   is_scheduled: boolean
@@ -85,6 +89,39 @@ export function resolveAuditScanType(audit: DashboardAudit): ScanType | null {
   }
   // Legacy runtime audits predate scan_type but used the Page/Deep orchestrator path.
   return "page_scan"
+}
+
+/** Audit ids to remove for a dashboard row (single run or multi-platform group). */
+export function collectDashboardRowAuditIds(row: DashboardRow): number[] {
+  const audits = Array.isArray(row.audits) ? row.audits : []
+
+  if (
+    row.is_multi_platform &&
+    Array.isArray(row.group_audit_session_ids) &&
+    row.group_audit_session_ids.length > 0
+  ) {
+    const sessions = new Set(row.group_audit_session_ids)
+    const groupIds = audits
+      .filter((audit) => audit.audit_session_id && sessions.has(audit.audit_session_id))
+      .map((audit) => audit.id)
+      .filter((id): id is number => typeof id === "number" && id > 0)
+    if (groupIds.length > 0) return groupIds
+  }
+
+  if (typeof row.audit_id === "number" && row.audit_id > 0) {
+    return [row.audit_id]
+  }
+
+  const fromAudits = audits
+    .map((audit) => audit.id)
+    .filter((id): id is number => typeof id === "number" && id > 0)
+  return fromAudits.length === 1 ? fromAudits : []
+}
+
+/** Terminal dashboard rows with persisted audit ids can be deleted. */
+export function canDeleteDashboardRow(row: DashboardRow, status: string): boolean {
+  if (status === "In Progress" || status === "Yet to start") return false
+  return collectDashboardRowAuditIds(row).length > 0
 }
 
 export function formatAuditScanTypeLabel(
