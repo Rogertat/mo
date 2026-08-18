@@ -675,6 +675,51 @@ def env_audit_run_audit_page_parallel_n() -> int:
     return max(1, min(8, value))
 
 
+def env_audit_run_audit_single_soft_time_limit_s() -> int:
+    """Celery soft time limit for single-URL ``/run_audit`` tasks (seconds)."""
+    raw = _first_non_blank(os.getenv("AUDIT_RUN_AUDIT_SINGLE_SOFT_TIME_LIMIT_S"), "3600")
+    try:
+        return max(60, int(str(raw).strip()))
+    except ValueError:
+        return 3600
+
+
+def env_audit_run_audit_single_hard_time_limit_s() -> int:
+    """Celery hard time limit for single-URL ``/run_audit`` tasks (seconds)."""
+    raw = _first_non_blank(os.getenv("AUDIT_RUN_AUDIT_SINGLE_HARD_TIME_LIMIT_S"), "3900")
+    try:
+        return max(90, int(str(raw).strip()))
+    except ValueError:
+        return 3900
+
+
+def env_audit_run_audit_multi_soft_time_limit_s() -> int:
+    """Celery soft time limit for multi-URL ``/run_audit`` tasks (seconds)."""
+    raw = _first_non_blank(os.getenv("AUDIT_RUN_AUDIT_MULTI_SOFT_TIME_LIMIT_S"), "14400")
+    try:
+        return max(300, int(str(raw).strip()))
+    except ValueError:
+        return 14400
+
+
+def env_audit_run_audit_multi_hard_time_limit_s() -> int:
+    """Celery hard time limit for multi-URL ``/run_audit`` tasks (seconds)."""
+    raw = _first_non_blank(os.getenv("AUDIT_RUN_AUDIT_MULTI_HARD_TIME_LIMIT_S"), "15300")
+    try:
+        return max(360, int(str(raw).strip()))
+    except ValueError:
+        return 15300
+
+
+def env_audit_run_audit_sweep_orphan_chrome() -> bool:
+    """After ``/run_audit`` finishes, kill leftover nodriver ``uc_*`` Chrome roots.
+
+    Default OFF. Set ``AUDIT_RUN_AUDIT_SWEEP_ORPHAN_CHROME=true`` on dev/local
+    when orphan headless trees block the solo worker.
+    """
+    return _env_truthy("AUDIT_RUN_AUDIT_SWEEP_ORPHAN_CHROME", "false")
+
+
 def env_audit_run_audit_stay_on_page() -> bool:
     """Diagnose clicks do not navigate; pick/restore are timed out.
 

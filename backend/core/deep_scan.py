@@ -13,8 +13,10 @@ from db.engine import get_db_session
 from models.analytics_presence import AnalyticsPresenceAuditDB
 
 DEPTH_MAX_LINKS = {
+    "5": 5,
     "10": 10,
     "25": 25,
+    "40": 40,
     "50": 50,
     "100": 100,
     "all": 1000,

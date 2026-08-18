@@ -22,6 +22,7 @@ from typing import Any, Dict, List, Optional
 
 import nodriver as uc
 from celery import Celery
+from celery.exceptions import SoftTimeLimitExceeded
 from celery.signals import after_setup_logger, after_setup_task_logger
 from nodriver import cdp
 
@@ -60,6 +61,33 @@ app.conf.task_routes = {
 }
 
 
+class RunAuditCancelledError(Exception):
+    """Cooperative stop when ``AuditOrchestrator`` marks the session cancelled."""
+
+
+def _configure_run_audit_task_limits() -> None:
+    from env_defaults import (
+        env_audit_run_audit_multi_hard_time_limit_s,
+        env_audit_run_audit_multi_soft_time_limit_s,
+        env_audit_run_audit_single_hard_time_limit_s,
+        env_audit_run_audit_single_soft_time_limit_s,
+    )
+
+    app.conf.task_annotations = {
+        "core.celery_audit_consumer.handle": {
+            "soft_time_limit": env_audit_run_audit_single_soft_time_limit_s(),
+            "time_limit": env_audit_run_audit_single_hard_time_limit_s(),
+        },
+        "core.celery_audit_consumer.handle_multiple_urls": {
+            "soft_time_limit": env_audit_run_audit_multi_soft_time_limit_s(),
+            "time_limit": env_audit_run_audit_multi_hard_time_limit_s(),
+        },
+    }
+
+
+_configure_run_audit_task_limits()
+
+
 @after_setup_logger.connect
 def _attach_consumer_celery_file_logger(logger=None, **_kwargs):
     attach_celery_file_handler(logger)
@@ -72,6 +100,142 @@ def _attach_consumer_celery_task_file_logger(logger=None, **_kwargs):
 
 def _utc_now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+def _is_run_audit_cancelled(audit_session_id: Optional[str]) -> bool:
+    sid = str(audit_session_id or "").strip()
+    if not sid:
+        return False
+    try:
+        from core.audit.orchestrator import AuditOrchestrator
+
+        return bool(AuditOrchestrator.is_audit_cancelled(sid))
+    except Exception:
+        return False
+
+
+def _check_run_audit_cancelled(
+    audit_id: int,
+    audit_session_id: Optional[str],
+    *,
+    move: str = "audit_cancelled_cooperative",
+) -> None:
+    if not _is_run_audit_cancelled(audit_session_id):
+        return
+    _append_move(
+        audit_id,
+        move,
+        audit_session_id=audit_session_id,
+        overall_status="CANCELLED",
+    )
+    raise RunAuditCancelledError(str(audit_session_id or ""))
+
+
+def _count_orphan_audit_chrome_roots() -> int:
+    """Count nodriver headless Chrome root processes (``uc_*`` temp profiles)."""
+    if platform.system() != "Windows":
+        return 0
+    try:
+        import json as _json
+        import re as _re
+        import subprocess as _subprocess
+
+        ps = (
+            "Get-CimInstance Win32_Process -Filter \"name='chrome.exe'\" "
+            "| Select-Object ProcessId, CommandLine | ConvertTo-Json -Compress"
+        )
+        out = _subprocess.check_output(
+            ["powershell", "-NoProfile", "-Command", ps],
+            text=True,
+            errors="replace",
+        )
+        raw = _json.loads(out)
+        if isinstance(raw, dict):
+            raw = [raw]
+        audit_re = _re.compile(r"\\Temp\\uc_", _re.I)
+        return sum(
+            1
+            for row in raw
+            if audit_re.search(str(row.get("CommandLine") or ""))
+            and "--type=" not in str(row.get("CommandLine") or "")
+        )
+    except Exception as exc:
+        logger.debug("orphan chrome count skipped: %s", exc)
+        return -1
+
+
+def _sweep_orphan_audit_chromes() -> int:
+    """Kill nodriver ``uc_*`` Chrome root trees. Returns roots killed."""
+    if platform.system() != "Windows":
+        return 0
+    try:
+        import json as _json
+        import re as _re
+        import subprocess as _subprocess
+
+        ps = (
+            "Get-CimInstance Win32_Process -Filter \"name='chrome.exe'\" "
+            "| Select-Object ProcessId, CommandLine | ConvertTo-Json -Compress"
+        )
+        out = _subprocess.check_output(
+            ["powershell", "-NoProfile", "-Command", ps],
+            text=True,
+            errors="replace",
+        )
+        raw = _json.loads(out)
+        if isinstance(raw, dict):
+            raw = [raw]
+        audit_re = _re.compile(r"\\Temp\\uc_", _re.I)
+        root_pids = [
+            int(row["ProcessId"])
+            for row in raw
+            if audit_re.search(str(row.get("CommandLine") or ""))
+            and "--type=" not in str(row.get("CommandLine") or "")
+            and row.get("ProcessId") is not None
+        ]
+        for pid in root_pids:
+            _subprocess.run(
+                ["taskkill", "/PID", str(pid), "/T", "/F"],
+                stdout=_subprocess.DEVNULL,
+                stderr=_subprocess.DEVNULL,
+                check=False,
+            )
+        return len(root_pids)
+    except Exception as exc:
+        logger.warning("orphan chrome sweep failed: %s", exc)
+        return 0
+
+
+def _stamp_run_audit_teardown_status(
+    audit_id: int,
+    *,
+    audit_session_id: Optional[str] = None,
+) -> None:
+    orphans_before = _count_orphan_audit_chrome_roots()
+    swept = 0
+    try:
+        from env_defaults import env_audit_run_audit_sweep_orphan_chrome
+
+        if orphans_before > 0 and env_audit_run_audit_sweep_orphan_chrome():
+            swept = _sweep_orphan_audit_chromes()
+    except Exception:
+        pass
+    orphans_after = _count_orphan_audit_chrome_roots()
+    _append_move(
+        audit_id,
+        "run_audit_teardown_status",
+        audit_session_id=audit_session_id,
+        orphan_chrome_roots_before=orphans_before,
+        orphan_chrome_roots_after=orphans_after,
+        orphan_chrome_swept=swept,
+        worker_released=True,
+    )
+    if orphans_after > 0:
+        logger.warning(
+            "run_audit finished with orphan audit Chrome roots=%s audit_id=%s",
+            orphans_after,
+            audit_id,
+        )
 
 
 def _headless_enabled() -> bool:
@@ -1155,6 +1319,7 @@ async def visit_page(
         page_load_wait_s=_page_load_wait_s(),
         stay_on_page=stay_on_page,
     )
+    _check_run_audit_cancelled(audit_id, audit_session_id, move="page_visit_cancelled")
     _append_move(audit_id, "chromium_launch_start", url=url, headless=headless)
     browser = await _start_chromium(headless)
     if browser is None:
@@ -1302,6 +1467,11 @@ async def visit_page(
         with get_db_session() as db:
             pending_commits = 0
             for key in ordered_keys:
+                _check_run_audit_cancelled(
+                    audit_id,
+                    audit_session_id,
+                    move="interaction_cancelled",
+                )
                 spec = specs.get(key)
                 if spec is None:
                     _append_move(
@@ -2014,6 +2184,110 @@ async def visit_page(
     return n, passed, scenario_offset + n
 
 
+def _count_run_audit_scenarios(audit_id: int) -> tuple[int, int]:
+    with get_db_session() as db:
+        try:
+            total_n = (
+                db.query(AnalyticsPresenceScenarioDB)
+                .filter(AnalyticsPresenceScenarioDB.audit_id == audit_id)
+                .count()
+            )
+            total_passed = (
+                db.query(AnalyticsPresenceScenarioDB)
+                .filter(
+                    AnalyticsPresenceScenarioDB.audit_id == audit_id,
+                    AnalyticsPresenceScenarioDB.status == "PASS",
+                )
+                .count()
+            )
+            return int(total_n), int(total_passed)
+        except Exception:
+            return 0, 0
+
+
+def _finalize_run_audit_cancelled(
+    audit_id: int,
+    *,
+    audit_session_id: Optional[str] = None,
+) -> None:
+    total_n, total_passed = _count_run_audit_scenarios(audit_id)
+    with get_db_session() as db:
+        audit = db.get(AnalyticsPresenceAuditDB, audit_id)
+        if audit is not None:
+            status_u = str(audit.overall_status or "").upper()
+            if status_u not in {"CANCELLED", "COMPLETED", "PASS", "FAIL", "WARN", "WARNING"}:
+                audit.overall_status = "CANCELLED"
+            audit.total_scenarios = total_n
+            audit.passed_scenarios = total_passed
+            technical = dict(audit.technical_details or {})
+            technical["run_audit_finished_at"] = _utc_now_iso()
+            technical["run_audit_cancelled_cooperative"] = True
+            audit.technical_details = technical
+            from models.base import utc_now
+
+            audit.last_progress_at = utc_now()
+            db.add(audit)
+        db.commit()
+    _append_move(
+        audit_id,
+        "audit_finalize",
+        total_n=total_n,
+        passed=total_passed,
+        overall_status="CANCELLED",
+    )
+    _end_crawl_logging(
+        audit_session_id,
+        overall_status="CANCELLED",
+        total_scenarios=total_n,
+        passed=total_passed,
+        note="celery_audit_consumer_cancelled",
+    )
+
+
+def _finalize_run_audit_time_limit(
+    audit_id: int,
+    *,
+    audit_session_id: Optional[str] = None,
+    reason: str = "soft_time_limit_exceeded",
+) -> None:
+    total_n, total_passed = _count_run_audit_scenarios(audit_id)
+    with get_db_session() as db:
+        audit = db.get(AnalyticsPresenceAuditDB, audit_id)
+        if audit is not None and str(audit.overall_status or "").upper() in {
+            "RUNNING",
+            "PENDING",
+            "",
+        }:
+            audit.overall_status = "FAILED"
+            audit.total_scenarios = total_n
+            audit.passed_scenarios = total_passed
+            technical = dict(audit.technical_details or {})
+            technical["run_audit_finished_at"] = _utc_now_iso()
+            technical["run_audit_error"] = reason
+            audit.technical_details = technical
+            from models.base import utc_now
+
+            audit.last_progress_at = utc_now()
+            db.add(audit)
+        db.commit()
+    _append_move(
+        audit_id,
+        "audit_failed",
+        error=reason,
+        overall_status="FAILED",
+        total_n=total_n,
+        passed=total_passed,
+    )
+    _end_crawl_logging(
+        audit_session_id,
+        overall_status="FAILED",
+        total_scenarios=total_n,
+        passed=total_passed,
+        error=reason,
+        note="celery_audit_consumer_time_limit",
+    )
+
+
 def finalize_audit(
     audit_id,
     total_n,
@@ -2131,6 +2405,11 @@ async def visit(
             passed,
             audit_session_id=audit_session_id,
         )
+    except RunAuditCancelledError:
+        _finalize_run_audit_cancelled(
+            audit_id,
+            audit_session_id=audit_session_id,
+        )
     except Exception as exc:
         logger.exception("run_audit visit failed audit_id=%s url=%s", audit_id, url)
         _append_move(
@@ -2168,6 +2447,7 @@ async def run_multi(audit_id, req, *, audit_session_id: Optional[str] = None):
     )
     project_id = _project_id_from_req(req)
     try:
+        _check_run_audit_cancelled(audit_id, audit_session_id, move="multi_url_cancelled")
         urls = await resolve_url_list(req)
         scope = _resolve_scope(req)
         _start_crawl_logging(
@@ -2212,6 +2492,11 @@ async def run_multi(audit_id, req, *, audit_session_id: Optional[str] = None):
 
             async def _run_one(idx: int, page_url: str) -> None:
                 nonlocal completed, total_n, total_passed
+                _check_run_audit_cancelled(
+                    audit_id,
+                    audit_session_id,
+                    move="parallel_page_cancelled",
+                )
                 async with sem:
                     await asyncio.sleep(0.2 * ((idx - 1) % inflight))
                     try:
@@ -2225,6 +2510,8 @@ async def run_multi(audit_id, req, *, audit_session_id: Optional[str] = None):
                             url_index=idx,
                             total_urls=page_total,
                         )
+                    except RunAuditCancelledError:
+                        raise
                     except Exception as page_exc:
                         logger.exception(
                             "run_audit parallel page failed audit_id=%s url=%s",
@@ -2256,6 +2543,11 @@ async def run_multi(audit_id, req, *, audit_session_id: Optional[str] = None):
         else:
             scenario_offset = 0
             for idx, url in enumerate(urls, start=1):
+                _check_run_audit_cancelled(
+                    audit_id,
+                    audit_session_id,
+                    move="serial_page_cancelled",
+                )
                 n, passed, scenario_offset = await visit_page(
                     url,
                     audit_id,
@@ -2278,6 +2570,11 @@ async def run_multi(audit_id, req, *, audit_session_id: Optional[str] = None):
             audit_id,
             total_n,
             total_passed,
+            audit_session_id=audit_session_id,
+        )
+    except RunAuditCancelledError:
+        _finalize_run_audit_cancelled(
+            audit_id,
             audit_session_id=audit_session_id,
         )
     except Exception as exc:
@@ -2357,16 +2654,28 @@ def handle(item):
         headless=headless,
         endpoint="/api/run_audit",
     )
-    _run_async(
-        visit(
-            req["url"],
-            audit_id,
-            scope,
-            audit_type,
-            audit_session_id=session_id,
-            project_id=_project_id_from_req(req),
+    try:
+        _run_async(
+            visit(
+                req["url"],
+                audit_id,
+                scope,
+                audit_type,
+                audit_session_id=session_id,
+                project_id=_project_id_from_req(req),
+            )
         )
-    )
+    except RunAuditCancelledError:
+        _finalize_run_audit_cancelled(audit_id, audit_session_id=session_id)
+    except SoftTimeLimitExceeded:
+        logger.warning(
+            "run_audit handle soft time limit audit_id=%s session=%s",
+            audit_id,
+            session_id,
+        )
+        _finalize_run_audit_time_limit(audit_id, audit_session_id=session_id)
+    finally:
+        _stamp_run_audit_teardown_status(audit_id, audit_session_id=session_id)
 
 
 @app.task
@@ -2392,4 +2701,16 @@ def handle_multiple_urls(item):
         endpoint="/api/run_audit",
         has_urls=bool(req.get("urls")),
     )
-    _run_async(run_multi(audit_id, req, audit_session_id=session_id))
+    try:
+        _run_async(run_multi(audit_id, req, audit_session_id=session_id))
+    except RunAuditCancelledError:
+        _finalize_run_audit_cancelled(audit_id, audit_session_id=session_id)
+    except SoftTimeLimitExceeded:
+        logger.warning(
+            "run_audit handle_multiple_urls soft time limit audit_id=%s session=%s",
+            audit_id,
+            session_id,
+        )
+        _finalize_run_audit_time_limit(audit_id, audit_session_id=session_id)
+    finally:
+        _stamp_run_audit_teardown_status(audit_id, audit_session_id=session_id)

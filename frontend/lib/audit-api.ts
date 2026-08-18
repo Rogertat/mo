@@ -175,6 +175,8 @@ export interface AnalyticsPresenceAudit {
     tags_detected: number
     active_tags: number
     failed_tags: number
+    total_urls?: number
+    completed_urls?: number
     coverage_rate: number
     data_quality: number
     tag_load_speed: number
@@ -195,6 +197,10 @@ export interface AnalyticsPresenceAudit {
     ran_engines?: string[]
     skipped_engines?: string[]
     show_infrastructure_issues?: boolean
+    requested_urls?: string[]
+    scan_type?: string
+    audit_depth?: string
+    audit_depth_requested?: string
     config_id?: string
     failed_url_details?: Array<{ url: string; error?: string; url_index?: number; error_type?: string }>
     interact_ee_requests?: string[]
