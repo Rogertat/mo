@@ -543,12 +543,10 @@ async def _discover_via_cdp(
         return [], [f"CDP fallback failed: {exc}"]
     finally:
         if browser is not None:
+            from core.browser.nodriver_pool import teardown_chromium_browser
+
             try:
-                stop = getattr(browser, "stop", None)
-                if callable(stop):
-                    await stop()
-                else:
-                    await browser.aclose()
+                await teardown_chromium_browser(browser)
             except Exception:
                 pass
 

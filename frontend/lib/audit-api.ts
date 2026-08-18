@@ -269,6 +269,8 @@ export interface WebsiteMenuBoxes {
     tier_3?: number
   }
   diagnosis_on?: string | null
+  diagnosis_started_at?: string | null
+  diagnosis_finished_at?: string | null
   diagnosis_duration_seconds?: number | null
   overview: number
   accurate: number

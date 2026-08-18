@@ -73,6 +73,7 @@ type AuditElapsedSource = {
     run_audit_started_at?: string | null
     run_audit_finished_at?: string | null
     run_audit_last_progress_at?: string | null
+    run_audit_moves?: Array<{ at?: string | null; ts?: string | null }> | null
   } | null
 }
 
@@ -131,6 +132,33 @@ function scanningTimeSeconds(audit: AuditElapsedSource): number | null {
   return parsed
 }
 
+function resolveFromRunAuditWallClock(audit: AuditElapsedSource): number | null {
+  const technical = audit.technical_details
+  if (!technical) return null
+
+  let start = parseIsoDate(technical.run_audit_started_at)
+  if (!start && Array.isArray(technical.run_audit_moves)) {
+    for (const move of technical.run_audit_moves) {
+      const parsed = parseIsoDate(move?.at ?? move?.ts ?? null)
+      if (!parsed) continue
+      if (!start || parsed.getTime() < start.getTime()) {
+        start = parsed
+      }
+    }
+  }
+  if (!start) return null
+
+  const end = parseIsoDate(
+    technical.run_audit_finished_at ??
+      technical.run_audit_last_progress_at ??
+      audit.last_progress_at
+  )
+  if (!end || end.getTime() < start.getTime()) return null
+
+  const delta = (end.getTime() - start.getTime()) / 1000
+  return delta > 0 ? delta : 1
+}
+
 /**
  * Resolve audit elapsed seconds from performance metrics, evidence scanning_time,
  * or created/updated timestamps.
@@ -141,6 +169,9 @@ export function resolveAuditElapsedSeconds(
   audit: AuditElapsedSource | null | undefined
 ): number | null {
   if (!audit) return null
+
+  const fromRunAudit = resolveFromRunAuditWallClock(audit)
+  if (fromRunAudit != null) return fromRunAudit
 
   const fromEvidence = evidenceDurationSeconds(audit)
   if (fromEvidence != null) return fromEvidence

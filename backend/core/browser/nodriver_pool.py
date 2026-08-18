@@ -12,6 +12,8 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import subprocess
+import sys
 import threading
 from dataclasses import dataclass
 from typing import Any, Dict, Optional
@@ -71,27 +73,84 @@ def _browser_pid(browser: Any) -> Optional[int]:
         return None
 
 
-def _force_kill_browser(browser: Any) -> None:
-    """Best-effort kill of the Chromium child after a wedged aclose()."""
-    process = getattr(browser, "_process", None)
-    if process is None:
-        return
-    for method_name in ("kill", "terminate"):
-        method = getattr(process, method_name, None)
-        if not callable(method):
-            continue
-        try:
-            method()
-            return
-        except Exception:
-            continue
-    pid = _browser_pid(browser)
+def _kill_process_tree(pid: Optional[int]) -> None:
+    """Terminate a Chromium root pid and its child processes (Windows /T)."""
     if pid is None:
         return
+    if sys.platform == "win32":
+        try:
+            subprocess.run(
+                ["taskkill", "/PID", str(pid), "/T", "/F"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                check=False,
+                timeout=15,
+            )
+            return
+        except Exception:
+            pass
     try:
         os.kill(pid, 9)
     except Exception:
         logger.warning("Failed to force-kill Chromium pid=%s", pid)
+
+
+def _force_kill_browser(browser: Any) -> None:
+    """Best-effort kill of the Chromium process tree after a wedged aclose()."""
+    process = getattr(browser, "_process", None)
+    pid = _browser_pid(browser)
+    if process is not None:
+        for method_name in ("kill", "terminate"):
+            method = getattr(process, method_name, None)
+            if not callable(method):
+                continue
+            try:
+                method()
+            except Exception:
+                continue
+    _kill_process_tree(pid)
+
+
+def _invoke_browser_stop(browser: Any) -> None:
+    """nodriver Browser.stop() terminates the subprocess synchronously."""
+    stop = getattr(browser, "stop", None)
+    if not callable(stop):
+        return
+    try:
+        stop()
+    except Exception:
+        logger.debug("browser.stop() failed during teardown", exc_info=True)
+
+
+async def teardown_chromium_browser(browser: Any) -> None:
+    """Close a nodriver Chromium instance with timeout and force-kill fallback."""
+    if browser is None:
+        return
+    _invoke_browser_stop(browser)
+    timeout_s = max(0.5, _teardown_timeout_s())
+    try:
+        await asyncio.wait_for(
+            asyncio.gather(browser.aclose(), return_exceptions=True),
+            timeout=timeout_s,
+        )
+    except asyncio.TimeoutError:
+        pid = _browser_pid(browser)
+        logger.warning(
+            "browser.aclose timed out after %.1fs; force-killing Chromium tree pid=%s",
+            timeout_s,
+            pid,
+        )
+        _force_kill_browser(browser)
+    finally:
+        process = getattr(browser, "_process", None)
+        pid = _browser_pid(browser)
+        if process is not None and getattr(process, "returncode", None) is None:
+            try:
+                process.terminate()
+            except Exception:
+                pass
+            _kill_process_tree(pid)
+        await asyncio.sleep(0.05)
 
 
 @dataclass
@@ -179,31 +238,7 @@ class NodriverBrowserPool:
         return browser
 
     async def _teardown_browser(self, browser: Any) -> None:
-        if browser is None:
-            return
-        timeout_s = max(0.5, _teardown_timeout_s())
-        try:
-            await asyncio.wait_for(
-                asyncio.gather(browser.aclose(), return_exceptions=True),
-                timeout=timeout_s,
-            )
-        except asyncio.TimeoutError:
-            pid = _browser_pid(browser)
-            logger.warning(
-                "browser.aclose timed out after %.1fs; force-killing Chromium pid=%s",
-                timeout_s,
-                pid,
-            )
-            _force_kill_browser(browser)
-        finally:
-            # Ensure process is not left running even if aclose partially succeeded.
-            process = getattr(browser, "_process", None)
-            if process is not None and getattr(process, "returncode", None) is None:
-                try:
-                    process.terminate()
-                except Exception:
-                    _force_kill_browser(browser)
-            await asyncio.sleep(0.05)
+        await teardown_chromium_browser(browser)
 
     async def checkout(self) -> NodriverBrowserLease:
         """Start a dedicated Chromium for this lease (bounded wait if at max browsers)."""
