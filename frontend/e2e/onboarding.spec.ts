@@ -207,7 +207,7 @@ test.describe("Onboarding", () => {
     await expect(page.getByRole("heading", { name: /Create your .* account/i })).toBeVisible({
       timeout: 30_000,
     })
-    await expect(page.getByRole("button", { name: /^Sign up$/i })).toBeVisible()
+    await expect(page.getByRole("button", { name: /^Create account$/i })).toBeVisible()
     await expect(page.getByText("Platforms", { exact: true })).toHaveCount(0)
     await expect(page.getByText("In Progress")).toHaveCount(0)
   })
@@ -222,16 +222,17 @@ test.describe("Onboarding", () => {
     await expect(page).toHaveURL(/\/signup/)
   })
 
-  test("invalid ?step= with auth falls back to Welcome", async ({ page }) => {
+  test("invalid ?step= with auth falls back to Platforms", async ({ page }) => {
     await seedAuth(page)
     await installOnboardingMocks(page)
     await page.goto("/onboarding?step=99")
-    await expect(page.getByRole("heading", { name: /Welcome .+ to /i })).toBeVisible({
+    await expect(
+      page.getByRole("heading", { name: /Select integrations to configure/i })
+    ).toBeVisible({
       timeout: 30_000,
     })
-    await expect(page.getByText("Welcome", { exact: true }).first()).toBeVisible()
-    await expect(page.getByText("Measurement Audit")).toBeVisible()
-    await expect(page.getByRole("button", { name: /Start guided setup/i })).toBeVisible()
+    await expect(page.getByText("Platforms", { exact: true }).first()).toBeVisible()
+    await expect(page.getByRole("button", { name: /Configure selected platforms/i })).toBeVisible()
   })
 
   test("rejects free email and does not call send-otp without name", async ({ page }) => {
@@ -241,40 +242,38 @@ test.describe("Onboarding", () => {
       timeout: 30_000,
     })
 
-    await page.getByRole("button", { name: /Generate OTP/i }).click()
+    await page.getByRole("button", { name: /Send OTP/i }).click()
     await expect(page.getByText(/Enter your name before requesting an OTP/i)).toBeVisible()
     expect(state.sendOtpCalls).toBe(0)
 
     await page.locator("#signup-name").fill("Jane")
     await page.locator("#signup-email").fill("jane@gmail.com")
-    await page.getByRole("button", { name: /Generate OTP/i }).click()
+    await page.getByRole("button", { name: /Send OTP/i }).click()
     await expect(
       page.getByText(/Personal\/free email providers are not allowed/i)
     ).toBeVisible()
     expect(state.sendOtpCalls).toBe(0)
   })
 
-  test("Generate OTP success and email change clears sent state", async ({ page }) => {
+  test("Send OTP success and email change clears sent state", async ({ page }) => {
     const state = await installOnboardingMocks(page)
     await page.goto("/signup")
     await fillAccountBasics(page)
-    await page.getByRole("button", { name: /Generate OTP/i }).click()
-    await expect(
-      page.getByText(/Verification code generated and sent to your email/i).first()
-    ).toBeVisible({ timeout: 10_000 })
+    await page.getByRole("button", { name: /Send OTP/i }).click()
+    await expect(page.getByText(/^Resend in /i).first()).toBeVisible({
+      timeout: 10_000,
+    })
     expect(state.sendOtpCalls).toBe(1)
 
     await page.locator("#signup-email").fill("jane2@acme.com")
-    await expect(
-      page.getByText(/Verification code generated and sent to your email/i)
-    ).toHaveCount(0)
+    await expect(page.getByText(/^Resend in /i)).toHaveCount(0)
   })
 
-  test("failed Generate OTP stays on signup with error", async ({ page }) => {
+  test("failed Send OTP stays on signup with error", async ({ page }) => {
     await installOnboardingMocks(page, { failSendOtp: true })
     await page.goto("/signup")
     await fillAccountBasics(page)
-    await page.getByRole("button", { name: /Generate OTP/i }).click()
+    await page.getByRole("button", { name: /Send OTP/i }).click()
     await expect(page.getByText(/OTP service unavailable/i)).toBeVisible()
     await expect(page).toHaveURL(/\/signup/)
     await expect(page.getByRole("heading", { name: /Create your .* account/i })).toBeVisible()
@@ -286,20 +285,20 @@ test.describe("Onboarding", () => {
     const state = await installOnboardingMocks(page, { failSubmit: true })
     await page.goto("/signup")
     await fillAccountBasics(page)
-    await page.getByRole("button", { name: /^Sign up$/i }).click()
+    await page.getByRole("button", { name: /^Create account$/i }).click()
     await expect(page.getByText(/Enter the 6-digit verification code/i)).toBeVisible()
 
     await fillOtp(page, "123456")
     await page.locator("#signup-password").fill("short")
-    await page.getByRole("button", { name: /^Sign up$/i }).click()
+    await page.getByRole("button", { name: /^Create account$/i }).click()
     await expect(page.getByText(/Password must be at least 8 characters/i)).toBeVisible()
 
-    await page.locator("#signup-password").fill("password1")
-    await page.getByRole("button", { name: /^Sign up$/i }).click()
+    await page.locator("#signup-password").fill("Password1!")
+    await page.getByRole("button", { name: /^Create account$/i }).click()
     await expect(page.getByText(/acknowledge the Privacy Policy/i)).toBeVisible()
 
     await acceptPrivacy(page)
-    await page.getByRole("button", { name: /^Sign up$/i }).click()
+    await page.getByRole("button", { name: /^Create account$/i }).click()
     await expect(page.getByText(/Invalid OTP/i)).toBeVisible({ timeout: 10_000 })
     await expect(page).toHaveURL(/\/signup/)
     expect(state.submitCalls).toBe(1)
@@ -307,24 +306,25 @@ test.describe("Onboarding", () => {
     expect(token).toBeNull()
   })
 
-  test("successful signup authenticates and opens onboarding Welcome", async ({ page }) => {
+  test("successful signup authenticates and opens onboarding Platforms", async ({ page }) => {
     const state = await installOnboardingMocks(page, { holdSubmitMs: 400 })
     await page.goto("/signup")
     await fillAccountBasics(page)
-    await page.getByRole("button", { name: /Generate OTP/i }).click()
-    await expect(page.getByText(/Verification code generated and sent/i).first()).toBeVisible()
+    await page.getByRole("button", { name: /Send OTP/i }).click()
+    await expect(page.getByText(/^Resend in /i).first()).toBeVisible()
     await fillOtp(page, "123456")
-    await page.locator("#signup-password").fill("password1")
+    await page.locator("#signup-password").fill("Password1!")
     await acceptPrivacy(page)
 
-    const signUpBtn = page.getByRole("button", { name: /^Sign up$|Creating account/i })
+    const signUpBtn = page.getByRole("button", { name: /^Create account$|Creating account/i })
     await signUpBtn.click()
     await expect(page.getByText(/Creating account/i)).toBeVisible({
       timeout: 5_000,
     })
     await expect(page).toHaveURL(/\/onboarding\?step=1/, { timeout: 15_000 })
-    await expect(page.getByRole("heading", { name: /Welcome Jane to /i })).toBeVisible()
-    await expect(page.getByText("Measurement Audit")).toBeVisible()
+    await expect(
+      page.getByRole("heading", { name: /Select integrations to configure/i })
+    ).toBeVisible()
     expect(state.submitCalls).toBe(1)
     const token = await page.evaluate(() => sessionStorage.getItem("authToken"))
     expect(token).toBeTruthy()
@@ -349,22 +349,18 @@ test.describe("Onboarding", () => {
     expect(draftRaw).not.toMatch(/password/i)
   })
 
-  test("authenticated Welcome continues to Platforms then Configure and Review", async ({
+  test("authenticated Platforms continues to Configure and Review", async ({
     page,
   }) => {
     await seedAuth(page)
     await installOnboardingMocks(page)
     await page.goto("/onboarding?step=1")
-    await expect(page.getByRole("heading", { name: /Welcome .+ to /i })).toBeVisible({
-      timeout: 30_000,
-    })
-    await expect(page.getByText("Auto Heal & Deploy")).toBeVisible()
-    await page.getByRole("button", { name: /Start guided setup/i }).click()
-    await expect(page).toHaveURL(/step=2/)
     await expect(
       page.getByRole("heading", { name: /Select integrations to configure/i })
-    ).toBeVisible()
-    // No inner Select/Configure tabs — Configure is stepper step 3.
+    ).toBeVisible({
+      timeout: 30_000,
+    })
+    // No inner Select/Configure tabs — Configure is stepper step 2.
     await expect(page.getByRole("tab", { name: /Select integrations/i })).toHaveCount(0)
 
     await expect(page.getByText("Adobe Launch", { exact: true })).toBeVisible()
@@ -374,7 +370,7 @@ test.describe("Onboarding", () => {
 
     // Cannot advance without selecting
     await page.getByRole("button", { name: /Configure selected platforms/i }).click()
-    await expect(page).toHaveURL(/step=2/)
+    await expect(page).toHaveURL(/step=1/)
 
     // Select Launch + GTM by card
     const launchCard = page.locator("[role='button'][aria-pressed]", { hasText: "Adobe Launch" })
@@ -387,20 +383,20 @@ test.describe("Onboarding", () => {
     await expect(gtmCard).toHaveAttribute("aria-pressed", "true")
 
     await page.getByRole("button", { name: /Configure selected platforms/i }).click()
-    await expect(page).toHaveURL(/step=3/)
+    await expect(page).toHaveURL(/step=2/)
     await expect(
       page.getByRole("heading", { name: /Configure selected platforms/i })
     ).toBeVisible()
 
     await page.getByRole("button", { name: /^Back$/i }).click()
-    await expect(page).toHaveURL(/step=2/)
+    await expect(page).toHaveURL(/step=1/)
 
     // Deselect both
     await launchCard.click()
     await gtmCard.click()
     await expect(launchCard).toHaveAttribute("aria-pressed", "false")
     await page.getByRole("button", { name: /Configure selected platforms/i }).click()
-    await expect(page).toHaveURL(/step=2/)
+    await expect(page).toHaveURL(/step=1/)
   })
 
   test("Connect opens Launch dialog; Continue to Review; Go to Dashboard completes", async ({
@@ -423,7 +419,7 @@ test.describe("Onboarding", () => {
       )
     })
     await installOnboardingMocks(page)
-    await page.goto("/onboarding?step=3")
+    await page.goto("/onboarding?step=2")
 
     await expect(
       page.getByRole("heading", { name: /Configure selected platforms/i })
@@ -438,12 +434,17 @@ test.describe("Onboarding", () => {
     await page.keyboard.press("Escape")
 
     await page.getByRole("button", { name: /^Continue$/i }).click()
-    await expect(page).toHaveURL(/step=4/)
+    await expect(page).toHaveURL(/step=3/)
     await expect(page.getByRole("heading", { name: /Review your setup/i })).toBeVisible()
     await expect(page.getByText("Acme Marketing")).toBeVisible()
     await expect(page.getByText(TEST_USER.email)).toBeVisible()
 
     await page.getByRole("button", { name: /Go to Dashboard/i }).click()
+    await expect(page.getByText(/Setting up your workspace/i)).toBeVisible()
+    await expect(page.getByRole("heading", { name: /Your workspace is ready/i })).toBeVisible({
+      timeout: 15_000,
+    })
+    await page.getByRole("button", { name: /Open dashboard/i }).click()
     await expect(page).toHaveURL(/\/$/, { timeout: 15_000 })
     const complete = await page.evaluate(() =>
       localStorage.getItem("truemeasure_onboarding_complete")

@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
-import { Check, Link2, Settings2 } from "lucide-react"
+import { Check } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -40,11 +40,21 @@ type CardItem = IntegrationCatalogItem & {
   groupLabel: string
 }
 
-function IntegrationLogo({ item }: Readonly<{ item: { name: string; logoBg: string } }>) {
+function IntegrationLogo({
+  item,
+  size = 34,
+}: Readonly<{ item: { name: string; logoBg: string }; size?: number }>) {
   return (
     <div
-      className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-[11px] font-bold text-white"
-      style={{ background: item.logoBg }}
+      className="flex shrink-0 items-center justify-center font-bold text-white"
+      style={{
+        background: item.logoBg,
+        width: size,
+        height: size,
+        borderRadius: Math.round(size * 0.26),
+        fontSize: size < 32 ? 12.5 : 13,
+        letterSpacing: "-0.02em",
+      }}
     >
       {item.name.slice(0, 2).toUpperCase()}
     </div>
@@ -61,13 +71,17 @@ export type PlatformSubview = "select" | "configure"
 
 type OnboardingPlatformStepProps = Readonly<{
   subview: PlatformSubview
+  onSelectionChange?: (ids: string[]) => void
 }>
 
 /**
  * Platforms (select) or Configure (credentials) — separate stepper steps.
  * No inner Select/Configure tabs; the wizard stepper owns that navigation.
  */
-export function OnboardingPlatformStep({ subview }: OnboardingPlatformStepProps) {
+export function OnboardingPlatformStep({
+  subview,
+  onSelectionChange,
+}: OnboardingPlatformStepProps) {
   const { toast } = useToast()
   const queryClient = useQueryClient()
   // Start empty (like reference) unless the user already picked platforms.
@@ -120,7 +134,8 @@ export function OnboardingPlatformStep({ subview }: OnboardingPlatformStepProps)
 
   useEffect(() => {
     saveSelectedIntegrationIds(selectedIds)
-  }, [selectedIds])
+    onSelectionChange?.(selectedIds)
+  }, [onSelectionChange, selectedIds])
 
   const [marketingDialog, setMarketingDialog] = useState({
     open: false,
@@ -235,49 +250,56 @@ export function OnboardingPlatformStep({ subview }: OnboardingPlatformStepProps)
 
   if (subview === "configure") {
     return (
-      <div className="space-y-4">
-        <div>
-          <h2 className="text-xl font-bold text-foreground">Configure selected platforms</h2>
-          <p className="mt-1 text-sm text-muted-foreground">
-            Provide connection details for each platform. Skip any integration and complete it
-            later from Configuration.
-          </p>
-        </div>
-
+      <div className="space-y-3.5">
         {selectedCards.length === 0 ? (
-          <p className="text-sm text-muted-foreground">
+          <p className="text-sm text-gray-500">
             No platforms selected. Go back to Platforms and choose at least one integration.
           </p>
         ) : (
-          <Accordion type="multiple" className="rounded-lg border bg-white px-4">
+          <Accordion type="multiple" className="flex flex-col gap-3.5">
             {selectedCards.map((card) => {
               const status = connectedByIntegration.get(card.id)
               const connected = status === "connected"
               return (
-                <AccordionItem key={card.id} value={card.id}>
-                  <AccordionTrigger className="hover:no-underline">
-                    <div className="flex items-center gap-3 text-left">
-                      <IntegrationLogo item={card} />
-                      <div>
-                        <div className="text-sm font-medium">{card.name}</div>
-                        <div className="text-xs text-muted-foreground">{card.auth}</div>
+                <AccordionItem
+                  key={card.id}
+                  value={card.id}
+                  className="overflow-hidden rounded-[13px] border-b-0 bg-white px-0"
+                  style={{
+                    border: "1.5px solid",
+                    borderColor: connected ? "var(--primary-200)" : "var(--border)",
+                    background: connected ? "var(--primary-50)" : "var(--white)",
+                  }}
+                >
+                  <AccordionTrigger className="px-[18px] py-4 hover:no-underline">
+                    <div className="flex flex-1 items-center gap-[13px] text-left">
+                      <IntegrationLogo item={card} size={32} />
+                      <div className="min-w-0 flex-1">
+                        <div className="text-[14.5px] font-semibold">{card.name}</div>
+                        <div className="onboarding-mono mt-0.5 text-[11.5px] text-gray-500">
+                          {card.auth}
+                        </div>
                       </div>
                       {connected ? (
                         <Badge
-                          className="ml-2 bg-emerald-50 text-emerald-700"
+                          className="ml-2 rounded-full bg-primary-50 px-2.5 py-1 text-xs font-semibold text-primary"
                           variant="secondary"
                         >
                           Connected
                         </Badge>
-                      ) : null}
+                      ) : (
+                        <span className="rounded-full bg-warning-light px-2.5 py-1 text-xs font-medium text-warning">
+                          Needs details
+                        </span>
+                      )}
                     </div>
                   </AccordionTrigger>
-                  <AccordionContent>
-                    <p className="mb-3 text-xs text-muted-foreground">{card.desc}</p>
+                  <AccordionContent className="px-[18px] pb-[18px] pt-1">
+                    <p className="mb-3 text-[13px] text-gray-500">{card.desc}</p>
                     <Button
                       type="button"
                       size="sm"
-                      className="bg-emerald-600 hover:bg-emerald-700"
+                      className="h-auto rounded-[9px] bg-primary px-4 py-2.5 text-[13.5px] font-semibold hover:bg-primary-600"
                       onClick={() => openMarketingDialog(card.name)}
                     >
                       {connected ? "Manage connection" : "Connect & Save"}
@@ -295,127 +317,83 @@ export function OnboardingPlatformStep({ subview }: OnboardingPlatformStepProps)
   }
 
   return (
-    <div className="space-y-5">
-      <div className="flex items-start gap-2">
-        <Settings2 className="mt-0.5 h-5 w-5 shrink-0 text-[#249E5E]" aria-hidden />
-        <div>
-          <h2 className="text-xl font-bold text-foreground">Select integrations to configure</h2>
-          <p className="mt-1 text-sm text-muted-foreground">
-            Choose from the same catalog as Configuration → Integrations. You&apos;ll enter
-            credentials in the next step.
-          </p>
-        </div>
+    <div>
+      <div className="flex items-baseline gap-2.5">
+        <span className="text-[15px] font-semibold">Tag Management &amp; Data Collection</span>
+        <span className="onboarding-mono text-[11.5px] text-primary">
+          {tagCards.length} integration{tagCards.length === 1 ? "" : "s"}
+        </span>
       </div>
+      <p className="mb-4 mt-1 text-[13.5px] text-gray-500">
+        Choose which platforms to connect for deploying, governing pixels, and AEP data
+        collection.
+      </p>
 
-      <section className="rounded-xl border border-border bg-white p-4 shadow-sm sm:p-5">
-        <div className="mb-4 flex flex-wrap items-start justify-between gap-2">
-          <div className="flex items-start gap-2">
-            <Link2 className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
-            <div>
-              <h3 className="text-sm font-semibold text-foreground">
-                Tag Management &amp; Data Collection
-              </h3>
-              <p className="mt-0.5 text-xs text-muted-foreground">
-                Choose which platforms to connect for deploying, governing pixels, and AEP
-                data collection.
-              </p>
-            </div>
-          </div>
-          <span className="text-xs text-muted-foreground">
-            {tagCards.length} integration{tagCards.length === 1 ? "" : "s"}
-          </span>
-        </div>
-
-        {tagCards.length === 0 ? (
-          <p className="text-sm text-muted-foreground">Loading integrations…</p>
-        ) : (
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
-            {tagCards.map((card) => {
-              const selected = selectedIds.includes(card.id)
-              return (
-                <div
-                  key={card.id}
-                  role="button"
-                  tabIndex={0}
-                  aria-pressed={selected}
-                  onClick={() => toggleSelection(card.id)}
-                  onKeyDown={(event) => {
-                    if (event.key === "Enter" || event.key === " ") {
-                      event.preventDefault()
-                      toggleSelection(card.id)
-                    }
-                  }}
-                  className={cn(
-                    "flex cursor-pointer gap-3 rounded-xl border bg-white p-4 text-left transition-colors outline-none",
-                    "hover:border-sky-300 focus-visible:ring-2 focus-visible:ring-sky-400/40",
-                    selected ? "border-emerald-500 bg-emerald-50/20" : "border-border"
-                  )}
-                >
-                  <IntegrationLogo item={card} />
-                  <div className="min-w-0 flex-1">
-                    <div className="mb-1 flex items-start justify-between gap-2">
-                      <div>
-                        <div className="text-sm font-semibold text-foreground">{card.name}</div>
-                        <div className="text-[11px] text-muted-foreground">{card.category}</div>
-                      </div>
-                      <Badge
-                        variant="secondary"
-                        className={cn(
-                          "shrink-0",
-                          selected
-                            ? "bg-emerald-50 text-emerald-700"
-                            : "bg-slate-100 text-slate-600"
-                        )}
-                      >
-                        {selected ? "Selected" : "Available"}
-                      </Badge>
+      {tagCards.length === 0 ? (
+        <p className="text-sm text-gray-500">Loading integrations…</p>
+      ) : (
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+          {tagCards.map((card) => {
+            const selected = selectedIds.includes(card.id)
+            return (
+              <div
+                key={card.id}
+                role="button"
+                tabIndex={0}
+                aria-pressed={selected}
+                onClick={() => toggleSelection(card.id)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" || event.key === " ") {
+                    event.preventDefault()
+                    toggleSelection(card.id)
+                  }
+                }}
+                className={cn(
+                  "flex cursor-pointer gap-[13px] rounded-xl border-[1.5px] p-4 text-left outline-none transition-[border-color,background,box-shadow] duration-150",
+                  "hover:border-primary hover:shadow-md focus-visible:ring-2 focus-visible:ring-primary/30",
+                  selected ? "border-primary bg-primary-50" : "border-border bg-white"
+                )}
+              >
+                <IntegrationLogo item={card} />
+                <div className="min-w-0 flex-1">
+                  <div className="mb-1 flex items-start justify-between gap-2">
+                    <div>
+                      <div className="text-[14.5px] font-semibold text-gray-800">{card.name}</div>
+                      <div className="mt-[3px] text-[13px] text-gray-500">{card.desc}</div>
                     </div>
-                    <p className="mb-3 text-xs leading-relaxed text-muted-foreground">
-                      {card.desc}
-                    </p>
-                    <div className="flex items-center justify-between border-t border-border pt-2">
-                      <span className="text-[11px] text-muted-foreground">{card.auth}</span>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="ghost"
-                        className={cn(
-                          "h-8 px-2 font-semibold",
-                          selected
-                            ? "text-emerald-700 hover:bg-emerald-50 hover:text-emerald-800"
-                            : "text-sky-600 hover:bg-sky-50 hover:text-sky-700"
-                        )}
-                        onClick={(event) => {
-                          event.stopPropagation()
-                          toggleSelection(card.id)
-                        }}
-                      >
-                        {selected ? (
-                          <span className="inline-flex items-center gap-1">
-                            <Check className="h-3.5 w-3.5" />
-                            Selected
-                          </span>
-                        ) : (
-                          "Select"
-                        )}
-                      </Button>
-                    </div>
+                    <span
+                      className={cn(
+                        "flex h-5 w-5 shrink-0 items-center justify-center rounded-[6px] border-[1.5px]",
+                        selected ? "border-primary bg-primary" : "border-gray-300 bg-white"
+                      )}
+                    >
+                      {selected ? <Check className="h-3 w-3 text-white" strokeWidth={3.4} /> : null}
+                    </span>
+                  </div>
+                  <div className="mt-2.5 flex items-center justify-between gap-2">
+                    <span
+                      className={cn(
+                        "onboarding-mono inline-block rounded-[5px] px-1.5 py-[3px] text-[10.5px] tracking-[0.03em]",
+                        selected ? "bg-primary-50 text-primary" : "bg-gray-100 text-gray-500"
+                      )}
+                    >
+                      {card.auth}
+                    </span>
+                    <Badge
+                      variant="secondary"
+                      className={cn(
+                        "shrink-0 rounded-full",
+                        selected ? "bg-primary-50 text-primary" : "bg-gray-100 text-gray-600"
+                      )}
+                    >
+                      {selected ? "Selected" : "Available"}
+                    </Badge>
                   </div>
                 </div>
-              )
-            })}
-          </div>
-        )}
-      </section>
-
-      {selectedIds.length > 0 ? (
-        <p className="text-xs text-muted-foreground">
-          {selectedIds.length} platform{selectedIds.length === 1 ? "" : "s"} selected
-        </p>
-      ) : (
-        <p className="text-xs text-amber-700">
-          Select at least one platform to continue to Configure.
-        </p>
+              </div>
+            )
+          })}
+        </div>
       )}
     </div>
   )

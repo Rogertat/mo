@@ -55,15 +55,15 @@ describe("parseStepFromSearch", () => {
     expect(parseStepFromSearch("foo=bar")).toBe(1)
   })
 
-  it("accepts steps 1–4", () => {
+  it("accepts steps 1–3", () => {
     expect(parseStepFromSearch("step=1")).toBe(1)
     expect(parseStepFromSearch("step=2")).toBe(2)
     expect(parseStepFromSearch("step=3")).toBe(3)
-    expect(parseStepFromSearch("step=4")).toBe(4)
   })
 
   it("falls back to step 1 for invalid values", () => {
     expect(parseStepFromSearch("step=0")).toBe(1)
+    expect(parseStepFromSearch("step=4")).toBe(1)
     expect(parseStepFromSearch("step=5")).toBe(1)
     expect(parseStepFromSearch("step=abc")).toBe(1)
   })

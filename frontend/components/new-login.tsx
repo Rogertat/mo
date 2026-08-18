@@ -4,16 +4,8 @@ import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Building2, Eye, EyeOff } from 'lucide-react';
 
-import asset1Logo from '../Asset 1 1.png';
-import asset2Logo from '../Asset 2 1.png';
-import frame8028Logo from '../Frame 8028.png';
-import gdprLogo from '../gdpr-compliant 1.png';
-import group27Logo from '../Group 27.png';
-import image121Logo from '../image 121.png';
-import image124Logo from '../image 124.png';
-import owaspLogo from '../OWASP_black_logo 1.png';
-import leftPanelBg from '../image 1.png';
 import trueMeasureLoginPanelLogo from '@/src/assets/xerago-truemeasure-lockup.svg';
+import { AuthBrandPanel } from "@/components/auth/auth-brand-panel";
 import { joinApiPath, resolveApiBaseUrl } from "@/lib/api-config";
 import { getAuthToken, persistAuthSession } from "@/lib/auth";
 import { useWhiteLabel } from "@/components/white-label/provider";
@@ -147,23 +139,6 @@ const INPUT_BASE_STYLE: React.CSSProperties = {
   WebkitBoxShadow: '0 0 0 1000px white inset',
   boxShadow: '0 0 0 1000px white inset'
 };
-
-// Some setups import images as `{ src, width, height, ... }` instead of a string URL.
-// Normalize to a URL string so <img src="..."> always works.
-const imgUrl = (img: any): string => (typeof img === 'string' ? img : (img?.src ?? ''));
-
-const LEFT_PANEL_FOOTER_LOGOS = [
-  { src: imgUrl(asset1Logo), alt: 'Compliance badge 1' },
-  { src: imgUrl(asset2Logo), alt: 'Compliance badge 2' },
-  { src: imgUrl(frame8028Logo), alt: 'Compliance badge 3' },
-  { src: imgUrl(gdprLogo), alt: 'GDPR compliant' },
-  { src: imgUrl(group27Logo), alt: 'Compliance badge 4' },
-  { src: imgUrl(image121Logo), alt: 'Compliance badge 5' },
-  { src: imgUrl(image124Logo), alt: 'Compliance badge 6' },
-  { src: imgUrl(owaspLogo), alt: 'OWASP badge' },
-] as const;
-
-const SHOW_COMPLIANCE_FOOTER = import.meta.env.VITE_SHOW_COMPLIANCE_FOOTER === 'true';
 
 async function completeSsoLogin(options: {
   token: string
@@ -580,92 +555,6 @@ async function verifyDemoOtp(options: {
   }
 }
 
-function LoginLeftBrandPanel(props: Readonly<{
-  loginBackground: string | null | undefined
-  loginLogo: string
-  displayBrand: string
-}>) {
-  const { loginBackground, loginLogo, displayBrand } = props
-  return (
-    <div
-      className="hidden lg:flex lg:w-2/5 items-center justify-center relative overflow-hidden pb-14"
-      style={{
-        backgroundImage: `url('${loginBackground ? loginBackground : imgUrl(leftPanelBg)}')`,
-        backgroundSize: "cover",
-        backgroundPosition: "center",
-        backgroundRepeat: "no-repeat",
-      }}
-    >
-      <div
-        className="absolute top-0 right-0 w-80 h-80 pointer-events-none"
-        style={{
-          background:
-            "radial-gradient(circle at top right, rgba(34, 197, 94, 0.3) 0%, transparent 65%)",
-          filter: "blur(50px)",
-          zIndex: 1,
-        }}
-      />
-      <div
-        className="absolute bottom-0 left-0 w-80 h-80 pointer-events-none"
-        style={{
-          background:
-            "radial-gradient(circle at bottom left, rgba(34, 197, 94, 0.3) 0%, transparent 65%)",
-          filter: "blur(50px)",
-          zIndex: 1,
-        }}
-      />
-      <div className="text-center relative z-10">
-        <div className="relative z-20">
-          <div className="mb-4 mx-auto flex max-w-full justify-center px-2">
-            <img
-              src={loginLogo}
-              alt={`${displayBrand} — Digital measurement assurance`}
-              className="h-auto w-full max-w-[min(100%,22rem)] object-contain"
-              loading="eager"
-              decoding="async"
-            />
-          </div>
-        </div>
-      </div>
-      {SHOW_COMPLIANCE_FOOTER ? (
-        <div className="absolute bottom-0 left-0 right-0 z-20">
-          <div className="bg-transparent py-2">
-            <div
-              className="px-4"
-              style={{
-                fontFamily: "Inter, sans-serif",
-                fontSize: "0.7rem",
-                fontWeight: 600,
-                letterSpacing: "0.08em",
-                textTransform: "uppercase",
-                color: "rgba(26, 107, 67, 0.65)",
-                marginBottom: "10px",
-                textAlign: "center",
-              }}
-            >
-              Built on Trust, Backed by Compliance
-            </div>
-            <div className="login-left-footer-marquee px-4" aria-label="Compliance and security badges">
-              <div className="login-left-footer-marquee__track">
-                {[...LEFT_PANEL_FOOTER_LOGOS, ...LEFT_PANEL_FOOTER_LOGOS].map((logo, idx) => (
-                  <img
-                    key={`${logo.src}-${idx}`}
-                    src={logo.src}
-                    alt={logo.alt}
-                    className="h-7 w-auto shrink-0 object-contain"
-                    loading="lazy"
-                    decoding="async"
-                  />
-                ))}
-              </div>
-            </div>
-          </div>
-        </div>
-      ) : null}
-    </div>
-  )
-}
-
 const NewLogin = () => {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
@@ -861,14 +750,14 @@ const NewLogin = () => {
 
   return (
     <div className="min-h-screen flex" style={{ fontFamily: "'Space Grotesk', sans-serif" }}>
-      <LoginLeftBrandPanel
+      <AuthBrandPanel
         loginBackground={loginBackground}
         loginLogo={loginLogo}
         displayBrand={displayBrand}
       />
 
       {/* Right Side - Login Form */}
-      <div className="w-full lg:w-3/5 flex items-center justify-center px-4 sm:px-6 lg:px-8" style={{ backgroundColor: '#ffffff' }}>
+      <div className="flex w-full items-center justify-center overflow-y-auto px-4 sm:px-8 lg:w-[60%] lg:px-16" style={{ backgroundColor: '#ffffff' }}>
         <div className="max-w-md w-full space-y-6">
           <div className="text-left">
             <h1

@@ -1,80 +1,137 @@
 "use client"
 
-import { cn } from "@/lib/utils"
 import { ONBOARDING_STEPS, type OnboardingStepId } from "@/lib/onboarding/constants"
 
 type OnboardingStepperProps = Readonly<{
   currentStep: OnboardingStepId
 }>
 
+const TRACK = { start: 14, end: 1146, y: 20, length: 1132 }
+
+function nodeX(index: number, count: number): number {
+  if (count <= 1) return TRACK.start
+  return TRACK.start + (TRACK.length * index) / (count - 1)
+}
+
+function checkPath(cx: number): string {
+  return `M${cx - 5} 20.5l3.8 3.8 8-8.5`
+}
+
+function nodeAlign(index: number, count: number): "left" | "center" | "right" {
+  if (index === 0) return "left"
+  if (index === count - 1) return "right"
+  return "center"
+}
+
 export function OnboardingStepper({ currentStep }: OnboardingStepperProps) {
+  const count = ONBOARDING_STEPS.length
+  const progress = (currentStep - 1) / Math.max(count - 1, 1)
+  const dashOffset = TRACK.length * (1 - progress)
+
   return (
     <nav aria-label="Onboarding progress">
-      <div className="flex items-start">
+      <svg
+        viewBox="0 0 1160 40"
+        width="100%"
+        height="40"
+        fill="none"
+        aria-hidden
+        style={{ display: "block", overflow: "visible" }}
+      >
+        <path
+          d={`M${TRACK.start} ${TRACK.y} H${TRACK.end}`}
+          stroke="rgba(255,255,255,.28)"
+          strokeWidth="2.5"
+          strokeLinecap="round"
+        />
+        <path
+          d={`M${TRACK.start} ${TRACK.y} H${TRACK.end}`}
+          stroke="#FFFFFF"
+          strokeWidth="2.5"
+          strokeLinecap="round"
+          strokeDasharray={TRACK.length}
+          strokeDashoffset={dashOffset}
+          style={{ transition: "stroke-dashoffset .85s cubic-bezier(.33,1,.68,1)" }}
+        />
+        {ONBOARDING_STEPS.map((step, index) => {
+          const x = nodeX(index, count)
+          const done = step.id < currentStep
+          const active = step.id === currentStep
+          const fill = done || active ? "#FFFFFF" : "var(--primary)"
+          const stroke = done || active ? "#FFFFFF" : "rgba(255,255,255,.45)"
+          return (
+            <g key={step.id}>
+              {active ? (
+                <circle
+                  cx={x}
+                  cy={TRACK.y}
+                  r="13"
+                  fill="#FFFFFF"
+                  className="onboarding-head-glow"
+                  style={{ transformOrigin: `${x}px ${TRACK.y}px` }}
+                />
+              ) : null}
+              <circle
+                cx={x}
+                cy={TRACK.y}
+                r="12"
+                fill={fill}
+                stroke={stroke}
+                strokeWidth="2.5"
+                style={{ transition: "fill .45s ease, stroke .45s ease" }}
+              />
+              {done ? (
+                <path
+                  d={checkPath(x)}
+                  stroke="var(--primary)"
+                  strokeWidth="2.4"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              ) : null}
+              {active ? <circle cx={x} cy={TRACK.y} r="4" fill="var(--primary)" /> : null}
+              {!done && !active ? (
+                <text
+                  x={x}
+                  y="24.5"
+                  textAnchor="middle"
+                  fill="rgba(255,255,255,.7)"
+                  style={{ fontFamily: "var(--font-sans)", fontSize: 11, fontWeight: 600 }}
+                >
+                  {step.id}
+                </text>
+              ) : null}
+            </g>
+          )
+        })}
+      </svg>
+
+      <div className="mt-3.5 flex justify-between">
         {ONBOARDING_STEPS.map((step, index) => {
           const done = step.id < currentStep
           const active = step.id === currentStep
-          const isLast = index === ONBOARDING_STEPS.length - 1
-
+          const align = nodeAlign(index, count)
+          const labelColor = done || active ? "#FFFFFF" : "rgba(255,255,255,.55)"
+          const statusColor = done || active ? "var(--primary-50)" : "rgba(255,255,255,.45)"
+          const status = (() => {
+            if (done) return "Completed"
+            if (active) return "In Progress"
+            return "Pending"
+          })()
           return (
-            <div
-              key={step.id}
-              className={cn("flex items-start", !isLast && "flex-1")}
-            >
-              {/* Circle + label column */}
-              <div className="flex flex-col items-center" style={{ minWidth: 80 }}>
-                <div
-                  className={cn(
-                    "flex h-9 w-9 items-center justify-center rounded-full text-sm font-bold shrink-0",
-                    done && "bg-emerald-600 text-white",
-                    active && "bg-blue-600 text-white ring-4 ring-blue-100",
-                    !done && !active && "border border-gray-300 bg-gray-50 text-gray-400",
-                  )}
-                >
-                  {done ? "✓" : null}
-                  {active ? (
-                    <span className="h-2.5 w-2.5 rounded-full bg-white" aria-hidden />
-                  ) : null}
-                  {!done && !active ? step.id : null}
-                </div>
-                <div className="mt-2 text-center">
-                  <div
-                    className={cn(
-                      "text-xs font-semibold leading-snug",
-                      done && "text-emerald-700",
-                      active && "text-blue-600",
-                      !done && !active && "text-gray-400",
-                    )}
-                  >
-                    {step.label}
-                  </div>
-                  <div
-                    className={cn(
-                      "text-[10px] mt-0.5",
-                      done && "text-emerald-500",
-                      active && "text-blue-500",
-                      !done && !active && "text-gray-400",
-                    )}
-                  >
-                    {(() => {
-                      if (done) return "Completed"
-                      if (active) return "In Progress"
-                      return "Pending"
-                    })()}
-                  </div>
-                </div>
+            <div key={step.id} className="min-w-0 flex-1" style={{ textAlign: align }}>
+              <div
+                className="whitespace-nowrap text-sm font-semibold"
+                style={{ color: labelColor }}
+              >
+                {step.label}
               </div>
-
-              {/* Connector line — grows to fill remaining space, vertically centered on circle */}
-              {!isLast && (
-                <div className="mt-[18px] h-[2px] flex-1 mx-2" style={{
-                  background: (() => {
-                    if (done) return "#059669"
-                    if (active) return "#3b82f6"
-                    return "#e5e7eb"
-                  })(),
-                }} />
-              )}
+              <div
+                className="onboarding-mono mt-1.5 whitespace-nowrap text-[11px] uppercase tracking-[0.04em]"
+                style={{ color: statusColor }}
+              >
+                {status}
+              </div>
             </div>
           )
         })}

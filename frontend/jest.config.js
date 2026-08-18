@@ -27,6 +27,7 @@ module.exports = {
     '^@/app/actions$': '<rootDir>/tests/__mocks__/app-actions.js',
     '^@/(.*)$': '<rootDir>/$1',
     '\\.(css|less|sass|scss)$': '<rootDir>/tests/__mocks__/styleMock.js',
+    '\\.(png|jpg|jpeg|gif|svg|webp|ico|bmp|tiff?)$': '<rootDir>/tests/__mocks__/fileMock.js',
   },
   collectCoverageFrom: [
     'src/**/*.{js,jsx,ts,tsx}',
