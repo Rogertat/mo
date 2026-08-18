@@ -297,7 +297,7 @@ def main() -> int:
         print(f"  {k}: {v}")
     print(f"REAL={lat['real']}")
     print(lat["reason"])
-    return 0 if failed else 0
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":

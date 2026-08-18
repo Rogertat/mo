@@ -557,6 +557,12 @@ async function verifyDemoOtp(options: {
 
 const NewLogin = () => {
   const navigate = useNavigate();
+  const navigateVoid = useCallback(
+    (path: string, opts?: { replace?: boolean }) => {
+      void navigate(path, opts);
+    },
+    [navigate]
+  );
   const [searchParams] = useSearchParams();
   const { brandName, productName, assetUrl } = useWhiteLabel();
   const loginLogo =
@@ -598,12 +604,12 @@ const NewLogin = () => {
     async (token: string) => {
       await completeSsoLogin({
         token,
-        navigate,
+        navigate: navigateVoid,
         setSubmitError,
         setIsProcessingSSO,
       })
     },
-    [navigate]
+    [navigateVoid]
   )
 
   // Fetch SSO providers
@@ -712,7 +718,7 @@ const NewLogin = () => {
       email: values.email,
       password: values.password,
       persistAuthSessionForLogin,
-      navigate,
+      navigate: navigateVoid,
       setSubmitError,
       setIsSubmitting,
     })
@@ -741,7 +747,7 @@ const NewLogin = () => {
       otpEmail,
       otpCode,
       persistAuthSessionForLogin,
-      navigate,
+      navigate: navigateVoid,
       setOtpError,
       setOtpLoading,
       setOtpModalOpen,
