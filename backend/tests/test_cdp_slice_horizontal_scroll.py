@@ -133,7 +133,7 @@ def test_discover_cap_defaults_to_unlimited(monkeypatch):
 
     monkeypatch.delenv("AUDIT_CDP_MAX_PER_KEY", raising=False)
     monkeypatch.delenv("AUDIT_CDP_MAX_BUTTONS", raising=False)
-    monkeypatch.delenv("AUDIT_DEEP_FAST_PROBES", raising=False)
+    monkeypatch.setenv("AUDIT_DEEP_FAST_PROBES", "false")
     assert _discover_cap() == 0
 
 
@@ -168,7 +168,7 @@ async def test_catalog_slice_emits_all_matching_controls_without_cap(monkeypatch
 
     monkeypatch.delenv("AUDIT_CDP_MAX_PER_KEY", raising=False)
     monkeypatch.delenv("AUDIT_CDP_MAX_BUTTONS", raising=False)
-    monkeypatch.delenv("AUDIT_DEEP_FAST_PROBES", raising=False)
+    monkeypatch.setenv("AUDIT_DEEP_FAST_PROBES", "false")
     monkeypatch.setattr(runner, "_catalog_specs_for_platform", lambda *_a, **_k: [_CardSpec()])
     monkeypatch.setattr(runner.cdp_runtime, "warm_page_for_catalog", fake_drain_hooks)
     monkeypatch.setattr(runner.cdp_runtime, "prepare_discovery_for_key", fake_drain_hooks)
@@ -225,7 +225,8 @@ async def test_catalog_slice_inherits_shared_tag_when_capped(monkeypatch):
         return None
 
     monkeypatch.setenv("AUDIT_CDP_MAX_PER_KEY", "1")
-    monkeypatch.delenv("AUDIT_DEEP_FAST_PROBES", raising=False)
+    monkeypatch.setenv("AUDIT_DEEP_FAST_PROBES", "false")
+    monkeypatch.setenv("AUDIT_CLICK_EVERY_CTA", "false")
     monkeypatch.setattr(runner, "_catalog_specs_for_platform", lambda *_a, **_k: [_CardSpec()])
     monkeypatch.setattr(runner.cdp_runtime, "warm_page_for_catalog", fake_drain_hooks)
     monkeypatch.setattr(runner.cdp_runtime, "prepare_discovery_for_key", fake_drain_hooks)
@@ -298,7 +299,8 @@ async def test_catalog_slice_inherited_fail_is_info_without_heal_contract(monkey
         return None
 
     monkeypatch.setenv("AUDIT_CDP_MAX_PER_KEY", "1")
-    monkeypatch.delenv("AUDIT_DEEP_FAST_PROBES", raising=False)
+    monkeypatch.setenv("AUDIT_DEEP_FAST_PROBES", "false")
+    monkeypatch.setenv("AUDIT_CLICK_EVERY_CTA", "false")
     monkeypatch.setattr(runner, "_catalog_specs_for_platform", lambda *_a, **_k: [_CardSpec()])
     monkeypatch.setattr(runner.cdp_runtime, "warm_page_for_catalog", fake_drain_hooks)
     monkeypatch.setattr(runner.cdp_runtime, "prepare_discovery_for_key", fake_drain_hooks)

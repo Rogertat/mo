@@ -76,7 +76,7 @@ def test_fast_probes_keeps_sibling_inventory_rows():
 def test_probe_family_cap_respects_flag(monkeypatch):
     monkeypatch.delenv("AUDIT_CDP_MAX_PER_KEY", raising=False)
     monkeypatch.delenv("AUDIT_CDP_MAX_BUTTONS", raising=False)
-    monkeypatch.delenv("AUDIT_CLICK_EVERY_CTA", raising=False)
+    monkeypatch.setenv("AUDIT_CLICK_EVERY_CTA", "false")
     with patch(
         "core.audit.cdp_slice.fast_probes.fast_probes_enabled",
         return_value=False,

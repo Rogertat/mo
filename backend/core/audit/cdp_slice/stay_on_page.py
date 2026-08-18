@@ -1,7 +1,6 @@
-"""Opt-in Diagnose stay-on-page: prevent click navigation + bounded pick/restore.
+"""Diagnose stay-on-page: prevent click navigation + bounded pick/restore.
 
-Default OFF (``AUDIT_RUN_AUDIT_STAY_ON_PAGE``). Isolated so the feature can
-be removed by deleting this file and the call sites. Does not change
+Default ON (``AUDIT_RUN_AUDIT_STAY_ON_PAGE``). Does not change
 ``AUDIT_RUN_AUDIT_BEACON_WAIT_S`` / miss defaults (0.7 / 0.35).
 """
 
