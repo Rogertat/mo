@@ -288,15 +288,6 @@ function SsoProviderButtons(props: Readonly<{
           Sign in with SSO
         </button>
       ) : null}
-      <button
-        type="button"
-        onClick={onOtpClick}
-        className="inline-flex items-center justify-center whitespace-nowrap rounded-xl border border-[#E5E7EB] ring-offset-background transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#111827] focus-visible:ring-offset-0"
-        style={buttonStyle}
-        title="Login for non-admin users with OTP"
-      >
-        Demo User Login OTP
-      </button>
     </div>
   )
 }
@@ -760,6 +751,7 @@ const NewLogin = () => {
         loginBackground={loginBackground}
         loginLogo={loginLogo}
         displayBrand={displayBrand}
+        hideFeatures
       />
 
       {/* Right Side - Login Form */}
