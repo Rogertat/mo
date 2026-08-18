@@ -105,7 +105,7 @@ export default function AuditPage() {
   )
 
   let initialView: "dashboard" | "checking" | "loading" | "results" = "dashboard"
-  if (isOpenedInNewTab && initialAuditSessionId) {
+  if (isOpenedInNewTab && hasAuditContextInUrl) {
     initialView = skipLoading ? "results" : "checking"
   } else if (shouldResumeGtmConnect && hasAuditContextInUrl) {
     initialView = "results"
@@ -176,6 +176,7 @@ export default function AuditPage() {
     shouldResumeGtmConnect && hasAuditContextInUrl
   )
   const hasRestoredFromStorageRef = useRef(false)
+  const lastOpenedResultsDeepLinkRef = useRef<string>("")
   const previousViewRef = useRef<typeof view | undefined>(undefined)
   const previousView = previousViewRef.current
   useEffect(() => {
@@ -291,8 +292,8 @@ export default function AuditPage() {
   // Restore in-progress (or just-finished) audit when returning to bare /audit after navigating away
   useEffect(() => {
     if (hasRestoredFromStorageRef.current) return
-    if (isOpenedInNewTab && initialAuditSessionId) return
-    if (initialAuditSessionId || initialAuditId) return
+    if (isOpenedInNewTab && hasAuditContextInUrl) return
+    if (initialAuditSessionId || initialAuditId || initialAuditGroupId) return
 
     const stored = readActiveAuditSession()
     if (!stored?.auditSessionId) return
@@ -378,8 +379,10 @@ export default function AuditPage() {
     })()
   }, [
     isOpenedInNewTab,
+    hasAuditContextInUrl,
     initialAuditSessionId,
     initialAuditId,
+    initialAuditGroupId,
     navigate,
     switchToResultsOnce,
   ])
@@ -524,86 +527,148 @@ export default function AuditPage() {
     searchParams,
   ])
 
-  // Check audit status when opened from new tab
+  // Open results whenever eye-click / new-tab query params appear, not once per mount.
   useEffect(() => {
-    if (isOpenedInNewTab && initialAuditSessionId && !hasCheckedInitialAuditStatusRef.current) {
-      hasCheckedInitialAuditStatusRef.current = true
+    if (!isOpenedInNewTab || !hasAuditContextInUrl) {
+      return
+    }
 
-      // If skipLoading is true, we already know it's completed, just set the IDs and go to results
-      if (skipLoading) {
-        if (initialAuditId) {
-          setCurrentAuditId(parseInt(initialAuditId))
-        }
-        setCurrentAuditSessionId(initialAuditSessionId)
-        switchToResultsOnce(initialAuditId ? parseInt(initialAuditId) : null)
-        return
+    // Back to Dashboard clears view first; URL params may linger for one render.
+    if (
+      view === "dashboard" &&
+      (previousView === "loading" ||
+        previousView === "results" ||
+        previousView === "checking")
+    ) {
+      return
+    }
+
+    const resultsDeepLinkKey = [
+      initialAuditSessionId ?? "",
+      initialAuditId ?? "",
+      initialAuditGroupId ?? "",
+      skipLoading ? "skip" : "live",
+    ].join("|")
+
+    const openedFromDashboard = view === "dashboard"
+    const needsInitialOpen =
+      !hasCheckedInitialAuditStatusRef.current &&
+      (view === "checking" || view === "results")
+
+    if (!openedFromDashboard && !needsInitialOpen) {
+      return
+    }
+
+    // Re-run when eye-click params change; skip duplicate effect passes for the same URL.
+    if (
+      openedFromDashboard &&
+      hasCheckedInitialAuditStatusRef.current &&
+      lastOpenedResultsDeepLinkRef.current === resultsDeepLinkKey
+    ) {
+      return
+    }
+
+    lastOpenedResultsDeepLinkRef.current = resultsDeepLinkKey
+    hasCheckedInitialAuditStatusRef.current = true
+
+    if (initialAuditId) {
+      const parsedAuditId = parseInt(initialAuditId)
+      if (!Number.isNaN(parsedAuditId)) {
+        setCurrentAuditId(parsedAuditId)
       }
-      
-      // Otherwise, check audit status
-      setIsCheckingAuditStatus(true)
-      
-      // Check if audit is already terminal (PASS/FAIL/FAILED/CANCELLED/…)
-      const checkAuditStatus = async () => {
-        try {
-          let audit: Awaited<ReturnType<typeof AuditApiService.getAuditBySessionId>> | null = null
-          let isCompleted = false
-          
-          // If we have auditId, try to get audit by ID first (faster)
-          if (initialAuditId) {
-            try {
-              audit = await AuditApiService.getAuditById(parseInt(initialAuditId))
-              if (audit) {
-                isCompleted = isAuditRunFinished(audit.overall_status, audit)
-              }
-            } catch (err) {
-              // Fallback to session ID if ID lookup fails
-              console.log('Could not fetch audit by ID, trying session ID...')
-            }
-          }
-          
-          // If we don't have audit yet, fetch by session ID
-          if (!audit) {
-            audit = await AuditApiService.getAuditBySessionId(initialAuditSessionId)
+    }
+    if (initialAuditSessionId) {
+      setCurrentAuditSessionId(initialAuditSessionId)
+    }
+    if (initialAuditGroupId) {
+      setAuditGroupId(initialAuditGroupId)
+    }
+
+    if (skipLoading) {
+      switchToResultsOnce(initialAuditId ? parseInt(initialAuditId) : null)
+      setView("results")
+      return
+    }
+
+    // Group-only in-progress deep link: hydrate effect supplies sessions.
+    if (!initialAuditSessionId && initialAuditGroupId) {
+      setView("loading")
+      return
+    }
+
+    if (!initialAuditSessionId) {
+      setView("loading")
+      return
+    }
+
+    setView("checking")
+    setIsCheckingAuditStatus(true)
+
+    const checkAuditStatus = async () => {
+      try {
+        let audit: Awaited<ReturnType<typeof AuditApiService.getAuditBySessionId>> | null = null
+        let isCompleted = false
+
+        if (initialAuditId) {
+          try {
+            audit = await AuditApiService.getAuditById(parseInt(initialAuditId))
             if (audit) {
               isCompleted = isAuditRunFinished(audit.overall_status, audit)
             }
+          } catch {
+            console.log("Could not fetch audit by ID, trying session ID...")
           }
-          
-          if (isCompleted) {
-            // Audit is completed, go directly to results view
-            if (audit.id) {
-              setCurrentAuditId(audit.id)
-            }
-            setCurrentAuditSessionId(initialAuditSessionId)
-            switchToResultsOnce(audit?.id ?? null)
-          } else {
-            // Audit is still in progress, show loading view
-            if (audit?.id) {
-              setCurrentAuditId(audit.id)
-            }
-            setCurrentAuditSessionId(initialAuditSessionId)
-            setView("loading")
-          }
-        } catch (error) {
-          console.error('Error checking audit status:', error)
-          // On error, default to loading view
-          setCurrentAuditSessionId(initialAuditSessionId)
-          if (initialAuditId) {
-            setCurrentAuditId(parseInt(initialAuditId))
-          }
-          setView("loading")
-        } finally {
-          setIsCheckingAuditStatus(false)
         }
+
+        if (!audit) {
+          audit = await AuditApiService.getAuditBySessionId(initialAuditSessionId)
+          if (audit) {
+            isCompleted = isAuditRunFinished(audit.overall_status, audit)
+          }
+        }
+
+        if (isCompleted) {
+          if (audit.id) {
+            setCurrentAuditId(audit.id)
+          }
+          setCurrentAuditSessionId(initialAuditSessionId)
+          switchToResultsOnce(audit?.id ?? null)
+          setView("results")
+        } else {
+          if (audit?.id) {
+            setCurrentAuditId(audit.id)
+          }
+          setCurrentAuditSessionId(initialAuditSessionId)
+          setView("loading")
+        }
+      } catch (error) {
+        console.error("Error checking audit status:", error)
+        setCurrentAuditSessionId(initialAuditSessionId)
+        if (initialAuditId) {
+          setCurrentAuditId(parseInt(initialAuditId))
+        }
+        setView("loading")
+      } finally {
+        setIsCheckingAuditStatus(false)
       }
-      
-      checkAuditStatus()
     }
-  }, [isOpenedInNewTab, initialAuditSessionId, initialAuditId, skipLoading, switchToResultsOnce])
+
+    void checkAuditStatus()
+  }, [
+    isOpenedInNewTab,
+    hasAuditContextInUrl,
+    initialAuditSessionId,
+    initialAuditId,
+    initialAuditGroupId,
+    skipLoading,
+    view,
+    previousView,
+    switchToResultsOnce,
+  ])
 
   // Auto-show results if auditId or auditSessionId is in URL (for saved audit results)
   useEffect(() => {
-    if ((initialAuditId || initialAuditSessionId) && !isOpenedInNewTab && view === "dashboard") {
+    if ((initialAuditId || initialAuditSessionId || initialAuditGroupId) && !isOpenedInNewTab && view === "dashboard") {
       // Back from progress/results clears view to dashboard while URL params may still
       // be stale for one render — do not treat that as a deep-link into results.
       if (
@@ -621,6 +686,9 @@ export default function AuditPage() {
       if (initialAuditSessionId) {
         setCurrentAuditSessionId(initialAuditSessionId)
       }
+      if (initialAuditGroupId) {
+        setAuditGroupId(initialAuditGroupId)
+      }
       // Switch to results view after a brief delay to ensure state is set
       setTimeout(() => {
         switchToResultsOnce(initialAuditId ? parseInt(initialAuditId) : null)
@@ -629,6 +697,7 @@ export default function AuditPage() {
   }, [
     initialAuditId,
     initialAuditSessionId,
+    initialAuditGroupId,
     isOpenedInNewTab,
     view,
     previousView,
@@ -1061,6 +1130,9 @@ export default function AuditPage() {
     // Clear the URL first so stale audit query params cannot re-hydrate results/progress.
     navigate("/audit", { replace: true })
     hasSwitchedToResultsRef.current = false
+    hasCheckedInitialAuditStatusRef.current = false
+    hasRestoredFromStorageRef.current = false
+    lastOpenedResultsDeepLinkRef.current = ""
     setIsLiveResults(false)
     setView("dashboard")
     setCurrentAuditId(null)

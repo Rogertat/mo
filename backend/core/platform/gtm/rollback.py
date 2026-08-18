@@ -529,6 +529,29 @@ def execute_gtm_rollback(
             implementation_results=db_payload["implementation_results"],
         )
         gtm_result["db_save_status"] = "completed"
+        try:
+            from core.heal.project_history import record_project_heal_event
+
+            record_project_heal_event(
+                project_id=project_id,
+                config_id=db_config_id,
+                platform="gtm",
+                action="rollback",
+                status="partial" if is_partial else "rolled_back",
+                implementation_id=implementation_id,
+                actor_user_id=rolled_back_by_user_id,
+                actor_email=rolled_back_by_email,
+                row_keys=list(row_keys or []),
+                scenario_ids=list(scenario_ids or []),
+                execution_details={
+                    "partial": is_partial,
+                    "rolled_back": not is_partial,
+                    "deleted": deleted,
+                    "errors": errors[:10] if errors else None,
+                },
+            )
+        except Exception:
+            logger.warning("GTM rollback history dual-write skipped", exc_info=True)
     except Exception as exc:
         logger.error(
             "GTM rollback succeeded but DB persist failed implementation_id=%s: %s",
@@ -621,6 +644,28 @@ def append_gtm_heal_history(
     )
     schema["gtm_heal_history"] = history[-30:]
     config.auto_tag_schema_details = json.dumps(schema)
+    try:
+        from core.heal.project_history import record_from_config
+
+        record_from_config(
+            config,
+            platform="gtm",
+            action="heal",
+            status="completed",
+            implementation_id=str(implementation_id),
+            actor_email=actor_email or storage_manifest.get("healed_by_email"),
+            actor_user_id=actor_user_id or storage_manifest.get("healed_by_user_id"),
+            row_keys=list(heal_context.get("row_keys") or []),
+            scenario_ids=list(heal_context.get("scenario_ids") or []),
+            execution_details={
+                "status": storage_manifest.get("status"),
+                "created": storage_manifest.get("created"),
+                "updated": storage_manifest.get("updated"),
+                "rolled_back": storage_manifest.get("rolled_back"),
+            },
+        )
+    except Exception:
+        logger.warning("GTM heal history dual-write skipped", exc_info=True)
 
 
 def load_manifest_from_config(

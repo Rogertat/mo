@@ -392,8 +392,8 @@ export function GtmDeployProgressDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-lg">
-        <DialogHeader>
+      <DialogContent className="sm:max-w-xl overflow-visible">
+        <DialogHeader className="space-y-1">
           <DialogTitle>
             {deployDialogTitle({
               failed,
@@ -413,8 +413,8 @@ export function GtmDeployProgressDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <div className="space-y-4">
-          <div className="space-y-2">
+        <div className="space-y-3">
+          <div className="space-y-1.5">
             <div className="flex items-center justify-between text-sm text-gray-600">
               <span>Progress</span>
               <span>{Math.round(progress)}%</span>
@@ -427,7 +427,7 @@ export function GtmDeployProgressDialog({
           </div>
 
           {steps.length > 0 ? (
-            <div className="max-h-48 space-y-2 overflow-y-auto rounded-md border p-3">
+            <div className="space-y-1.5 rounded-md border px-3 py-2">
               {steps.map((step) => {
                 const isDone = step.status === "completed"
                 const isErr = step.status === "error"
@@ -438,12 +438,12 @@ export function GtmDeployProgressDialog({
                   <div key={step.id || step.name} className="flex items-start gap-2 text-sm">
                     <Icon className={`mt-0.5 h-4 w-4 shrink-0 ${iconClass}`} />
                     <div>
-                      <div className="font-medium text-gray-800">{step.name}</div>
+                      <div className="font-medium leading-tight text-gray-800">{step.name}</div>
                       {step.description ? (
-                        <div className="text-xs text-gray-500">{step.description}</div>
+                        <div className="text-[11px] leading-snug text-gray-500">{step.description}</div>
                       ) : null}
                       {isErr && step.error ? (
-                        <div className="text-xs text-red-600">{step.error}</div>
+                        <div className="text-[11px] leading-snug text-red-600">{step.error}</div>
                       ) : null}
                     </div>
                   </div>
@@ -451,44 +451,44 @@ export function GtmDeployProgressDialog({
               })}
             </div>
           ) : (
-            <div className="rounded-md border border-dashed px-3 py-4 text-center text-sm text-gray-500">
+            <div className="rounded-md border border-dashed px-3 py-3 text-center text-sm text-gray-500">
               Preparing deploy…
             </div>
           )}
 
           {error ? (
-            <div className="rounded-md border border-red-300 bg-red-50 px-3 py-3 text-sm text-red-800">
-              <div className="mb-1 flex items-center gap-2 font-semibold">
+            <div className="rounded-md border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-800">
+              <div className="mb-0.5 flex items-center gap-2 font-semibold">
                 <AlertCircle className="h-4 w-4 shrink-0" />
                 Deploy error
               </div>
-              <p className="whitespace-pre-wrap">{error}</p>
+              <p className="whitespace-pre-wrap leading-snug">{error}</p>
             </div>
           ) : null}
 
           {showCancelled ? (
-            <div className="rounded-md border border-slate-300 bg-slate-50 px-3 py-3 text-sm text-slate-800">
+            <div className="rounded-md border border-slate-300 bg-slate-50 px-3 py-2 text-sm text-slate-800">
               No publish was started. Changes created before cancellation may remain as unpublished
               workspace drafts.
             </div>
           ) : null}
 
           {showSuccess && noChangesMessage ? (
-            <div className="rounded-md border border-blue-200 bg-blue-50 px-3 py-3 text-sm text-blue-900">
-              <div className="mb-1 flex items-center gap-2 font-semibold">
+            <div className="rounded-md border border-blue-200 bg-blue-50 px-3 py-2 text-sm text-blue-900">
+              <div className="mb-0.5 flex items-center gap-2 font-semibold">
                 <Info className="h-4 w-4 shrink-0" />
                 Why this might have happened
               </div>
-              <p className="whitespace-pre-wrap">{noChangesMessage}</p>
+              <p className="whitespace-pre-wrap leading-snug">{noChangesMessage}</p>
             </div>
           ) : null}
 
           {showSuccess && !noChangesMessage ? (
-            <div className="space-y-2">
+            <div className="space-y-1.5">
               <div className="rounded-md border border-blue-200 bg-blue-50 px-3 py-2 text-sm text-blue-900">
                 {platformLabel} deploy completed. Published — verification pending.
               </div>
-              <p className="text-xs text-gray-500">
+              <p className="text-[11px] leading-snug text-gray-500">
                 Deploy completed is separate from tracking verified. Runtime proof has not confirmed
                 the healed interaction yet.
               </p>

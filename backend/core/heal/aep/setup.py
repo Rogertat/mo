@@ -938,3 +938,35 @@ async def run_aep_heal_rollback(
             status="rolled_back" if manifest.get("rolled_back") else "verified",
         ),
     }
+
+
+def record_aep_project_history(
+    config: Any,
+    *,
+    action: str,
+    status: str,
+    implementation_id: Optional[str] = None,
+    actor_user_id: Optional[int] = None,
+    actor_email: Optional[str] = None,
+    row_keys: Optional[list] = None,
+    scenario_ids: Optional[list] = None,
+    execution_details: Optional[dict] = None,
+) -> None:
+    """Dual-write AEP heal/rollback into project-scoped history. Never raises."""
+    try:
+        from core.heal.project_history import record_from_config
+
+        record_from_config(
+            config,
+            platform="aep_websdk",
+            action=action,
+            status=status,
+            implementation_id=implementation_id,
+            actor_user_id=actor_user_id,
+            actor_email=actor_email,
+            row_keys=row_keys,
+            scenario_ids=scenario_ids,
+            execution_details=execution_details,
+        )
+    except Exception:
+        logger.warning("AEP heal history dual-write skipped", exc_info=True)
