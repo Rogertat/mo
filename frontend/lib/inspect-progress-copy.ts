@@ -17,6 +17,7 @@ export const INSPECT_PROGRESS_COPY = {
   doneMetric: "Done",
   stopInspect: "Stop inspect",
   seeLiveFindings: "See live findings",
+  seeLiveFindingsPending: "Findings appear after the first page completes",
   stopping: "Stopping…",
   stopTitle: "Stop this inspect?",
   stopBody:

@@ -2017,15 +2017,36 @@ export function AuditResults({
     setDisplayError(null)
   }, [websiteMenu?.audit_id, auditData?.id])
 
-  // Live mode: while the audit is still RUNNING, poll for fresh partial results so the page
-  // fills in page-by-page as each URL finishes. Auto-stops once the run is finished.
+  // Live mode: while the audit is still RUNNING, poll audit record + website-menu boxes so
+  // partial findings stream in page-by-page. Auto-stops once the run is finished.
   useEffect(() => {
-    if (!auditData || isAuditRunFinished(auditData.overall_status, auditData)) return
-    if (!auditData.id && !auditSessionId) return
+    const pollAuditId =
+      auditData?.id ??
+      (auditId != null && Number.isFinite(Number(auditId)) ? Number(auditId) : null) ??
+      websiteMenu?.audit_id ??
+      null
 
-    const pollAuditId = auditData.id
+    const canPollBySession = Boolean(isLive && auditSessionId && !pollAuditId)
+    if (!pollAuditId && !canPollBySession) return
+    if (auditData && isAuditRunFinished(auditData.overall_status, auditData)) return
+
     let cancelled = false
     const pollMs = isLive ? 2000 : 4000
+
+    const refreshWebsiteMenu = async (id: number) => {
+      if (isCombinedPlatformResults && platformAuditSources.length > 0) {
+        const entries = await Promise.all(
+          platformAuditSources.map(async (source) => ({
+            menu: await AuditApiService.getResultsByWebsiteMenu(source.auditId),
+            source,
+          }))
+        )
+        if (!cancelled) setWebsiteMenu(mergeWebsiteMenuResults(entries))
+        return
+      }
+      const menu = await AuditApiService.getResultsByWebsiteMenu(id)
+      if (!cancelled) setWebsiteMenu(menu)
+    }
 
     const runPoll = async () => {
       try {
@@ -2040,6 +2061,10 @@ export function AuditResults({
           ...fresh,
           recommendations: Array.isArray(fresh.recommendations) ? fresh.recommendations : [],
         })
+        if (isAuditRunFinished(fresh.overall_status, fresh)) return
+        if (fresh.id && isLive) {
+          await refreshWebsiteMenu(fresh.id)
+        }
         if (fresh.id) {
           try {
             const freshScenarios = await AuditApiService.getAuditScenarios(fresh.id)
@@ -2053,8 +2078,6 @@ export function AuditResults({
       }
     }
 
-    // Fetch immediately so Live Results shows any pages already finished without waiting
-    // for the first interval tick.
     runPoll().catch(() => {})
     const interval = setInterval(() => {
       runPoll().catch(() => {})
@@ -2064,7 +2087,16 @@ export function AuditResults({
       cancelled = true
       clearInterval(interval)
     }
-  }, [auditData?.id, auditData?.overall_status, auditSessionId, isLive])
+  }, [
+    auditData?.id,
+    auditData?.overall_status,
+    auditId,
+    auditSessionId,
+    isLive,
+    isCombinedPlatformResults,
+    platformAuditSources,
+    websiteMenu?.audit_id,
+  ])
 
   // Live mode: notify the parent exactly once when the running audit transitions to a
   // finished state, so it can clear the active session and treat this as a normal (final)

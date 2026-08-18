@@ -1752,9 +1752,20 @@ export function AuditLoading({
               {onViewLiveResults && (
                 <Button
                   onClick={onViewLiveResults}
+                  disabled={completedUrls <= 0}
                   variant="ghost"
                   size="sm"
-                  className="h-9 gap-1.5 rounded-md border border-[#E5E7EB] bg-white px-3.5 font-medium text-[#4B5563] hover:bg-gray-50 hover:text-[#111827]"
+                  title={
+                    completedUrls > 0
+                      ? INSPECT_PROGRESS_COPY.seeLiveFindings
+                      : INSPECT_PROGRESS_COPY.seeLiveFindingsPending
+                  }
+                  className={cn(
+                    "h-9 gap-1.5 rounded-md border px-3.5 font-medium",
+                    completedUrls > 0
+                      ? "border-[#E5E7EB] bg-white text-[#4B5563] hover:bg-gray-50 hover:text-[#111827]"
+                      : "cursor-not-allowed border-[#E5E7EB] bg-[#F3F4F6] text-[#9CA3AF] opacity-60 grayscale"
+                  )}
                 >
                   <Eye className="h-4 w-4" />
                   {INSPECT_PROGRESS_COPY.seeLiveFindings}

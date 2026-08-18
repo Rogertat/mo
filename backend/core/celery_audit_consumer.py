@@ -423,6 +423,8 @@ def _append_move(
                 return
             technical = dict(audit.technical_details or {})
             moves = list(technical.get("run_audit_moves") or [])
+            if not technical.get("run_audit_started_at"):
+                technical["run_audit_started_at"] = entry["at"]
             moves.append(entry)
             # Cap retained moves so large scopes do not balloon the JSON column.
             technical["run_audit_moves"] = moves[-500:]
@@ -1978,9 +1980,21 @@ async def visit_page(
             logger.debug("strict kind gate skipped: %s", exc)
     finally:
         if browser is not None:
+            from core.browser.nodriver_pool import teardown_chromium_browser
+
             _append_move(audit_id, "chromium_close_start", url=url, headless=headless)
-            await browser.aclose()
-            _append_move(audit_id, "chromium_close_ok", url=url, headless=headless)
+            try:
+                await teardown_chromium_browser(browser)
+                _append_move(audit_id, "chromium_close_ok", url=url, headless=headless)
+            except Exception as exc:
+                logger.warning("chromium teardown failed url=%s: %s", url, exc)
+                _append_move(
+                    audit_id,
+                    "chromium_close_failed",
+                    url=url,
+                    headless=headless,
+                    error=str(exc)[:200],
+                )
     _log_page_done(
         audit_session_id,
         url,

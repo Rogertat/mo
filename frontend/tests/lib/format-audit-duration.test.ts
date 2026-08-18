@@ -55,6 +55,22 @@ describe("resolveAuditElapsedSeconds", () => {
     ).toBe(95)
   })
 
+  it("prefers run_audit wall clock over inflated evidence duration", () => {
+    expect(
+      resolveAuditElapsedSeconds({
+        created_date: "2026-08-18T14:24:00.000Z",
+        evidence_summary: { duration_seconds: 296.111, scanning_time: "4m 56s" },
+        technical_details: {
+          run_audit_started_at: "2026-08-18T14:26:28.526647+00:00",
+          run_audit_finished_at: "2026-08-18T14:28:56.111133+00:00",
+          run_audit_moves: [
+            { at: "2026-08-18T14:26:28.526647+00:00", move: "page_visit_start" },
+          ],
+        },
+      })
+    ).toBeCloseTo(148, 0)
+  })
+
   it("sums audit+diagnosis when total is missing", () => {
     expect(
       resolveAuditElapsedSeconds({
