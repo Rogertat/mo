@@ -241,9 +241,11 @@ export function buildMultiPlatformAuditPageUrl(input: {
     input.start.platforms[0] ?? input.auditTypes[0] ?? "adobe_launch"
   )
 
-  if (input.start.isMultiPlatform && input.start.auditGroupId) {
-    params.set("auditGroupId", input.start.auditGroupId)
+  if (input.start.isMultiPlatform) {
     params.set("activePlatform", input.start.platforms[0] ?? "adobe_launch")
+    if (input.start.auditGroupId) {
+      params.set("auditGroupId", input.start.auditGroupId)
+    }
   }
 
   if (input.start.primarySessionId) {
@@ -319,4 +321,76 @@ export function mapStoredSessionsToAuditSessionMap(
     }
   }
   return sessions
+}
+
+const LEGACY_SIBLING_WINDOW_MS = 30 * 60 * 1000
+
+function normalizeAuditUrl(url: string | null | undefined): string {
+  const raw = String(url || "").trim().toLowerCase()
+  if (!raw) return ""
+  try {
+    const parsed = new URL(raw.startsWith("http") ? raw : `https://${raw}`)
+    const path = parsed.pathname.replace(/\/$/, "")
+    return `${parsed.origin}${path}` || parsed.origin
+  } catch {
+    return raw.replace(/\/$/, "")
+  }
+}
+
+function auditPlatformFromRow(audit: import("@/lib/audit-api").AnalyticsPresenceAudit): AuditType {
+  const td = audit.technical_details || {}
+  return backendTypeToFrontend(String(td.audit_type || ""))
+}
+
+/** Pair GTM + Launch audits from the same legacy wizard run (no audit_group_id). */
+export function findLegacySiblingSessions(
+  audits: import("@/lib/audit-api").AnalyticsPresenceAudit[],
+  anchor: { auditId?: number | null; auditSessionId?: string | null }
+): { sessions: AuditSessionMap; platforms: AuditType[] } {
+  const empty = { sessions: {} as AuditSessionMap, platforms: [] as AuditType[] }
+  if (!audits.length) return empty
+
+  const anchorAudit =
+    audits.find((row) => anchor.auditId != null && row.id === anchor.auditId) ??
+    audits.find(
+      (row) => anchor.auditSessionId && row.audit_session_id === anchor.auditSessionId
+    )
+  if (!anchorAudit?.audit_session_id || anchorAudit.id == null) return empty
+
+  const groupId = anchorAudit.audit_group_id || anchorAudit.technical_details?.audit_group_id
+  if (groupId) {
+    const sessions: AuditSessionMap = {}
+    const platforms: AuditType[] = []
+    for (const row of audits) {
+      const rowGroup = row.audit_group_id || row.technical_details?.audit_group_id
+      if (rowGroup !== groupId || !row.audit_session_id || row.id == null) continue
+      const platform = auditPlatformFromRow(row)
+      if (sessions[platform]) continue
+      platforms.push(platform)
+      sessions[platform] = { sessionId: row.audit_session_id, auditId: row.id }
+    }
+    return platforms.length > 1 ? { sessions, platforms: dedupeAuditTypes(platforms) } : empty
+  }
+
+  const anchorUrl = normalizeAuditUrl(anchorAudit.url)
+  const anchorTime = Date.parse(anchorAudit.created_date || "")
+  if (!anchorUrl || Number.isNaN(anchorTime)) return empty
+
+  const sessions: AuditSessionMap = {}
+  const platforms: AuditType[] = []
+
+  for (const row of audits) {
+    if (!row.audit_session_id || row.id == null) continue
+    if (normalizeAuditUrl(row.url) !== anchorUrl) continue
+    const rowTime = Date.parse(row.created_date || "")
+    if (Number.isNaN(rowTime) || Math.abs(rowTime - anchorTime) > LEGACY_SIBLING_WINDOW_MS) {
+      continue
+    }
+    const platform = auditPlatformFromRow(row)
+    if (sessions[platform]) continue
+    platforms.push(platform)
+    sessions[platform] = { sessionId: row.audit_session_id, auditId: row.id }
+  }
+
+  return platforms.length > 1 ? { sessions, platforms: dedupeAuditTypes(platforms) } : empty
 }

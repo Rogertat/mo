@@ -38,4 +38,16 @@ describe("resolveAuditWizardDetectedToolIds", () => {
 
     expect(detected.size).toBe(0)
   })
+
+  it("does not filter scan-detected tools when allowed audit types are narrower", () => {
+    const detected = resolveAuditWizardDetectedToolIds({
+      allowedAuditTypes: ["adobe_launch"],
+      detectedToolsRaw:
+        "Google Tag Manager, Adobe Analytics, Adobe Experience Platform Web SDK",
+    })
+
+    expect(detected.has("gtm")).toBe(true)
+    expect(detected.has("adobe_analytics")).toBe(true)
+    expect(detected.has("aep_websdk")).toBe(true)
+  })
 })

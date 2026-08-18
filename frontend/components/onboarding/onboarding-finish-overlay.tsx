@@ -5,6 +5,7 @@ import { useQuery } from "@tanstack/react-query"
 import { ChevronRight } from "lucide-react"
 import { fetchIntegrationConnections } from "@/lib/api/configuration-api"
 import { loadSelectedIntegrationIds } from "@/lib/onboarding/state"
+import { WorkspaceLoaderRing } from "@/components/workspace-loader"
 
 const SETUP_TASKS = [
   "Saving your connections",
@@ -145,50 +146,8 @@ export function OnboardingFinishOverlay({
       aria-labelledby="onboarding-setup-title"
     >
       <div className="w-full max-w-[520px] p-10 text-center">
-        <div className="relative mx-auto mb-9 h-[148px] w-[148px]">
-          <svg
-            width="148"
-            height="148"
-            viewBox="0 0 148 148"
-            fill="none"
-            className="onboarding-spin absolute inset-0"
-            aria-hidden
-          >
-            <circle cx="74" cy="74" r="64" stroke="var(--primary-50)" strokeWidth="2" />
-            <circle
-              cx="74"
-              cy="74"
-              r="64"
-              className="onboarding-dash-loop"
-              stroke="var(--primary)"
-              strokeWidth="3"
-              strokeLinecap="round"
-              strokeDasharray="110 292"
-            />
-          </svg>
-          <svg
-            width="148"
-            height="148"
-            viewBox="0 0 148 148"
-            fill="none"
-            className="onboarding-spin-rev absolute inset-0"
-            aria-hidden
-          >
-            <circle
-              cx="74"
-              cy="74"
-              r="46"
-              stroke="var(--primary-200)"
-              strokeWidth="1.5"
-              strokeDasharray="5 11"
-            />
-          </svg>
-          <div className="absolute inset-0 flex flex-col items-center justify-center gap-0.5">
-            <span className="onboarding-mono text-[26px] font-medium text-primary">{pct}%</span>
-            <span className="onboarding-mono text-[10px] uppercase tracking-[0.1em] text-gray-400">
-              Working
-            </span>
-          </div>
+        <div className="mb-9">
+          <WorkspaceLoaderRing pct={pct} />
         </div>
 
         <h2

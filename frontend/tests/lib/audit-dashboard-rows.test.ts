@@ -1,5 +1,9 @@
 import type { AuditDashboardProject } from "@/lib/audit-api"
-import { buildAuditDashboardRows } from "@/lib/audit-dashboard-rows"
+import {
+  buildAuditDashboardRows,
+  canDeleteDashboardRow,
+  collectDashboardRowAuditIds,
+} from "@/lib/audit-dashboard-rows"
 
 jest.mock("@/lib/audit-project-status", () => {
   const getCleanStatus = (dbStatus: string): string => {
@@ -442,5 +446,115 @@ describe("buildAuditDashboardRows", () => {
     expect(rows).toHaveLength(1)
     expect(rows[0].audit_group_id).toBe("group-new")
     expect(rows[0].is_multi_platform).toBe(true)
+  })
+
+  it("attaches website URL and URL count from the latest audit", () => {
+    const rows = buildAuditDashboardRows(
+      [
+        {
+          id: 7,
+          title: "Xerabank",
+          project_domain_url: "https://xerabank.xera/",
+          created_date: "January 1, 2026",
+          audits: [
+            {
+              id: 10,
+              audit_session_id: "sess-done",
+              url: "https://xerabank.xera/",
+              overall_status: "PASS",
+              health_score: 88,
+              created_date: "2026-06-11T10:00:00Z",
+              technical_details: {
+                audit_type: "launch",
+                requested_urls: [
+                  "https://xerabank.xera/",
+                  "https://xerabank.xera/loans",
+                  "https://xerabank.xera/cards",
+                ],
+                audited_url_count: 3,
+              },
+            },
+          ],
+        },
+      ] as unknown as AuditDashboardProject[],
+      normalizeAuditType
+    )
+
+    expect(rows[0].website_url).toBe("https://xerabank.xera/")
+    expect(rows[0].url_count).toBe(3)
+  })
+
+  it("uses requested URL list length when audited_url_count is missing", () => {
+    const rows = buildAuditDashboardRows(
+      [
+        {
+          id: 8,
+          title: "Demo",
+          project_domain_url: "https://example.com",
+          created_date: "January 1, 2026",
+          audits: [
+            {
+              id: 11,
+              audit_session_id: "sess-pages",
+              url: "https://example.com",
+              overall_status: "PASS",
+              health_score: 70,
+              created_date: "2026-06-11T10:00:00Z",
+              technical_details: {
+                audit_type: "gtm",
+                requested_urls: ["https://example.com/", "https://example.com/about"],
+              },
+            },
+          ],
+        },
+      ] as unknown as AuditDashboardProject[],
+      normalizeAuditType
+    )
+
+    expect(rows[0].url_count).toBe(2)
+  })
+
+  it("leaves URL count empty when a project has not been audited", () => {
+    const rows = buildAuditDashboardRows(
+      [
+        {
+          id: 9,
+          title: "Xerabank",
+          project_domain_url: "https://xerabank.xera",
+          created_date: "January 1, 2026",
+          audits: [],
+        },
+      ] as unknown as AuditDashboardProject[],
+      normalizeAuditType
+    )
+
+    expect(rows[0].website_url).toBe("https://xerabank.xera")
+    expect(rows[0].url_count).toBeNull()
+  })
+})
+
+describe("collectDashboardRowAuditIds", () => {
+  it("returns a single audit id from audit_id", () => {
+    expect(collectDashboardRowAuditIds({ audit_id: 42 })).toEqual([42])
+  })
+
+  it("returns grouped audit ids for multi-platform rows", () => {
+    expect(
+      collectDashboardRowAuditIds({
+        audit_id: 101,
+        is_multi_platform: true,
+        group_audit_session_ids: ["sess-launch", "sess-gtm"],
+        audits: [
+          { id: 101, audit_session_id: "sess-launch" },
+          { id: 102, audit_session_id: "sess-gtm" },
+        ],
+      })
+    ).toEqual([101, 102])
+  })
+
+  it("blocks delete for yet-to-start rows", () => {
+    expect(canDeleteDashboardRow({ audit_id: 42 }, "Yet to start")).toBe(false)
+    expect(canDeleteDashboardRow({ audit_id: 42 }, "Completed")).toBe(true)
+    expect(canDeleteDashboardRow({ audit_id: 42 }, "In Progress")).toBe(false)
   })
 })

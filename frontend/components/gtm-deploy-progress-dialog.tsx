@@ -31,7 +31,7 @@ function deployDialogTitle(opts: {
     if (opts.noChangesMessage) return "No New Changes to Publish"
     return `${opts.platformLabel} Deploy Complete`
   }
-  return `${opts.platformLabel} Deploy in Progress`
+  return "Auto-Heal deployment in progress. Changes are being applied to your website."
 }
 
 function deployDialogDescription(opts: {
@@ -52,7 +52,7 @@ function deployDialogDescription(opts: {
     }
     return "Deploy completed. Tracking has not been runtime-verified yet."
   }
-  return "Deploying tags for the selected Auto Heal issues. This may take a minute."
+  return "Close this dialog to run in the background."
 }
 
 function stepStatusIcon(isDone: boolean, isErr: boolean, isRunning: boolean) {

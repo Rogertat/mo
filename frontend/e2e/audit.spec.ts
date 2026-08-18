@@ -1479,6 +1479,18 @@ test.describe("Audit C — Progress", () => {
     await expect(page.getByRole("button", { name: /^See live findings$/i })).toBeVisible()
   })
 
+  test("Back to Dashboard from progress returns in one click", async ({ page }) => {
+    await openProgressFromActiveSession(page)
+
+    await page.getByRole("button", { name: /Back to Dashboard/i }).click()
+
+    await expect(page.getByRole("heading", { name: "Sites & findings" })).toBeVisible({
+      timeout: 15_000,
+    })
+    await expect(page.getByLabel("Audit page progress")).toHaveCount(0)
+    await expect(page).toHaveURL(/\/audit\/?$/, { timeout: 15_000 })
+  })
+
   test("on completion, user lands on Results for the finished audit", async ({ page }) => {
     await openProgressFromActiveSession(page, { completeAfterPolls: 2 })
 

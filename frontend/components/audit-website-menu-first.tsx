@@ -23,6 +23,7 @@ import {
 } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { AuditPlatformIcon } from "@/components/ui/audit-platform-icon"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Input } from "@/components/ui/input"
 import {
@@ -32,6 +33,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip"
 import { cn } from "@/lib/utils"
+import { normalizeAuditUrl } from "@/lib/audit-url-normalize"
 import {
   AuditApiService,
   type AnalyticsPresenceAudit,
@@ -41,6 +43,15 @@ import {
   type WebsiteMenuResults,
   type WebsiteMenuUrlScenario,
 } from "@/lib/audit-api"
+import {
+  dedupeWebsiteMenuScenarios,
+  mergeWebsiteMenuLabelUrls,
+  mergeWebsiteMenuPageResults,
+  scenarioDedupeKey,
+  scenarioPlatformLabel,
+  scenarioPlatformKey,
+  type PlatformAuditSource,
+} from "@/lib/merge-website-menu-results"
 import {
   buildHealStatusDisplayEvent,
   healRecordStorageKey,
@@ -187,6 +198,7 @@ function menuDeployProgressUi(opts: {
   cancelled: boolean
   done: boolean
   progress: number
+  hasSnapshot: boolean
 }): { label: string; borderClass: string; fillClass: string } {
   if (opts.failed) {
     return {
@@ -210,7 +222,10 @@ function menuDeployProgressUi(opts: {
     }
   }
   return {
-    label: `${opts.progress}%`,
+    label:
+      opts.hasSnapshot && opts.progress > 0
+        ? `${opts.progress}%`
+        : "Background running",
     borderClass: "border-green-600 text-green-700",
     fillClass: "bg-green-100",
   }
@@ -460,10 +475,32 @@ function SortableTh({
   )
 }
 
-function scenarioRowKey(scenario: WebsiteMenuUrlScenario, index: number): string {
-  const scenarioId = fallbackText(String(scenario.scenario_id ?? "").trim(), "scenario")
-  const title = String(scenario.scenario_title ?? scenario.tracking_event ?? "").trim()
-  return `${scenarioId}::${title}::${index}`
+function scenarioRowKey(
+  scenario: WebsiteMenuUrlScenario,
+  pageUrl: string
+): string {
+  const platform =
+    scenario.element_metadata && typeof scenario.element_metadata === "object"
+      ? String(scenario.element_metadata.analytics_platform ?? "").trim()
+      : ""
+  const prefix = platform ? `${platform}::` : ""
+  return `${prefix}${scenarioDedupeKey(scenario, pageUrl)}`
+}
+
+function resolveScenarioDisplayType(
+  scenario: WebsiteMenuUrlScenario,
+  auditType: string,
+  deployPlatform: string | undefined,
+  showPlatformColumn: boolean
+): string {
+  if (!showPlatformColumn) {
+    return firstString(auditType, deployPlatform)
+  }
+  const meta =
+    scenario.element_metadata && typeof scenario.element_metadata === "object"
+      ? scenario.element_metadata
+      : {}
+  return String(meta.analytics_platform ?? auditType ?? deployPlatform ?? "")
 }
 
 function scenarioCategory(scenario: WebsiteMenuUrlScenario): string {
@@ -1076,6 +1113,7 @@ function MenuProgressFillButton({
   onClick,
   title,
   kind,
+  hasSnapshot = true,
 }: Readonly<{
   progress: number
   failed: boolean
@@ -1084,11 +1122,12 @@ function MenuProgressFillButton({
   onClick?: () => void
   title: string
   kind: "deploy" | "rollback"
+  hasSnapshot?: boolean
 }>) {
   const ui =
     kind === "rollback"
       ? menuRollbackProgressUi({ failed, done, progress })
-      : menuDeployProgressUi({ failed, cancelled, done, progress })
+      : menuDeployProgressUi({ failed, cancelled, done, progress, hasSnapshot })
   const finished = failed || cancelled || done
   const showSpinner =
     kind === "rollback" ? !failed && !done : !failed && !cancelled && !done
@@ -1169,6 +1208,7 @@ function MenuScenarioAutoHealCell({
   index,
   rowKey,
   rowHealBusy,
+  deploySnapshot,
   isRowRollbackInProgress,
   rollbackSnapshot,
   deployConfigured,
@@ -1178,6 +1218,7 @@ function MenuScenarioAutoHealCell({
   rollbackRunning,
   rollingBackRowKey,
   connectTitle,
+  onOpenDeployProgress,
   onOpenRollbackProgress,
   onRequestRollback,
   onRequestHeal,
@@ -1190,6 +1231,7 @@ function MenuScenarioAutoHealCell({
   index: number
   rowKey: string
   rowHealBusy: boolean
+  deploySnapshot: DeployProgressSnapshot | null
   isRowRollbackInProgress: boolean
   rollbackSnapshot: RollbackProgressSnapshot | null
   deployConfigured: boolean
@@ -1199,10 +1241,28 @@ function MenuScenarioAutoHealCell({
   rollbackRunning: boolean
   rollingBackRowKey: string | null
   connectTitle: string
+  onOpenDeployProgress?: () => void
   onOpenRollbackProgress?: () => void
   onRequestRollback?: WebsiteMenuHealActions["onRequestRollback"]
   onRequestHeal: (entry: ScenarioTableEntry) => void
 }>) {
+  if (
+    rowHealBusy &&
+    !(deploySnapshot?.done || deploySnapshot?.failed || deploySnapshot?.cancelled)
+  ) {
+    return (
+      <MenuProgressFillButton
+        kind="deploy"
+        progress={Math.round(deploySnapshot?.progress ?? 0)}
+        failed={Boolean(deploySnapshot?.failed)}
+        cancelled={Boolean(deploySnapshot?.cancelled)}
+        done={Boolean(deploySnapshot?.done)}
+        hasSnapshot={Boolean(deploySnapshot)}
+        onClick={onOpenDeployProgress}
+        title="Click to view deployment details"
+      />
+    )
+  }
   if (isRowRollbackInProgress && !rollbackSnapshot?.done) {
     return (
       <MenuProgressFillButton
@@ -1319,13 +1379,15 @@ function MenuScenarioTableRow({
   pageUrl,
   isSelected,
   displayType,
+  showPlatformColumn,
+  platformKey,
+  platformLabel,
   mergedAudit,
   showTierMarkers,
   healRecord,
   storageKey,
   showHeal,
   showRollback,
-  isRowHealInProgress,
   rowHealBusy,
   isRowRollbackInProgress,
   rowRollbackBusy,
@@ -1350,13 +1412,15 @@ function MenuScenarioTableRow({
   pageUrl: string
   isSelected: boolean
   displayType: string
+  showPlatformColumn: boolean
+  platformKey: string
+  platformLabel: string
   mergedAudit: TierScopeSource
   showTierMarkers: boolean
   healRecord: AuditHealRecord | undefined
   storageKey: string
   showHeal: boolean
   showRollback: boolean
-  isRowHealInProgress: boolean
   rowHealBusy: boolean
   isRowRollbackInProgress: boolean
   rowRollbackBusy: boolean
@@ -1405,6 +1469,20 @@ function MenuScenarioTableRow({
           <span className="text-[#9AA0A6]">—</span>
         )}
       </td>
+      {showPlatformColumn ? (
+        <td className="min-w-0 px-2.5 py-1.5 text-center text-[13px]">
+          {platformKey ? (
+            <AuditPlatformIcon
+              platform={platformKey}
+              size="sm"
+              title={platformLabel || undefined}
+              className="mx-auto"
+            />
+          ) : (
+            <span className="text-[#9AA0A6]">—</span>
+          )}
+        </td>
+      ) : null}
       <td className="min-w-0 px-2.5 py-1.5 text-center text-[13px] break-words text-[#202124]">
         <span className="inline-flex w-full max-w-full items-center justify-center gap-1.5">
           <span className="min-w-0 break-words">
@@ -1453,6 +1531,7 @@ function MenuScenarioTableRow({
           index={index}
           rowKey={rowKey}
           rowHealBusy={rowHealBusy}
+          deploySnapshot={deploySnapshot}
           isRowRollbackInProgress={isRowRollbackInProgress}
           rollbackSnapshot={rollbackSnapshot}
           deployConfigured={deployConfigured}
@@ -1462,30 +1541,19 @@ function MenuScenarioTableRow({
           rollbackRunning={rollbackRunning}
           rollingBackRowKey={rollingBackRowKey}
           connectTitle={connectTitle}
+          onOpenDeployProgress={onOpenDeployProgress}
           onOpenRollbackProgress={onOpenRollbackProgress}
           onRequestRollback={onRequestRollback}
           onRequestHeal={onRequestHeal}
         />
       </td>
       <td className="min-w-0 overflow-hidden px-2.5 py-1.5 text-center">
-        {isRowHealInProgress ? (
-          <MenuProgressFillButton
-            kind="deploy"
-            progress={Math.round(deploySnapshot?.progress ?? 0)}
-            failed={Boolean(deploySnapshot?.failed)}
-            cancelled={Boolean(deploySnapshot?.cancelled)}
-            done={Boolean(deploySnapshot?.done)}
-            onClick={onOpenDeployProgress}
-            title="Click to view deployment details"
+        <div className="min-w-0 max-w-full overflow-hidden">
+          <AuditHealStatusCell
+            events={healRecord?.history ?? []}
+            displayEvent={buildHealStatusDisplayEvent(healRecord)}
           />
-        ) : (
-          <div className="min-w-0 max-w-full overflow-hidden">
-            <AuditHealStatusCell
-              events={healRecord?.history ?? []}
-              displayEvent={buildHealStatusDisplayEvent(healRecord)}
-            />
-          </div>
-        )}
+        </div>
       </td>
     </tr>
   )
@@ -1498,6 +1566,7 @@ function MenuPageScenarioTable({
   audit = null,
   tierFilters,
   onTierFiltersChange,
+  showPlatformColumn = false,
 }: Readonly<{
   page: WebsiteMenuPageResult
   heal?: WebsiteMenuHealActions | null
@@ -1505,6 +1574,7 @@ function MenuPageScenarioTable({
   audit?: AnalyticsPresenceAudit | null
   tierFilters: AuditTierMarkerKey[]
   onTierFiltersChange: (next: AuditTierMarkerKey[]) => void
+  showPlatformColumn?: boolean
 }>) {
   const [selectedKeys, setSelectedKeys] = useState<Set<string>>(() => new Set())
   const [sortColumn, setSortColumn] = useState<ScenarioSortColumn | null>(null)
@@ -1605,14 +1675,21 @@ function MenuPageScenarioTable({
 
   const scenarioEntries = useMemo(() => {
     const query = scenarioSearch.trim().toLowerCase()
-    const displayType = firstString(auditType, heal?.deployPlatform)
     const entries = presentScenarios
       .map((scenario, index) => ({
         scenario,
         index,
-        rowKey: scenarioRowKey(scenario, index),
+        rowKey: scenarioRowKey(scenario, page.url),
+        displayType: resolveScenarioDisplayType(
+          scenario,
+          auditType,
+          heal?.deployPlatform,
+          showPlatformColumn
+        ),
+        platformLabel: showPlatformColumn ? scenarioPlatformLabel(scenario) : "",
+        platformKey: showPlatformColumn ? scenarioPlatformKey(scenario) : "",
       }))
-      .filter(({ scenario }) =>
+      .filter(({ scenario, displayType }) =>
         scenarioMatchesTableFilters(scenario, {
           query,
           issueTypeFilters,
@@ -1631,12 +1708,12 @@ function MenuPageScenarioTable({
         scenarioSortValue(
           a.scenario,
           sortColumn,
-          scenarioDisplayFields(a.scenario, page.url, displayType)
+          scenarioDisplayFields(a.scenario, page.url, a.displayType)
         ),
         scenarioSortValue(
           b.scenario,
           sortColumn,
-          scenarioDisplayFields(b.scenario, page.url, displayType)
+          scenarioDisplayFields(b.scenario, page.url, b.displayType)
         ),
         sortDirection
       )
@@ -1649,6 +1726,7 @@ function MenuPageScenarioTable({
     presentScenarios,
     page.url,
     scenarioSearch,
+    showPlatformColumn,
     sortColumn,
     sortDirection,
     statusFilters,
@@ -2149,6 +2227,7 @@ function MenuPageScenarioTable({
         <table className="w-full min-w-[1280px] table-fixed border-collapse">
           <colgroup>
             <col className="w-[6%]" />
+            {showPlatformColumn ? <col className="w-[10%]" /> : null}
             <col className="w-[12%]" />
             <col className="w-[13%]" />
             <col className="w-[10%]" />
@@ -2162,6 +2241,9 @@ function MenuPageScenarioTable({
               <th className={cn(MENU_TABLE_HEAD_CLASS, "whitespace-nowrap text-center")}>
                 Select
               </th>
+              {showPlatformColumn ? (
+                <th className={cn(MENU_TABLE_HEAD_CLASS, "text-center")}>Platform</th>
+              ) : null}
               <SortableTh
                 label="Interaction Type"
                 column="interaction_type"
@@ -2209,14 +2291,17 @@ function MenuPageScenarioTable({
           <tbody>
             {scenarioEntries.length === 0 ? (
               <tr>
-                <td colSpan={8} className="px-2.5 py-6 text-center text-[13px] text-[#5F6368]">
+                <td
+                  colSpan={showPlatformColumn ? 9 : 8}
+                  className="px-2.5 py-6 text-center text-[13px] text-[#5F6368]"
+                >
                   {hasActiveScenarioFilters
                     ? "No scenarios match your filters."
                     : "No scenario results for this page."}
                 </td>
               </tr>
             ) : (
-              scenarioEntries.map(({ scenario, index, rowKey }) => {
+              scenarioEntries.map(({ scenario, index, rowKey, displayType, platformKey, platformLabel }) => {
                 const storageKey = healRecordStorageKey(page.url, rowKey)
                 const healRecord = healRecords[storageKey]
                 const showRollback = isHealRecordReadyForRollback(
@@ -2226,7 +2311,6 @@ function MenuPageScenarioTable({
                 const showHeal =
                   !showRollback &&
                   isHealableScenarioStatus(String(scenario.status ?? "").toUpperCase())
-                const isRowHealInProgress = activeHealRowKeySet.has(storageKey)
                 const rowHealBusy = isStorageKeyHealBusy(storageKey)
                 const isRowRollbackInProgress =
                   activeRollbackRowKeySet.has(storageKey) ||
@@ -2242,14 +2326,16 @@ function MenuPageScenarioTable({
                     rowKey={rowKey}
                     pageUrl={page.url}
                     isSelected={selectedKeys.has(rowKey)}
-                    displayType={firstString(auditType, heal?.deployPlatform)}
+                    displayType={displayType}
+                    showPlatformColumn={showPlatformColumn}
+                    platformKey={platformKey}
+                    platformLabel={platformLabel}
                     mergedAudit={mergedAudit}
                     showTierMarkers={showTierMarkers}
                     healRecord={healRecord}
                     storageKey={storageKey}
                     showHeal={showHeal}
                     showRollback={showRollback}
-                    isRowHealInProgress={isRowHealInProgress}
                     rowHealBusy={rowHealBusy}
                     isRowRollbackInProgress={isRowRollbackInProgress}
                     rowRollbackBusy={rowRollbackBusy}
@@ -2308,7 +2394,7 @@ function MenuPageResultsPanel({
     )
   }
 
-  const pages = state.data.page_results ?? []
+  const pages = mergeWebsiteMenuPageResults(state.data.page_results ?? [])
   if (pages.length === 0) {
     return (
       <div className="px-2.5 py-4 text-[13px] text-[#5F6368]">No pages found for this menu item.</div>
@@ -2346,7 +2432,7 @@ function MenuPageResultsPanel({
             const path = pagePathFromUrl(page.url)
             return (
               <tr
-                key={page.url}
+                key={normalizeAuditUrl(page.url) || page.url}
                 className="cursor-pointer border-b border-[#E5E7EB] bg-white last:border-b-0 hover:bg-[#F3F4F6]"
                 onClick={() => onSelectPage(page)}
                 onKeyDown={(event) => {
@@ -2410,7 +2496,7 @@ function InlinePageLinksPanel({
     return <div className="py-2 text-[13px] text-[#C62828]">{state.message}</div>
   }
 
-  const pages = state.data.page_results ?? []
+  const pages = mergeWebsiteMenuPageResults(state.data.page_results ?? [])
   if (pages.length === 0) {
     return <div className="py-2 text-[13px] text-[#5F6368]">No pages found for this menu item.</div>
   }
@@ -2434,7 +2520,7 @@ function InlinePageLinksPanel({
             const title = pageTitleFromUrl(page.url)
             return (
               <tr
-                key={page.url}
+                key={normalizeAuditUrl(page.url) || page.url}
                 className="cursor-pointer border-b border-[#E5E7EB] last:border-b-0 hover:bg-[#F3F4F6]"
                 onClick={() => onOpenPage(page)}
               >
@@ -2645,6 +2731,8 @@ type AuditWebsiteMenuFirstProps = {
   readonly heal?: WebsiteMenuHealActions | null
   readonly auditType?: string
   readonly audit?: AnalyticsPresenceAudit | null
+  readonly platformAuditSources?: PlatformAuditSource[]
+  readonly showPlatformColumn?: boolean
 }
 
 export function AuditWebsiteMenuFirst({
@@ -2653,6 +2741,8 @@ export function AuditWebsiteMenuFirst({
   heal = null,
   auditType = "",
   audit = null,
+  platformAuditSources,
+  showPlatformColumn = false,
 }: AuditWebsiteMenuFirstProps) {
   const { formatDate, formatTime } = useRegionalTime()
   const boxes = results.boxes
@@ -2851,6 +2941,10 @@ export function AuditWebsiteMenuFirst({
       const label = firstString(row.label, row.key)
       if (!key || !label) return
       const auditId = results.audit_id
+      const sources =
+        platformAuditSources && platformAuditSources.length > 1
+          ? platformAuditSources
+          : null
 
       // Toggle page links + metrics inline under this row.
       setInlinePagesPanels((prev) => {
@@ -2858,21 +2952,34 @@ export function AuditWebsiteMenuFirst({
           const { [key]: _removed, ...rest } = prev
           return rest
         }
-        void AuditApiService.getResultsByWebsiteMenuUrls(auditId, label)
-          .then((data) => {
+        void (async () => {
+          try {
+            const data = sources
+              ? mergeWebsiteMenuLabelUrls(
+                  await Promise.all(
+                    sources.map(async (source) => ({
+                      data: await AuditApiService.getResultsByWebsiteMenuUrls(
+                        source.auditId,
+                        label
+                      ),
+                      source,
+                    }))
+                  )
+                )
+              : await AuditApiService.getResultsByWebsiteMenuUrls(auditId, label)
             setInlinePagesPanels(markInlinePagesPanelReady(key, data))
-          })
-          .catch((error: unknown) => {
+          } catch (error: unknown) {
             const message =
               error instanceof Error
                 ? error.message
                 : "Failed to load pages for this menu item."
             setInlinePagesPanels(markInlinePagesPanelError(key, message))
-          })
+          }
+        })()
         return { ...prev, [key]: { status: "loading" } }
       })
     },
-    [results.audit_id]
+    [platformAuditSources, results.audit_id]
   )
 
   const handleBackFromPages = useCallback(() => {
@@ -2884,9 +2991,20 @@ export function AuditWebsiteMenuFirst({
     setSelectedPage(null)
   }, [])
 
-  const handleOpenInlinePage = useCallback((page: WebsiteMenuPageResult) => {
-    setSelectedPage(page)
+  const normalizeSelectedPage = useCallback((page: WebsiteMenuPageResult) => {
+    const merged = mergeWebsiteMenuPageResults([page])[0] ?? page
+    return {
+      ...merged,
+      scenarios: dedupeWebsiteMenuScenarios(merged.scenarios ?? [], merged.url),
+    }
   }, [])
+
+  const handleOpenInlinePage = useCallback(
+    (page: WebsiteMenuPageResult) => {
+      setSelectedPage(normalizeSelectedPage(page))
+    },
+    [normalizeSelectedPage]
+  )
 
   const johariCards = [
     {
@@ -2971,6 +3089,7 @@ export function AuditWebsiteMenuFirst({
           audit={auditForTiers}
           tierFilters={tierFilters}
           onTierFiltersChange={setTierFilters}
+          showPlatformColumn={showPlatformColumn}
         />
       </div>
     )
@@ -3004,7 +3123,7 @@ export function AuditWebsiteMenuFirst({
         <div className="rounded-lg border border-[#E5E7EB] bg-white">
           <MenuPageResultsPanel
             state={pagesView.panel}
-            onSelectPage={setSelectedPage}
+            onSelectPage={(page) => setSelectedPage(normalizeSelectedPage(page))}
           />
         </div>
       </div>

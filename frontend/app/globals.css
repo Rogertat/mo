@@ -443,3 +443,15 @@
   text-transform: uppercase;
   color: #6b7280;
 }
+
+.audit-dashboard-table th:nth-child(2),
+.audit-dashboard-table td:nth-child(2) {
+  text-align: center;
+}
+
+.audit-dashboard-table th:nth-child(2) button {
+  display: flex;
+  width: 100%;
+  justify-content: center;
+  align-items: center;
+}

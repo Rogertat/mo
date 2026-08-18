@@ -5,7 +5,7 @@ import { useNavigate } from "react-router-dom"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Input } from "@/components/ui/input"
-import { AlertTriangle, RefreshCw, FileDown, Search, CheckCircle, Clock, XCircle, ArrowUpDown, ArrowUp, ArrowDown, X, Eye, Filter, ChevronUp, ChevronDown, RotateCcw, Play, CircleHelp } from "lucide-react"
+import { AlertTriangle, RefreshCw, FileDown, Search, CheckCircle, Clock, XCircle, ArrowUpDown, ArrowUp, ArrowDown, X, Eye, Filter, ChevronUp, ChevronDown, RotateCcw, Play, CircleHelp, Trash2 } from "lucide-react"
 import { useRegionalTime } from "@/context/regional-time-context"
 import {
   DropdownMenu,
@@ -50,7 +50,13 @@ import {
 } from "@/lib/audit-reaudit-dialog-types"
 import { buildAuditResultsPageUrl } from "@/lib/audit-multi-platform"
 import type { AuditType } from "@/lib/audit-api"
-import { buildAuditDashboardRows } from "@/lib/audit-dashboard-rows"
+import {
+  buildAuditDashboardRows,
+  canDeleteDashboardRow,
+  collectDashboardRowAuditIds,
+  type AuditDashboardTableRow,
+} from "@/lib/audit-dashboard-rows"
+import { extractDomain } from "@/lib/dashboard-ui"
 import { isRunningDbStatus, isTerminalDashboardStatus } from "@/lib/audit-project-status"
 import { isTerminalAuditOverallStatus } from "@/lib/audit-in-progress-polling"
 import {
@@ -66,15 +72,17 @@ import { canRunAudit, getStoredUserRole } from "@/lib/user-roles"
 import { asString, firstString } from "@/lib/as-string"
 
 /** Project list item shape used by audit dashboard (includes latest_status, latest_health_score from API). */
-interface AuditProjectItem {
+type AuditProjectItem = AuditDashboardTableRow & {
   id: number
   title?: string
   project_name?: string
-  latest_status?: string
   latest_health_score?: number
   latest_audit_session_id?: string
   project_dev_url?: string
   project_qa_url?: string
+  project_domain_url?: string
+  website_url?: string
+  url_count?: number | null
   [key: string]: unknown
 }
 
@@ -171,6 +179,7 @@ function resolveDashboardSort(
 
 type DashboardSortColumn =
   | "website"
+  | "urlCount"
   | "detected"
   | "selected"
   | "scan"
@@ -312,6 +321,9 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
   const [cancellingAudit, setCancellingAudit] = useState<string | null>(null)
   const [showCancelDialog, setShowCancelDialog] = useState<boolean>(false)
   const [projectToCancel, setProjectToCancel] = useState<AuditProjectItem | null>(null)
+  const [showDeleteDialog, setShowDeleteDialog] = useState<boolean>(false)
+  const [projectToDelete, setProjectToDelete] = useState<AuditProjectItem | null>(null)
+  const [deletingScanKey, setDeletingScanKey] = useState<string | null>(null)
   const [showDevTestUrlsDialog, setShowDevTestUrlsDialog] = useState<boolean>(false)
   const [projectForUrls, setProjectForUrls] = useState<AuditProjectItem | null>(null)
   const [expandedProjects] = useState<Set<number>>(new Set())
@@ -459,7 +471,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
           AuditApiService.getAuditDashboard({
             // One row per project (matches buildAuditDashboardRows latestOnly).
             // Backend loads LIMIT 1 audits for filter/summary, then full page audits only.
-            per_project_limit: 1,
+            per_project_limit: 30,
             page: currentPage,
             page_size: pageSize,
             q: debouncedSearch ?? undefined,
@@ -477,7 +489,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
       // The backend already returns one project per table row when paginated.
       // Use latestOnly:true so buildAuditDashboardRows picks the attached audit.
       const rows = buildAuditDashboardRows(list, normalizeAuditType, persistedAuditTypeBySession, {
-        latestOnly: true,
+        latestOnly: false,
       })
       setTableRows(rows as AuditProjectItem[])
       const serverCount = Number(dashboard?.total_records ?? dashboard?.count ?? rows.length)
@@ -540,6 +552,10 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
   const getSortValue = (project: AuditProjectItem, column: DashboardSortColumn): string | number => {
     if (column === "website") {
       return asString(project.title ? project.title : project.project_name ?? "")
+    }
+    if (column === "urlCount") {
+      const count = Number(project.url_count)
+      return Number.isFinite(count) && count >= 0 ? count : -1
     }
     if (column === "detected") {
       return resolveDetectedToolsBaseLabel(
@@ -606,24 +622,38 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
   const renderSortableHead = (
     label: string,
     column: DashboardSortColumn,
-    className?: string
+    align: "left" | "center" = "left"
   ) => {
     const active = sortColumn === column
+    const centered = align === "center"
     return (
-      <th className={cn(auditTableHeadClass, className)}>
+      <th className={centered ? auditTableUrlCountHeadClass : auditTableHeadClass}>
         <button
           type="button"
-          className="inline-flex items-center gap-1 whitespace-nowrap text-left text-[14px] font-bold text-black"
+          className={cn(
+            "gap-1 whitespace-nowrap text-[14px] font-bold text-black",
+            centered
+              ? "flex w-full items-center justify-center"
+              : "inline-flex items-center text-left"
+          )}
           onClick={() => toggleColumnSort(column)}
           title={`Sort by ${label}`}
         >
           <span>{label}</span>
-          {!active && <ArrowUpDown className="ml-1 h-3.5 w-3.5 shrink-0 text-gray-400" />}
+          {!active && (
+            <ArrowUpDown
+              className={cn("h-3.5 w-3.5 shrink-0 text-gray-400", !centered && "ml-1")}
+            />
+          )}
           {active && sortDirection === "asc" && (
-            <ArrowUp className="ml-1 h-3.5 w-3.5 shrink-0 text-black" />
+            <ArrowUp
+              className={cn("h-3.5 w-3.5 shrink-0 text-black", !centered && "ml-1")}
+            />
           )}
           {active && sortDirection === "desc" && (
-            <ArrowDown className="ml-1 h-3.5 w-3.5 shrink-0 text-black" />
+            <ArrowDown
+              className={cn("h-3.5 w-3.5 shrink-0 text-black", !centered && "ml-1")}
+            />
           )}
         </button>
       </th>
@@ -655,10 +685,16 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
   const tableLoading = isLoading || isTableLoading
 
   /** Shared cell chrome for the audit projects table. Long values wrap; headers stay on one line. */
-  const auditTableHeadClass =
-    "whitespace-nowrap border-b border-[#E5E7EB] px-3 py-3.5 text-left align-middle text-[14px] font-bold leading-snug text-black"
+  const auditTableHeadBaseClass =
+    "whitespace-nowrap border-b border-[#E5E7EB] px-3 py-3.5 align-middle text-[14px] font-bold leading-snug text-black"
+  const auditTableHeadClass = cn(auditTableHeadBaseClass, "text-left")
+  const auditTableUrlCountHeadClass = cn(auditTableHeadBaseClass, "text-center")
   const auditTableCellClass =
     "break-words border-b border-[#E5E7EB] px-3 py-3.5 align-middle text-[14px] leading-snug"
+  const auditTableUrlCountCellClass = cn(
+    auditTableCellClass,
+    "whitespace-nowrap text-center tabular-nums text-[#5F6368]"
+  )
 
   // Helper: check if a given project is currently in progress
   const isProjectInProgress = (project: any): boolean =>
@@ -907,6 +943,74 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
     }
   }
 
+  const handleDeleteScanClick = (project: AuditProjectItem, e: React.MouseEvent) => {
+    e.stopPropagation()
+    setProjectToDelete(project)
+    setShowDeleteDialog(true)
+  }
+
+  const handleDeleteDialogClose = () => {
+    setShowDeleteDialog(false)
+    setProjectToDelete(null)
+  }
+
+  const handleDeleteScanConfirm = async () => {
+    if (!projectToDelete) {
+      setShowDeleteDialog(false)
+      return
+    }
+
+    const project = projectToDelete
+    const auditIds = collectDashboardRowAuditIds(project)
+    if (auditIds.length === 0) {
+      toast({
+        title: "Cannot delete scan",
+        description: "No audit record was found for this row.",
+        variant: "destructive",
+      })
+      handleDeleteDialogClose()
+      return
+    }
+
+    const deleteKey = asString(project.audit_row_id ?? project.id)
+    setShowDeleteDialog(false)
+
+    try {
+      setDeletingScanKey(deleteKey)
+      const results = await Promise.allSettled(
+        auditIds.map((auditId) => AuditApiService.deleteAudit(auditId))
+      )
+      const failed = results.filter((result) => result.status === "rejected")
+      if (failed.length === results.length) {
+        const first = failed[0]
+        const reason = first && first.status === "rejected" ? first.reason : undefined
+        toast({
+          title: "Failed to delete scan",
+          description: reason instanceof Error ? reason.message : "Please try again.",
+          variant: "destructive",
+        })
+        return
+      }
+      toast({
+        title: "Scan deleted",
+        description:
+          auditIds.length > 1
+            ? `Removed ${auditIds.length} platform audits from this run.`
+            : "The audit report has been removed.",
+      })
+      refreshDashboard()
+    } catch (error: unknown) {
+      toast({
+        title: "Failed to delete scan",
+        description: error instanceof Error ? error.message : "Please try again.",
+        variant: "destructive",
+      })
+    } finally {
+      setDeletingScanKey(null)
+      setProjectToDelete(null)
+    }
+  }
+
   const handleDownloadProjectReport = async (project: any, format: 'csv' | 'xlsx' | 'pdf' = 'csv') => {
     try {
       // Get project audits
@@ -1085,6 +1189,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
             </span>
           </div>
         </td>
+        <td className={auditTableUrlCountCellClass}>—</td>
         <td className={auditTableCellClass} title={detectedTools}>
           {detectedTools}
         </td>
@@ -1135,6 +1240,31 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
   }
 
   // Helper function to render project row action buttons
+  const renderDeleteScanButton = (project: AuditProjectItem, status: string): React.ReactElement | null => {
+    if (!canDeleteDashboardRow(project, status)) return null
+
+    const deleteKey = asString(project.audit_row_id ?? project.id)
+    const isDeleting = deletingScanKey === deleteKey
+
+    return (
+      <button
+        type="button"
+        className={cn(
+          "inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[#E5E7EB] bg-white text-[#6B7280] transition-colors hover:border-[#DC3545]/30 hover:bg-[#FEECEC] hover:text-[#DC3545] disabled:cursor-not-allowed disabled:opacity-50"
+        )}
+        title="Delete scan"
+        disabled={isDeleting}
+        onClick={(e) => handleDeleteScanClick(project, e)}
+      >
+        {isDeleting ? (
+          <RefreshCw className="h-3.5 w-3.5 animate-spin" strokeWidth={2.25} />
+        ) : (
+          <Trash2 className="h-3.5 w-3.5" strokeWidth={2} />
+        )}
+      </button>
+    )
+  }
+
   const renderProjectRowActions = (project: any, options: {
     noAnalytics: boolean
     auditDisabled: boolean
@@ -1187,7 +1317,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
 
     if (status === "Failed") {
       return (
-        <div className="mx-auto inline-flex items-center justify-center">
+        <div className="mx-auto inline-flex items-center justify-center gap-1.5">
           <button
             type="button"
             className={cn(circleBtn, "bg-[#DC3545] text-white hover:bg-[#C82333]")}
@@ -1197,13 +1327,14 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
           >
             <RefreshCw className="h-3.5 w-3.5" strokeWidth={2.25} />
           </button>
+          {renderDeleteScanButton(project, status)}
         </div>
       )
     }
 
     if (status === "Completed") {
       return (
-        <div className="mx-auto inline-flex items-center justify-center">
+        <div className="mx-auto inline-flex items-center justify-center gap-1.5">
           <button
             type="button"
             className={cn(circleBtn, "bg-[#198754] text-white hover:bg-[#157347]")}
@@ -1213,6 +1344,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
           >
             <Play className="h-3.5 w-3.5 fill-current" />
           </button>
+          {renderDeleteScanButton(project, status)}
         </div>
       )
     }
@@ -1220,7 +1352,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
     // Yet to start / Cancelled / other — muted play (matches Website Audit Results mock)
     if (status === "Cancelled" || status === "Yet to start") {
       return (
-        <div className="mx-auto inline-flex items-center justify-center">
+        <div className="mx-auto inline-flex items-center justify-center gap-1.5">
           <button
             type="button"
             className={cn(circleBtn, "bg-[#E5E7EB] text-[#9AA0A6] hover:bg-[#D1D5DB]")}
@@ -1230,12 +1362,13 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
           >
             <Play className="h-3.5 w-3.5 fill-current" />
           </button>
+          {status === "Cancelled" ? renderDeleteScanButton(project, status) : null}
         </div>
       )
     }
 
     return (
-      <div className="mx-auto inline-flex items-center justify-center">
+      <div className="mx-auto inline-flex items-center justify-center gap-1.5">
         <button
           type="button"
           className={cn(circleBtn, "bg-[#198754] text-white hover:bg-[#157347]")}
@@ -1245,6 +1378,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
         >
           <Play className="h-3.5 w-3.5 fill-current" />
         </button>
+        {renderDeleteScanButton(project, status)}
       </div>
     )
   }
@@ -1257,6 +1391,12 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
     const showCancel =
       projectStatus === "In Progress" || isRunningDbStatus(project.latest_status)
     const websiteName = project.title ?? project.project_name ?? ""
+    const websiteUrl = asString(project.website_url ?? project.project_domain_url)
+    const websiteHost = websiteUrl ? extractDomain(websiteUrl) : ""
+    const urlCount =
+      typeof project.url_count === "number" && Number.isFinite(project.url_count)
+        ? project.url_count
+        : null
     const detectedTools = getDetectedToolsLabel(project)
     const selectedTool = getSelectedToolLabel(project)
     const scanTypeLabel = project.latest_scan_type_label ?? "—"
@@ -1266,8 +1406,20 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
         key={project.audit_row_id ?? `${project.id ?? "project"}-${project.latest_audit_session_id || project.created_date || project.title}`}
         className={cn("group transition-colors hover:bg-[#F3F4F6]", zebraBg)}
       >
-        <td className={cn(auditTableCellClass, "font-medium text-[#202124]")} title={websiteName}>
-          {websiteName}
+        <td className={cn(auditTableCellClass, "font-medium text-[#202124]")}>
+          <div className="min-w-0">
+            <div className="truncate" title={websiteName}>
+              {websiteName}
+            </div>
+            {websiteHost ? (
+              <div className="truncate text-xs font-normal text-[#5F6368]" title={websiteUrl}>
+                {websiteHost}
+              </div>
+            ) : null}
+          </div>
+        </td>
+        <td className={auditTableUrlCountCellClass}>
+          {urlCount == null ? "—" : urlCount}
         </td>
         <td className={cn(auditTableCellClass, "text-[#5F6368]")} title={detectedTools}>
           {detectedTools}
@@ -1301,9 +1453,14 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
 
   return (
     <div className="max-w-full flex-1 space-y-6 bg-white p-4 pt-6 md:p-8">
-      <h2 className="text-xl font-bold tracking-tight text-[#202124] md:text-2xl">
-        Sites & findings
-      </h2>
+      <div>
+        <h2 className="text-xl font-bold tracking-tight text-[#202124] md:text-2xl">
+          Sites & findings
+        </h2>
+        <p className="mt-2 max-w-[660px] text-[14.5px] text-[#6C757D]">
+          Review audited sites, scan status, and findings that still need action.
+        </p>
+      </div>
 
       {/* Summary Stats */}
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-4">
@@ -1677,21 +1834,23 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
           </div>
         </div>
         <div className="relative z-0 w-full overflow-hidden rounded-lg border border-[#E5E7EB] bg-white">
-          <table className="w-full table-fixed border-collapse">
+          <table className="audit-dashboard-table w-full table-fixed border-collapse [&_td:nth-child(2)]:text-center [&_th:nth-child(2)]:text-center [&_th:nth-child(2)_button]:flex [&_th:nth-child(2)_button]:w-full [&_th:nth-child(2)_button]:justify-center">
             <colgroup>
-              <col className="w-[15%]" />
-              <col className="w-[16%]" />
-              <col className="w-[13%]" />
+              <col className="w-[14%]" />
+              <col className="w-[9%]" />
+              <col className="w-[14%]" />
+              <col className="w-[12%]" />
+              <col className="w-[8%]" />
               <col className="w-[9%]" />
               <col className="w-[10%]" />
-              <col className="w-[11%]" />
-              <col className="w-[11%]" />
+              <col className="w-[10%]" />
               <col className="w-[6%]" />
-              <col className="w-[9%]" />
+              <col className="w-[8%]" />
             </colgroup>
             <thead>
               <tr className="bg-[#F3F4F6]">
                 {renderSortableHead("Website Name", "website")}
+                {renderSortableHead("URL Count", "urlCount", "center")}
                 {renderSortableHead("Detected Tools", "detected")}
                 {renderSortableHead("Selected Tool", "selected")}
                 {renderSortableHead("Scan Type", "scan")}
@@ -1742,6 +1901,12 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
                             </span>
                             Not Started / Cancelled
                           </div>
+                          <div className="flex items-center gap-2 text-xs">
+                            <span className="inline-flex h-5 w-5 items-center justify-center rounded-full border border-[#E5E7EB] bg-white text-[#6B7280]">
+                              <Trash2 className="h-2.5 w-2.5" strokeWidth={2} />
+                            </span>
+                            Delete scan
+                          </div>
                         </TooltipContent>
                       </Tooltip>
                     </TooltipProvider>
@@ -1757,7 +1922,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
                   return (
                     <tr className="bg-white">
                       <td
-                        colSpan={9}
+                        colSpan={10}
                         className="border-b border-[#E5E7EB] py-8 text-center align-middle text-muted-foreground"
                       >
                         Loading projects...
@@ -1769,7 +1934,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
                   return (
                     <tr className="bg-white">
                       <td
-                        colSpan={9}
+                        colSpan={10}
                         className="border-b border-[#E5E7EB] py-8 text-center align-middle"
                       >
                         <div className="flex flex-col items-center gap-2">
@@ -1841,6 +2006,36 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
               className="bg-red-600 hover:bg-red-700"
             >
               Cancel Diagnosis
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog open={showDeleteDialog} onOpenChange={setShowDeleteDialog}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete scan</AlertDialogTitle>
+            <AlertDialogDescription>
+              {(() => {
+                const name =
+                  projectToDelete?.title ?? projectToDelete?.project_name ?? "this website"
+                const count = projectToDelete
+                  ? collectDashboardRowAuditIds(projectToDelete).length
+                  : 0
+                if (count > 1) {
+                  return `Remove this scan for ${name}? This deletes ${count} platform audit records and cannot be undone.`
+                }
+                return `Remove this scan for ${name}? The audit report will be permanently deleted.`
+              })()}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel onClick={handleDeleteDialogClose}>Keep scan</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={handleDeleteScanConfirm}
+              className="bg-red-600 hover:bg-red-700"
+            >
+              Delete scan
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
