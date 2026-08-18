@@ -368,9 +368,10 @@ def _normalize_coverage_xml_for_sonar(coverage_xml: str = "coverage.xml") -> Non
         text = path.read_text(encoding="utf-8", errors="replace")
     except OSError:
         return
-    if "<source>backend</source>" in text:
-        return
-    if not re.search(r"<source>(?:/app|\.)</source>", text):
+    # Sonar reads backend/coverage.xml from repo root; source must be "backend", not "." or "/app".
+    if re.search(
+        r"<sources>\s*<source>backend</source>\s*</sources>", text, flags=re.S
+    ):
         return
     replacement = "\t<sources>\n\t\t<source>backend</source>\n\t</sources>"
     text2, count = re.subn(

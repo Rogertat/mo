@@ -1,6 +1,13 @@
 from datetime import datetime, timedelta, timezone
 
-from core.ops_dashboard.assembler import build_ops_dashboard_payload, format_duration
+from core.ops_dashboard.assembler import (
+    build_ops_dashboard_payload,
+    format_age,
+    format_duration,
+    format_hours_short,
+    scan_type_label,
+    site_name,
+)
 
 
 NOW = datetime(2026, 8, 17, 12, 0, tzinfo=timezone.utc)
@@ -40,6 +47,24 @@ def _audit(**overrides):
 def test_format_duration_minutes_and_seconds():
     assert format_duration(372) == "6m 12s"
     assert format_duration(45) == "45s"
+    assert format_duration(None) == "—"
+    assert format_duration(7200) == "2h 00m"
+
+
+def test_site_name_and_scan_type_label_fallbacks():
+    assert site_name({"id": 9}) == "Site 9"
+    assert site_name({"name": "  Xerabank  "}) == "Xerabank"
+    assert scan_type_label("deep_scan") == "Deep Scan"
+    assert scan_type_label("unknown_kind") == "Scan"
+
+
+def test_format_age_and_hours_short():
+    assert format_age(NOW - timedelta(seconds=20), NOW) == "just now"
+    assert format_age(NOW - timedelta(minutes=12), NOW) == "12 min ago"
+    assert format_age(NOW - timedelta(hours=5), NOW) == "5h ago"
+    assert format_age(None, NOW) == "just now"
+    assert format_hours_short(NOW - timedelta(minutes=30), NOW) == "30m"
+    assert format_hours_short(NOW - timedelta(hours=2), NOW) == "2h"
 
 
 def test_empty_workspace_has_zero_jobs_and_kpis():
@@ -173,6 +198,87 @@ def test_t1_gap_buckets_and_tracking_percent():
     assert "Unused" in groups
     assert payload["hero"]["tracking_verified"]["percent"] == 70
     assert payload["hero"]["tracking_verified"]["delta_pts"] == 20
+
+
+def test_running_scan_job_and_cancelled_failure_copy():
+    sites = [_site(1, "Xerago"), _site(2, "Wealth")]
+    running = [
+        _audit(
+            id=50,
+            project_id=2,
+            overall_status="RUNNING",
+            technical_details={
+                "scan_type": "page_scan",
+                "audit_type": "gtm",
+                "progress_percentage": 40,
+                "pages_done": 2,
+                "max_pages": 5,
+            },
+            session_id="sess-50",
+            failed_scenarios=1,
+            warning_scenarios=1,
+        )
+    ]
+    latest = [
+        _audit(
+            id=51,
+            project_id=1,
+            overall_status="CANCELLED",
+            evidence_summary={},
+            technical_details={"scan_type": "deep_scan", "pages_done": 3, "max_pages": 10},
+            session_id="sess-51",
+        )
+    ]
+    payload = build_ops_dashboard_payload(
+        sites=sites,
+        latest_audits=latest,
+        window_audits=latest + running,
+        previous_audits=[],
+        running_audits=running,
+        scenario_rows=[],
+        schedules=[],
+        deploy_requests=[],
+        connections={"platforms": {}},
+        now=NOW,
+    )
+    running_job = next(job for job in payload["jobs"] if job["group"] == "running")
+    assert "Page Scan running" in running_job["title"]
+    assert running_job["progress"] == 40
+    assert "2 findings so far" in running_job["meta"]
+    stopped = next(job for job in payload["jobs"] if job["group"] == "failed")
+    assert stopped["status"] == "Stopped"
+    assert "Stopped at 3/10 pages" in stopped["meta"]
+
+
+def test_platform_cards_and_median_scan_time():
+    sites = [_site(1, "Xerago")]
+    latest = [
+        _audit(
+            evidence_summary={"elapsed_s": 120, "total_pages_scanned": 4},
+            technical_details={"scan_type": "deep_scan"},
+        )
+    ]
+    payload = build_ops_dashboard_payload(
+        sites=sites,
+        latest_audits=latest,
+        window_audits=latest,
+        previous_audits=[],
+        running_audits=[],
+        scenario_rows=[],
+        schedules=[],
+        deploy_requests=[],
+        connections={
+            "platforms": {
+                "gtm": {"connected": True, "status": "connected", "last_synced_at": NOW},
+                "adobe_launch": {"connected": True, "status": "connected", "last_synced_at": NOW},
+                "adobe_experience_platform": {"connected": False, "status": "disconnected"},
+            }
+        },
+        now=NOW,
+    )
+    assert payload["platforms_healthy"] == 2
+    assert len(payload["platforms"]) == 3
+    assert payload["platforms"][0]["key"] == "gtm"
 
 
 def test_overdue_schedule_and_scan_success_bars():

@@ -76,14 +76,45 @@ describe("inspect-progress-copy", () => {
 
   it("formats percent, page counts, platform, and tracking kinds", () => {
     expect(formatInspectProgressPercent(27.4)).toBe("27%")
+    expect(formatInspectProgressPercent(150)).toBe("100%")
     expect(pageCountPhrase(1)).toBe("1 page")
     expect(pageCountPhrase(5)).toBe("5 pages")
+    expect(pageCountPhrase(0)).toBe("0 pages")
     expect(shortInspectPlatformLabel("gtm")).toBe("GTM")
+    expect(shortInspectPlatformLabel("aep_websdk")).toBe("AEP")
+    expect(shortInspectPlatformLabel(null)).toBe("the site")
     expect(trackingKindLogLine("Page Load")).toBe("Checking page-load tracking")
     expect(trackingKindLogLine("Click interactions")).toBe("Checking click tracking")
+    expect(trackingKindLogLine("form submit")).toBe("Checking form tracking")
+    expect(trackingKindLogLine("scroll depth")).toBe("Checking scroll tracking")
+    expect(trackingKindLogLine("")).toBe("Checking tracking tracking")
     expect(formatInspectTargetUrl("https://www.citibank.com/online-banking")).toBe(
       "citibank.com/online-banking"
     )
     expect(formatInspectTargetUrl("https://example.com/")).toBe("example.com")
+    expect(formatInspectTargetUrl("")).toBe("")
+    expect(formatInspectTargetUrl("not-a-url")).toBe("not-a-url")
+  })
+
+  it("handles cancelling and wrapping-up edge branches", () => {
+    expect(inspectStatusLine({ isCancelling: true })).toBe(INSPECT_PROGRESS_COPY.stopped)
+    expect(
+      inspectStatusLine({
+        progress: 92,
+        completedPages: 3,
+        totalPages: 3,
+        pageCountKnown: true,
+        inProgressPages: 0,
+      })
+    ).toBe(INSPECT_PROGRESS_COPY.wrappingUp)
+    expect(
+      inspectStatusLine({
+        progress: 5,
+        stage: "discovering pages",
+        elapsedMs: 15_000,
+        completedPages: 0,
+        totalPages: 2,
+      })
+    ).toBe(INSPECT_PROGRESS_COPY.connecting)
   })
 })
