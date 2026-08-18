@@ -356,9 +356,42 @@ def close_pytest_runtime(*, force_exit: bool = True, exitstatus: int = 0) -> Non
         os._exit(int(exitstatus))
 
 
+def _normalize_coverage_xml_for_sonar(coverage_xml: str = "coverage.xml") -> None:
+    """Rewrite Cobertura source roots so SonarQube resolves paths after Jenkins docker -w /app."""
+    import re
+    from pathlib import Path
+
+    path = Path(coverage_xml)
+    if not path.is_file():
+        return
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return
+    if "<source>backend</source>" in text:
+        return
+    if not re.search(r"<source>(?:/app|\.)</source>", text):
+        return
+    replacement = "\t<sources>\n\t\t<source>backend</source>\n\t</sources>"
+    text2, count = re.subn(
+        r"<sources>.*?</sources>", replacement, text, count=1, flags=re.S
+    )
+    if count != 1:
+        return
+    path.write_text(text2, encoding="utf-8")
+    try:
+        sys.stderr.write(
+            f"Normalized {path} for SonarQube (<source>backend</source>)\n"
+        )
+        sys.stderr.flush()
+    except Exception:
+        pass
+
+
 @pytest.hookimpl(trylast=True)
 def pytest_unconfigure(config):
     try:
+        _normalize_coverage_xml_for_sonar()
         close_pytest_runtime(
             force_exit=True,
             exitstatus=int(getattr(config, "_xdr_exitstatus", 0)),

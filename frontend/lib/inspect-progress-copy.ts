@@ -30,7 +30,7 @@ export const INSPECT_PROGRESS_COPY = {
 
 const FIRST_SECONDS_MS = 8_000
 
-const BANNED_STATUS = /^(initializing|auditing|processing)([.…]*)?$/i
+const BANNED_STATUS = /^(?:initializing|auditing|processing)(?:[.…]+)?$/i
 
 export function shortInspectPlatformLabel(auditType?: string | null): string {
   const key = String(auditType ?? "")
@@ -106,7 +106,7 @@ export function inspectStatusLine(input: {
   const currentPage = (() => {
     const raw = Number(input.currentPage ?? 0)
     if (Number.isFinite(raw) && raw >= 1) return Math.min(total, Math.floor(raw))
-    return Math.min(total, Math.max(1, completed + (inProgress > 0 ? 1 : 1)))
+    return Math.min(total, Math.max(1, completed + (inProgress > 0 ? 1 : 0)))
   })()
 
   const wrapping =

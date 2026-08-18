@@ -312,7 +312,7 @@ class AepHealExecutor:
             proof_result_obj = await run_proof(
                 req,
                 store=InMemoryProofStore(),
-                rollback_fn=None if not cfg.get("rollback_on_fail") else None,
+                rollback_fn=None,
             )
             out["proof"] = (
                 proof_result_obj.driver_result
