@@ -26,8 +26,9 @@ def get_project_heal_rollback_history(
     limit: int = Query(default=200, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
-    _: UserDB = Depends(get_current_user),
+    current_user: UserDB = Depends(get_current_user),
 ) -> Dict[str, Any]:
+    _ = current_user
     project = db.get(ProjectDB, project_id)
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")

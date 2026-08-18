@@ -273,13 +273,13 @@ def update_adobe_heal_verification(
     if updated:
         schema["adobe_heal_history"] = history[-30:]
         config.auto_tag_schema_details = json.dumps(schema)
-        _dual_write_adobe_history(
-            config,
-            action="recheck",
-            status=_verification_history_status(verification, manifest_status),
-            implementation_id=implementation_id,
-            execution_details={"verification": verification, "status": manifest_status},
-        )
+    _dual_write_adobe_history(
+        config,
+        action="recheck",
+        status=_verification_history_status(verification, manifest_status),
+        implementation_id=implementation_id,
+        execution_details={"verification": verification, "status": manifest_status},
+    )
 
 
 def load_adobe_manifest_from_config(
