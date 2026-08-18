@@ -1,6 +1,6 @@
-"""Opt-in Diagnose Deep Scan: up to N pages in flight in one /run_audit task.
+"""Diagnose Deep Scan: up to N pages in flight in one /run_audit task.
 
-Default OFF (``AUDIT_RUN_AUDIT_PAGE_PARALLEL``). One solo ``run-audit``
+Default ON (``AUDIT_RUN_AUDIT_PAGE_PARALLEL``). One solo ``run-audit``
 worker cannot run N Celery tasks at once, so this overlaps Chromiums
 inside ``run_multi`` (semaphore). Does not change 0.7 / 0.35 wait defaults.
 """

@@ -1,4 +1,4 @@
-"""Diagnose Deep Scan page parallel — flag default OFF."""
+"""Diagnose Deep Scan page parallel — flag default ON."""
 
 from __future__ import annotations
 
@@ -12,11 +12,16 @@ from core.audit.cdp_slice.page_parallel import (
 )
 
 
-def test_flag_off_is_default(monkeypatch):
+def test_flag_on_is_default(monkeypatch):
     monkeypatch.delenv("AUDIT_RUN_AUDIT_PAGE_PARALLEL", raising=False)
     monkeypatch.delenv("AUDIT_RUN_AUDIT_PAGE_PARALLEL_N", raising=False)
-    assert page_parallel_enabled() is False
+    assert page_parallel_enabled() is True
     assert page_parallel_n() == 5
+
+
+def test_flag_off_when_explicitly_disabled(monkeypatch):
+    monkeypatch.setenv("AUDIT_RUN_AUDIT_PAGE_PARALLEL", "false")
+    assert page_parallel_enabled() is False
 
 
 def test_flag_on_reads_n(monkeypatch):
@@ -44,7 +49,7 @@ def test_scenario_offsets_do_not_overlap():
 def test_consumer_cap_follows_flag(monkeypatch):
     from core.celery_audit_consumer import _page_parallel_cap
 
-    monkeypatch.delenv("AUDIT_RUN_AUDIT_PAGE_PARALLEL", raising=False)
+    monkeypatch.setenv("AUDIT_RUN_AUDIT_PAGE_PARALLEL", "false")
     assert _page_parallel_cap() == 1
     monkeypatch.setenv("AUDIT_RUN_AUDIT_PAGE_PARALLEL", "true")
     monkeypatch.setenv("AUDIT_RUN_AUDIT_PAGE_PARALLEL_N", "5")

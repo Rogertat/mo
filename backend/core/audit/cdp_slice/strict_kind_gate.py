@@ -1,8 +1,7 @@
-"""Opt-in: non-page_load rows cannot PASS on a page-view-only hit.
+"""Non-page_load rows cannot PASS on a page-view-only hit.
 
-Default OFF (``AUDIT_STRICT_INTERACTION_KIND``). Isolated so the feature can
-be removed by deleting this file and the ``if env_audit_strict_interaction_kind()``
-call sites. Does not change wait/miss defaults or page_load verdicts.
+Default ON (``AUDIT_STRICT_INTERACTION_KIND``). Does not change wait/miss
+defaults or page_load verdicts.
 """
 
 from __future__ import annotations

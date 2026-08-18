@@ -1,8 +1,7 @@
-"""Opt-in page_load restamp when a page-view beacon already exists on the page.
+"""Page_load restamp when a page-view beacon already exists on the page.
 
-Default OFF (``AUDIT_PAGE_LOAD_RECONCILE``). Isolated so the feature can be
-removed by deleting this file and the ``if env_audit_page_load_reconcile()``
-call sites. Does not change wait/miss defaults or other interaction keys.
+Default ON (``AUDIT_PAGE_LOAD_RECONCILE``). Does not change wait/miss
+defaults or other interaction keys.
 """
 
 from __future__ import annotations

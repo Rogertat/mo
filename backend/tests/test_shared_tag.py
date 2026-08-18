@@ -43,7 +43,7 @@ def test_share_family_groups_card_links_and_hover_targets():
 
 
 def test_assign_probe_roles_one_probe_rest_inherit_when_capped(monkeypatch):
-    monkeypatch.delenv("AUDIT_CLICK_EVERY_CTA", raising=False)
+    monkeypatch.setenv("AUDIT_CLICK_EVERY_CTA", "false")
     entries = []
     for i, text in enumerate(["Get started", "Apply Now", "Know More"]):
         entries.append(
@@ -65,7 +65,7 @@ def test_assign_probe_roles_one_probe_rest_inherit_when_capped(monkeypatch):
 
 
 def test_assign_probe_roles_prefers_cta_family_over_native_when_capped(monkeypatch):
-    monkeypatch.delenv("AUDIT_CLICK_EVERY_CTA", raising=False)
+    monkeypatch.setenv("AUDIT_CLICK_EVERY_CTA", "false")
     entries = [
         {
             "identity": "cookie",
@@ -87,7 +87,7 @@ def test_assign_probe_roles_prefers_cta_family_over_native_when_capped(monkeypat
 def test_choose_probe_control_all_families_when_uncapped(monkeypatch):
     monkeypatch.delenv("AUDIT_CDP_MAX_PER_KEY", raising=False)
     monkeypatch.delenv("AUDIT_CDP_MAX_BUTTONS", raising=False)
-    monkeypatch.delenv("AUDIT_CLICK_EVERY_CTA", raising=False)
+    monkeypatch.setenv("AUDIT_CLICK_EVERY_CTA", "false")
     controls = [
         {"tag": "a", "class_name": "cmp-button", "text": "Apply Now", "selector": "#a"},
         {"tag": "a", "class_name": "cmp-button", "text": "Know More", "selector": "#b"},
@@ -141,8 +141,8 @@ def test_plan_shared_tag_probes_covers_hover_and_click_families(monkeypatch):
 
     monkeypatch.delenv("AUDIT_CDP_MAX_PER_KEY", raising=False)
     monkeypatch.delenv("AUDIT_CDP_MAX_BUTTONS", raising=False)
-    monkeypatch.delenv("AUDIT_DEEP_FAST_PROBES", raising=False)
-    monkeypatch.delenv("AUDIT_CLICK_EVERY_CTA", raising=False)
+    monkeypatch.setenv("AUDIT_DEEP_FAST_PROBES", "false")
+    monkeypatch.setenv("AUDIT_CLICK_EVERY_CTA", "false")
     spec = SimpleNamespace(action="hover", selector=".card", key="hover")
     controls = [
         {"tag": "a", "class_name": "card", "text": "Offer 1", "selector": "#c1"},

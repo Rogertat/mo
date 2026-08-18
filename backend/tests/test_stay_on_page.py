@@ -1,4 +1,4 @@
-"""Diagnose stay-on-page — flag default OFF."""
+"""Diagnose stay-on-page — flag default ON."""
 
 from __future__ import annotations
 
@@ -20,11 +20,16 @@ from core.audit.cdp_slice.stay_on_page import (
 from core.audit.cdp_slice.waits import PageStepTimeout
 
 
-def test_flag_off_is_default(monkeypatch):
+def test_flag_on_is_default(monkeypatch):
     monkeypatch.delenv("AUDIT_RUN_AUDIT_STAY_ON_PAGE", raising=False)
-    assert stay_on_page_enabled() is False
+    assert stay_on_page_enabled() is True
     assert pick_timeout_s() == PICK_TIMEOUT_S
     assert restore_timeout_s() == RESTORE_TIMEOUT_S
+
+
+def test_flag_off_when_explicitly_disabled(monkeypatch):
+    monkeypatch.setenv("AUDIT_RUN_AUDIT_STAY_ON_PAGE", "false")
+    assert stay_on_page_enabled() is False
 
 
 def test_flag_on(monkeypatch):
@@ -33,7 +38,7 @@ def test_flag_on(monkeypatch):
 
 
 def test_bind_diagnose_tab_noop_when_flag_off(monkeypatch):
-    monkeypatch.delenv("AUDIT_RUN_AUDIT_STAY_ON_PAGE", raising=False)
+    monkeypatch.setenv("AUDIT_RUN_AUDIT_STAY_ON_PAGE", "false")
 
     class Tab:
         async def get(self, url):
@@ -89,7 +94,7 @@ async def test_pick_returns_none_when_flag_on_and_hangs(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_pick_unbounded_when_flag_off(monkeypatch):
-    monkeypatch.delenv("AUDIT_RUN_AUDIT_STAY_ON_PAGE", raising=False)
+    monkeypatch.setenv("AUDIT_RUN_AUDIT_STAY_ON_PAGE", "false")
     from core.celery_audit_consumer import pick
 
     class FastTab:

@@ -618,53 +618,48 @@ def env_cdp_scan_types_enabled() -> bool:
 
 
 def env_audit_page_load_reconcile() -> bool:
-    """Opt-in: restamp FAIL page_load to PASS when a page-view beacon exists.
+    """Restamp FAIL page_load to PASS when a page-view beacon exists.
 
-    Default OFF so running scans are unchanged. Does not alter wait/miss
-    defaults or non-page_load interaction keys. Remove by unsetting this
-    flag and deleting ``core/audit/cdp_slice/page_load_reconcile.py``.
+    Default ON. Set ``AUDIT_PAGE_LOAD_RECONCILE=false`` to disable. Does not
+    alter wait/miss defaults or non-page_load interaction keys.
     """
-    return _env_truthy("AUDIT_PAGE_LOAD_RECONCILE", "false")
+    return _env_truthy("AUDIT_PAGE_LOAD_RECONCILE", "true")
 
 
 def env_audit_strict_interaction_kind() -> bool:
-    """Opt-in: non-page_load rows cannot PASS on a page-view-only hit.
+    """Non-page_load rows cannot PASS on a page-view-only hit.
 
-    Default OFF so running scans are unchanged. OTP/hover/click Accurates
-    that only stored ``en=page_view`` become FAIL (Dark Data). Page load
-    is not modified. Remove by unsetting this flag and deleting
-    ``core/audit/cdp_slice/strict_kind_gate.py``.
+    Default ON. Set ``AUDIT_STRICT_INTERACTION_KIND=false`` to disable.
+    Page load is not modified.
     """
-    return _env_truthy("AUDIT_STRICT_INTERACTION_KIND", "false")
+    return _env_truthy("AUDIT_STRICT_INTERACTION_KIND", "true")
 
 
 def env_audit_deep_fast_probes() -> bool:
-    """Opt-in: cap Page/Deep Scan to 1 probe family per key.
+    """Cap Page/Deep Scan to 1 probe family per key.
 
-    Default OFF so running scans keep full coverage. Does not rewrite
-    ``AUDIT_RUN_AUDIT_BEACON_WAIT_S`` / miss defaults. Remove by unsetting
-    this flag and deleting ``core/audit/cdp_slice/fast_probes.py``.
+    Default ON. Set ``AUDIT_DEEP_FAST_PROBES=false`` to disable. Does not
+    rewrite ``AUDIT_RUN_AUDIT_BEACON_WAIT_S`` / miss defaults.
     """
-    return _env_truthy("AUDIT_DEEP_FAST_PROBES", "false")
+    return _env_truthy("AUDIT_DEEP_FAST_PROBES", "true")
 
 
 def env_audit_click_every_cta() -> bool:
-    """Opt-in: click every in-scope CTA and stamp its text on the row.
+    """Click every in-scope CTA and stamp its text on the row.
 
-    Default OFF. Overrides the fast-probe 1-family click cap. Inherited
-    sibling rows are not emitted (each CTA is scored from its own click).
+    Default ON. Set ``AUDIT_CLICK_EVERY_CTA=false`` to disable. Overrides
+    the fast-probe 1-family click cap when both are on.
     """
-    return _env_truthy("AUDIT_CLICK_EVERY_CTA", "false")
+    return _env_truthy("AUDIT_CLICK_EVERY_CTA", "true")
 
 
 def env_audit_run_audit_page_parallel() -> bool:
-    """Opt-in: Diagnose Deep Scan runs up to N pages at once.
+    """Diagnose Deep Scan runs up to N pages at once inside one /run_audit task.
 
-    Default OFF so /run_audit stays one page at a time. Does not change
-    wait/miss defaults. Remove by unsetting this flag and deleting
-    ``core/audit/cdp_slice/page_parallel.py``.
+    Default ON. Set ``AUDIT_RUN_AUDIT_PAGE_PARALLEL=false`` for sequential
+    pages. Does not change wait/miss defaults.
     """
-    return _env_truthy("AUDIT_RUN_AUDIT_PAGE_PARALLEL", "false")
+    return _env_truthy("AUDIT_RUN_AUDIT_PAGE_PARALLEL", "true")
 
 
 def env_audit_run_audit_page_parallel_n() -> int:
@@ -681,13 +676,12 @@ def env_audit_run_audit_page_parallel_n() -> int:
 
 
 def env_audit_run_audit_stay_on_page() -> bool:
-    """Opt-in: Diagnose clicks do not navigate; pick/restore are timed out.
+    """Diagnose clicks do not navigate; pick/restore are timed out.
 
-    Default OFF so /run_audit keeps native ``el.click()`` and unbounded
-    ``tab.get``. Does not change wait/miss defaults. Remove by unsetting
-    this flag and deleting ``core/audit/cdp_slice/stay_on_page.py``.
+    Default ON. Set ``AUDIT_RUN_AUDIT_STAY_ON_PAGE=false`` to disable.
+    Does not change wait/miss defaults.
     """
-    return _env_truthy("AUDIT_RUN_AUDIT_STAY_ON_PAGE", "false")
+    return _env_truthy("AUDIT_RUN_AUDIT_STAY_ON_PAGE", "true")
 
 
 def env_cdp_browser_canary_percent() -> int:

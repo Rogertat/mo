@@ -1,8 +1,7 @@
-"""Opt-in faster Page/Deep Scan probes: max 1 family per key.
+"""Faster Page/Deep Scan probes: max 1 family per key.
 
-Default OFF (``AUDIT_DEEP_FAST_PROBES``). Isolated so the feature can be
-removed by deleting this file and the ``effective_*`` call sites. Does not
-change process-wide wait/miss defaults (0.7 / 0.35 stay as they are).
+Default ON (``AUDIT_DEEP_FAST_PROBES``). Does not change process-wide
+wait/miss defaults (0.7 / 0.35 stay as they are).
 """
 
 from __future__ import annotations
