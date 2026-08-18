@@ -199,10 +199,6 @@ export function OnboardingFinishOverlay({
         </h2>
         <p className="mt-2 text-[14.5px] text-gray-500">A few seconds. Keep this tab open.</p>
 
-        <div className="relative mt-[30px] h-[3px] overflow-hidden rounded-full bg-primary-50">
-          <div className="onboarding-sweep absolute inset-y-0 left-0 w-[32%] bg-gradient-to-r from-transparent via-primary to-transparent" />
-        </div>
-
         <div className="mt-[26px] flex flex-col gap-0.5 text-left">
           {SETUP_TASKS.map((label, index) => {
             const done = index < doneCount

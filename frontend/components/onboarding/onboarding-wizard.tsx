@@ -183,24 +183,17 @@ export function OnboardingWizard() {
     <div className="onboarding-mo h-full min-h-0 overflow-y-auto">
       <header className="bg-primary text-white" style={{ padding: "0 0 62px" }}>
         <div className="mx-auto max-w-[1240px] px-6 md:px-10">
-          <div className="flex h-[68px] items-center justify-between border-b border-white/15">
+          <div className="flex h-[68px] items-center justify-between">
             <div className="flex min-w-0 items-center gap-2.5">
               <WorkspaceMark />
-              <span className="whitespace-nowrap text-[14.5px] font-semibold tracking-tight">
+              <span className="whitespace-nowrap text-[18px] font-semibold tracking-tight">
                 {displayProduct}
-              </span>
-              <span className="mx-1 hidden h-4 w-px bg-white/20 sm:block" />
-              <span className="hidden whitespace-nowrap text-[13px] text-white/70 sm:inline">
-                Workspace setup
               </span>
             </div>
             <div className="flex items-center gap-5">
-              <span className="onboarding-mono hidden whitespace-nowrap text-xs text-white/70 md:inline">
-                {orgName}
-              </span>
               <button
                 type="button"
-                className="whitespace-nowrap bg-transparent text-[13px] text-white/80 hover:text-white hover:underline"
+                className="whitespace-nowrap bg-transparent text-[15px] text-white/80 hover:text-white hover:underline"
                 onClick={() => navigate("/", { replace: true })}
               >
                 Save and exit
