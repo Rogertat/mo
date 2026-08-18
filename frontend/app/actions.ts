@@ -1192,18 +1192,10 @@ export async function getAutotagStats() {
 
 // Add the missing updateProjectTagConfig function
 export async function updateProjectTagConfig(_projectId: number, _formData: FormData) {
-  try {
-    return {
-      success: true,
-      message: "Project tag configuration updated successfully!",
-    };
-  } catch (error) {
-    console.error('Error updating project tag config:', error);
-    return {
-      success: false,
-      message: error instanceof Error ? error.message : "Failed to update project tag configuration",
-    };
-  }
+  return {
+    success: true,
+    message: "Project tag configuration updated successfully!",
+  };
 }
 
 // Helper function to broadcast project status updates
