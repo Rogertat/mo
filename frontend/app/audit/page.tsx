@@ -147,6 +147,11 @@ export default function AuditPage() {
     shouldResumeGtmConnect && hasAuditContextInUrl
   )
   const hasRestoredFromStorageRef = useRef(false)
+  const previousViewRef = useRef<typeof view>()
+  const previousView = previousViewRef.current
+  useEffect(() => {
+    previousViewRef.current = view
+  })
   const canAuditAnySiteUser = canAuditAnySite(getStoredUserRole())
   const { handleConflict, dialog: duplicateProjectDialog } = useDuplicateProjectToolDialog()
 
@@ -462,6 +467,16 @@ export default function AuditPage() {
   // Auto-show results if auditId or auditSessionId is in URL (for saved audit results)
   useEffect(() => {
     if ((initialAuditId || initialAuditSessionId) && !isOpenedInNewTab && view === "dashboard") {
+      // Back from progress/results clears view to dashboard while URL params may still
+      // be stale for one render — do not treat that as a deep-link into results.
+      if (
+        previousView === "loading" ||
+        previousView === "results" ||
+        previousView === "checking"
+      ) {
+        return
+      }
+
       // If we have auditId or auditSessionId in URL and we're not in a new tab, show results
       if (initialAuditId) {
         setCurrentAuditId(parseInt(initialAuditId))
@@ -474,7 +489,14 @@ export default function AuditPage() {
         switchToResultsOnce(initialAuditId ? parseInt(initialAuditId) : null)
       }, 100)
     }
-  }, [initialAuditId, initialAuditSessionId, isOpenedInNewTab, view, switchToResultsOnce])
+  }, [
+    initialAuditId,
+    initialAuditSessionId,
+    isOpenedInNewTab,
+    view,
+    previousView,
+    switchToResultsOnce,
+  ])
 
   // After GTM OAuth, sync audit ids and project (dialog opens inside AuditResults).
   useEffect(() => {
@@ -899,10 +921,11 @@ export default function AuditPage() {
     )
   }
 
-  const handleBackToDashboard = () => {
+  const handleBackToDashboard = useCallback(() => {
     // Always return to the audit module dashboard (/audit), not the app home dashboard (/).
+    // Clear the URL first so stale audit query params cannot re-hydrate results/progress.
+    navigate("/audit", { replace: true })
     hasSwitchedToResultsRef.current = false
-    hasCheckedInitialAuditStatusRef.current = false
     setIsLiveResults(false)
     setView("dashboard")
     setCurrentAuditId(null)
@@ -911,9 +934,8 @@ export default function AuditPage() {
     setCurrentAuditSessions({})
     setActivePlatform("adobe_launch")
     clearActiveAuditSession()
-    navigate("/audit", { replace: true })
     loadProjects().catch(() => {})
-  }
+  }, [loadProjects, navigate])
 
   const handleCompletionNavigation = useCallback(
     (finalAuditId?: number | null) => {
