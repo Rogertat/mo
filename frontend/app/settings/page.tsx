@@ -381,7 +381,6 @@ export default function SettingsPage() {
       setNewUserName("")
       setNewUserEmail("")
       setNewUserRole("viewer")
-      setNewUserStatus("active") // Reset status
       setNewUserPassword("")
       setNewUserPasswordConfirm("")
       loadUsersPage().catch(() => {})
