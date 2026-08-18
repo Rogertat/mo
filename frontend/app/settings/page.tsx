@@ -4,8 +4,9 @@ import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
 import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
-import { Shield, Pencil, Trash2, Check, Search, Save, ChevronLeft, ChevronDown, ChevronUp, Network, Filter, RotateCcw, Globe } from "lucide-react"
+import { Shield, Pencil, Trash2, Check, Search, Save, ChevronLeft, ChevronDown, ChevronUp, Network, Filter, RotateCcw, Globe, User as UserIcon, Mail, Plus, Lock } from "lucide-react"
 import { Checkbox } from "@/components/ui/checkbox"
 import { useState, useEffect, useCallback } from "react"
 import { useSearchParams } from "react-router-dom"
@@ -60,10 +61,123 @@ function parseSettingsTab(value: string | null): SettingsTab | null {
   return value as SettingsTab
 }
 
-const ROLE_CAPABILITY_BLURB: Record<UserRole, string> = {
-  viewer: "Can run audits and schedules. Cannot heal, roll back, or change configuration.",
-  editor: "Can run audits, heal, and roll back. Cannot open Configuration or Settings.",
-  admin: "Full access: audits, heal, rollback, configuration, and user management.",
+const ROLE_CARDS: ReadonlyArray<{ value: UserRole; title: string; description: string }> = [
+  {
+    value: "viewer",
+    title: "Viewer",
+    description: "Can run audits and view results",
+  },
+  {
+    value: "editor",
+    title: "Editor",
+    description: "Can run audits, apply Heal, and rollback",
+  },
+  {
+    value: "admin",
+    title: "Admin",
+    description: "Full access to all configurations and functionalities",
+  },
+]
+
+type RolePermissionKey =
+  | "run_audits"
+  | "view_results"
+  | "apply_heal"
+  | "rollback"
+  | "view_reports"
+  | "manage_config"
+  | "user_management"
+
+const ROLE_PERMISSIONS: Record<UserRole, RolePermissionKey[]> = {
+  viewer: ["run_audits", "view_results"],
+  editor: ["run_audits", "view_results", "apply_heal", "rollback", "view_reports"],
+  admin: [
+    "run_audits",
+    "view_results",
+    "apply_heal",
+    "rollback",
+    "view_reports",
+    "manage_config",
+    "user_management",
+  ],
+}
+
+const PERMISSION_ITEMS: ReadonlyArray<{ key: RolePermissionKey; label: string }> = [
+  { key: "run_audits", label: "Run Audits" },
+  { key: "view_results", label: "View Audit Results" },
+  { key: "apply_heal", label: "Apply Heal" },
+  { key: "rollback", label: "Rollback Changes" },
+  { key: "view_reports", label: "View Reports" },
+  { key: "manage_config", label: "Manage Configurations" },
+  { key: "user_management", label: "User Management" },
+]
+
+function RoleCapabilityPicker({
+  value,
+  onChange,
+  idPrefix,
+}: {
+  value: UserRole
+  onChange: (role: UserRole) => void
+  idPrefix: string
+}) {
+  const granted = new Set(ROLE_PERMISSIONS[value])
+  return (
+    <div className="space-y-4">
+      <div className="space-y-2">
+        <Label className="text-sm font-medium text-[#202124]">
+          Role <span className="text-red-500">*</span>
+        </Label>
+        <RadioGroup
+          value={value}
+          onValueChange={(next) => onChange(next as UserRole)}
+          className="grid grid-cols-1 gap-3 sm:grid-cols-3"
+        >
+          {ROLE_CARDS.map((role) => {
+            const selected = value === role.value
+            return (
+              <label
+                key={role.value}
+                htmlFor={`${idPrefix}-${role.value}`}
+                className={cn(
+                  "flex cursor-pointer flex-col gap-2 rounded-lg border p-3.5 transition-colors",
+                  selected
+                    ? "border-[#198754] bg-[#E9F8EF]"
+                    : "border-[#E5E7EB] bg-white hover:border-[#198754]/40",
+                )}
+              >
+                <div className="flex items-center gap-2">
+                  <RadioGroupItem value={role.value} id={`${idPrefix}-${role.value}`} />
+                  <span className="text-sm font-semibold text-[#202124]">{role.title}</span>
+                </div>
+                <p className="text-xs leading-relaxed text-[#5F6368]">{role.description}</p>
+              </label>
+            )
+          })}
+        </RadioGroup>
+      </div>
+
+      <div className="rounded-lg border border-[#E5E7EB] bg-[#F9FAFB] p-4">
+        <p className="text-sm font-semibold text-[#202124]">Permissions</p>
+        <p className="mt-0.5 text-xs text-[#5F6368]">Included with this role</p>
+        <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+          {PERMISSION_ITEMS.map((item) => (
+            <label
+              key={item.key}
+              className="flex cursor-default items-center gap-2.5 text-sm text-[#374151]"
+            >
+              <Checkbox
+                checked={granted.has(item.key)}
+                disabled
+                className="rounded-[3px] disabled:opacity-100"
+              />
+              {item.label}
+            </label>
+          ))}
+        </div>
+      </div>
+    </div>
+  )
 }
 
 export default function SettingsPage() {
@@ -620,10 +734,11 @@ export default function SettingsPage() {
 
                 <Button
                   type="button"
-                  className="h-10 bg-[#198754] hover:bg-[#157347]"
+                  className="h-10 gap-1.5 bg-[#198754] px-4 text-sm font-semibold text-white shadow-none hover:bg-[#157347]"
                   onClick={() => setCreateOpen(true)}
                 >
-                  + Create User
+                  <Plus className="h-4 w-4" strokeWidth={2} />
+                  Add User
                 </Button>
 
                 {filtersOpen ? (
@@ -862,10 +977,14 @@ export default function SettingsPage() {
           </div>
 
           <Dialog open={createOpen} onOpenChange={setCreateOpen}>
-            <DialogContent className="sm:max-w-xl">
-              <DialogHeader>
-                <DialogTitle>Create User</DialogTitle>
-                <DialogDescription>Add a new user account.</DialogDescription>
+            <DialogContent className="max-h-[90vh] overflow-y-auto rounded-lg border-[#E5E7EB] p-6 sm:max-w-[720px]">
+              <DialogHeader className="space-y-1 text-left">
+                <DialogTitle className="text-xl font-bold tracking-tight text-[#202124]">
+                  Create User
+                </DialogTitle>
+                <DialogDescription className="text-sm text-[#5F6368]">
+                  Add a new user and assign a role with specific permissions
+                </DialogDescription>
               </DialogHeader>
 
               <form
@@ -880,103 +999,137 @@ export default function SettingsPage() {
                     return
                   }
                   await handleAddUser(e)
-                  // Close only on success (toast handled by effect)
-                  // addUserState updates async; close optimistically if no errors were returned by addUser()
                   setCreateOpen(false)
                 }}
-                className="space-y-6"
+                className="space-y-5"
               >
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                   <div className="space-y-2">
-                    <Label htmlFor="newUserName">Full Name</Label>
-                    <Input
-                      id="newUserName"
-                      name="name"
-                      placeholder="Example: John Doe"
-                      required
-                      value={newUserName}
-                      onChange={(e) => setNewUserName(e.target.value)}
-                    />
+                    <Label htmlFor="newUserName" className="text-sm font-medium text-[#202124]">
+                      Full Name <span className="text-red-500">*</span>
+                    </Label>
+                    <div className="relative">
+                      <UserIcon
+                        className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#9AA0A6]"
+                        strokeWidth={1.75}
+                      />
+                      <Input
+                        id="newUserName"
+                        name="name"
+                        placeholder="e.g. John Doe"
+                        required
+                        value={newUserName}
+                        onChange={(e) => setNewUserName(e.target.value)}
+                        className="h-10 rounded-md border-[#E5E7EB] pl-9 shadow-none"
+                      />
+                    </div>
                   </div>
                   <div className="space-y-2">
-                    <Label htmlFor="newUserEmail">Email Address</Label>
-                    <Input
-                      id="newUserEmail"
-                      name="email"
-                      type="email"
-                      placeholder="Example: john.doe@example.com"
-                      required
-                      value={newUserEmail}
-                      onChange={(e) => setNewUserEmail(e.target.value)}
-                    />
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  <div className="space-y-2">
-                    <Label htmlFor="newUserRole">Role</Label>
-                    <Select value={newUserRole} onValueChange={(value: UserRole) => setNewUserRole(value)} required>
-                      <SelectTrigger className="data-[state=open]:border-primary data-[state=open]:ring-primary">
-                        <SelectValue placeholder="Select role" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="admin">Admin</SelectItem>
-                        <SelectItem value="editor">Editor</SelectItem>
-                        <SelectItem value="viewer">Viewer</SelectItem>
-                      </SelectContent>
-                    </Select>
-                    <p className="text-xs text-[#6B7280]">{ROLE_CAPABILITY_BLURB[newUserRole]}</p>
-                  </div>
-                  <div className="space-y-2">
-                    <Label htmlFor="newUserStatus">Status</Label>
-                    <Select
-                      value={newUserStatus}
-                      onValueChange={(value: "active" | "inactive") => setNewUserStatus(value)}
-                      required
-                    >
-                      <SelectTrigger>
-                        <SelectValue placeholder="Select status" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="active">Active</SelectItem>
-                        <SelectItem value="inactive">Deactivated</SelectItem>
-                      </SelectContent>
-                    </Select>
+                    <Label htmlFor="newUserEmail" className="text-sm font-medium text-[#202124]">
+                      Email Address <span className="text-red-500">*</span>
+                    </Label>
+                    <div className="relative">
+                      <Mail
+                        className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#9AA0A6]"
+                        strokeWidth={1.75}
+                      />
+                      <Input
+                        id="newUserEmail"
+                        name="email"
+                        type="email"
+                        placeholder="e.g. john.doe@example.com"
+                        required
+                        value={newUserEmail}
+                        onChange={(e) => setNewUserEmail(e.target.value)}
+                        className="h-10 rounded-md border-[#E5E7EB] pl-9 shadow-none"
+                      />
+                    </div>
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <RoleCapabilityPicker
+                  value={newUserRole}
+                  onChange={setNewUserRole}
+                  idPrefix="create-role"
+                />
+
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                   <div className="space-y-2">
-                    <Label htmlFor="newUserPassword">Password</Label>
-                    <Input
-                      id="newUserPassword"
-                      type="password"
-                      placeholder="Minimum 8 characters"
-                      required
-                      value={newUserPassword}
-                      onChange={(e) => setNewUserPassword(e.target.value)}
-                    />
+                    <Label htmlFor="newUserPassword" className="text-sm font-medium text-[#202124]">
+                      Password <span className="text-red-500">*</span>
+                    </Label>
+                    <div className="relative">
+                      <Lock
+                        className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#9AA0A6]"
+                        strokeWidth={1.75}
+                      />
+                      <Input
+                        id="newUserPassword"
+                        type="password"
+                        placeholder="Minimum 8 characters"
+                        required
+                        value={newUserPassword}
+                        onChange={(e) => setNewUserPassword(e.target.value)}
+                        className="h-10 rounded-md border-[#E5E7EB] pl-9 shadow-none"
+                      />
+                    </div>
                   </div>
                   <div className="space-y-2">
-                    <Label htmlFor="newUserPasswordConfirm">Confirm Password</Label>
-                    <Input
-                      id="newUserPasswordConfirm"
-                      type="password"
-                      placeholder="Re-enter password"
-                      required
-                      value={newUserPasswordConfirm}
-                      onChange={(e) => setNewUserPasswordConfirm(e.target.value)}
-                    />
+                    <Label htmlFor="newUserPasswordConfirm" className="text-sm font-medium text-[#202124]">
+                      Confirm Password <span className="text-red-500">*</span>
+                    </Label>
+                    <div className="relative">
+                      <Lock
+                        className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#9AA0A6]"
+                        strokeWidth={1.75}
+                      />
+                      <Input
+                        id="newUserPasswordConfirm"
+                        type="password"
+                        placeholder="Re-enter password"
+                        required
+                        value={newUserPasswordConfirm}
+                        onChange={(e) => setNewUserPasswordConfirm(e.target.value)}
+                        className="h-10 rounded-md border-[#E5E7EB] pl-9 shadow-none"
+                      />
+                    </div>
                   </div>
                 </div>
 
-                <DialogFooter>
-                  <Button type="button" variant="outline" onClick={() => setCreateOpen(false)}>
+                <div className="space-y-2">
+                  <Label htmlFor="newUserStatus" className="text-sm font-medium text-[#202124]">
+                    Status
+                  </Label>
+                  <Select
+                    value={newUserStatus}
+                    onValueChange={(value: "active" | "inactive") => setNewUserStatus(value)}
+                    required
+                  >
+                    <SelectTrigger className="h-10 rounded-md border-[#E5E7EB] shadow-none">
+                      <SelectValue placeholder="Select status" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="active">Active</SelectItem>
+                      <SelectItem value="inactive">Deactivated</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                <DialogFooter className="gap-2 sm:gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => setCreateOpen(false)}
+                    className="h-10 rounded-md border-[#E5E7EB] bg-white px-4 text-sm font-medium text-[#202124] shadow-none hover:bg-[#F9FAFB]"
+                  >
                     Cancel
                   </Button>
-                  <Button type="submit" disabled={isAddingUser} className="bg-green-600 hover:bg-green-700">
-                    <Check className="mr-2 h-4 w-4" />
-                    {isAddingUser ? "Saving..." : "Save User"}
+                  <Button
+                    type="submit"
+                    disabled={isAddingUser}
+                    className="h-10 rounded-md bg-[#198754] px-4 text-sm font-semibold text-white shadow-none hover:bg-[#157347]"
+                  >
+                    {isAddingUser ? "Creating..." : "Create User"}
                   </Button>
                 </DialogFooter>
               </form>
@@ -994,10 +1147,14 @@ export default function SettingsPage() {
               }
             }}
           >
-            <DialogContent className="sm:max-w-xl">
-              <DialogHeader>
-                <DialogTitle>Edit User</DialogTitle>
-                <DialogDescription>Update user details.</DialogDescription>
+            <DialogContent className="max-h-[90vh] overflow-y-auto rounded-lg border-[#E5E7EB] p-6 sm:max-w-[720px]">
+              <DialogHeader className="space-y-1 text-left">
+                <DialogTitle className="text-xl font-bold tracking-tight text-[#202124]">
+                  Edit User
+                </DialogTitle>
+                <DialogDescription className="text-sm text-[#5F6368]">
+                  Update this user and review the permissions for their role
+                </DialogDescription>
               </DialogHeader>
 
               <form
@@ -1055,37 +1212,63 @@ export default function SettingsPage() {
                     variant: "default",
                   })
                 }}
-                className="space-y-6"
+                className="space-y-5"
               >
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                   <div className="space-y-2">
-                    <Label htmlFor="editUserName">Full Name</Label>
-                    <Input
-                      id="editUserName"
-                      placeholder="Example: John Doe"
-                      required
-                      value={editName}
-                      onChange={(e) => setEditName(e.target.value)}
-                    />
+                    <Label htmlFor="editUserName" className="text-sm font-medium text-[#202124]">
+                      Full Name <span className="text-red-500">*</span>
+                    </Label>
+                    <div className="relative">
+                      <UserIcon
+                        className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#9AA0A6]"
+                        strokeWidth={1.75}
+                      />
+                      <Input
+                        id="editUserName"
+                        placeholder="e.g. John Doe"
+                        required
+                        value={editName}
+                        onChange={(e) => setEditName(e.target.value)}
+                        className="h-10 rounded-md border-[#E5E7EB] pl-9 shadow-none"
+                      />
+                    </div>
                   </div>
                   <div className="space-y-2">
-                    <Label htmlFor="editUserEmail">Email Address</Label>
-                    <Input
-                      id="editUserEmail"
-                      type="email"
-                      placeholder="Example: john.doe@example.com"
-                      required
-                      value={editEmail}
-                      onChange={(e) => setEditEmail(e.target.value)}
-                    />
+                    <Label htmlFor="editUserEmail" className="text-sm font-medium text-[#202124]">
+                      Email Address <span className="text-red-500">*</span>
+                    </Label>
+                    <div className="relative">
+                      <Mail
+                        className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#9AA0A6]"
+                        strokeWidth={1.75}
+                      />
+                      <Input
+                        id="editUserEmail"
+                        type="email"
+                        placeholder="e.g. john.doe@example.com"
+                        required
+                        value={editEmail}
+                        onChange={(e) => setEditEmail(e.target.value)}
+                        className="h-10 rounded-md border-[#E5E7EB] pl-9 shadow-none"
+                      />
+                    </div>
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <RoleCapabilityPicker
+                  value={editRole}
+                  onChange={setEditRole}
+                  idPrefix="edit-role"
+                />
+
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                   <div className="space-y-2">
-                    <Label htmlFor="editUserStatus">Status</Label>
+                    <Label htmlFor="editUserStatus" className="text-sm font-medium text-[#202124]">
+                      Status
+                    </Label>
                     <Select value={editStatus} onValueChange={(v: "active" | "inactive") => setEditStatus(v)}>
-                      <SelectTrigger>
+                      <SelectTrigger className="h-10 rounded-md border-[#E5E7EB] shadow-none">
                         <SelectValue placeholder="Select status" />
                       </SelectTrigger>
                       <SelectContent>
@@ -1095,50 +1278,60 @@ export default function SettingsPage() {
                     </Select>
                   </div>
                   <div className="space-y-2">
-                    <Label>Role</Label>
-                    <Select value={editRole} onValueChange={(v: UserRole) => setEditRole(v)}>
-                      <SelectTrigger>
-                        <SelectValue placeholder="Select role" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="admin">Admin</SelectItem>
-                        <SelectItem value="editor">Editor</SelectItem>
-                        <SelectItem value="viewer">Viewer</SelectItem>
-                      </SelectContent>
-                    </Select>
-                    <p className="text-xs text-[#6B7280]">{ROLE_CAPABILITY_BLURB[editRole]}</p>
+                    <Label htmlFor="editUserPassword" className="text-sm font-medium text-[#202124]">
+                      New Password
+                    </Label>
+                    <div className="relative">
+                      <Lock
+                        className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#9AA0A6]"
+                        strokeWidth={1.75}
+                      />
+                      <Input
+                        id="editUserPassword"
+                        type="password"
+                        placeholder="Leave blank to keep existing"
+                        value={editPassword}
+                        onChange={(e) => setEditPassword(e.target.value)}
+                        className="h-10 rounded-md border-[#E5E7EB] pl-9 shadow-none"
+                      />
+                    </div>
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  <div className="space-y-2">
-                    <Label htmlFor="editUserPassword">New Password (optional)</Label>
-                    <Input
-                      id="editUserPassword"
-                      type="password"
-                      placeholder="Leave blank to keep existing"
-                      value={editPassword}
-                      onChange={(e) => setEditPassword(e.target.value)}
+                <div className="space-y-2">
+                  <Label htmlFor="editUserPasswordConfirm" className="text-sm font-medium text-[#202124]">
+                    Confirm Password
+                  </Label>
+                  <div className="relative">
+                    <Lock
+                      className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#9AA0A6]"
+                      strokeWidth={1.75}
                     />
-                  </div>
-                  <div className="space-y-2">
-                    <Label htmlFor="editUserPasswordConfirm">Confirm Password</Label>
                     <Input
                       id="editUserPasswordConfirm"
                       type="password"
                       placeholder="Re-enter new password"
                       value={editPasswordConfirm}
                       onChange={(e) => setEditPasswordConfirm(e.target.value)}
+                      className="h-10 rounded-md border-[#E5E7EB] pl-9 shadow-none"
                     />
                   </div>
                 </div>
 
-                <DialogFooter>
-                  <Button type="button" variant="outline" onClick={() => setEditOpen(false)}>
+                <DialogFooter className="gap-2 sm:gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => setEditOpen(false)}
+                    className="h-10 rounded-md border-[#E5E7EB] bg-white px-4 text-sm font-medium text-[#202124] shadow-none hover:bg-[#F9FAFB]"
+                  >
                     Cancel
                   </Button>
-                  <Button type="submit" disabled={isEditingUser} className="bg-green-600 hover:bg-green-700">
-                    <Check className="mr-2 h-4 w-4" />
+                  <Button
+                    type="submit"
+                    disabled={isEditingUser}
+                    className="h-10 rounded-md bg-[#198754] px-4 text-sm font-semibold text-white shadow-none hover:bg-[#157347]"
+                  >
                     {isEditingUser ? "Saving..." : "Save Changes"}
                   </Button>
                 </DialogFooter>

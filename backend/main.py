@@ -153,6 +153,7 @@ deploy_request_routes = _import_controller("deploy_request_controller")
 diagnosis_routes = _import_controller("diagnosis_controller")
 heal_interaction_routes = _import_controller("heal_interaction_controller")
 mapping_routes = _import_controller("mapping_controller")
+ops_dashboard_routes = _import_controller("ops_dashboard_controller")
 quick_scan_routes = _import_controller("quick_scan_controller")
 tracking_blueprint_routes = _import_controller("tracking_blueprint_controller")
 
@@ -1067,6 +1068,7 @@ if routers_available:
         base_routes,
         quick_scan_routes,
         mapping_routes,
+        ops_dashboard_routes,
         autotag_routes,
         heal_interaction_routes,
         audit_interaction_filter_routes,
