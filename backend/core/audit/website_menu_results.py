@@ -441,6 +441,55 @@ def _latest_scenario_created(scenarios: Optional[Iterable[Any]]) -> Optional[dat
     return latest
 
 
+def _earliest_run_audit_move_at(technical: dict) -> Optional[datetime]:
+    moves = technical.get("run_audit_moves")
+    if not isinstance(moves, list):
+        return None
+    earliest: Optional[datetime] = None
+    for move in moves:
+        if not isinstance(move, dict):
+            continue
+        parsed = _as_aware_utc(move.get("at") or move.get("ts"))
+        if parsed is None:
+            continue
+        if earliest is None or parsed < earliest:
+            earliest = parsed
+    return earliest
+
+
+def _resolve_run_audit_wall_clock_seconds(
+    audit: Any,
+    *,
+    scenarios: Optional[Iterable[Any]] = None,
+) -> Optional[float]:
+    technical = getattr(audit, "technical_details", None) or {}
+    if not isinstance(technical, dict):
+        technical = {}
+    metrics = getattr(audit, "performance_metrics", None) or {}
+    if not isinstance(metrics, dict):
+        metrics = {}
+    total_metrics = metrics.get("total") if isinstance(metrics.get("total"), dict) else {}
+
+    start = _first_aware_utc(
+        technical.get("run_audit_started_at"),
+        _earliest_run_audit_move_at(technical),
+    )
+    if start is None:
+        return None
+
+    end = _first_aware_utc(
+        technical.get("run_audit_finished_at"),
+        technical.get("run_audit_last_progress_at"),
+        getattr(audit, "last_progress_at", None),
+        total_metrics.get("ended_at"),
+        _latest_scenario_created(scenarios),
+    )
+    if end is None or end < start:
+        return None
+    delta = (end - start).total_seconds()
+    return delta if delta > 0 else 1.0
+
+
 def resolve_audit_duration_seconds(
     audit: Any,
     *,
@@ -457,6 +506,10 @@ def resolve_audit_duration_seconds(
     if not isinstance(technical, dict):
         technical = {}
     total_metrics = metrics.get("total") if isinstance(metrics.get("total"), dict) else {}
+
+    from_run_audit = _resolve_run_audit_wall_clock_seconds(audit, scenarios=scenarios)
+    if from_run_audit is not None:
+        return from_run_audit
 
     evidence_duration = evidence.get("duration_seconds")
     try:
@@ -512,10 +565,8 @@ def stamp_audit_duration(
     if duration is None:
         return None
     evidence = dict(getattr(audit, "evidence_summary", None) or {})
-    if not evidence.get("duration_seconds"):
-        evidence["duration_seconds"] = round(float(duration), 3)
-    if not evidence.get("scanning_time"):
-        evidence["scanning_time"] = format_duration_compact(duration)
+    evidence["duration_seconds"] = round(float(duration), 3)
+    evidence["scanning_time"] = format_duration_compact(duration)
     audit.evidence_summary = evidence
     return duration
 
@@ -662,7 +713,19 @@ def build_diagnostic_boxes(
         diagnostic_score = None
 
     created = getattr(audit, "created_date", None)
-    diagnosis_on = created.isoformat() if created is not None and hasattr(created, "isoformat") else None
+    started = _first_aware_utc(
+        technical.get("run_audit_started_at"),
+        _earliest_run_audit_move_at(technical),
+        created,
+    )
+    finished = _first_aware_utc(
+        technical.get("run_audit_finished_at"),
+        technical.get("run_audit_last_progress_at"),
+        getattr(audit, "last_progress_at", None),
+    )
+    diagnosis_on = started.isoformat() if started is not None else None
+    diagnosis_started_at = diagnosis_on
+    diagnosis_finished_at = finished.isoformat() if finished is not None else None
     duration_seconds = resolve_audit_duration_seconds(audit, scenarios=scenario_list)
     if duration_seconds is not None:
         duration_seconds = round(float(duration_seconds), 3)
@@ -677,6 +740,8 @@ def build_diagnostic_boxes(
         "total_issues_found": total_issues_found,
         "issues_by_tier": issues_by_tier,
         "diagnosis_on": diagnosis_on,
+        "diagnosis_started_at": diagnosis_started_at,
+        "diagnosis_finished_at": diagnosis_finished_at,
         "diagnosis_duration_seconds": duration_seconds,
         "overview": overview,
         "accurate": accurate,

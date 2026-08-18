@@ -1,11 +1,13 @@
-import { describe, expect, it } from "vitest"
 import {
   dedupeWebsiteMenuScenarios,
+  fetchMergedWebsiteMenuLabelUrls,
   mergeWebsiteMenuLabelUrls,
   mergeWebsiteMenuPageResults,
+  mergeWebsiteMenuResults,
+  resolveMergedDiagnosisDurationSeconds,
   scenarioDedupeKey,
 } from "@/lib/merge-website-menu-results"
-import type { WebsiteMenuPageResult, WebsiteMenuUrlScenario } from "@/lib/audit-api"
+import type { WebsiteMenuBoxes, WebsiteMenuPageResult, WebsiteMenuUrlScenario } from "@/lib/audit-api"
 
 function scenario(
   partial: Partial<WebsiteMenuUrlScenario> & { id: number }
@@ -64,6 +66,62 @@ describe("merge-website-menu-results", () => {
     expect(merged[0]?.interactions).toBe(376)
   })
 
+  it("uses end-to-end wall clock for merged multi-platform duration", () => {
+    const gtmBoxes: WebsiteMenuBoxes = {
+      diagnostic_score: 10,
+      diagnostic_score_out_of: 100,
+      total_pages_scanned: 1,
+      total_issues_found: 100,
+      overview: 100,
+      accurate: 0,
+      mistracked: 0,
+      dark_data: 100,
+      unutilized: 0,
+      diagnosis_on: "2026-08-18T14:24:00.377716+00:00",
+      diagnosis_started_at: "2026-08-18T14:24:00.377716+00:00",
+      diagnosis_finished_at: "2026-08-18T14:26:28.288589+00:00",
+      diagnosis_duration_seconds: 148.289,
+    }
+    const launchBoxes: WebsiteMenuBoxes = {
+      diagnostic_score: 10,
+      diagnostic_score_out_of: 100,
+      total_pages_scanned: 1,
+      total_issues_found: 100,
+      overview: 100,
+      accurate: 0,
+      mistracked: 0,
+      dark_data: 100,
+      unutilized: 0,
+      diagnosis_on: "2026-08-18T14:26:28.526647+00:00",
+      diagnosis_started_at: "2026-08-18T14:26:28.526647+00:00",
+      diagnosis_finished_at: "2026-08-18T14:28:56.111133+00:00",
+      diagnosis_duration_seconds: 148,
+    }
+
+    expect(resolveMergedDiagnosisDurationSeconds(gtmBoxes, launchBoxes)).toBe(296)
+
+    const merged = mergeWebsiteMenuResults([
+      {
+        menu: {
+          audit_id: 3081,
+          boxes: gtmBoxes,
+          labels: [],
+        },
+        source: { platform: "gtm", auditId: 3081, label: "Google Tag Manager" },
+      },
+      {
+        menu: {
+          audit_id: 3082,
+          boxes: launchBoxes,
+          labels: [],
+        },
+        source: { platform: "adobe_launch", auditId: 3082, label: "Adobe Launch" },
+      },
+    ])
+
+    expect(merged.boxes.diagnosis_duration_seconds).toBe(296)
+  })
+
   it("mergeWebsiteMenuLabelUrls returns one home page for xerabank multi-platform", () => {
     const makeLabelUrls = (auditId: number, platform: "gtm" | "adobe_launch", count: number) => ({
       audit_id: auditId,
@@ -101,5 +159,58 @@ describe("merge-website-menu-results", () => {
 
     expect(merged.page_results).toHaveLength(1)
     expect(merged.page_results[0]?.scenarios).toHaveLength(376)
+  })
+
+  it("fetchMergedWebsiteMenuLabelUrls skips platforms missing the label", async () => {
+    const homeData = {
+      audit_id: 3081,
+      audit_url: "https://xerabank.xerago.com/",
+      home_host: "xerabank.xerago.com",
+      key: "home",
+      label: "Home",
+      urls: 1,
+      interactions: 2,
+      accurate: 0,
+      mistracked: 0,
+      dark_data: 2,
+      unutilized: 0,
+      page_results: [
+        {
+          url: "https://xerabank.xerago.com/",
+          scenarios: [scenario({ id: 101 }), scenario({ id: 102 })],
+          interactions: 2,
+        },
+      ],
+    }
+
+    const merged = await fetchMergedWebsiteMenuLabelUrls(
+      [
+        { platform: "gtm", auditId: 3081, label: "Google Tag Manager" },
+        { platform: "adobe_launch", auditId: 3082, label: "Adobe Launch" },
+      ],
+      "Home",
+      async (auditId) => {
+        if (auditId === 3082) {
+          throw new Error("No website-menu label matched 'Home' for audit 3082")
+        }
+        return homeData
+      }
+    )
+
+    expect(merged.page_results).toHaveLength(1)
+    expect(merged.page_results[0]?.scenarios).toHaveLength(2)
+    expect(merged.subtitle).toContain("1 platform(s) have no data for this label yet.")
+  })
+
+  it("fetchMergedWebsiteMenuLabelUrls throws when every platform lacks the label", async () => {
+    await expect(
+      fetchMergedWebsiteMenuLabelUrls(
+        [{ platform: "gtm", auditId: 3096, label: "Google Tag Manager" }],
+        "Home",
+        async () => {
+          throw new Error("No website-menu label matched 'Home' for audit 3096")
+        }
+      )
+    ).rejects.toThrow(/no website-menu label matched 'Home'/i)
   })
 })

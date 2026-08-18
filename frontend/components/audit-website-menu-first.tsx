@@ -45,6 +45,7 @@ import {
 } from "@/lib/audit-api"
 import {
   dedupeWebsiteMenuScenarios,
+  fetchMergedWebsiteMenuLabelUrls,
   mergeWebsiteMenuLabelUrls,
   mergeWebsiteMenuPageResults,
   scenarioDedupeKey,
@@ -2955,16 +2956,11 @@ export function AuditWebsiteMenuFirst({
         void (async () => {
           try {
             const data = sources
-              ? mergeWebsiteMenuLabelUrls(
-                  await Promise.all(
-                    sources.map(async (source) => ({
-                      data: await AuditApiService.getResultsByWebsiteMenuUrls(
-                        source.auditId,
-                        label
-                      ),
-                      source,
-                    }))
-                  )
+              ? await fetchMergedWebsiteMenuLabelUrls(
+                  sources,
+                  label,
+                  (id, menuLabel) =>
+                    AuditApiService.getResultsByWebsiteMenuUrls(id, menuLabel)
                 )
               : await AuditApiService.getResultsByWebsiteMenuUrls(auditId, label)
             setInlinePagesPanels(markInlinePagesPanelReady(key, data))

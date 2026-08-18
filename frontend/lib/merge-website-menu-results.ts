@@ -134,16 +134,105 @@ function tagScenario(
   }
 }
 
+function parseDiagnosisInstant(value?: string | null): number | null {
+  if (!value) return null
+  const trimmed = String(value).trim()
+  if (!trimmed) return null
+  const hasTimezone = /(?:Z|[+-]\d{2}:\d{2})$/i.test(trimmed)
+  const normalized = hasTimezone ? trimmed : `${trimmed}Z`
+  const ms = new Date(normalized).getTime()
+  return Number.isFinite(ms) ? ms : null
+}
+
+function wallClockSpanSeconds(
+  box: WebsiteMenuBoxes
+): { start: number; end: number } | null {
+  const startMs =
+    parseDiagnosisInstant(box.diagnosis_started_at) ??
+    parseDiagnosisInstant(box.diagnosis_on)
+  if (startMs == null) return null
+
+  const finishedMs = parseDiagnosisInstant(box.diagnosis_finished_at)
+  const durationSec = box.diagnosis_duration_seconds
+  const endMs =
+    finishedMs ??
+    (durationSec != null &&
+    Number.isFinite(Number(durationSec)) &&
+    Number(durationSec) > 0
+      ? startMs + Number(durationSec) * 1000
+      : null)
+  if (endMs == null || endMs < startMs) return null
+  return { start: startMs, end: endMs }
+}
+
+/** End-to-end duration across sequential multi-platform runs (not a sum of overlaps). */
+export function resolveMergedDiagnosisDurationSeconds(
+  ...boxes: Array<WebsiteMenuBoxes | null | undefined>
+): number | null {
+  const spans = boxes
+    .filter((box): box is WebsiteMenuBoxes => box != null)
+    .map(wallClockSpanSeconds)
+    .filter((span): span is { start: number; end: number } => span != null)
+
+  if (spans.length === 0) {
+    const durations = boxes
+      .filter((box): box is WebsiteMenuBoxes => box != null)
+      .map((box) => box.diagnosis_duration_seconds)
+      .filter(
+        (value): value is number =>
+          value != null && Number.isFinite(Number(value)) && Number(value) > 0
+      )
+      .map(Number)
+    if (durations.length === 0) return null
+    if (durations.length === 1) return durations[0] ?? null
+    return Math.max(...durations)
+  }
+
+  const minStart = Math.min(...spans.map((span) => span.start))
+  const maxEnd = Math.max(...spans.map((span) => span.end))
+  const seconds = Math.round((maxEnd - minStart) / 1000)
+  return seconds > 0 ? seconds : 1
+}
+
+function mergeDiagnosisTiming(
+  primary: WebsiteMenuBoxes,
+  secondary: WebsiteMenuBoxes
+): Pick<
+  WebsiteMenuBoxes,
+  "diagnosis_on" | "diagnosis_started_at" | "diagnosis_finished_at" | "diagnosis_duration_seconds"
+> {
+  const spans = [primary, secondary]
+    .map(wallClockSpanSeconds)
+    .filter((span): span is { start: number; end: number } => span != null)
+
+  const mergedDuration = resolveMergedDiagnosisDurationSeconds(primary, secondary)
+
+  if (spans.length === 0) {
+    return {
+      diagnosis_on: primary.diagnosis_on ?? secondary.diagnosis_on ?? null,
+      diagnosis_started_at:
+        primary.diagnosis_started_at ?? secondary.diagnosis_started_at ?? null,
+      diagnosis_finished_at:
+        primary.diagnosis_finished_at ?? secondary.diagnosis_finished_at ?? null,
+      diagnosis_duration_seconds: mergedDuration,
+    }
+  }
+
+  const minStart = Math.min(...spans.map((span) => span.start))
+  const maxEnd = Math.max(...spans.map((span) => span.end))
+  const startedAt = new Date(minStart).toISOString()
+  const finishedAt = new Date(maxEnd).toISOString()
+
+  return {
+    diagnosis_on: startedAt,
+    diagnosis_started_at: startedAt,
+    diagnosis_finished_at: finishedAt,
+    diagnosis_duration_seconds: mergedDuration,
+  }
+}
+
 function mergeBoxes(primary: WebsiteMenuBoxes, secondary: WebsiteMenuBoxes): WebsiteMenuBoxes {
-  const primaryDuration = primary.diagnosis_duration_seconds
-  const secondaryDuration = secondary.diagnosis_duration_seconds
-  const mergedDuration =
-    primaryDuration != null &&
-    secondaryDuration != null &&
-    Number.isFinite(Number(primaryDuration)) &&
-    Number.isFinite(Number(secondaryDuration))
-      ? Number(primaryDuration) + Number(secondaryDuration)
-      : primaryDuration ?? secondaryDuration ?? null
+  const timing = mergeDiagnosisTiming(primary, secondary)
 
   return {
     ...primary,
@@ -157,8 +246,10 @@ function mergeBoxes(primary: WebsiteMenuBoxes, secondary: WebsiteMenuBoxes): Web
         ? Math.round((Number(primary.diagnostic_score) + Number(secondary.diagnostic_score)) / 2)
         : primary.diagnostic_score ?? secondary.diagnostic_score,
     overall_status: primary.overall_status ?? secondary.overall_status,
-    diagnosis_on: primary.diagnosis_on ?? secondary.diagnosis_on,
-    diagnosis_duration_seconds: mergedDuration,
+    diagnosis_on: timing.diagnosis_on,
+    diagnosis_started_at: timing.diagnosis_started_at,
+    diagnosis_finished_at: timing.diagnosis_finished_at,
+    diagnosis_duration_seconds: timing.diagnosis_duration_seconds,
     total_pages_scanned: Math.max(primary.total_pages_scanned, secondary.total_pages_scanned),
     total_issues_found: sumOptional(primary.total_issues_found, secondary.total_issues_found),
   }
@@ -294,6 +385,66 @@ export function mergeWebsiteMenuLabelUrls(
     ),
   }
 
+  return merged
+}
+
+function isMissingMenuLabelError(error: unknown): boolean {
+  const message =
+    error instanceof Error
+      ? error.message
+      : typeof error === "object" && error && "message" in error
+        ? String((error as { message?: unknown }).message ?? "")
+        : String(error ?? "")
+  return /no website-menu label matched/i.test(message)
+}
+
+/** Fetch label URLs per platform; skip audits that do not have this menu label yet. */
+export async function fetchMergedWebsiteMenuLabelUrls(
+  sources: PlatformAuditSource[],
+  label: string,
+  fetchUrls: (auditId: number, label: string) => Promise<WebsiteMenuLabelUrls>
+): Promise<WebsiteMenuLabelUrls> {
+  const settled = await Promise.allSettled(
+    sources.map(async (source) => ({
+      data: await fetchUrls(source.auditId, label),
+      source,
+    }))
+  )
+
+  const entries = settled
+    .filter(
+      (
+        result
+      ): result is PromiseFulfilledResult<{
+        data: WebsiteMenuLabelUrls
+        source: PlatformAuditSource
+      }> => result.status === "fulfilled"
+    )
+    .map((result) => result.value)
+
+  if (entries.length === 0) {
+    const rejected = settled.find((result) => result.status === "rejected") as
+      | PromiseRejectedResult
+      | undefined
+    if (rejected?.reason) throw rejected.reason
+    throw new Error(`No website-menu label matched '${label}' for any platform audit.`)
+  }
+
+  const skipped = settled.filter(
+    (result) =>
+      result.status === "rejected" &&
+      isMissingMenuLabelError((result as PromiseRejectedResult).reason)
+  ).length
+
+  const merged = mergeWebsiteMenuLabelUrls(entries)
+  if (skipped > 0 && entries.length < sources.length) {
+    return {
+      ...merged,
+      subtitle: [merged.subtitle, `${skipped} platform(s) have no data for this label yet.`]
+        .filter(Boolean)
+        .join(" · "),
+    }
+  }
   return merged
 }
 
