@@ -368,6 +368,27 @@ def test_diagnostic_boxes_duration_from_scenario_created_date():
     assert boxes["diagnosis_duration_seconds"] == 41
 
 
+def test_resolve_audit_duration_prefers_run_audit_moves_over_inflated_evidence():
+    from core.audit.website_menu_results import resolve_audit_duration_seconds
+
+    audit = SimpleNamespace(
+        created_date="2026-08-18T14:24:00+00:00",
+        last_progress_at=None,
+        evidence_summary={"duration_seconds": 296.111, "scanning_time": "4m 56s"},
+        technical_details={
+            "run_audit_started_at": "2026-08-18T14:26:28.526647+00:00",
+            "run_audit_finished_at": "2026-08-18T14:28:56.111133+00:00",
+            "run_audit_moves": [
+                {"at": "2026-08-18T14:26:28.526647+00:00", "move": "page_visit_start"},
+            ],
+        },
+        performance_metrics={},
+    )
+    duration = resolve_audit_duration_seconds(audit)
+    assert duration is not None
+    assert 147 <= duration <= 149
+
+
 def test_label_urls_for_section_and_child():
     section = build_website_menu_label_urls(
         audit_id=99,
