@@ -187,6 +187,7 @@ function menuDeployProgressUi(opts: {
   cancelled: boolean
   done: boolean
   progress: number
+  hasSnapshot: boolean
 }): { label: string; borderClass: string; fillClass: string } {
   if (opts.failed) {
     return {
@@ -210,7 +211,10 @@ function menuDeployProgressUi(opts: {
     }
   }
   return {
-    label: `${opts.progress}%`,
+    label:
+      opts.hasSnapshot && opts.progress > 0
+        ? `${opts.progress}%`
+        : "Background running",
     borderClass: "border-green-600 text-green-700",
     fillClass: "bg-green-100",
   }
@@ -1076,6 +1080,7 @@ function MenuProgressFillButton({
   onClick,
   title,
   kind,
+  hasSnapshot = true,
 }: Readonly<{
   progress: number
   failed: boolean
@@ -1084,11 +1089,12 @@ function MenuProgressFillButton({
   onClick?: () => void
   title: string
   kind: "deploy" | "rollback"
+  hasSnapshot?: boolean
 }>) {
   const ui =
     kind === "rollback"
       ? menuRollbackProgressUi({ failed, done, progress })
-      : menuDeployProgressUi({ failed, cancelled, done, progress })
+      : menuDeployProgressUi({ failed, cancelled, done, progress, hasSnapshot })
   const finished = failed || cancelled || done
   const showSpinner =
     kind === "rollback" ? !failed && !done : !failed && !cancelled && !done
@@ -1169,6 +1175,7 @@ function MenuScenarioAutoHealCell({
   index,
   rowKey,
   rowHealBusy,
+  deploySnapshot,
   isRowRollbackInProgress,
   rollbackSnapshot,
   deployConfigured,
@@ -1178,6 +1185,7 @@ function MenuScenarioAutoHealCell({
   rollbackRunning,
   rollingBackRowKey,
   connectTitle,
+  onOpenDeployProgress,
   onOpenRollbackProgress,
   onRequestRollback,
   onRequestHeal,
@@ -1190,6 +1198,7 @@ function MenuScenarioAutoHealCell({
   index: number
   rowKey: string
   rowHealBusy: boolean
+  deploySnapshot: DeployProgressSnapshot | null
   isRowRollbackInProgress: boolean
   rollbackSnapshot: RollbackProgressSnapshot | null
   deployConfigured: boolean
@@ -1199,10 +1208,28 @@ function MenuScenarioAutoHealCell({
   rollbackRunning: boolean
   rollingBackRowKey: string | null
   connectTitle: string
+  onOpenDeployProgress?: () => void
   onOpenRollbackProgress?: () => void
   onRequestRollback?: WebsiteMenuHealActions["onRequestRollback"]
   onRequestHeal: (entry: ScenarioTableEntry) => void
 }>) {
+  if (
+    rowHealBusy &&
+    !(deploySnapshot?.done || deploySnapshot?.failed || deploySnapshot?.cancelled)
+  ) {
+    return (
+      <MenuProgressFillButton
+        kind="deploy"
+        progress={Math.round(deploySnapshot?.progress ?? 0)}
+        failed={Boolean(deploySnapshot?.failed)}
+        cancelled={Boolean(deploySnapshot?.cancelled)}
+        done={Boolean(deploySnapshot?.done)}
+        hasSnapshot={Boolean(deploySnapshot)}
+        onClick={onOpenDeployProgress}
+        title="Click to view deployment details"
+      />
+    )
+  }
   if (isRowRollbackInProgress && !rollbackSnapshot?.done) {
     return (
       <MenuProgressFillButton
@@ -1325,7 +1352,6 @@ function MenuScenarioTableRow({
   storageKey,
   showHeal,
   showRollback,
-  isRowHealInProgress,
   rowHealBusy,
   isRowRollbackInProgress,
   rowRollbackBusy,
@@ -1356,7 +1382,6 @@ function MenuScenarioTableRow({
   storageKey: string
   showHeal: boolean
   showRollback: boolean
-  isRowHealInProgress: boolean
   rowHealBusy: boolean
   isRowRollbackInProgress: boolean
   rowRollbackBusy: boolean
@@ -1453,6 +1478,7 @@ function MenuScenarioTableRow({
           index={index}
           rowKey={rowKey}
           rowHealBusy={rowHealBusy}
+          deploySnapshot={deploySnapshot}
           isRowRollbackInProgress={isRowRollbackInProgress}
           rollbackSnapshot={rollbackSnapshot}
           deployConfigured={deployConfigured}
@@ -1462,30 +1488,19 @@ function MenuScenarioTableRow({
           rollbackRunning={rollbackRunning}
           rollingBackRowKey={rollingBackRowKey}
           connectTitle={connectTitle}
+          onOpenDeployProgress={onOpenDeployProgress}
           onOpenRollbackProgress={onOpenRollbackProgress}
           onRequestRollback={onRequestRollback}
           onRequestHeal={onRequestHeal}
         />
       </td>
       <td className="min-w-0 overflow-hidden px-2.5 py-1.5 text-center">
-        {isRowHealInProgress ? (
-          <MenuProgressFillButton
-            kind="deploy"
-            progress={Math.round(deploySnapshot?.progress ?? 0)}
-            failed={Boolean(deploySnapshot?.failed)}
-            cancelled={Boolean(deploySnapshot?.cancelled)}
-            done={Boolean(deploySnapshot?.done)}
-            onClick={onOpenDeployProgress}
-            title="Click to view deployment details"
+        <div className="min-w-0 max-w-full overflow-hidden">
+          <AuditHealStatusCell
+            events={healRecord?.history ?? []}
+            displayEvent={buildHealStatusDisplayEvent(healRecord)}
           />
-        ) : (
-          <div className="min-w-0 max-w-full overflow-hidden">
-            <AuditHealStatusCell
-              events={healRecord?.history ?? []}
-              displayEvent={buildHealStatusDisplayEvent(healRecord)}
-            />
-          </div>
-        )}
+        </div>
       </td>
     </tr>
   )
@@ -2226,7 +2241,6 @@ function MenuPageScenarioTable({
                 const showHeal =
                   !showRollback &&
                   isHealableScenarioStatus(String(scenario.status ?? "").toUpperCase())
-                const isRowHealInProgress = activeHealRowKeySet.has(storageKey)
                 const rowHealBusy = isStorageKeyHealBusy(storageKey)
                 const isRowRollbackInProgress =
                   activeRollbackRowKeySet.has(storageKey) ||
@@ -2249,7 +2263,6 @@ function MenuPageScenarioTable({
                     storageKey={storageKey}
                     showHeal={showHeal}
                     showRollback={showRollback}
-                    isRowHealInProgress={isRowHealInProgress}
                     rowHealBusy={rowHealBusy}
                     isRowRollbackInProgress={isRowRollbackInProgress}
                     rowRollbackBusy={rowRollbackBusy}

@@ -864,6 +864,7 @@ function deployProgressUi(opts: {
   cancelled: boolean
   done: boolean
   progress: number
+  hasSnapshot: boolean
 }): { label: string; borderClass: string; fillClass: string } {
   if (opts.failed) {
     return {
@@ -887,7 +888,10 @@ function deployProgressUi(opts: {
     }
   }
   return {
-    label: `${opts.progress}%`,
+    label:
+      opts.hasSnapshot && opts.progress > 0
+        ? `${opts.progress}%`
+        : "Background running",
     borderClass: "border-green-600 text-green-700",
     fillClass: "bg-green-100",
   }
@@ -3802,25 +3806,14 @@ export function AuditResults({
         }
       )
       lastHealDeployRef.current = { batch: healSnapshot, result }
-      try {
-        const detailsRes = await ProjectsApi.getProjectCompleteDetails(healProjectId)
-        setGoalMetrics(extractGoalMetricsFromProject(detailsRes))
-        setDefinedSignals((prev) => ({
-          ...prev,
-          loaded: true,
-          goalsConfigured: resolveGoalsConfiguredFromProjectData(detailsRes),
-          goalsAutoSelectable: false,
-        }))
-      } catch {
-        // Deploy already started; goal refresh is for UI consistency only.
-      }
       setHealConfirmOpen(false)
       setPendingHeal(null)
       setHealTechnicalFixSnippets([])
       setShowHealTechnicalFix(false)
       setActiveHealRowKeys(healSnapshot.rowKeys ?? [])
       setActiveImplementationId(result.implementationId)
-      // Keep the progress dialog open so background deploy status is visible.
+      setDeploySnapshot({ progress: 0, done: false, failed: false, error: null })
+      // Open progress immediately so "Run in background" is available without waiting on goal refresh.
       setDeployDialogOpen(true)
       trackActiveDeployment({
         implementationId: result.implementationId,
@@ -3829,6 +3822,19 @@ export function AuditResults({
         originPath: window.location.pathname + window.location.search,
         rowKeys: healSnapshot.rowKeys ?? [],
       })
+      void ProjectsApi.getProjectCompleteDetails(healProjectId)
+        .then((detailsRes) => {
+          setGoalMetrics(extractGoalMetricsFromProject(detailsRes))
+          setDefinedSignals((prev) => ({
+            ...prev,
+            loaded: true,
+            goalsConfigured: resolveGoalsConfiguredFromProjectData(detailsRes),
+            goalsAutoSelectable: false,
+          }))
+        })
+        .catch(() => {
+          // Deploy already started; goal refresh is for UI consistency only.
+        })
     } catch (err) {
       const rawMessage =
         err instanceof Error ? err.message : "Failed to start Auto Heal deploy."
@@ -5352,11 +5358,13 @@ export function AuditResults({
                   {healDeploying ? (
                     <div className="mt-2 flex items-center gap-3 rounded-md border border-indigo-200 bg-indigo-50 px-3 py-2 text-indigo-900">
                       <Loader2 className="h-4 w-4 shrink-0 animate-spin" />
-                      <span>
-                        {isEditorUser
-                          ? "Sending Auto Heal request…"
-                          : "Starting Auto Heal deploy… This may take a moment."}
-                      </span>
+                      {isEditorUser ? (
+                        <span>Sending Auto Heal request…</span>
+                      ) : (
+                        <span>
+                          Auto-Heal deployment in progress. Changes are being applied to your website.
+                        </span>
+                      )}
                     </div>
                   ) : null}
                   {healDeployError ? (
@@ -5408,6 +5416,7 @@ export function AuditResults({
           implementationId={activeImplementationId}
           onOpenChange={(open) => {
             setDeployDialogOpen(open)
+            // Keep running deploy alive when the user chooses "Run in background" / X.
             if (
               !open &&
               deploySnapshot &&
@@ -5627,8 +5636,12 @@ export function AuditResults({
     const showAdobeHealed =
       deployPlatform === "adobe_launch" && showRollback
     const isRowHealInProgress =
-      Boolean(activeImplementationId) &&
-      activeHealRowKeySet.has(healStorageKey)
+      activeHealRowKeySet.has(healStorageKey) &&
+      !(
+        deploySnapshot?.done ||
+        deploySnapshot?.failed ||
+        deploySnapshot?.cancelled
+      )
     const isRowRollbackInProgress =
       (activeRollbackRowKeySet.has(healStorageKey) ||
         activeRollbackStorageKeys.includes(healStorageKey)) &&
@@ -5650,6 +5663,7 @@ export function AuditResults({
           cancelled,
           done,
           progress,
+          hasSnapshot: Boolean(deploySnapshot),
         })
       return (
         <button
@@ -6248,11 +6262,13 @@ export function AuditResults({
                   {healDeploying ? (
                     <div className="mb-2 flex items-center gap-3 rounded-md border border-indigo-200 bg-indigo-50 px-3 py-2 text-indigo-900">
                       <Loader2 className="h-4 w-4 shrink-0 animate-spin" />
-                      <span>
-                        {isEditorUser
-                          ? "Sending Auto Heal request…"
-                          : "Starting Auto Heal deploy… This may take a moment."}
-                      </span>
+                      {isEditorUser ? (
+                        <span>Sending Auto Heal request…</span>
+                      ) : (
+                        <span>
+                          Auto-Heal deployment in progress. Changes are being applied to your website.
+                        </span>
+                      )}
                     </div>
                   ) : null}
                   <div>
@@ -6484,6 +6500,7 @@ export function AuditResults({
         implementationId={activeImplementationId}
         onOpenChange={(open) => {
           setDeployDialogOpen(open)
+          // Keep running deploy alive when the user chooses "Run in background" / X.
           if (
             !open &&
             deploySnapshot &&
