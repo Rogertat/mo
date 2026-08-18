@@ -176,7 +176,7 @@ export default function AuditPage() {
     shouldResumeGtmConnect && hasAuditContextInUrl
   )
   const hasRestoredFromStorageRef = useRef(false)
-  const previousViewRef = useRef<typeof view>()
+  const previousViewRef = useRef<typeof view | undefined>(undefined)
   const previousView = previousViewRef.current
   useEffect(() => {
     previousViewRef.current = view

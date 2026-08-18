@@ -45,7 +45,6 @@ import {
 } from "@/lib/inspect-progress-copy"
 import { readActiveAuditSession } from "@/lib/active-audit-session"
 import { getFilterKeyLabelSync } from "@/lib/audit-interaction-filter-taxonomy"
-import { formatCustomerInteractionLabel } from "@/lib/interaction-display-copy"
 import { cancelPollDecisionFromStatus } from "@/lib/audit-cancel-status"
 import {
   isPageLedgerUnavailableResponse,
