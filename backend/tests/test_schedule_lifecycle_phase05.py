@@ -368,7 +368,7 @@ async def test_run_now_path_stamps_and_links_session(monkeypatch):
     )
     db = MagicMock()
     db.get.return_value = schedule
-    user = SimpleNamespace(id=1, email="a@b.com")
+    user = SimpleNamespace(id=1, email="a@b.com", role="admin")
 
     multi = MultiPlatformAuditResponse(
         audit_group_id="g1",
