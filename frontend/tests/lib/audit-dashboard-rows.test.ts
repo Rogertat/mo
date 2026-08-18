@@ -443,4 +443,88 @@ describe("buildAuditDashboardRows", () => {
     expect(rows[0].audit_group_id).toBe("group-new")
     expect(rows[0].is_multi_platform).toBe(true)
   })
+
+  it("attaches website URL and URL count from the latest audit", () => {
+    const rows = buildAuditDashboardRows(
+      [
+        {
+          id: 7,
+          title: "Xerabank",
+          project_domain_url: "https://xerabank.xera/",
+          created_date: "January 1, 2026",
+          audits: [
+            {
+              id: 10,
+              audit_session_id: "sess-done",
+              url: "https://xerabank.xera/",
+              overall_status: "PASS",
+              health_score: 88,
+              created_date: "2026-06-11T10:00:00Z",
+              technical_details: {
+                audit_type: "launch",
+                requested_urls: [
+                  "https://xerabank.xera/",
+                  "https://xerabank.xera/loans",
+                  "https://xerabank.xera/cards",
+                ],
+                audited_url_count: 3,
+              },
+            },
+          ],
+        },
+      ] as unknown as AuditDashboardProject[],
+      normalizeAuditType
+    )
+
+    expect(rows[0].website_url).toBe("https://xerabank.xera/")
+    expect(rows[0].url_count).toBe(3)
+  })
+
+  it("uses requested URL list length when audited_url_count is missing", () => {
+    const rows = buildAuditDashboardRows(
+      [
+        {
+          id: 8,
+          title: "Demo",
+          project_domain_url: "https://example.com",
+          created_date: "January 1, 2026",
+          audits: [
+            {
+              id: 11,
+              audit_session_id: "sess-pages",
+              url: "https://example.com",
+              overall_status: "PASS",
+              health_score: 70,
+              created_date: "2026-06-11T10:00:00Z",
+              technical_details: {
+                audit_type: "gtm",
+                requested_urls: ["https://example.com/", "https://example.com/about"],
+              },
+            },
+          ],
+        },
+      ] as unknown as AuditDashboardProject[],
+      normalizeAuditType
+    )
+
+    expect(rows[0].url_count).toBe(2)
+  })
+
+  it("leaves URL count empty when a project has not been audited", () => {
+    const rows = buildAuditDashboardRows(
+      [
+        {
+          id: 9,
+          title: "Xerabank",
+          project_domain_url: "https://xerabank.xera",
+          created_date: "January 1, 2026",
+          audits: [],
+        },
+      ] as unknown as AuditDashboardProject[],
+      normalizeAuditType
+    )
+
+    expect(rows[0].website_url).toBe("https://xerabank.xera")
+    expect(rows[0].url_count).toBeNull()
+  })
 })

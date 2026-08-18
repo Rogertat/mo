@@ -981,6 +981,11 @@ function collectHealInteractionLabels(rows: HealConfirmRow[] | undefined): strin
   return labels
 }
 
+const HEAL_ROLLBACK_CONFIRM_DIALOG_CLASS =
+  "w-[92vw] max-w-[920px] overflow-visible gap-3 p-5"
+
+const HEAL_INTERACTION_CHIP_LIMIT = 8
+
 function HealSelectedInteractionsSummary({
   rows,
   issueTypes,
@@ -990,6 +995,8 @@ function HealSelectedInteractionsSummary({
 }) {
   const interactions = collectHealInteractionLabels(rows)
   const count = rows?.length ?? 0
+  const visible = interactions.slice(0, HEAL_INTERACTION_CHIP_LIMIT)
+  const extra = interactions.length - visible.length
   return (
     <>
       <div className="mb-2">
@@ -998,19 +1005,28 @@ function HealSelectedInteractionsSummary({
           : "You selected issues to auto heal."}
       </div>
       {interactions.length > 0 ? (
-        <div className="mb-3">
+        <div className="mb-2">
           <p className="mb-1.5 font-medium text-foreground">
             {interactions.length === 1
               ? "Interaction to heal"
               : `Interactions to heal (${interactions.length})`}
           </p>
-          <ul className="max-h-40 list-disc overflow-y-auto rounded-md border border-[#E5E7EB] bg-[#F9FAFB] px-5 py-2 text-foreground">
-            {interactions.map((name) => (
-              <li key={name} className="py-0.5">
-                {name}
-              </li>
+          <div className="flex flex-wrap gap-1.5">
+            {visible.map((name) => (
+              <span
+                key={name}
+                title={name}
+                className="inline-flex max-w-full items-center rounded-full border border-[#E5E7EB] bg-[#F9FAFB] px-2.5 py-0.5 text-xs font-medium text-foreground"
+              >
+                <span className="truncate">{name}</span>
+              </span>
             ))}
-          </ul>
+            {extra > 0 ? (
+              <span className="inline-flex items-center rounded-full border border-[#E5E7EB] bg-white px-2.5 py-0.5 text-xs font-medium text-[#6C757D]">
+                +{extra} more
+              </span>
+            ) : null}
+          </div>
         </div>
       ) : issueTypes?.length ? (
         <div className="mb-2">
@@ -5316,8 +5332,8 @@ export function AuditResults({
             }
           }}
         >
-          <AlertDialogContent className="w-[92vw] max-w-[900px] max-h-[85vh] overflow-hidden">
-            <AlertDialogHeader>
+          <AlertDialogContent className={HEAL_ROLLBACK_CONFIRM_DIALOG_CLASS}>
+            <AlertDialogHeader className="space-y-1.5">
               <AlertDialogTitle>
                 {isEditorUser ? "Request Auto Heal" : "Auto Heal selected issues"}
               </AlertDialogTitle>
@@ -5334,7 +5350,7 @@ export function AuditResults({
                     issueTypes={pendingHeal?.issueTypes}
                   />
                   {healDeploying ? (
-                    <div className="mt-3 flex items-center gap-3 rounded-md border border-indigo-200 bg-indigo-50 px-3 py-3 text-indigo-900">
+                    <div className="mt-2 flex items-center gap-3 rounded-md border border-indigo-200 bg-indigo-50 px-3 py-2 text-indigo-900">
                       <Loader2 className="h-4 w-4 shrink-0 animate-spin" />
                       <span>
                         {isEditorUser
@@ -5430,8 +5446,8 @@ export function AuditResults({
             }
           }}
         >
-          <AlertDialogContent className="w-[92vw] max-w-[900px] max-h-[85vh] overflow-hidden">
-            <AlertDialogHeader>
+          <AlertDialogContent className={HEAL_ROLLBACK_CONFIRM_DIALOG_CLASS}>
+            <AlertDialogHeader className="space-y-1.5">
               <AlertDialogTitle>
                 {isEditorUser ? "Request Rollback" : "Roll back Auto Heal"}
               </AlertDialogTitle>
@@ -5475,12 +5491,12 @@ export function AuditResults({
                     </div>
                   ) : null}
                   {rollbackError ? (
-                    <div className="mt-3 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+                    <div className="mt-2 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
                       {rollbackError}
                     </div>
                   ) : null}
                   {rollingBackRowKey ? (
-                    <div className="mt-3 flex items-center gap-3 rounded-md border border-amber-200 bg-amber-50 px-3 py-3 text-amber-900">
+                    <div className="mt-2 flex items-center gap-3 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-amber-900">
                       <Loader2 className="h-4 w-4 shrink-0 animate-spin" />
                       <span>
                         {isEditorUser
@@ -6043,14 +6059,13 @@ export function AuditResults({
           }
         }}
       >
-        <AlertDialogContent className="w-[92vw] max-w-[900px] max-h-[85vh] overflow-hidden">
-          <AlertDialogHeader>
+        <AlertDialogContent className={HEAL_ROLLBACK_CONFIRM_DIALOG_CLASS}>
+          <AlertDialogHeader className="space-y-1.5">
             <AlertDialogTitle>
               {isEditorUser ? "Request Rollback" : "Roll back Auto Heal"}
             </AlertDialogTitle>
             <AlertDialogDescription asChild>
               <div className="text-sm text-muted-foreground">
-                <div className="max-h-[58vh] overflow-y-auto pr-2">
                   {isEditorUser ? (
                     <div className="mb-2 rounded-md border border-indigo-200 bg-indigo-50 px-3 py-2 text-indigo-900">
                       This files a rollback request — an admin reviews, approves and
@@ -6112,7 +6127,7 @@ export function AuditResults({
                     </div>
                   ) : null}
                   {rollbackError ? (
-                    <div className="mt-3 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+                    <div className="mt-2 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
                       {rollbackError}
                     </div>
                   ) : null}
@@ -6122,11 +6137,11 @@ export function AuditResults({
                     )
                     if (!bullets.length) return null
                     return (
-                      <div className="mt-4 rounded-md border bg-background px-4 py-3">
-                        <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-foreground">
+                      <div className="mt-2 rounded-md border bg-background px-3 py-2">
+                        <div className="mb-1 text-xs font-semibold uppercase tracking-wide text-foreground">
                           What we will roll back
                         </div>
-                        <ul className="list-disc pl-5 text-sm text-muted-foreground space-y-1">
+                        <ul className="list-disc space-y-0.5 pl-5 text-sm text-muted-foreground">
                           {bullets.map((b, idx) => (
                             <li key={`rollback-${idx}-${b.slice(0, 24)}`}>{b}</li>
                           ))}
@@ -6134,7 +6149,6 @@ export function AuditResults({
                       </div>
                     )
                   })()}
-                </div>
               </div>
             </AlertDialogDescription>
           </AlertDialogHeader>
@@ -6214,14 +6228,13 @@ export function AuditResults({
           }
         }}
       >
-        <AlertDialogContent className="w-[92vw] max-w-[900px] max-h-[85vh] overflow-hidden">
-          <AlertDialogHeader>
+        <AlertDialogContent className={HEAL_ROLLBACK_CONFIRM_DIALOG_CLASS}>
+          <AlertDialogHeader className="space-y-1.5">
             <AlertDialogTitle>
               {isEditorUser ? "Request Auto Heal" : "Auto Heal selected issues"}
             </AlertDialogTitle>
             <AlertDialogDescription asChild>
               <div className="text-sm text-muted-foreground">
-                <div className="max-h-[58vh] overflow-y-auto pr-2">
                   {isEditorUser ? (
                     <div className="mb-2 rounded-md border border-indigo-200 bg-indigo-50 px-3 py-2 text-indigo-900">
                       This files an Auto Heal request — an admin reviews, approves and
@@ -6233,7 +6246,7 @@ export function AuditResults({
                     issueTypes={pendingHeal?.issueTypes}
                   />
                   {healDeploying ? (
-                    <div className="mb-3 flex items-center gap-3 rounded-md border border-indigo-200 bg-indigo-50 px-3 py-3 text-indigo-900">
+                    <div className="mb-2 flex items-center gap-3 rounded-md border border-indigo-200 bg-indigo-50 px-3 py-2 text-indigo-900">
                       <Loader2 className="h-4 w-4 shrink-0 animate-spin" />
                       <span>
                         {isEditorUser
@@ -6273,7 +6286,7 @@ export function AuditResults({
                   </div>
                   {adobeHealValidation?.healScope?.warningMessage ? (
                     <div
-                      className={`mt-3 rounded-md border px-3 py-2 text-sm ${
+                      className={`mt-2 rounded-md border px-3 py-2 text-sm ${
                         adobeHealValidation.healScope.shouldWarnScope
                           ? "border-amber-300 bg-amber-50 text-amber-950"
                           : "border-slate-200 bg-slate-50 text-slate-800"
@@ -6283,9 +6296,9 @@ export function AuditResults({
                     </div>
                   ) : null}
                   {adobeHealValidation?.selectorWarnings?.length ? (
-                    <div className="mt-3 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-950">
+                    <div className="mt-2 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-950">
                       <div className="font-medium">CSS selector warnings</div>
-                      <ul className="mt-1 list-disc space-y-1 pl-4">
+                      <ul className="mt-1 list-disc space-y-0.5 pl-4">
                         {adobeHealValidation.selectorWarnings.slice(0, 5).map((message) => (
                           <li key={message}>{message}</li>
                         ))}
@@ -6298,13 +6311,13 @@ export function AuditResults({
                     </div>
                   ) : null}
                   {adobeHealValidation?.checks?.length ? (
-                    <div className="mt-4 rounded-md border bg-background px-4 py-3">
-                      <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-foreground">
+                    <div className="mt-2 rounded-md border bg-background px-3 py-2">
+                      <div className="mb-1 text-xs font-semibold uppercase tracking-wide text-foreground">
                         Site prerequisite checks
                       </div>
-                      <ul className="space-y-2 text-sm text-muted-foreground">
+                      <ul className="space-y-0.5 text-sm text-muted-foreground">
                         {adobeHealValidation.checks.map((check) => (
-                          <li key={check.id} className="flex items-start gap-2">
+                          <li key={check.id} className="flex items-center gap-2">
                             <span
                               className={
                                 check.passed ? "text-emerald-600" : "text-red-600"
@@ -6312,7 +6325,10 @@ export function AuditResults({
                             >
                               {check.passed ? "✓" : "✗"}
                             </span>
-                            <span>
+                            <span
+                              className="min-w-0 truncate"
+                              title={check.passed ? undefined : check.message}
+                            >
                               <span className="font-medium text-foreground">
                                 {check.label}:{" "}
                               </span>
@@ -6323,11 +6339,28 @@ export function AuditResults({
                       </ul>
                     </div>
                   ) : null}
-                  {(deployPlatform === "adobe_launch" || deployPlatform === "aep_websdk") && (
-                    <div className="mt-4 rounded-md border bg-background px-4 py-3">
+                  <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2 sm:[&>*:only-child]:col-span-2">
+                    {(() => {
+                      const bullets = getHealExplanationBullets(pendingHeal?.issueTypes ?? [])
+                      if (!bullets.length) return null
+                      return (
+                        <div className="rounded-md border bg-background px-3 py-2">
+                          <div className="mb-1 text-xs font-semibold uppercase tracking-wide text-foreground">
+                            What we will fix
+                          </div>
+                          <ul className="list-disc space-y-0.5 pl-5 text-sm text-muted-foreground">
+                            {bullets.map((b, idx) => (
+                              <li key={`${idx}-${b.slice(0, 24)}`}>{b}</li>
+                            ))}
+                          </ul>
+                        </div>
+                      )
+                    })()}
+                    {(deployPlatform === "adobe_launch" || deployPlatform === "aep_websdk") ? (
+                    <div className="rounded-md border bg-background px-3 py-2">
                       <label
                         htmlFor="heal-publish-environment"
-                        className="mb-2 block text-xs font-semibold uppercase tracking-wide text-foreground"
+                        className="mb-1 block text-xs font-semibold uppercase tracking-wide text-foreground"
                       >
                         Publish library to
                       </label>
@@ -6347,13 +6380,13 @@ export function AuditResults({
                           </option>
                         ))}
                       </select>
-                      <p className="mt-2 text-xs text-muted-foreground">
+                      <p className="mt-1 text-xs text-muted-foreground">
                         {healPublishEnvironmentHint(healPublishEnvironment)}
                       </p>
                     </div>
-                  )}
-                  {deployPlatform === "gtm" && (
-                    <div className="mt-4 rounded-md border bg-background px-4 py-3">
+                    ) : null}
+                    {deployPlatform === "gtm" ? (
+                    <div className="rounded-md border bg-background px-3 py-2">
                       <div className="mb-1 text-xs font-semibold uppercase tracking-wide text-foreground">
                         Publish container
                       </div>
@@ -6362,9 +6395,10 @@ export function AuditResults({
                         account, container, and workspace from Configuration → App Integrations.
                       </p>
                     </div>
-                  )}
+                    ) : null}
+                  </div>
                   {healDeployError ? (
-                    <div className="mt-3 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+                    <div className="mt-2 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
                       <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
                         <span>{healDeployError}</span>
                         {isIntegrationTokenExpiredErrorMessage(healDeployError) ? (
@@ -6381,42 +6415,27 @@ export function AuditResults({
                       </div>
                     </div>
                   ) : null}
-                  {(() => {
-                    const bullets = getHealExplanationBullets(pendingHeal?.issueTypes ?? [])
-                    if (!bullets.length) return null
-                    return (
-                      <div className="mt-4 rounded-md border bg-background px-4 py-3">
-                        <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-foreground">
-                          What we will fix
-                        </div>
-                        <ul className="list-disc pl-5 text-sm text-muted-foreground space-y-1">
-                          {bullets.map((b, idx) => (
-                            <li key={`${idx}-${b.slice(0, 24)}`}>{b}</li>
-                          ))}
-                        </ul>
-                      </div>
-                    )
-                  })()}
                   {showHealTechnicalFix && healTechnicalFixSnippets.length > 0 && (
-                    <div className="mt-4 rounded-md border border-slate-700 bg-slate-950 px-4 py-3">
-                      <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-300">
+                    <div className="mt-2 rounded-md border border-slate-700 bg-slate-950 px-3 py-2">
+                      <div className="mb-1 text-xs font-semibold uppercase tracking-wide text-slate-300">
                         Technical fix (from Define Goals)
                       </div>
-                      {healTechnicalFixSnippets.map((snippet, idx) => (
-                        <pre
-                          key={`heal-fix-${idx}`}
-                          className="mt-2 overflow-x-auto whitespace-pre-wrap font-mono text-[0.65rem] leading-relaxed text-emerald-200"
-                        >
-                          {snippet}
-                        </pre>
-                      ))}
+                      <div className="mt-1 line-clamp-5 font-mono text-[0.65rem] leading-relaxed text-emerald-200">
+                        {healTechnicalFixSnippets.map((snippet, idx) => (
+                          <pre
+                            key={`heal-fix-${idx}`}
+                            className="whitespace-pre-wrap"
+                          >
+                            {snippet}
+                          </pre>
+                        ))}
+                      </div>
                     </div>
                   )}
-                </div>
               </div>
             </AlertDialogDescription>
           </AlertDialogHeader>
-          <AlertDialogFooter className="flex flex-col-reverse gap-3 sm:flex-row sm:items-center sm:justify-between sm:space-x-0">
+          <AlertDialogFooter className="flex flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-between sm:space-x-0">
             <Button
               type="button"
               variant="outline"

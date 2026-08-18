@@ -51,6 +51,7 @@ import {
 import { buildAuditResultsPageUrl } from "@/lib/audit-multi-platform"
 import type { AuditType } from "@/lib/audit-api"
 import { buildAuditDashboardRows } from "@/lib/audit-dashboard-rows"
+import { extractDomain } from "@/lib/dashboard-ui"
 import { isRunningDbStatus, isTerminalDashboardStatus } from "@/lib/audit-project-status"
 import { isTerminalAuditOverallStatus } from "@/lib/audit-in-progress-polling"
 import {
@@ -75,6 +76,9 @@ interface AuditProjectItem {
   latest_audit_session_id?: string
   project_dev_url?: string
   project_qa_url?: string
+  project_domain_url?: string
+  website_url?: string
+  url_count?: number | null
   [key: string]: unknown
 }
 
@@ -171,6 +175,7 @@ function resolveDashboardSort(
 
 type DashboardSortColumn =
   | "website"
+  | "urlCount"
   | "detected"
   | "selected"
   | "scan"
@@ -541,6 +546,10 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
     if (column === "website") {
       return asString(project.title ? project.title : project.project_name ?? "")
     }
+    if (column === "urlCount") {
+      const count = Number(project.url_count)
+      return Number.isFinite(count) && count >= 0 ? count : -1
+    }
     if (column === "detected") {
       return resolveDetectedToolsBaseLabel(
         project,
@@ -606,24 +615,38 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
   const renderSortableHead = (
     label: string,
     column: DashboardSortColumn,
-    className?: string
+    align: "left" | "center" = "left"
   ) => {
     const active = sortColumn === column
+    const centered = align === "center"
     return (
-      <th className={cn(auditTableHeadClass, className)}>
+      <th className={centered ? auditTableUrlCountHeadClass : auditTableHeadClass}>
         <button
           type="button"
-          className="inline-flex items-center gap-1 whitespace-nowrap text-left text-[14px] font-bold text-black"
+          className={cn(
+            "gap-1 whitespace-nowrap text-[14px] font-bold text-black",
+            centered
+              ? "flex w-full items-center justify-center"
+              : "inline-flex items-center text-left"
+          )}
           onClick={() => toggleColumnSort(column)}
           title={`Sort by ${label}`}
         >
           <span>{label}</span>
-          {!active && <ArrowUpDown className="ml-1 h-3.5 w-3.5 shrink-0 text-gray-400" />}
+          {!active && (
+            <ArrowUpDown
+              className={cn("h-3.5 w-3.5 shrink-0 text-gray-400", !centered && "ml-1")}
+            />
+          )}
           {active && sortDirection === "asc" && (
-            <ArrowUp className="ml-1 h-3.5 w-3.5 shrink-0 text-black" />
+            <ArrowUp
+              className={cn("h-3.5 w-3.5 shrink-0 text-black", !centered && "ml-1")}
+            />
           )}
           {active && sortDirection === "desc" && (
-            <ArrowDown className="ml-1 h-3.5 w-3.5 shrink-0 text-black" />
+            <ArrowDown
+              className={cn("h-3.5 w-3.5 shrink-0 text-black", !centered && "ml-1")}
+            />
           )}
         </button>
       </th>
@@ -655,10 +678,16 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
   const tableLoading = isLoading || isTableLoading
 
   /** Shared cell chrome for the audit projects table. Long values wrap; headers stay on one line. */
-  const auditTableHeadClass =
-    "whitespace-nowrap border-b border-[#E5E7EB] px-3 py-3.5 text-left align-middle text-[14px] font-bold leading-snug text-black"
+  const auditTableHeadBaseClass =
+    "whitespace-nowrap border-b border-[#E5E7EB] px-3 py-3.5 align-middle text-[14px] font-bold leading-snug text-black"
+  const auditTableHeadClass = cn(auditTableHeadBaseClass, "text-left")
+  const auditTableUrlCountHeadClass = cn(auditTableHeadBaseClass, "text-center")
   const auditTableCellClass =
     "break-words border-b border-[#E5E7EB] px-3 py-3.5 align-middle text-[14px] leading-snug"
+  const auditTableUrlCountCellClass = cn(
+    auditTableCellClass,
+    "whitespace-nowrap text-center tabular-nums text-[#5F6368]"
+  )
 
   // Helper: check if a given project is currently in progress
   const isProjectInProgress = (project: any): boolean =>
@@ -1085,6 +1114,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
             </span>
           </div>
         </td>
+        <td className={auditTableUrlCountCellClass}>—</td>
         <td className={auditTableCellClass} title={detectedTools}>
           {detectedTools}
         </td>
@@ -1257,6 +1287,12 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
     const showCancel =
       projectStatus === "In Progress" || isRunningDbStatus(project.latest_status)
     const websiteName = project.title ?? project.project_name ?? ""
+    const websiteUrl = asString(project.website_url ?? project.project_domain_url)
+    const websiteHost = websiteUrl ? extractDomain(websiteUrl) : ""
+    const urlCount =
+      typeof project.url_count === "number" && Number.isFinite(project.url_count)
+        ? project.url_count
+        : null
     const detectedTools = getDetectedToolsLabel(project)
     const selectedTool = getSelectedToolLabel(project)
     const scanTypeLabel = project.latest_scan_type_label ?? "—"
@@ -1266,8 +1302,20 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
         key={project.audit_row_id ?? `${project.id ?? "project"}-${project.latest_audit_session_id || project.created_date || project.title}`}
         className={cn("group transition-colors hover:bg-[#F3F4F6]", zebraBg)}
       >
-        <td className={cn(auditTableCellClass, "font-medium text-[#202124]")} title={websiteName}>
-          {websiteName}
+        <td className={cn(auditTableCellClass, "font-medium text-[#202124]")}>
+          <div className="min-w-0">
+            <div className="truncate" title={websiteName}>
+              {websiteName}
+            </div>
+            {websiteHost ? (
+              <div className="truncate text-xs font-normal text-[#5F6368]" title={websiteUrl}>
+                {websiteHost}
+              </div>
+            ) : null}
+          </div>
+        </td>
+        <td className={auditTableUrlCountCellClass}>
+          {urlCount == null ? "—" : urlCount}
         </td>
         <td className={cn(auditTableCellClass, "text-[#5F6368]")} title={detectedTools}>
           {detectedTools}
@@ -1301,9 +1349,14 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
 
   return (
     <div className="max-w-full flex-1 space-y-6 bg-white p-4 pt-6 md:p-8">
-      <h2 className="text-xl font-bold tracking-tight text-[#202124] md:text-2xl">
-        Sites & findings
-      </h2>
+      <div>
+        <h2 className="text-xl font-bold tracking-tight text-[#202124] md:text-2xl">
+          Sites & findings
+        </h2>
+        <p className="mt-2 max-w-[660px] text-[14.5px] text-[#6C757D]">
+          Review audited sites, scan status, and findings that still need action.
+        </p>
+      </div>
 
       {/* Summary Stats */}
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-4">
@@ -1677,21 +1730,23 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
           </div>
         </div>
         <div className="relative z-0 w-full overflow-hidden rounded-lg border border-[#E5E7EB] bg-white">
-          <table className="w-full table-fixed border-collapse">
+          <table className="audit-dashboard-table w-full table-fixed border-collapse [&_td:nth-child(2)]:text-center [&_th:nth-child(2)]:text-center [&_th:nth-child(2)_button]:flex [&_th:nth-child(2)_button]:w-full [&_th:nth-child(2)_button]:justify-center">
             <colgroup>
-              <col className="w-[15%]" />
-              <col className="w-[16%]" />
-              <col className="w-[13%]" />
+              <col className="w-[14%]" />
+              <col className="w-[9%]" />
+              <col className="w-[14%]" />
+              <col className="w-[12%]" />
+              <col className="w-[8%]" />
               <col className="w-[9%]" />
               <col className="w-[10%]" />
-              <col className="w-[11%]" />
-              <col className="w-[11%]" />
+              <col className="w-[10%]" />
               <col className="w-[6%]" />
-              <col className="w-[9%]" />
+              <col className="w-[8%]" />
             </colgroup>
             <thead>
               <tr className="bg-[#F3F4F6]">
                 {renderSortableHead("Website Name", "website")}
+                {renderSortableHead("URL Count", "urlCount", "center")}
                 {renderSortableHead("Detected Tools", "detected")}
                 {renderSortableHead("Selected Tool", "selected")}
                 {renderSortableHead("Scan Type", "scan")}
@@ -1757,7 +1812,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
                   return (
                     <tr className="bg-white">
                       <td
-                        colSpan={9}
+                        colSpan={10}
                         className="border-b border-[#E5E7EB] py-8 text-center align-middle text-muted-foreground"
                       >
                         Loading projects...
@@ -1769,7 +1824,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
                   return (
                     <tr className="bg-white">
                       <td
-                        colSpan={9}
+                        colSpan={10}
                         className="border-b border-[#E5E7EB] py-8 text-center align-middle"
                       >
                         <div className="flex flex-col items-center gap-2">

@@ -7,7 +7,6 @@ import {
   Check,
   ChevronDown,
   LayoutDashboard,
-  Loader2,
 } from "lucide-react"
 
 import { fetchOpsDashboard } from "@/lib/api/ops-dashboard-api"
@@ -24,6 +23,7 @@ import {
   type OpsJobGroup,
 } from "@/lib/ops-dashboard"
 import { canRunAudit, getStoredUserRole } from "@/lib/user-roles"
+import { WorkspaceLoader } from "@/components/workspace-loader"
 
 const WINDOW_OPTIONS = [
   { days: 7, label: "Last 7 days" },
@@ -68,7 +68,20 @@ export function OpsDashboard() {
   const [expanded, setExpanded] = useState(false)
   const [payload, setPayload] = useState<OpsDashboardPayload | null>(null)
   const [loading, setLoading] = useState(true)
+  const [loadingPct, setLoadingPct] = useState(0)
   const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (!loading || payload) return
+    setLoadingPct(0)
+    const timer = window.setInterval(() => {
+      setLoadingPct((current) => {
+        if (current >= 92) return current
+        return Math.min(92, current + 4 + Math.round(Math.random() * 6))
+      })
+    }, 350)
+    return () => window.clearInterval(timer)
+  }, [loading, payload])
 
   useEffect(() => {
     let cancelled = false
@@ -204,10 +217,12 @@ export function OpsDashboard() {
         ) : null}
 
         {loading && !payload ? (
-          <div className="flex items-center gap-2 py-16 text-sm text-[#6C757D]">
-            <Loader2 className="h-4 w-4 animate-spin" />
-            Loading assurance snapshot…
-          </div>
+          <WorkspaceLoader
+            pct={loadingPct}
+            title="Loading dashboard"
+            subtitle="Pulling health, jobs, and recent scans."
+            ariaLabel="Loading dashboard"
+          />
         ) : (
           <>
             <div className="mb-3.5 grid grid-cols-1 gap-3.5 sm:grid-cols-2 xl:grid-cols-5">

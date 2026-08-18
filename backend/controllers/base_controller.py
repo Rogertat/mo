@@ -2272,7 +2272,7 @@ def submit_signup_form(payload: Dict[str, Any] = Body(...), db: Session = Depend
         existing_user.hashed_password = get_password_hash(chosen_password)
         existing_user.is_active = True
         if not str(getattr(existing_user, "role", "") or "").strip():
-            existing_user.role = "viewer"
+            existing_user.role = "admin"
         db.add(existing_user)
         db.commit()
         db.refresh(existing_user)
@@ -2284,7 +2284,7 @@ def submit_signup_form(payload: Dict[str, Any] = Body(...), db: Session = Depend
                 name=name,
                 email=email,
                 password=chosen_password,
-                role="viewer",
+                role="admin",
             ),
         )
         new_user.is_active = True

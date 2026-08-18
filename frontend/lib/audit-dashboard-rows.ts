@@ -30,6 +30,10 @@ type DashboardRow = Record<string, unknown> & {
   latest_schedule_id?: number | string | null
   latest_enqueue_trigger?: string | null
   latest_execution_source?: string | null
+  /** Domain / start URL shown under Website Name. */
+  website_url?: string
+  /** Total pages audited for the latest run (null when not yet audited). */
+  url_count?: number | null
 }
 
 type AuditProvenance = {
@@ -98,6 +102,79 @@ export function formatAuditScanTypeLabel(
     )
   )
   return labels.length > 0 ? labels.join(", ") : "—"
+}
+
+function asNonNegativeInt(value: unknown): number | null {
+  if (typeof value === "number" && Number.isFinite(value) && value >= 0) {
+    return Math.floor(value)
+  }
+  if (typeof value === "string" && value.trim()) {
+    const parsed = Number(value)
+    if (Number.isFinite(parsed) && parsed >= 0) return Math.floor(parsed)
+  }
+  return null
+}
+
+function objectRecord(value: unknown): Record<string, unknown> {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {}
+}
+
+function listLength(value: unknown): number | null {
+  return Array.isArray(value) && value.length > 0 ? value.length : null
+}
+
+/** Primary website URL for a dashboard row (project domain, then audit URL). */
+export function resolveDashboardWebsiteUrl(
+  project: AuditDashboardProject,
+  audit?: AnalyticsPresenceAudit | null
+): string {
+  return firstString(project.project_domain_url, project.url, audit?.url)
+}
+
+/**
+ * Total pages audited for a Website Audit Results row.
+ * Prefers persisted audited/declared counts, then requested URL list length.
+ */
+export function resolveAuditUrlCount(
+  audit: AnalyticsPresenceAudit | null | undefined
+): number | null {
+  if (!audit) return null
+  const technical = objectRecord(audit.technical_details)
+  const evidence = objectRecord(audit.evidence_summary)
+  const coverage = {
+    ...objectRecord(evidence.coverage_summary),
+    ...objectRecord(technical.coverage_summary),
+  }
+  const candidates = [
+    evidence.audited_url_count,
+    evidence.total_pages_scanned,
+    evidence.total_urls,
+    evidence.requested_pages,
+    technical.audited_url_count,
+    coverage.urls_declared,
+    coverage.urls_checked,
+    listLength(technical.requested_urls),
+    technical.requested_url_count,
+    technical.url_count,
+    listLength(technical.successful_urls),
+  ]
+  for (const candidate of candidates) {
+    const count = asNonNegativeInt(candidate)
+    if (count != null && count > 0) return count
+  }
+  return asString(audit.url) ? 1 : null
+}
+
+function resolveGroupUrlCount(audits: DashboardAudit[]): number | null {
+  let max: number | null = null
+  for (const audit of audits) {
+    const count = resolveAuditUrlCount(audit)
+    if (count == null) continue
+    if (max == null || count > max) max = count
+  }
+  return max
 }
 
 export type BuildAuditDashboardRowsOptions = {
@@ -237,6 +314,8 @@ function buildSingleAuditRow(
     audit_run_created_at: runCreatedAt,
     audit_id: audit.id,
     audit_row_id: `project-${project.id}-audit-${audit.audit_session_id ?? audit.id ?? index}`,
+    website_url: resolveDashboardWebsiteUrl(project, audit),
+    url_count: resolveAuditUrlCount(audit),
   }
 }
 
@@ -307,6 +386,8 @@ function buildGroupedAuditRow(
     audit_run_created_at: runCreatedAt,
     audit_id: primary.id,
     audit_row_id: `project-${project.id}-group-${groupId}`,
+    website_url: resolveDashboardWebsiteUrl(project, primary),
+    url_count: resolveGroupUrlCount(sortedAudits),
   }
 }
 
@@ -383,6 +464,8 @@ function buildRowsForProject(
         audit_row_id: `project-${project.id}-no-audit`,
         audit_run_created_at: project.created_date ?? null,
         is_multi_platform: false,
+        website_url: resolveDashboardWebsiteUrl(project),
+        url_count: null,
       },
     ]
   }

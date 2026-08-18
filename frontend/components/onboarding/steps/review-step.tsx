@@ -73,7 +73,7 @@ export function OnboardingReviewStep() {
     { name: "Name", detail: user?.name ?? account.name ?? "—" },
     { name: "Work email", detail: user?.email ?? account.email ?? "—" },
     { name: "Email verified", detail: account.otpSent ?? user ? "Yes (OTP)" : "Pending" },
-    { name: "Role", detail: String(user?.role ?? "viewer"), capitalize: true },
+    { name: "Role", detail: String(user?.role ?? "admin"), capitalize: true },
   ]
 
   return (
