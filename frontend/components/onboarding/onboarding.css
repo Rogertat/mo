@@ -1,0 +1,143 @@
+.onboarding-mo {
+  font-family: var(--font-sans);
+  color: var(--text-heading);
+  background: var(--page-bg);
+}
+
+.onboarding-mo a {
+  color: var(--primary);
+  text-decoration: none;
+}
+
+.onboarding-mo a:hover {
+  color: var(--primary-600);
+  text-decoration: underline;
+}
+
+.onboarding-mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+@keyframes onboarding-head-glow {
+  0%,
+  100% {
+    opacity: 0.35;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.9;
+    transform: scale(1.55);
+  }
+}
+
+@keyframes onboarding-rise-in {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.onboarding-head-glow {
+  animation: onboarding-head-glow 2.4s ease-in-out infinite;
+}
+
+.onboarding-rise-in {
+  animation: onboarding-rise-in 0.35s ease both;
+}
+
+@keyframes onboarding-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes onboarding-spin-rev {
+  to {
+    transform: rotate(-360deg);
+  }
+}
+
+@keyframes onboarding-dash-loop {
+  0% {
+    stroke-dashoffset: 420;
+  }
+  100% {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes onboarding-pop-in {
+  0% {
+    transform: scale(0.55);
+    opacity: 0;
+  }
+  62% {
+    transform: scale(1.08);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes onboarding-draw-check {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes onboarding-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes onboarding-sweep {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(320%);
+  }
+}
+
+.onboarding-overlay {
+  animation: onboarding-fade-in 0.3s ease both;
+}
+
+.onboarding-spin {
+  animation: onboarding-spin 3.2s linear infinite;
+}
+
+.onboarding-spin-fast {
+  animation: onboarding-spin 0.95s linear infinite;
+}
+
+.onboarding-spin-rev {
+  animation: onboarding-spin-rev 5.5s linear infinite;
+}
+
+.onboarding-dash-loop {
+  animation: onboarding-dash-loop 1.9s linear infinite;
+}
+
+.onboarding-pop-in {
+  animation: onboarding-pop-in 0.55s cubic-bezier(0.34, 1.56, 0.64, 1) both;
+}
+
+.onboarding-draw-check {
+  stroke-dasharray: 24;
+  stroke-dashoffset: 24;
+  animation: onboarding-draw-check 0.45s 0.28s ease forwards;
+}
+
+.onboarding-sweep {
+  animation: onboarding-sweep 1.8s ease-in-out infinite;
+}

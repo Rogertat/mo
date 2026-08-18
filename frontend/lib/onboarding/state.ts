@@ -88,6 +88,6 @@ export function saveSelectedIntegrationIds(ids: string[]): void {
 
 export function parseStepFromSearch(search: string, fallback: OnboardingStepId = 1): OnboardingStepId {
   const value = Number(new URLSearchParams(search).get("step"))
-  if (value >= 1 && value <= 4) return value as OnboardingStepId
+  if (value >= 1 && value <= 3) return value as OnboardingStepId
   return fallback
 }
