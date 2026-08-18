@@ -220,17 +220,11 @@ export function AuditDepthDialog({
   )
 
   const detectedToolIds = useMemo(() => {
-    const detected = resolveAuditWizardDetectedToolIds({
-      allowedAuditTypes: resolvedAllowedAuditTypes,
+    return resolveAuditWizardDetectedToolIds({
       detectedToolsRaw,
       projectAnalyticsTool,
     })
-    return detected
-  }, [
-    resolvedAllowedAuditTypes,
-    detectedToolsRaw,
-    projectAnalyticsTool,
-  ])
+  }, [detectedToolsRaw, projectAnalyticsTool])
 
   const auditTypes = useMemo(
     () =>
@@ -340,7 +334,6 @@ export function AuditDepthDialog({
         ? defaultAuditType
         : resolvedAllowedAuditTypes[0] ?? "adobe_launch"
     const baseDetected = resolveAuditWizardDetectedToolIds({
-      allowedAuditTypes: resolvedAllowedAuditTypes,
       detectedToolsRaw,
       projectAnalyticsTool,
     })
@@ -366,6 +359,33 @@ export function AuditDepthDialog({
     detectedToolsRaw,
     projectAnalyticsTool,
   ])
+
+  // Quick-scan detection can land one render after the wizard opens; sync the
+  // default multi-tool selection without clobbering manual picks.
+  useEffect(() => {
+    if (!open || !preselectDetectedTools || !detectedToolsRaw?.trim()) return
+    setSelectedToolIds((prev) => {
+      const detected = resolveAuditWizardDetectedToolIds({
+        detectedToolsRaw,
+        projectAnalyticsTool,
+      })
+      const defaultSelection = normalizeWizardToolIds(
+        defaultToolSelectionFromDetected(detected)
+      )
+      if (defaultSelection.length === 0) return prev
+
+      const normalizedPrev = normalizeWizardToolIds(prev)
+      if (normalizedPrev.length === 0) return defaultSelection
+
+      // Expand auto-preselect when more platforms arrive after a partial first pass.
+      const prevIsSubsetOfDefault =
+        normalizedPrev.length < defaultSelection.length &&
+        normalizedPrev.every((id) => defaultSelection.includes(id))
+      if (prevIsSubsetOfDefault) return defaultSelection
+
+      return prev
+    })
+  }, [open, preselectDetectedTools, detectedToolsRaw, projectAnalyticsTool])
 
   useEffect(() => {
     if (step > totalSteps) {

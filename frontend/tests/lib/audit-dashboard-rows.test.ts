@@ -1,5 +1,9 @@
 import type { AuditDashboardProject } from "@/lib/audit-api"
-import { buildAuditDashboardRows } from "@/lib/audit-dashboard-rows"
+import {
+  buildAuditDashboardRows,
+  canDeleteDashboardRow,
+  collectDashboardRowAuditIds,
+} from "@/lib/audit-dashboard-rows"
 
 jest.mock("@/lib/audit-project-status", () => {
   const getCleanStatus = (dbStatus: string): string => {
@@ -526,5 +530,31 @@ describe("buildAuditDashboardRows", () => {
 
     expect(rows[0].website_url).toBe("https://xerabank.xera")
     expect(rows[0].url_count).toBeNull()
+  })
+})
+
+describe("collectDashboardRowAuditIds", () => {
+  it("returns a single audit id from audit_id", () => {
+    expect(collectDashboardRowAuditIds({ audit_id: 42 })).toEqual([42])
+  })
+
+  it("returns grouped audit ids for multi-platform rows", () => {
+    expect(
+      collectDashboardRowAuditIds({
+        audit_id: 101,
+        is_multi_platform: true,
+        group_audit_session_ids: ["sess-launch", "sess-gtm"],
+        audits: [
+          { id: 101, audit_session_id: "sess-launch" },
+          { id: 102, audit_session_id: "sess-gtm" },
+        ],
+      })
+    ).toEqual([101, 102])
+  })
+
+  it("blocks delete for yet-to-start rows", () => {
+    expect(canDeleteDashboardRow({ audit_id: 42 }, "Yet to start")).toBe(false)
+    expect(canDeleteDashboardRow({ audit_id: 42 }, "Completed")).toBe(true)
+    expect(canDeleteDashboardRow({ audit_id: 42 }, "In Progress")).toBe(false)
   })
 })

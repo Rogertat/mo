@@ -5,7 +5,7 @@ import { useNavigate } from "react-router-dom"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Input } from "@/components/ui/input"
-import { AlertTriangle, RefreshCw, FileDown, Search, CheckCircle, Clock, XCircle, ArrowUpDown, ArrowUp, ArrowDown, X, Eye, Filter, ChevronUp, ChevronDown, RotateCcw, Play, CircleHelp } from "lucide-react"
+import { AlertTriangle, RefreshCw, FileDown, Search, CheckCircle, Clock, XCircle, ArrowUpDown, ArrowUp, ArrowDown, X, Eye, Filter, ChevronUp, ChevronDown, RotateCcw, Play, CircleHelp, Trash2 } from "lucide-react"
 import { useRegionalTime } from "@/context/regional-time-context"
 import {
   DropdownMenu,
@@ -50,7 +50,12 @@ import {
 } from "@/lib/audit-reaudit-dialog-types"
 import { buildAuditResultsPageUrl } from "@/lib/audit-multi-platform"
 import type { AuditType } from "@/lib/audit-api"
-import { buildAuditDashboardRows } from "@/lib/audit-dashboard-rows"
+import {
+  buildAuditDashboardRows,
+  canDeleteDashboardRow,
+  collectDashboardRowAuditIds,
+  type AuditDashboardTableRow,
+} from "@/lib/audit-dashboard-rows"
 import { extractDomain } from "@/lib/dashboard-ui"
 import { isRunningDbStatus, isTerminalDashboardStatus } from "@/lib/audit-project-status"
 import { isTerminalAuditOverallStatus } from "@/lib/audit-in-progress-polling"
@@ -67,11 +72,10 @@ import { canRunAudit, getStoredUserRole } from "@/lib/user-roles"
 import { asString, firstString } from "@/lib/as-string"
 
 /** Project list item shape used by audit dashboard (includes latest_status, latest_health_score from API). */
-interface AuditProjectItem {
+type AuditProjectItem = AuditDashboardTableRow & {
   id: number
   title?: string
   project_name?: string
-  latest_status?: string
   latest_health_score?: number
   latest_audit_session_id?: string
   project_dev_url?: string
@@ -317,6 +321,9 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
   const [cancellingAudit, setCancellingAudit] = useState<string | null>(null)
   const [showCancelDialog, setShowCancelDialog] = useState<boolean>(false)
   const [projectToCancel, setProjectToCancel] = useState<AuditProjectItem | null>(null)
+  const [showDeleteDialog, setShowDeleteDialog] = useState<boolean>(false)
+  const [projectToDelete, setProjectToDelete] = useState<AuditProjectItem | null>(null)
+  const [deletingScanKey, setDeletingScanKey] = useState<string | null>(null)
   const [showDevTestUrlsDialog, setShowDevTestUrlsDialog] = useState<boolean>(false)
   const [projectForUrls, setProjectForUrls] = useState<AuditProjectItem | null>(null)
   const [expandedProjects] = useState<Set<number>>(new Set())
@@ -464,7 +471,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
           AuditApiService.getAuditDashboard({
             // One row per project (matches buildAuditDashboardRows latestOnly).
             // Backend loads LIMIT 1 audits for filter/summary, then full page audits only.
-            per_project_limit: 1,
+            per_project_limit: 30,
             page: currentPage,
             page_size: pageSize,
             q: debouncedSearch ?? undefined,
@@ -482,7 +489,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
       // The backend already returns one project per table row when paginated.
       // Use latestOnly:true so buildAuditDashboardRows picks the attached audit.
       const rows = buildAuditDashboardRows(list, normalizeAuditType, persistedAuditTypeBySession, {
-        latestOnly: true,
+        latestOnly: false,
       })
       setTableRows(rows as AuditProjectItem[])
       const serverCount = Number(dashboard?.total_records ?? dashboard?.count ?? rows.length)
@@ -936,6 +943,74 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
     }
   }
 
+  const handleDeleteScanClick = (project: AuditProjectItem, e: React.MouseEvent) => {
+    e.stopPropagation()
+    setProjectToDelete(project)
+    setShowDeleteDialog(true)
+  }
+
+  const handleDeleteDialogClose = () => {
+    setShowDeleteDialog(false)
+    setProjectToDelete(null)
+  }
+
+  const handleDeleteScanConfirm = async () => {
+    if (!projectToDelete) {
+      setShowDeleteDialog(false)
+      return
+    }
+
+    const project = projectToDelete
+    const auditIds = collectDashboardRowAuditIds(project)
+    if (auditIds.length === 0) {
+      toast({
+        title: "Cannot delete scan",
+        description: "No audit record was found for this row.",
+        variant: "destructive",
+      })
+      handleDeleteDialogClose()
+      return
+    }
+
+    const deleteKey = asString(project.audit_row_id ?? project.id)
+    setShowDeleteDialog(false)
+
+    try {
+      setDeletingScanKey(deleteKey)
+      const results = await Promise.allSettled(
+        auditIds.map((auditId) => AuditApiService.deleteAudit(auditId))
+      )
+      const failed = results.filter((result) => result.status === "rejected")
+      if (failed.length === results.length) {
+        const first = failed[0]
+        const reason = first && first.status === "rejected" ? first.reason : undefined
+        toast({
+          title: "Failed to delete scan",
+          description: reason instanceof Error ? reason.message : "Please try again.",
+          variant: "destructive",
+        })
+        return
+      }
+      toast({
+        title: "Scan deleted",
+        description:
+          auditIds.length > 1
+            ? `Removed ${auditIds.length} platform audits from this run.`
+            : "The audit report has been removed.",
+      })
+      refreshDashboard()
+    } catch (error: unknown) {
+      toast({
+        title: "Failed to delete scan",
+        description: error instanceof Error ? error.message : "Please try again.",
+        variant: "destructive",
+      })
+    } finally {
+      setDeletingScanKey(null)
+      setProjectToDelete(null)
+    }
+  }
+
   const handleDownloadProjectReport = async (project: any, format: 'csv' | 'xlsx' | 'pdf' = 'csv') => {
     try {
       // Get project audits
@@ -1165,6 +1240,31 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
   }
 
   // Helper function to render project row action buttons
+  const renderDeleteScanButton = (project: AuditProjectItem, status: string): React.ReactElement | null => {
+    if (!canDeleteDashboardRow(project, status)) return null
+
+    const deleteKey = asString(project.audit_row_id ?? project.id)
+    const isDeleting = deletingScanKey === deleteKey
+
+    return (
+      <button
+        type="button"
+        className={cn(
+          "inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[#E5E7EB] bg-white text-[#6B7280] transition-colors hover:border-[#DC3545]/30 hover:bg-[#FEECEC] hover:text-[#DC3545] disabled:cursor-not-allowed disabled:opacity-50"
+        )}
+        title="Delete scan"
+        disabled={isDeleting}
+        onClick={(e) => handleDeleteScanClick(project, e)}
+      >
+        {isDeleting ? (
+          <RefreshCw className="h-3.5 w-3.5 animate-spin" strokeWidth={2.25} />
+        ) : (
+          <Trash2 className="h-3.5 w-3.5" strokeWidth={2} />
+        )}
+      </button>
+    )
+  }
+
   const renderProjectRowActions = (project: any, options: {
     noAnalytics: boolean
     auditDisabled: boolean
@@ -1217,7 +1317,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
 
     if (status === "Failed") {
       return (
-        <div className="mx-auto inline-flex items-center justify-center">
+        <div className="mx-auto inline-flex items-center justify-center gap-1.5">
           <button
             type="button"
             className={cn(circleBtn, "bg-[#DC3545] text-white hover:bg-[#C82333]")}
@@ -1227,13 +1327,14 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
           >
             <RefreshCw className="h-3.5 w-3.5" strokeWidth={2.25} />
           </button>
+          {renderDeleteScanButton(project, status)}
         </div>
       )
     }
 
     if (status === "Completed") {
       return (
-        <div className="mx-auto inline-flex items-center justify-center">
+        <div className="mx-auto inline-flex items-center justify-center gap-1.5">
           <button
             type="button"
             className={cn(circleBtn, "bg-[#198754] text-white hover:bg-[#157347]")}
@@ -1243,6 +1344,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
           >
             <Play className="h-3.5 w-3.5 fill-current" />
           </button>
+          {renderDeleteScanButton(project, status)}
         </div>
       )
     }
@@ -1250,7 +1352,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
     // Yet to start / Cancelled / other — muted play (matches Website Audit Results mock)
     if (status === "Cancelled" || status === "Yet to start") {
       return (
-        <div className="mx-auto inline-flex items-center justify-center">
+        <div className="mx-auto inline-flex items-center justify-center gap-1.5">
           <button
             type="button"
             className={cn(circleBtn, "bg-[#E5E7EB] text-[#9AA0A6] hover:bg-[#D1D5DB]")}
@@ -1260,12 +1362,13 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
           >
             <Play className="h-3.5 w-3.5 fill-current" />
           </button>
+          {status === "Cancelled" ? renderDeleteScanButton(project, status) : null}
         </div>
       )
     }
 
     return (
-      <div className="mx-auto inline-flex items-center justify-center">
+      <div className="mx-auto inline-flex items-center justify-center gap-1.5">
         <button
           type="button"
           className={cn(circleBtn, "bg-[#198754] text-white hover:bg-[#157347]")}
@@ -1275,6 +1378,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
         >
           <Play className="h-3.5 w-3.5 fill-current" />
         </button>
+        {renderDeleteScanButton(project, status)}
       </div>
     )
   }
@@ -1797,6 +1901,12 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
                             </span>
                             Not Started / Cancelled
                           </div>
+                          <div className="flex items-center gap-2 text-xs">
+                            <span className="inline-flex h-5 w-5 items-center justify-center rounded-full border border-[#E5E7EB] bg-white text-[#6B7280]">
+                              <Trash2 className="h-2.5 w-2.5" strokeWidth={2} />
+                            </span>
+                            Delete scan
+                          </div>
                         </TooltipContent>
                       </Tooltip>
                     </TooltipProvider>
@@ -1896,6 +2006,36 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
               className="bg-red-600 hover:bg-red-700"
             >
               Cancel Diagnosis
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog open={showDeleteDialog} onOpenChange={setShowDeleteDialog}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete scan</AlertDialogTitle>
+            <AlertDialogDescription>
+              {(() => {
+                const name =
+                  projectToDelete?.title ?? projectToDelete?.project_name ?? "this website"
+                const count = projectToDelete
+                  ? collectDashboardRowAuditIds(projectToDelete).length
+                  : 0
+                if (count > 1) {
+                  return `Remove this scan for ${name}? This deletes ${count} platform audit records and cannot be undone.`
+                }
+                return `Remove this scan for ${name}? The audit report will be permanently deleted.`
+              })()}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel onClick={handleDeleteDialogClose}>Keep scan</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={handleDeleteScanConfirm}
+              className="bg-red-600 hover:bg-red-700"
+            >
+              Delete scan
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

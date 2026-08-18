@@ -173,10 +173,10 @@ export function resolveAuditWizardDetectedToolIds(input: {
   if (inferred.includes("adobe_launch")) detected.add("adobe_analytics")
   if (inferred.includes("aep_websdk")) detected.add("aep_websdk")
 
-  // Availability is not detection evidence. Use allowedAuditTypes only as a
-  // filter so a tool being enabled in the wizard can never earn a "Detected"
-  // badge without an actual scan/project signal.
-  if (input.allowedAuditTypes?.length) {
+  // Availability is not detection evidence. Only filter inferred/project-tool
+  // signals — never hide platforms explicitly reported by a quick scan string.
+  const hasScanDetectionSignal = Boolean(input.detectedToolsRaw?.trim())
+  if (input.allowedAuditTypes?.length && !hasScanDetectionSignal) {
     const allowedIds = new Set<AuditWizardToolId>()
     if (input.allowedAuditTypes.includes("gtm")) allowedIds.add(GTM_GA4_WIZARD_TOOL_ID)
     if (input.allowedAuditTypes.includes("adobe_launch")) allowedIds.add("adobe_analytics")

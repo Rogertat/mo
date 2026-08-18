@@ -602,8 +602,8 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
           projectId={createdProject.id}
           defaultAuditType="adobe_launch"
           detectedToolsRaw={
-            scanResults
-              ? getDetectedTools(scanResults).tools.map((tool) => tool.label).join(", ")
+            scanResults && getDetectedTools(scanResults).count > 0
+              ? resolveDetectedToolsString(scanResults)
               : undefined
           }
           startStep={1}
