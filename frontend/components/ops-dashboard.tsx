@@ -220,8 +220,6 @@ export function OpsDashboard() {
           <WorkspaceLoader
             pct={loadingPct}
             title="Loading dashboard"
-            subtitle="Pulling health, jobs, and recent scans."
-            ariaLabel="Loading dashboard"
           />
         ) : (
           <>

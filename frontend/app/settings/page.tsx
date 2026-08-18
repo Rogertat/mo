@@ -116,22 +116,24 @@ function RoleCapabilityPicker({
   value,
   onChange,
   idPrefix,
+  compact = false,
 }: {
   value: UserRole
   onChange: (role: UserRole) => void
   idPrefix: string
+  compact?: boolean
 }) {
   const granted = new Set(ROLE_PERMISSIONS[value])
   return (
-    <div className="space-y-4">
-      <div className="space-y-2">
+    <div className={compact ? "space-y-3" : "space-y-4"}>
+      <div className={compact ? "space-y-1.5" : "space-y-2"}>
         <Label className="text-sm font-medium text-[#202124]">
           Role <span className="text-red-500">*</span>
         </Label>
         <RadioGroup
           value={value}
           onValueChange={(next) => onChange(next as UserRole)}
-          className="grid grid-cols-1 gap-3 sm:grid-cols-3"
+          className={cn("grid grid-cols-1 sm:grid-cols-3", compact ? "gap-2" : "gap-3")}
         >
           {ROLE_CARDS.map((role) => {
             const selected = value === role.value
@@ -140,7 +142,8 @@ function RoleCapabilityPicker({
                 key={role.value}
                 htmlFor={`${idPrefix}-${role.value}`}
                 className={cn(
-                  "flex cursor-pointer flex-col gap-2 rounded-lg border p-3.5 transition-colors",
+                  "flex cursor-pointer flex-col rounded-lg border transition-colors",
+                  compact ? "gap-1 p-2.5" : "gap-2 p-3.5",
                   selected
                     ? "border-[#198754] bg-[#E9F8EF]"
                     : "border-[#E5E7EB] bg-white hover:border-[#198754]/40",
@@ -148,23 +151,25 @@ function RoleCapabilityPicker({
               >
                 <div className="flex items-center gap-2">
                   <RadioGroupItem value={role.value} id={`${idPrefix}-${role.value}`} />
-                  <span className="text-sm font-semibold text-[#202124]">{role.title}</span>
+                  <span className={cn("font-semibold text-[#202124]", compact ? "text-[13px]" : "text-sm")}>
+                    {role.title}
+                  </span>
                 </div>
-                <p className="text-xs leading-relaxed text-[#5F6368]">{role.description}</p>
+                <p className="text-xs leading-snug text-[#5F6368]">{role.description}</p>
               </label>
             )
           })}
         </RadioGroup>
       </div>
 
-      <div className="rounded-lg border border-[#E5E7EB] bg-[#F9FAFB] p-4">
+      <div className={cn("rounded-lg border border-[#E5E7EB] bg-[#F9FAFB]", compact ? "p-3" : "p-4")}>
         <p className="text-sm font-semibold text-[#202124]">Permissions</p>
         <p className="mt-0.5 text-xs text-[#5F6368]">Included with this role</p>
-        <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+        <div className={cn("grid grid-cols-1 sm:grid-cols-2", compact ? "mt-2 gap-1.5" : "mt-3 gap-2.5")}>
           {PERMISSION_ITEMS.map((item) => (
             <label
               key={item.key}
-              className="flex cursor-default items-center gap-2.5 text-sm text-[#374151]"
+              className={cn("flex cursor-default items-center text-[#374151]", compact ? "gap-2 text-[13px]" : "gap-2.5 text-sm")}
             >
               <Checkbox
                 checked={granted.has(item.key)}
@@ -308,7 +313,7 @@ export default function SettingsPage() {
       name: (formData.get("name") as string)?.trim() ?? newUserName,
       email: (formData.get("email") as string)?.trim() ?? newUserEmail,
       role: newUserRole,
-      status: newUserStatus,
+      status: "active",
       features: [],
     }
     setIsAddingUser(true)
@@ -321,7 +326,6 @@ export default function SettingsPage() {
   const [newUserName, setNewUserName] = useState("")
   const [newUserEmail, setNewUserEmail] = useState("")
   const [newUserRole, setNewUserRole] = useState<UserRole>("viewer")
-  const [newUserStatus, setNewUserStatus] = useState<"active" | "inactive">("active") // New state for status
 
   const openEdit = (u: User) => {
     setEditingUser(u)
@@ -977,9 +981,9 @@ export default function SettingsPage() {
           </div>
 
           <Dialog open={createOpen} onOpenChange={setCreateOpen}>
-            <DialogContent className="max-h-[90vh] overflow-y-auto rounded-lg border-[#E5E7EB] p-6 sm:max-w-[720px]">
+            <DialogContent className="gap-3 rounded-lg border-[#E5E7EB] p-5 sm:max-w-[520px]">
               <DialogHeader className="space-y-1 text-left">
-                <DialogTitle className="text-xl font-bold tracking-tight text-[#202124]">
+                <DialogTitle className="text-lg font-bold tracking-tight text-[#202124]">
                   Create User
                 </DialogTitle>
                 <DialogDescription className="text-sm text-[#5F6368]">
@@ -1001,9 +1005,9 @@ export default function SettingsPage() {
                   await handleAddUser(e)
                   setCreateOpen(false)
                 }}
-                className="space-y-5"
+                className="space-y-3.5"
               >
-                <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
                   <div className="space-y-2">
                     <Label htmlFor="newUserName" className="text-sm font-medium text-[#202124]">
                       Full Name <span className="text-red-500">*</span>
@@ -1051,9 +1055,10 @@ export default function SettingsPage() {
                   value={newUserRole}
                   onChange={setNewUserRole}
                   idPrefix="create-role"
+                  compact
                 />
 
-                <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
                   <div className="space-y-2">
                     <Label htmlFor="newUserPassword" className="text-sm font-medium text-[#202124]">
                       Password <span className="text-red-500">*</span>
@@ -1094,25 +1099,6 @@ export default function SettingsPage() {
                       />
                     </div>
                   </div>
-                </div>
-
-                <div className="space-y-2">
-                  <Label htmlFor="newUserStatus" className="text-sm font-medium text-[#202124]">
-                    Status
-                  </Label>
-                  <Select
-                    value={newUserStatus}
-                    onValueChange={(value: "active" | "inactive") => setNewUserStatus(value)}
-                    required
-                  >
-                    <SelectTrigger className="h-10 rounded-md border-[#E5E7EB] shadow-none">
-                      <SelectValue placeholder="Select status" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="active">Active</SelectItem>
-                      <SelectItem value="inactive">Deactivated</SelectItem>
-                    </SelectContent>
-                  </Select>
                 </div>
 
                 <DialogFooter className="gap-2 sm:gap-2">
