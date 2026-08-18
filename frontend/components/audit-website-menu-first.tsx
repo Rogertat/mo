@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react"
 import {
   AlertCircle,
   ArrowDown,
@@ -2733,6 +2733,7 @@ type AuditWebsiteMenuFirstProps = {
   readonly audit?: AnalyticsPresenceAudit | null
   readonly platformAuditSources?: PlatformAuditSource[]
   readonly showPlatformColumn?: boolean
+  readonly headerActions?: ReactNode
 }
 
 export function AuditWebsiteMenuFirst({
@@ -2743,6 +2744,7 @@ export function AuditWebsiteMenuFirst({
   audit = null,
   platformAuditSources,
   showPlatformColumn = false,
+  headerActions,
 }: AuditWebsiteMenuFirstProps) {
   const { formatDate, formatTime } = useRegionalTime()
   const boxes = results.boxes
@@ -3150,6 +3152,9 @@ export function AuditWebsiteMenuFirst({
               {results.home_host || results.audit_url}
             </p>
           </div>
+          {headerActions ? (
+            <div className="ml-auto flex flex-wrap items-center gap-2">{headerActions}</div>
+          ) : null}
         </div>
 
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">

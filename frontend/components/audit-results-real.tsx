@@ -153,6 +153,7 @@ import {
   logAdobeHealValidationToBackend,
 } from "@/lib/audit-auto-heal-service"
 import { AuditHealHistoryProvider, AuditHealStatusCell } from "@/components/audit-heal-status-cell"
+import { ProjectHealRollbackHistory } from "@/components/project-heal-rollback-history"
 import { AuditResultsFiltersPanel } from "@/components/audit-results-filters-panel"
 import {
   applyAuditRowVisibility,
@@ -5360,6 +5361,9 @@ export function AuditResults({
               openBulkRollbackConfirm(storageKeys)
             },
           }}
+          headerActions={
+            <ProjectHealRollbackHistory projectId={effectiveProjectId} trigger="button" />
+          }
         />
 
         <AlertDialog open={healFlowPreparing} onOpenChange={() => undefined}>
@@ -6685,6 +6689,7 @@ export function AuditResults({
             )}
           </h2>
           <div className="flex flex-wrap items-center gap-2">
+            <ProjectHealRollbackHistory projectId={effectiveProjectId} trigger="button" />
             {canDownloadReport &&
             auditData &&
             isAuditRunFinished(auditData.overall_status, auditData) ? (

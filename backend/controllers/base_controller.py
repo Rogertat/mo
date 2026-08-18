@@ -142,6 +142,22 @@ def _purge_deploy_requests_for_project(db: Session, project_id: int) -> None:
     db.flush()
 
 
+def _purge_heal_rollback_history_for_project(db: Session, project_id: int) -> None:
+    """Remove project-scoped heal/rollback history before deleting the project."""
+    try:
+        db.execute(
+            text("DELETE FROM project_heal_rollback_history WHERE project_id = :project_id"),
+            {"project_id": project_id},
+        )
+        db.flush()
+    except Exception:
+        logger.warning(
+            "Heal/rollback history purge skipped for project_id=%s (table may not exist yet)",
+            project_id,
+            exc_info=True,
+        )
+
+
 _RUNNING_PRESENCE_AUDIT_STATUSES = (
     "RUNNING",
     "IN_PROGRESS",
@@ -1983,6 +1999,7 @@ def delete_project(
         # Step 2: Remove records that do not support soft delete
         db.exec(delete(KpiStructuredDetailsDB).where(KpiStructuredDetailsDB.project_id == project_id))
         _purge_deploy_requests_for_project(db, project_id)
+        _purge_heal_rollback_history_for_project(db, project_id)
         db.exec(delete(AutotagConfigureDB).where(AutotagConfigureDB.project_id == project_id))
         db.exec(delete(AuditDB).where(AuditDB.project_id == project_id))
         db.exec(delete(AuditLogDB).where(AuditLogDB.project_id == project_id))

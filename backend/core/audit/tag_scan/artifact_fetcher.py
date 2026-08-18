@@ -112,6 +112,147 @@ async def fetch_discovered_artifacts(
     )
 
 
+async def fetch_additional_artifacts(
+    artifacts: List[DiscoveredArtifact],
+    existing: FetchResult,
+    *,
+    max_artifacts: int = DEFAULT_MAX_ARTIFACTS,
+    max_total_bytes: int = DEFAULT_MAX_TOTAL_BYTES,
+    timeout: float = DEFAULT_TIMEOUT_SEC,
+    client: Optional[httpx.AsyncClient] = None,
+) -> FetchResult:
+    """Fetch referenced chunks using remaining count/byte limits; merge into *existing*."""
+    if not artifacts:
+        return existing
+
+    fetched_count, total_bytes = _existing_fetch_totals(existing)
+    remaining_slots = max(0, max_artifacts - fetched_count)
+    remaining_bytes = max(0, max_total_bytes - total_bytes)
+    seen_urls = _existing_fetch_urls(existing)
+
+    merged_artifacts = list(existing.artifacts)
+    skipped_urls = list(existing.skipped_urls)
+    warnings = list(existing.warnings)
+
+    if remaining_slots <= 0 or remaining_bytes <= 0:
+        for artifact in artifacts:
+            url = (artifact.artifact_url or "").strip()
+            if url and url not in seen_urls and url not in skipped_urls:
+                skipped_urls.append(url)
+        if remaining_bytes <= 0:
+            warnings.append("Artifact fetch stopped: total byte limit reached")
+        return _merged_fetch_result(
+            merged_artifacts,
+            skipped_urls,
+            warnings,
+            max_artifacts=max_artifacts,
+            max_total_bytes=max_total_bytes,
+            total_bytes=total_bytes,
+        )
+
+    owns_client = client is None
+    http_client = client
+    if http_client is None:
+        http_client = httpx.AsyncClient(
+            follow_redirects=True,
+            timeout=timeout,
+            headers={"User-Agent": USER_AGENT, "Accept": "*/*"},
+        )
+
+    added = 0
+    try:
+        for artifact in artifacts:
+            url = (artifact.artifact_url or "").strip()
+            if not url or url in seen_urls:
+                continue
+            seen_urls.add(url)
+            if added >= remaining_slots:
+                skipped_urls.append(url)
+                continue
+            if total_bytes >= max_total_bytes:
+                skipped_urls.append(url)
+                warnings.append("Artifact fetch stopped: total byte limit reached")
+                continue
+            result = await _fetch_one(
+                artifact,
+                client=http_client,
+                remaining_bytes=max_total_bytes - total_bytes,
+            )
+            merged_artifacts.append(result)
+            added += 1
+            if result.status == "fetched":
+                total_bytes += result.bytes_length
+    finally:
+        if owns_client:
+            await http_client.aclose()
+
+    return _merged_fetch_result(
+        merged_artifacts,
+        skipped_urls,
+        warnings,
+        max_artifacts=max_artifacts,
+        max_total_bytes=max_total_bytes,
+        total_bytes=total_bytes,
+    )
+
+
+def _existing_fetch_totals(existing: FetchResult) -> tuple[int, int]:
+    limits = existing.limits_applied or {}
+    fetched = [item for item in existing.artifacts if item.status == "fetched"]
+    count = len(existing.artifacts)
+    stored_bytes = limits.get("total_bytes_fetched")
+    if stored_bytes is None:
+        total_bytes = sum(item.bytes_length for item in fetched)
+    else:
+        total_bytes = int(stored_bytes)
+    return count, total_bytes
+
+
+def _existing_fetch_urls(existing: FetchResult) -> Set[str]:
+    urls: Set[str] = set()
+    for artifact in existing.artifacts:
+        if artifact.url:
+            urls.add(artifact.url)
+    for skipped in existing.skipped_urls:
+        if skipped:
+            urls.add(skipped)
+    return urls
+
+
+def _merged_fetch_result(
+    artifacts: List[FetchedArtifact],
+    skipped_urls: List[str],
+    warnings: List[str],
+    *,
+    max_artifacts: int,
+    max_total_bytes: int,
+    total_bytes: int,
+) -> FetchResult:
+    fetched_ok = [item for item in artifacts if item.status == "fetched"]
+    return FetchResult(
+        artifacts=artifacts,
+        skipped_urls=skipped_urls,
+        limits_applied={
+            "max_artifacts": max_artifacts,
+            "max_total_bytes": max_total_bytes,
+            "artifacts_fetched": len(fetched_ok),
+            "total_bytes_fetched": total_bytes,
+        },
+        warnings=_dedupe_preserve(warnings),
+    )
+
+
+def _dedupe_preserve(values: List[str]) -> List[str]:
+    seen: Set[str] = set()
+    ordered: List[str] = []
+    for value in values:
+        if not value or value in seen:
+            continue
+        seen.add(value)
+        ordered.append(value)
+    return ordered
+
+
 async def _fetch_one(
     artifact: DiscoveredArtifact,
     *,

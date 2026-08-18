@@ -223,8 +223,8 @@ export function GtmRollbackProgressDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-lg">
-        <DialogHeader>
+      <DialogContent className="sm:max-w-xl overflow-visible">
+        <DialogHeader className="space-y-1">
           <DialogTitle>{platformLabel} Rollback in Progress</DialogTitle>
           <DialogDescription>
             {isAdobeLaunch
@@ -233,8 +233,8 @@ export function GtmRollbackProgressDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <div className="space-y-4">
-          <div className="space-y-2">
+        <div className="space-y-3">
+          <div className="space-y-1.5">
             <div className="flex items-center justify-between text-sm text-gray-600">
               <span>Progress</span>
               <span>{Math.round(progress)}%</span>
@@ -246,7 +246,7 @@ export function GtmRollbackProgressDialog({
             />
           </div>
 
-          <div className="max-h-48 space-y-2 overflow-y-auto rounded-md border p-3">
+          <div className="space-y-1.5 rounded-md border px-3 py-2">
             {steps.map((step) => {
               const isDone = step.status === "completed"
               const isErr = step.status === "error"
@@ -267,8 +267,8 @@ export function GtmRollbackProgressDialog({
                 <div key={step.id} className="flex items-start gap-2 text-sm">
                   <Icon className={`mt-0.5 h-4 w-4 shrink-0 ${iconClass}`} />
                   <div>
-                    <div className="font-medium text-gray-800">{step.name}</div>
-                    <div className="text-xs text-gray-500">{step.description}</div>
+                    <div className="font-medium leading-tight text-gray-800">{step.name}</div>
+                    <div className="text-[11px] leading-snug text-gray-500">{step.description}</div>
                   </div>
                 </div>
               )

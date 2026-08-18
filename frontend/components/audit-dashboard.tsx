@@ -5,7 +5,7 @@ import { useNavigate } from "react-router-dom"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Input } from "@/components/ui/input"
-import { AlertTriangle, RefreshCw, FileDown, Search, CheckCircle, Clock, XCircle, ArrowUpDown, ArrowUp, ArrowDown, X, Eye, Filter, ChevronUp, ChevronDown, RotateCcw, Play, CircleHelp, Trash2 } from "lucide-react"
+import { AlertTriangle, RefreshCw, FileDown, Search, CheckCircle, Clock, XCircle, ArrowUpDown, ArrowUp, ArrowDown, X, Eye, Filter, ChevronUp, ChevronDown, RotateCcw, Play, CircleHelp, Trash2, History } from "lucide-react"
 import { useRegionalTime } from "@/context/regional-time-context"
 import {
   DropdownMenu,
@@ -31,6 +31,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
 import { AddDevTestUrlsDialog } from "./add-dev-test-urls-dialog"
+import { ProjectHealRollbackHistory } from "./project-heal-rollback-history"
 import { AuditApiService } from "@/lib/audit-api"
 import {
   transformAuditData,
@@ -489,7 +490,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
       // The backend already returns one project per table row when paginated.
       // Use latestOnly:true so buildAuditDashboardRows picks the attached audit.
       const rows = buildAuditDashboardRows(list, normalizeAuditType, persistedAuditTypeBySession, {
-        latestOnly: false,
+        latestOnly: true,
       })
       setTableRows(rows as AuditProjectItem[])
       const serverCount = Number(dashboard?.total_records ?? dashboard?.count ?? rows.length)
@@ -579,21 +580,29 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
     return asString(project.latest_status ?? "")
   }
 
-  // Get paginated projects (already server-paged); apply client sort for non-API columns
+  // Get paginated projects (already server-paged); apply client sort for non-API columns.
+  // If a payload expands past pageSize, slice so the table never shows more than one page.
   const getPaginatedProjects = () => {
-    if (!sortColumn || sortColumn === "audited" || sortColumn === "score") {
-      return tableRows
+    let rows = tableRows
+    if (sortColumn && sortColumn !== "audited" && sortColumn !== "score") {
+      rows = [...tableRows]
+      rows.sort((a, b) => {
+        const av = getSortValue(a, sortColumn)
+        const bv = getSortValue(b, sortColumn)
+        const cmp =
+          typeof av === "number" && typeof bv === "number"
+            ? av - bv
+            : compareText(String(av), String(bv))
+        return sortDirection === "asc" ? cmp : -cmp
+      })
     }
-    const rows = [...tableRows]
-    rows.sort((a, b) => {
-      const av = getSortValue(a, sortColumn)
-      const bv = getSortValue(b, sortColumn)
-      const cmp =
-        typeof av === "number" && typeof bv === "number"
-          ? av - bv
-          : compareText(String(av), String(bv))
-      return sortDirection === "asc" ? cmp : -cmp
-    })
+    if (rows.length > pageSize) {
+      const start = (currentPage - 1) * pageSize
+      if (start > 0 && start < rows.length) {
+        return rows.slice(start, start + pageSize)
+      }
+      return rows.slice(0, pageSize)
+    }
     return rows
   }
 
@@ -1240,6 +1249,12 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
   }
 
   // Helper function to render project row action buttons
+  const renderHealHistoryButton = (project: AuditProjectItem): React.ReactElement | null => {
+    const projectId = Number(project.id)
+    if (!Number.isFinite(projectId) || projectId <= 0) return null
+    return <ProjectHealRollbackHistory projectId={projectId} trigger="icon" />
+  }
+
   const renderDeleteScanButton = (project: AuditProjectItem, status: string): React.ReactElement | null => {
     if (!canDeleteDashboardRow(project, status)) return null
 
@@ -1272,7 +1287,11 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
   }): React.ReactElement => {
     const { noAnalytics, auditDisabled, showCancel } = options
     if (!canRunAuditUser) {
-      return <span className="block text-center text-[#9AA0A6]">—</span>
+      return (
+        <div className="mx-auto inline-flex items-center justify-center gap-1.5">
+          {renderHealHistoryButton(project)}
+        </div>
+      )
     }
 
     const status = getResolvedProjectStatus(project)
@@ -1311,6 +1330,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
               <X className="h-3.5 w-3.5" strokeWidth={2.25} />
             )}
           </button>
+          {renderHealHistoryButton(project)}
         </div>
       )
     }
@@ -1327,6 +1347,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
           >
             <RefreshCw className="h-3.5 w-3.5" strokeWidth={2.25} />
           </button>
+          {renderHealHistoryButton(project)}
           {renderDeleteScanButton(project, status)}
         </div>
       )
@@ -1344,6 +1365,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
           >
             <Play className="h-3.5 w-3.5 fill-current" />
           </button>
+          {renderHealHistoryButton(project)}
           {renderDeleteScanButton(project, status)}
         </div>
       )
@@ -1363,6 +1385,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
             <Play className="h-3.5 w-3.5 fill-current" />
           </button>
           {status === "Cancelled" ? renderDeleteScanButton(project, status) : null}
+          {renderHealHistoryButton(project)}
         </div>
       )
     }
@@ -1378,6 +1401,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
         >
           <Play className="h-3.5 w-3.5 fill-current" />
         </button>
+        {renderHealHistoryButton(project)}
         {renderDeleteScanButton(project, status)}
       </div>
     )
@@ -1907,6 +1931,12 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
                             </span>
                             Delete scan
                           </div>
+                          <div className="flex items-center gap-2 text-xs">
+                            <span className="inline-flex h-5 w-5 items-center justify-center rounded-full border border-[#E5E7EB] bg-white text-[#6B7280]">
+                              <History className="h-2.5 w-2.5" strokeWidth={2} />
+                            </span>
+                            Heal and Rollback History
+                          </div>
                         </TooltipContent>
                       </Tooltip>
                     </TooltipProvider>
@@ -1963,25 +1993,21 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
           </table>
         </div>
 
-        {/* Pagination Controls */}
-        {(() => {
-          if (totalCount === 0) return null
-          
-          return (
-            <ProjectPagination
-              currentPage={currentPage}
-              totalPages={totalPages}
-              totalCount={totalCount}
-              pageSize={pageSize}
-              pageSizeOptions={[10, 25, 50, 100]}
-              onPageChange={setCurrentPage}
-              onPageSizeChange={(newSize) => {
-                setPageSize(newSize)
-                setCurrentPage(1)
-              }}
-            />
-          )
-        })()}
+        {/* Pagination Controls — keep directly under the table; one row per project. */}
+        {(totalCount > 0 || tableRows.length > 0) && (
+          <ProjectPagination
+            currentPage={currentPage}
+            totalPages={totalPages}
+            totalCount={totalCount}
+            pageSize={pageSize}
+            pageSizeOptions={PAGE_SIZE_OPTIONS}
+            onPageChange={setCurrentPage}
+            onPageSizeChange={(newSize) => {
+              setPageSize(newSize)
+              setCurrentPage(1)
+            }}
+          />
+        )}
       </div>
       
       {/* Cancel Confirmation Dialog */}

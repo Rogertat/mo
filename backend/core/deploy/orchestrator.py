@@ -9722,6 +9722,25 @@ async def execute_implementation(
                         config.implementation_results = json.dumps(heal_impl_results)
                         config.updated_at = datetime.now(timezone.utc)
                         db.add(config)
+                        from core.heal.aep.setup import record_aep_project_history
+
+                        _heal_ctx = heal_context if isinstance(heal_context, dict) else {}
+                        record_aep_project_history(
+                            config,
+                            action="heal",
+                            status="completed",
+                            implementation_id=implementation_id,
+                            actor_user_id=request.healed_by_user_id,
+                            actor_email=str(request.healed_by_email or "").strip() or None,
+                            row_keys=list(_heal_ctx.get("row_keys") or []),
+                            scenario_ids=list(_heal_ctx.get("scenario_ids") or []),
+                            execution_details={
+                                "status": manifest_status,
+                                "created": aep_manifest.get("created"),
+                                "updated": aep_manifest.get("updated"),
+                                "rolled_back": aep_manifest.get("rolled_back"),
+                            },
+                        )
                 logger.info(
                     "AEP Web SDK heal implementation %s completed (mock=%s, fixes=%s).",
                     implementation_id,
