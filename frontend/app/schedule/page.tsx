@@ -17,6 +17,7 @@ import {
   ScanSearch,
   Search,
   StopCircle,
+  Trash2,
   ArrowUpDown,
   ArrowUp,
   ArrowDown,
@@ -178,6 +179,8 @@ export default function SchedulePage() {
   const [isLoading, setIsLoading] = useState(true)
   const [isSaving, setIsSaving] = useState(false)
   const [stoppingScheduleId, setStoppingScheduleId] = useState<number | null>(null)
+  const [deletingScheduleId, setDeletingScheduleId] = useState<number | null>(null)
+  const [bulkDeletingSchedules, setBulkDeletingSchedules] = useState(false)
   const [runningNowScheduleId, setRunningNowScheduleId] = useState<number | null>(null)
   const [showCreate, setShowCreate] = useState(false)
   const [searchTerm, setSearchTerm] = useState("")
@@ -763,7 +766,6 @@ export default function SchedulePage() {
     const wasRunning = isScheduleRunning(schedule)
     setStoppingScheduleId(schedule.id)
     try {
-      // Deactivate schedule and cancel any in-flight audit (backend uses last_audit_session_id).
       await AuditApiService.updateAuditSchedule(schedule.id, { is_active: false })
       toast({
         title: wasRunning ? "Scan stopped" : "Schedule stopped",
@@ -777,6 +779,54 @@ export default function SchedulePage() {
       toast({ title: "Failed to stop schedule", variant: "destructive" })
     } finally {
       setStoppingScheduleId(null)
+    }
+  }
+
+  const handleDeleteSchedule = async (schedule: AuditSchedule) => {
+    if (deletingScheduleId === schedule.id) return
+    setDeletingScheduleId(schedule.id)
+    try {
+      await AuditApiService.deleteAuditSchedule(schedule.id)
+      toast({
+        title: "Schedule deleted",
+        description: "This scheduled scan has been deactivated.",
+      })
+      await loadData()
+    } catch (error) {
+      console.error("Failed to delete schedule:", error)
+      toast({ title: "Failed to delete schedule", variant: "destructive" })
+    } finally {
+      setDeletingScheduleId(null)
+    }
+  }
+
+  const handleDeleteAllSchedules = async () => {
+    if (bulkDeletingSchedules) return
+    const activeCount = schedules.filter((schedule) => schedule.is_active).length
+    if (activeCount === 0) {
+      toast({
+        title: "No active schedules",
+        description: "There are no active schedules to delete.",
+      })
+      return
+    }
+    const confirmed = window.confirm(
+      `Delete all ${activeCount} active scheduled scan${activeCount === 1 ? "" : "s"}? Future runs will be stopped. Completed audit reports are kept.`
+    )
+    if (!confirmed) return
+    setBulkDeletingSchedules(true)
+    try {
+      const result = await AuditApiService.bulkDeactivateAuditSchedules()
+      toast({
+        title: "Schedules deleted",
+        description: `Deactivated ${result.deactivated_count} scheduled scan${result.deactivated_count === 1 ? "" : "s"}.`,
+      })
+      await loadData()
+    } catch (error) {
+      console.error("Failed to delete all schedules:", error)
+      toast({ title: "Failed to delete schedules", variant: "destructive" })
+    } finally {
+      setBulkDeletingSchedules(false)
     }
   }
 
@@ -1554,6 +1604,22 @@ export default function SchedulePage() {
               </Badge>
             </div>
             <div className="relative flex w-full items-center gap-2 sm:w-auto">
+              {canRunAuditUser ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="h-10 shrink-0 gap-2 rounded-md border-[#E5E7EB] bg-white px-3 text-sm font-medium text-[#DC3545] shadow-none hover:bg-[#FEECEC]"
+                  disabled={bulkDeletingSchedules}
+                  onClick={() => void handleDeleteAllSchedules()}
+                >
+                  {bulkDeletingSchedules ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Trash2 className="h-4 w-4" strokeWidth={1.75} />
+                  )}
+                  Delete all
+                </Button>
+              ) : null}
               <div className="relative min-w-[200px] flex-1 sm:w-[280px] sm:flex-none">
                 <Search
                   className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#9AA0A6]"
@@ -1861,6 +1927,22 @@ export default function SchedulePage() {
                                 )}
                               </button>
                             )}
+                          {canRunAuditUser && schedule.is_active ? (
+                            <button
+                              type="button"
+                              className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-[#FEECEC] text-[#DC3545] transition-colors hover:bg-[#FECACA] disabled:cursor-not-allowed disabled:opacity-50"
+                              disabled={deletingScheduleId === schedule.id}
+                              onClick={() => void handleDeleteSchedule(schedule)}
+                              title="Delete this schedule"
+                              aria-label="Delete this schedule"
+                            >
+                              {deletingScheduleId === schedule.id ? (
+                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                              ) : (
+                                <Trash2 className="h-3.5 w-3.5" strokeWidth={2} />
+                              )}
+                            </button>
+                          ) : null}
                         </div>
                       </td>
                     </tr>

@@ -490,21 +490,7 @@ function buildRowsForProject(
     : []
 
   if (audits.length === 0) {
-    return [
-      {
-        ...project,
-        latest_status: "Yet to start",
-        latest_health_score: undefined,
-        latest_audit_session_id: undefined,
-        latest_scan_type: null,
-        latest_scan_type_label: "—",
-        audit_row_id: `project-${project.id}-no-audit`,
-        audit_run_created_at: project.created_date ?? null,
-        is_multi_platform: false,
-        website_url: resolveDashboardWebsiteUrl(project),
-        url_count: null,
-      },
-    ]
+    return []
   }
 
   const candidates = collectCandidateRuns(project, audits)

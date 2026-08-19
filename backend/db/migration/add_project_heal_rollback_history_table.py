@@ -132,6 +132,10 @@ def backfill_from_json_history() -> int:
 def main() -> int:
     logger.info("Creating project_heal_rollback_history table")
     create_db_and_tables()
+    from core.heal.project_history import _ensure_project_heal_rollback_history_schema
+
+    with get_db_session() as session:
+        _ensure_project_heal_rollback_history_schema(session, force=True)
     try:
         inserted = backfill_from_json_history()
         logger.info("Optional JSON backfill complete (%s rows)", inserted)

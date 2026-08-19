@@ -61,15 +61,13 @@ const normalizeAuditType = (value: unknown) => {
 }
 
 describe("buildAuditDashboardRows", () => {
-  it("creates a yet-to-start row when a project has no audits", () => {
+  it("returns no rows when a project has no audits", () => {
     const rows = buildAuditDashboardRows(
       [{ id: 7, title: "Demo", created_date: "January 1, 2026", audits: [] }],
       normalizeAuditType
     )
 
-    expect(rows).toHaveLength(1)
-    expect(rows[0].latest_status).toBe("Yet to start")
-    expect(rows[0].audit_row_id).toBe("project-7-no-audit")
+    expect(rows).toHaveLength(0)
   })
 
   it("keeps only the latest audit run per project by default", () => {
@@ -514,7 +512,7 @@ describe("buildAuditDashboardRows", () => {
     expect(rows[0].url_count).toBe(2)
   })
 
-  it("leaves URL count empty when a project has not been audited", () => {
+  it("omits projects that have not been audited", () => {
     const rows = buildAuditDashboardRows(
       [
         {
@@ -528,8 +526,7 @@ describe("buildAuditDashboardRows", () => {
       normalizeAuditType
     )
 
-    expect(rows[0].website_url).toBe("https://xerabank.xera")
-    expect(rows[0].url_count).toBeNull()
+    expect(rows).toHaveLength(0)
   })
 })
 

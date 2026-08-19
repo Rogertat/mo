@@ -5,7 +5,7 @@ import { useNavigate } from "react-router-dom"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Input } from "@/components/ui/input"
-import { AlertTriangle, RefreshCw, FileDown, Search, CheckCircle, Clock, XCircle, ArrowUpDown, ArrowUp, ArrowDown, X, Eye, Filter, ChevronUp, ChevronDown, RotateCcw, Play, CircleHelp, Trash2, History } from "lucide-react"
+import { AlertTriangle, RefreshCw, FileDown, Search, CheckCircle, XCircle, ArrowUpDown, ArrowUp, ArrowDown, X, Eye, Filter, ChevronUp, ChevronDown, RotateCcw, Play, CircleHelp, Trash2 } from "lucide-react"
 import { useRegionalTime } from "@/context/regional-time-context"
 import {
   DropdownMenu,
@@ -31,7 +31,6 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
 import { AddDevTestUrlsDialog } from "./add-dev-test-urls-dialog"
-import { ProjectHealRollbackHistory } from "./project-heal-rollback-history"
 import { AuditApiService } from "@/lib/audit-api"
 import {
   transformAuditData,
@@ -194,7 +193,6 @@ function applyDashboardSummary(
   setServerSummary: (value: {
     completed: number
     completedThisMonth: number
-    yetToStart: number
     cancelled: number
     cancelledThisQuarter: number
     actionNeeded: number
@@ -204,7 +202,6 @@ function applyDashboardSummary(
   setServerSummary({
     completed: Number(summary.completed ?? 0),
     completedThisMonth: Number(summary.completed_this_month ?? 0),
-    yetToStart: Number(summary.yet_to_start ?? 0),
     cancelled: Number(summary.cancelled ?? 0),
     cancelledThisQuarter: Number(summary.cancelled_this_quarter ?? 0),
     actionNeeded: Number(summary.action_needed ?? 0),
@@ -264,14 +261,39 @@ function getSelectedToolLabel(project: any): string {
   return "Not specified"
 }
 
-function extractNormalizedTypeKeys(types: string[]): string[] {
-  const normalized = Array.from(
-    new Set((types ?? []).map((t) => asString(t).toLowerCase()).filter(Boolean))
+function matchesAepTypeKey(value: string): boolean {
+  const lower = asString(value).toLowerCase()
+  return (
+    lower === "aep" ||
+    lower === "aep_websdk" ||
+    lower.includes("aep web sdk") ||
+    lower.includes("adobe experience platform") ||
+    lower.includes("experience platform web sdk") ||
+    lower.includes("adobe web sdk")
   )
+}
+
+function extractNormalizedTypeKeys(types: string[]): string[] {
   const keys: string[] = []
-  if (normalized.includes("gtm")) keys.push("gtm")
-  if (normalized.includes("adobe_launch")) keys.push("adobe_launch")
-  if (normalized.includes("aep_websdk")) keys.push("aep_websdk")
+  for (const raw of types ?? []) {
+    const value = asString(raw).toLowerCase()
+    if (!value) continue
+    if ((value.includes("gtm") || value.includes("google tag")) && !keys.includes("gtm")) {
+      keys.push("gtm")
+    }
+    if (
+      (value.includes("adobe launch") ||
+        value.includes("adobe analytics") ||
+        value === "launch" ||
+        value === "adobe_launch") &&
+      !keys.includes("adobe_launch")
+    ) {
+      keys.push("adobe_launch")
+    }
+    if (matchesAepTypeKey(value) && !keys.includes("aep_websdk")) {
+      keys.push("aep_websdk")
+    }
+  }
   return keys
 }
 
@@ -286,7 +308,11 @@ function getSelectedTypeKeys(project: any): string[] {
   const runType = asString(project?.latest_audit_type).toLowerCase()
   if (runType === "gtm") return ["gtm"]
   if (runType === "launch" || runType === "adobe_launch") return ["adobe_launch"]
-  if (runType === "aep_websdk") return ["aep_websdk"]
+  if (runType === "aep_websdk" || runType === "aep") return ["aep_websdk"]
+  if (project?.project_analytics_tool) {
+    const keys = extractNormalizedTypeKeys([String(project.project_analytics_tool)])
+    if (keys.length > 0) return keys
+  }
   return []
 }
 
@@ -334,14 +360,12 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
   const [serverSummary, setServerSummary] = useState<{
     completed: number
     completedThisMonth: number
-    yetToStart: number
     cancelled: number
     cancelledThisQuarter: number
     actionNeeded: number
   }>({
     completed: 0,
     completedThisMonth: 0,
-    yetToStart: 0,
     cancelled: 0,
     cancelledThisQuarter: 0,
     actionNeeded: 0,
@@ -997,6 +1021,9 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
     }
 
     const project = projectToDelete
+    const deleteKey = asString(project.audit_row_id ?? project.id)
+    setShowDeleteDialog(false)
+
     const auditIds = collectDashboardRowAuditIds(project)
     if (auditIds.length === 0) {
       toast({
@@ -1007,9 +1034,6 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
       handleDeleteDialogClose()
       return
     }
-
-    const deleteKey = asString(project.audit_row_id ?? project.id)
-    setShowDeleteDialog(false)
 
     try {
       setDeletingScanKey(deleteKey)
@@ -1276,12 +1300,6 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
   }
 
   // Helper function to render project row action buttons
-  const renderHealHistoryButton = (project: AuditProjectItem): React.ReactElement | null => {
-    const projectId = Number(project.id)
-    if (!Number.isFinite(projectId) || projectId <= 0) return null
-    return <ProjectHealRollbackHistory projectId={projectId} trigger="icon" />
-  }
-
   const renderDeleteScanButton = (project: AuditProjectItem, status: string): React.ReactElement | null => {
     if (!canDeleteDashboardRow(project, status)) return null
 
@@ -1316,7 +1334,6 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
     if (!canRunAuditUser) {
       return (
         <div className="mx-auto inline-flex items-center justify-center gap-1.5">
-          {renderHealHistoryButton(project)}
         </div>
       )
     }
@@ -1357,7 +1374,6 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
               <X className="h-3.5 w-3.5" strokeWidth={2.25} />
             )}
           </button>
-          {renderHealHistoryButton(project)}
         </div>
       )
     }
@@ -1374,7 +1390,6 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
           >
             <RefreshCw className="h-3.5 w-3.5" strokeWidth={2.25} />
           </button>
-          {renderHealHistoryButton(project)}
           {renderDeleteScanButton(project, status)}
         </div>
       )
@@ -1392,7 +1407,6 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
           >
             <Play className="h-3.5 w-3.5 fill-current" />
           </button>
-          {renderHealHistoryButton(project)}
           {renderDeleteScanButton(project, status)}
         </div>
       )
@@ -1412,7 +1426,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
             <Play className="h-3.5 w-3.5 fill-current" />
           </button>
           {status === "Cancelled" ? renderDeleteScanButton(project, status) : null}
-          {renderHealHistoryButton(project)}
+          {status === "Yet to start" ? renderDeleteScanButton(project, status) : null}
         </div>
       )
     }
@@ -1428,7 +1442,6 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
         >
           <Play className="h-3.5 w-3.5 fill-current" />
         </button>
-        {renderHealHistoryButton(project)}
         {renderDeleteScanButton(project, status)}
       </div>
     )
@@ -1451,7 +1464,9 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
     const detectedTools = getDetectedToolsLabel(project)
     const selectedTool = getSelectedToolLabel(project)
     const detectedTypeKeys = extractNormalizedTypeKeys(
-      project?.latest_audit_types ?? detectedAuditTypesByProject[asString(project?.id)] ?? []
+      project?.latest_audit_types
+        ?? detectedAuditTypesByProject[asString(project?.id)]
+        ?? (project?.project_detected_tools ? String(project.project_detected_tools).split(",").map((s: string) => s.trim()) : [])
     )
     const selectedTypeKeys = getSelectedTypeKeys(project)
     const scanTypeLabel = project.latest_scan_type_label ?? "—"
@@ -1468,11 +1483,12 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
             </div>
             {websiteHost ? (
               <a
-                href={websiteUrl}
+                href={websiteUrl.startsWith("http") ? websiteUrl : `https://${websiteUrl}`}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="truncate text-xs font-normal text-blue-600 underline hover:text-blue-800"
                 title={websiteUrl}
+                onClick={(e) => e.stopPropagation()}
               >
                 {websiteHost}
               </a>
@@ -1540,7 +1556,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
       </div>
 
       {/* Summary Stats */}
-      <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-4">
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
         <button
           type="button"
           className={cn(
@@ -1570,33 +1586,6 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
               ? `+${dashboardStats.completedThisMonth} this month`
               : "this month"}
           </p>
-        </button>
-
-        <button
-          type="button"
-          className={cn(
-            "flex h-[130px] flex-col rounded-lg border border-[#E5E7EB] bg-white p-5 text-left transition-all hover:shadow-sm",
-            statusFilter === "yet-to-start" && !actionNeededFilter && "ring-2 ring-[#4F7FFF]"
-          )}
-          onClick={() => {
-            if (statusFilter === "yet-to-start" && !actionNeededFilter) {
-              setStatusFilter("all-status")
-            } else {
-              setStatusFilter("yet-to-start")
-              setActionNeededFilter(false)
-            }
-          }}
-        >
-          <div className="flex items-center justify-between">
-            <span className="text-sm font-bold leading-5 text-[#202124]">Audit Yet to Start</span>
-            <Clock className="h-6 w-6 text-[#4F7FFF]" strokeWidth={1.5} />
-          </div>
-          <StatCardValue
-            isLoading={isLoading}
-            value={dashboardStats.yetToStart}
-            className="mt-3 text-3xl font-extrabold leading-tight text-[#202124]"
-          />
-          <p className="mt-1 text-xs font-medium text-[#5F6368]">in queue</p>
         </button>
 
         <button
@@ -1874,7 +1863,6 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
                       {[
                         { value: "all-status", label: "All", actionNeeded: false },
                         { value: "completed", label: "Completed", actionNeeded: false },
-                        { value: "yet-to-start", label: "Yet to start", actionNeeded: false },
                         { value: "cancelled", label: "Cancelled", actionNeeded: false },
                         { value: "action-needed", label: "Action needed", actionNeeded: true },
                       ].map((option) => {
@@ -2109,7 +2097,9 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel onClick={handleDeleteDialogClose}>Keep scan</AlertDialogCancel>
+            <AlertDialogCancel onClick={handleDeleteDialogClose}>
+              Keep scan
+            </AlertDialogCancel>
             <AlertDialogAction
               onClick={handleDeleteScanConfirm}
               className="bg-red-600 hover:bg-red-700"

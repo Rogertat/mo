@@ -2315,7 +2315,10 @@ export function AuditResults({
   const healPatchesAppliedRef = React.useRef<string>("")
 
   React.useEffect(() => {
-    if (deployPlatform !== "adobe_launch" || !auditData?.id || scenarios.length === 0) {
+    if (!auditData?.id || scenarios.length === 0) {
+      return
+    }
+    if (deployPlatform !== "adobe_launch" && deployPlatform !== "aep_websdk") {
       return
     }
     if (!Object.keys(healRecords).length) return
@@ -4192,6 +4195,11 @@ export function AuditResults({
             const merged = mergeAepHealRecordsFromBackend(pid, res)
             setHealRecords(merged)
             applyBanner(payload.batch.rowKeys.map((key) => merged[key]?.verificationStatus))
+            const verifiedAuditId = auditData?.id ?? auditId
+            if (verifiedAuditId != null && Number.isFinite(Number(verifiedAuditId))) {
+              const menu = await AuditApiService.getResultsByWebsiteMenu(Number(verifiedAuditId))
+              if (!healVerifySignal.aborted) setWebsiteMenu(menu)
+            }
           } catch {
             // Local heal records already hold verification; backend sync is best-effort.
           }

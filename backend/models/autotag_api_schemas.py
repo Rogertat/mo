@@ -198,6 +198,7 @@ class AepHealPreviewRequest(BaseModel):
 class AepHealRuntimeProofRequest(BaseModel):
     config_id: int
     project_id: int
+    force_refresh: bool = True
 
 class GtmHealRuntimeProofRequest(BaseModel):
     config_id: int

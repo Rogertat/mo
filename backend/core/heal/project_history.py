@@ -6,13 +6,15 @@ import json
 import logging
 from typing import Any, Dict, List, Optional
 
-from sqlalchemy import func
+from sqlalchemy import func, inspect, text
 from sqlalchemy.orm import object_session
 from sqlmodel import Session, select
 
 from models.heal_history import ProjectHealRollbackHistoryDB
 
 logger = logging.getLogger(__name__)
+
+_heal_history_schema_checked = False
 
 _MAX_STR_LEN = 500
 _MAX_LIST_LEN = 30
@@ -39,6 +41,31 @@ _DROP_KEYS = {
 }
 
 _COUNT_BUCKETS = ("created", "updated", "deleted", "required", "restored")
+
+
+def _ensure_project_heal_rollback_history_schema(session: Session, *, force: bool = False) -> None:
+    global _heal_history_schema_checked
+    if _heal_history_schema_checked and not force:
+        return
+    try:
+        bind = session.get_bind()
+        inspector = inspect(bind)
+        if "project_heal_rollback_history" not in inspector.get_table_names():
+            return
+        columns = {column.get("name") for column in inspector.get_columns("project_heal_rollback_history")}
+        if "page_url" not in columns:
+            session.exec(
+                text(
+                    "ALTER TABLE project_heal_rollback_history "
+                    "ADD COLUMN page_url VARCHAR(2048) NULL"
+                )
+            )
+            session.commit()
+    except Exception as exc:
+        session.rollback()
+        logger.warning("project_heal_rollback_history schema check failed: %s", exc)
+    finally:
+        _heal_history_schema_checked = True
 
 
 def record_project_heal_event(
@@ -97,6 +124,7 @@ def list_project_heal_history(
     offset: int = 0,
 ) -> list[ProjectHealRollbackHistoryDB]:
     """Return history rows for one project only. Newest first. No date TTL — rows persist for the project."""
+    _ensure_project_heal_rollback_history_schema(session)
     resolved_project_id = _as_positive_int(project_id)
     if not resolved_project_id:
         return []
@@ -132,6 +160,209 @@ def count_project_heal_history(
     )
     result = session.exec(statement).one()
     return int(result or 0)
+
+
+def list_project_heal_history_items(
+    session: Session,
+    project_id: int,
+    *,
+    platform: Optional[str] = None,
+    action: Optional[str] = None,
+    limit: int = 200,
+    offset: int = 0,
+) -> tuple[list[Dict[str, Any]], int]:
+    """Return merged durable + legacy JSON heal history for one project."""
+    resolved_project_id = _as_positive_int(project_id)
+    if not resolved_project_id:
+        return [], 0
+
+    db_rows = list_project_heal_history(
+        session,
+        resolved_project_id,
+        platform=platform,
+        action=action,
+        limit=500,
+        offset=0,
+    )
+    merged: list[Dict[str, Any]] = [_serialize_history_row(row) for row in db_rows]
+    seen = {_history_dedupe_key(item) for item in merged}
+
+    for legacy_item in _legacy_history_items_for_project(session, resolved_project_id):
+        if platform and str(legacy_item.get("platform") or "") != str(platform).strip():
+            continue
+        if action and str(legacy_item.get("action") or "") != str(action).strip():
+            continue
+        key = _history_dedupe_key(legacy_item)
+        if key in seen:
+            continue
+        seen.add(key)
+        merged.append(legacy_item)
+
+    merged.sort(
+        key=lambda item: str(item.get("created_at") or ""),
+        reverse=True,
+    )
+    clamped_limit = max(1, min(int(limit or 200), 500))
+    clamped_offset = max(0, int(offset or 0))
+    page = merged[clamped_offset : clamped_offset + clamped_limit]
+    return page, len(merged)
+
+
+def _serialize_history_row(row: ProjectHealRollbackHistoryDB) -> Dict[str, Any]:
+    created_at = getattr(row, "created_at", None)
+    return {
+        "id": row.id,
+        "project_id": row.project_id,
+        "config_id": row.config_id,
+        "platform": row.platform,
+        "action": row.action,
+        "status": row.status,
+        "implementation_id": row.implementation_id,
+        "actor_user_id": row.actor_user_id,
+        "actor_email": row.actor_email,
+        "row_keys": row.row_keys or [],
+        "scenario_ids": row.scenario_ids or [],
+        "execution_details": row.execution_details or {},
+        "page_url": getattr(row, "page_url", None),
+        "created_at": created_at.isoformat() if created_at else None,
+    }
+
+
+def _history_dedupe_key(item: Dict[str, Any]) -> str:
+    return "|".join(
+        [
+            str(item.get("platform") or ""),
+            str(item.get("action") or ""),
+            str(item.get("implementation_id") or ""),
+            str(item.get("created_at") or ""),
+        ]
+    )
+
+
+def _legacy_history_items_for_project(session: Session, project_id: int) -> list[Dict[str, Any]]:
+    from models import AutotagConfigureDB
+
+    configs = list(
+        session.exec(
+            select(AutotagConfigureDB).where(AutotagConfigureDB.project_id == project_id)
+        ).all()
+    )
+    items: list[Dict[str, Any]] = []
+    synthetic_id = -1
+    for config in configs:
+        schema = _parse_history_schema(getattr(config, "auto_tag_schema_details", None))
+        completion = _parse_history_schema(getattr(config, "completion_details", None))
+        config_id = _as_optional_int(getattr(config, "id", None))
+        for key, platform, action in (
+            ("adobe_heal_history", "adobe_launch", "heal"),
+            ("gtm_heal_history", "gtm", "heal"),
+        ):
+            history = schema.get(key)
+            if not isinstance(history, list):
+                continue
+            for entry in history:
+                if not isinstance(entry, dict):
+                    continue
+                manifest = entry.get("heal_manifest") or entry.get("deploy_manifest") or {}
+                status = _legacy_manifest_status(manifest)
+                items.append(
+                    {
+                        "id": synthetic_id,
+                        "project_id": project_id,
+                        "config_id": config_id,
+                        "platform": platform,
+                        "action": action,
+                        "status": status,
+                        "implementation_id": str(entry.get("implementation_id") or "").strip() or None,
+                        "actor_user_id": entry.get("actor_user_id"),
+                        "actor_email": entry.get("actor_email"),
+                        "row_keys": list(entry.get("row_keys") or []),
+                        "scenario_ids": list(entry.get("scenario_ids") or []),
+                        "execution_details": {
+                            "source": key,
+                            "deploy_status": manifest.get("deploy_status")
+                            if isinstance(manifest, dict)
+                            else None,
+                            "rolled_back": manifest.get("rolled_back")
+                            if isinstance(manifest, dict)
+                            else None,
+                        },
+                        "page_url": _url_from_row_keys(entry.get("row_keys")),
+                        "created_at": _legacy_created_at(
+                            entry.get("completed_at") or entry.get("started_at")
+                        ),
+                    }
+                )
+                synthetic_id -= 1
+        manifest = completion.get("aep_heal_manifest")
+        if isinstance(manifest, dict) and (
+            manifest.get("implementation_id")
+            or manifest.get("deploy_status")
+            or manifest.get("created")
+        ):
+            items.append(
+                {
+                    "id": synthetic_id,
+                    "project_id": project_id,
+                    "config_id": config_id,
+                    "platform": "aep_websdk",
+                    "action": "rollback" if manifest.get("rolled_back") else "heal",
+                    "status": _legacy_manifest_status(manifest),
+                    "implementation_id": str(manifest.get("implementation_id") or "").strip() or None,
+                    "actor_user_id": manifest.get("actor_user_id"),
+                    "actor_email": manifest.get("actor_email"),
+                    "row_keys": list(manifest.get("row_keys") or []),
+                    "scenario_ids": list(manifest.get("scenario_ids") or []),
+                    "execution_details": {
+                        "source": "aep_heal_manifest",
+                        "deploy_status": manifest.get("deploy_status"),
+                        "rolled_back": manifest.get("rolled_back"),
+                    },
+                    "page_url": _url_from_row_keys(manifest.get("row_keys")),
+                    "created_at": _legacy_created_at(
+                        manifest.get("completed_at")
+                        or manifest.get("verified_at")
+                        or manifest.get("started_at")
+                    ),
+                }
+            )
+            synthetic_id -= 1
+    return items
+
+
+def _parse_history_schema(raw: Any) -> Dict[str, Any]:
+    if isinstance(raw, dict):
+        return raw
+    if not raw:
+        return {}
+    try:
+        parsed = json.loads(raw)
+    except (TypeError, ValueError, json.JSONDecodeError):
+        return {}
+    return parsed if isinstance(parsed, dict) else {}
+
+
+def _legacy_created_at(value: Any) -> Optional[str]:
+    text = str(value or "").strip()
+    if not text:
+        return None
+    return text.replace("Z", "+00:00")
+
+
+def _legacy_manifest_status(manifest: Any) -> str:
+    if not isinstance(manifest, dict):
+        return "completed"
+    if manifest.get("rolled_back"):
+        return "rolled_back"
+    deploy_status = str(manifest.get("deploy_status") or "").strip().lower()
+    if deploy_status == "failed":
+        return "failed"
+    if deploy_status == "running":
+        return "running"
+    manifest_status = str(manifest.get("status") or "").strip().lower()
+    if manifest_status in {"verified", "published_unverified"}:
+        return "verified"
+    return "completed"
 
 
 def record_from_config(

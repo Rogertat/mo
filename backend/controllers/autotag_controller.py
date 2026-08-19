@@ -5377,6 +5377,7 @@ async def run_aep_heal_runtime_proof(
                 "implementation_id": impl_id or completion.get("implementation_id"),
             },
             persist=bool(impl_id),
+            force_refresh=bool(request.force_refresh),
         )
     except HTTPException:
         raise
