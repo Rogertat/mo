@@ -6027,6 +6027,7 @@ def get_analytics_presence_website_menu_label_urls(
         scenarios=scenarios,
         label=label,
         max_pages=max_pages,
+        audit=audit,
     )
     if result is None:
         raise HTTPException(

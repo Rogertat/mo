@@ -158,7 +158,7 @@ describe("mergeAepHealRecordsFromBackend", () => {
     expect(merged[KEY_PAGE_VIEW].implementationId).toBeUndefined()
   })
 
-  it("prunes stale AEP-only local records whose deploy no manifest carries", () => {
+  it("archives stale AEP-only local records but keeps Heal Status history", () => {
     localStorage.setItem(
       `audit_heal_records_${PROJECT_ID}`,
       JSON.stringify({
@@ -186,7 +186,9 @@ describe("mergeAepHealRecordsFromBackend", () => {
       })
     )
     const merged = mergeAepHealRecordsFromBackend(PROJECT_ID, backendResponse([]))
-    expect(merged[KEY_PAGE_VIEW]).toBeUndefined() // ghost pruned
+    expect(merged[KEY_PAGE_VIEW]).toBeDefined()
+    expect(merged[KEY_PAGE_VIEW]?.archived).toBe(true)
+    expect(isHealRecordReadyForRollback(merged[KEY_PAGE_VIEW], "aep_websdk")).toBe(false)
     expect(merged["https://other.example/::cat::scn::0"]).toBeDefined() // GTM record untouched
   })
 

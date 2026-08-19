@@ -94,7 +94,7 @@ def list_project_heal_history(
     limit: int = 200,
     offset: int = 0,
 ) -> list[ProjectHealRollbackHistoryDB]:
-    """Return history rows for one project only. Newest first."""
+    """Return history rows for one project only. Newest first. No date TTL — rows persist for the project."""
     resolved_project_id = _as_positive_int(project_id)
     if not resolved_project_id:
         return []
@@ -207,6 +207,7 @@ def _persist_row(
 
     with get_db_session() as db:
         db.add(row)
+        db.flush()
 
 
 def _insert_with_savepoint(session: Session, row: ProjectHealRollbackHistoryDB) -> None:

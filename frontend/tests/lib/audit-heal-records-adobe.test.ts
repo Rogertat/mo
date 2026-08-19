@@ -236,7 +236,7 @@ describe("audit-heal-records adobe verification", () => {
     expect(healVerificationSummary(merged[storageKey])).toMatch(/verification pending/i)
   })
 
-  it("drops settled orphan local heal records that are missing from backend history", () => {
+  it("keeps settled orphan heal history for the project and only hides Rollback", () => {
     saveHealRecordsForBatch(projectId, {
       rowKeys: [storageKey],
       url: "https://example.com/apply",
@@ -263,8 +263,37 @@ describe("audit-heal-records adobe verification", () => {
       ],
     })
 
-    expect(merged[storageKey]).toBeUndefined()
-    expect(readHealRecords(projectId)[storageKey]).toBeUndefined()
+    expect(merged[storageKey]).toBeDefined()
+    expect(merged[storageKey]?.history?.some((event) => event.action === "healed")).toBe(true)
+    expect(merged[storageKey]?.archived).toBe(true)
+    expect(isHealRecordReadyForRollback(merged[storageKey], "adobe_launch")).toBe(false)
+    expect(readHealRecords(projectId)[storageKey]).toBeDefined()
+  })
+
+  it("restores Heal Status history from project-scoped rows even after a day", () => {
+    const yesterday = "2026-08-18T10:00:00.000Z"
+    const merged = mergeAdobeHealRecordsFromBackend(
+      projectId,
+      { configurations: [{ auto_tag_schema_details: { adobe_heal_history: [] } }] },
+      [
+        {
+          action: "heal",
+          status: "verified",
+          platform: "adobe_launch",
+          implementation_id: "adobe_impl_old",
+          actor_email: "healer@example.com",
+          row_keys: [storageKey],
+          scenario_ids: ["form_tracking_1_formStart"],
+          created_at: yesterday,
+          execution_details: { verification: { status: "verified" } },
+        },
+      ]
+    )
+
+    expect(merged[storageKey]?.history?.some((event) => event.action === "healed")).toBe(true)
+    expect(merged[storageKey]?.history?.[0]?.at).toBe(yesterday)
+    expect(buildHealStatusDisplayEvent(merged[storageKey])?.verificationStatus).toBe("verified")
+    expect(isHealRecordReadyForRollback(merged[storageKey], "adobe_launch")).toBe(false)
   })
 
   it("preserves local verifying heal when early by-project omits the newest history row", () => {

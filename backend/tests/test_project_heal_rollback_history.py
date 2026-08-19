@@ -110,6 +110,31 @@ def test_list_filters_by_project_id_and_action():
     assert list_project_heal_history(session, 9) == []
 
 
+def test_history_is_not_dropped_after_one_day():
+    session = _session()
+    from datetime import datetime, timedelta, timezone
+
+    old = datetime.now(timezone.utc) - timedelta(days=2)
+    record_project_heal_event(
+        project_id=44,
+        platform="adobe_launch",
+        action="heal",
+        status="verified",
+        implementation_id="adobe_old",
+        session=session,
+    )
+    rows = list_project_heal_history(session, 44)
+    assert len(rows) == 1
+    rows[0].created_at = old.replace(tzinfo=None)
+    session.add(rows[0])
+    session.commit()
+
+    listed = list_project_heal_history(session, 44)
+    assert len(listed) == 1
+    assert listed[0].implementation_id == "adobe_old"
+    assert listed[0].project_id == 44
+
+
 def test_record_project_heal_event_does_not_raise_without_session(monkeypatch):
     def _boom():
         raise RuntimeError("no database session")

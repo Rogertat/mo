@@ -21,6 +21,7 @@ import {
   AlertTriangle,
   EyeOff,
 } from "lucide-react"
+import { ProjectPagination } from "@/components/project-pagination"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { AuditPlatformIcon } from "@/components/ui/audit-platform-icon"
@@ -94,6 +95,71 @@ import { InteractionTierMarker, IssueTierCountLines } from "@/components/interac
 import { loadAuditInteractionCatalog } from "@/lib/interaction-management"
 import { ensureAuditInteractionFiltersLoaded } from "@/lib/audit-interaction-filter-config"
 import { getFilterKeyLabelSync } from "@/lib/audit-interaction-filter-taxonomy"
+
+const RESULT_TABLE_PAGE_SIZE_OPTIONS = [10, 25, 50, 100] as const
+const DEFAULT_RESULT_TABLE_PAGE_SIZE = 10
+
+function useTablePagination<T>(items: readonly T[], resetKey: string) {
+  const [currentPage, setCurrentPage] = useState(1)
+  const [pageSize, setPageSize] = useState(DEFAULT_RESULT_TABLE_PAGE_SIZE)
+
+  useEffect(() => {
+    setCurrentPage(1)
+  }, [resetKey])
+
+  const totalCount = items.length
+  const totalPages = Math.max(1, Math.ceil(totalCount / pageSize) || 1)
+  const pageSafe = Math.min(Math.max(1, currentPage), totalPages)
+  const start = (pageSafe - 1) * pageSize
+
+  const onPageSizeChange = useCallback((size: number) => {
+    setPageSize(size)
+    setCurrentPage(1)
+  }, [])
+
+  return {
+    currentPage: pageSafe,
+    pageSize,
+    totalCount,
+    totalPages,
+    pageItems: items.slice(start, start + pageSize),
+    onPageChange: setCurrentPage,
+    onPageSizeChange,
+  }
+}
+
+function ResultTablePagination({
+  currentPage,
+  totalPages,
+  totalCount,
+  pageSize,
+  onPageChange,
+  onPageSizeChange,
+  className,
+}: Readonly<{
+  currentPage: number
+  totalPages: number
+  totalCount: number
+  pageSize: number
+  onPageChange: (page: number) => void
+  onPageSizeChange: (pageSize: number) => void
+  className?: string
+}>) {
+  if (totalCount <= 0) return null
+  return (
+    <div className={cn("px-1 py-2", className)}>
+      <ProjectPagination
+        currentPage={currentPage}
+        totalPages={totalPages}
+        totalCount={totalCount}
+        pageSize={pageSize}
+        pageSizeOptions={RESULT_TABLE_PAGE_SIZE_OPTIONS}
+        onPageChange={onPageChange}
+        onPageSizeChange={onPageSizeChange}
+      />
+    </div>
+  )
+}
 
 type PagesPanelState =
   | { status: "loading" }
@@ -694,7 +760,7 @@ function pagePathFromUrl(url: string): string {
 
 function issueTypeTextClass(issueType: string | null | undefined): string {
   const t = String(issueType ?? "").toLowerCase()
-  if (t.includes("accurate")) return "text-[#198754]"
+  if (t.includes("accurate") || t.includes("observed")) return "text-[#198754]"
   if (t.includes("mistrack") || t.includes("dark")) return "text-[#C62828]"
   if (t.includes("unutil")) return "text-[#3B82F6]"
   return "text-[#202124]"
@@ -856,6 +922,11 @@ function evidenceDetailText(evidence: unknown): string {
   return ""
 }
 
+function isTagScanScenario(scenario: WebsiteMenuUrlScenario): boolean {
+  const meta = scenario.element_metadata
+  return Boolean(meta && typeof meta === "object" && meta.tag_scan === true)
+}
+
 function scenarioDisplayFields(
   scenario: WebsiteMenuUrlScenario,
   pageUrl: string,
@@ -869,6 +940,14 @@ function scenarioDisplayFields(
     auditType,
     String(scenario.issue_type ?? "")
   )
+  if (isTagScanScenario(scenario)) {
+    return {
+      metadata: enriched.metadata,
+      detail: "",
+      technicalFix: enriched.technicalFix,
+      technicalFixAvailable: enriched.technicalFixAvailable,
+    }
+  }
   const accurate = isAccurateStatus(scenario.status)
   const rawDetail = readableDetailText(
     scenario.ui_details
@@ -1737,6 +1816,18 @@ function MenuPageScenarioTable({
     filterLabelsReady,
   ])
 
+  const scenarioPaginationResetKey = [
+    page.url,
+    scenarioSearch,
+    issueTypeFilters.join("|"),
+    statusFilters.join("|"),
+    interactionTypeFilters.join("|"),
+    tierFilters.join("|"),
+    sortColumn ?? "",
+    sortDirection,
+  ].join("::")
+  const scenarioPagination = useTablePagination(scenarioEntries, scenarioPaginationResetKey)
+
   const isStorageKeyHealBusy = useCallback(
     (storageKey: string) => {
       if (!activeHealRowKeySet.has(storageKey)) return false
@@ -1914,11 +2005,18 @@ function MenuPageScenarioTable({
         <div className="relative z-20">
           <div className="flex flex-col items-start justify-between gap-3 sm:flex-row sm:items-center">
             <p className="text-sm text-[#5F6368]">
-              {scenarioEntries.length}
-              {presentScenarios.length !== scenarioEntries.length
-                ? ` of ${presentScenarios.length}`
-                : ""}{" "}
-              result{presentScenarios.length === 1 ? "" : "s"}
+              {scenarioEntries.length === 0
+                ? `0${presentScenarios.length !== scenarioEntries.length ? ` of ${presentScenarios.length}` : ""} results`
+                : `Showing ${
+                    (scenarioPagination.currentPage - 1) * scenarioPagination.pageSize + 1
+                  }–${Math.min(
+                    scenarioPagination.currentPage * scenarioPagination.pageSize,
+                    scenarioEntries.length
+                  )} of ${scenarioEntries.length}${
+                    presentScenarios.length !== scenarioEntries.length
+                      ? ` (filtered from ${presentScenarios.length})`
+                      : ""
+                  } result${scenarioEntries.length === 1 ? "" : "s"}`}
             </p>
             <div className={PAGE_TOOLBAR_ROW_CLASS}>
               <div className="relative h-full min-w-[200px] flex-1 sm:w-[240px] sm:flex-none">
@@ -2224,18 +2322,33 @@ function MenuPageScenarioTable({
           </div>
         ) : null}
 
-        <div className="relative z-0 min-w-0 overflow-x-auto rounded-lg border border-[#E5E7EB] bg-white">
-        <table className="w-full min-w-[1280px] table-fixed border-collapse">
+        <div className="relative z-0 min-w-0 overflow-hidden rounded-lg border border-[#E5E7EB] bg-white">
+        <table className="w-full table-fixed border-collapse">
           <colgroup>
-            <col className="w-[6%]" />
-            {showPlatformColumn ? <col className="w-[10%]" /> : null}
-            <col className="w-[12%]" />
-            <col className="w-[13%]" />
-            <col className="w-[10%]" />
-            <col className="w-[16%]" />
-            <col className="w-[17%]" />
-            <col className="w-[12%]" />
-            <col className="w-[14%]" />
+            {showPlatformColumn ? (
+              <>
+                <col className="w-[5%]" />
+                <col className="w-[8%]" />
+                <col className="w-[11%]" />
+                <col className="w-[12%]" />
+                <col className="w-[10%]" />
+                <col className="w-[15%]" />
+                <col className="w-[15%]" />
+                <col className="w-[12%]" />
+                <col className="w-[12%]" />
+              </>
+            ) : (
+              <>
+                <col className="w-[6%]" />
+                <col className="w-[12%]" />
+                <col className="w-[13%]" />
+                <col className="w-[10%]" />
+                <col className="w-[16%]" />
+                <col className="w-[17%]" />
+                <col className="w-[12%]" />
+                <col className="w-[14%]" />
+              </>
+            )}
           </colgroup>
           <thead>
             <tr className="border-b border-[#E5E7EB] bg-[#F9FAFB]">
@@ -2302,7 +2415,7 @@ function MenuPageScenarioTable({
                 </td>
               </tr>
             ) : (
-              scenarioEntries.map(({ scenario, index, rowKey, displayType, platformKey, platformLabel }) => {
+              scenarioPagination.pageItems.map(({ scenario, index, rowKey, displayType, platformKey, platformLabel }) => {
                 const storageKey = healRecordStorageKey(page.url, rowKey)
                 const healRecord = healRecords[storageKey]
                 const showRollback = isHealRecordReadyForRollback(
@@ -2368,6 +2481,14 @@ function MenuPageScenarioTable({
           </tbody>
         </table>
         </div>
+        <ResultTablePagination
+          currentPage={scenarioPagination.currentPage}
+          totalPages={scenarioPagination.totalPages}
+          totalCount={scenarioPagination.totalCount}
+          pageSize={scenarioPagination.pageSize}
+          onPageChange={scenarioPagination.onPageChange}
+          onPageSizeChange={scenarioPagination.onPageSizeChange}
+        />
       </div>
     </AuditHealHistoryProvider>
   )
@@ -2380,6 +2501,16 @@ function MenuPageResultsPanel({
   state: PagesPanelState
   onSelectPage: (page: WebsiteMenuPageResult) => void
 }>) {
+  const pages =
+    state.status === "ready"
+      ? mergeWebsiteMenuPageResults(state.data.page_results ?? [])
+      : []
+  const pagesResetKey =
+    state.status === "ready"
+      ? pages.map((page) => normalizeAuditUrl(page.url) || page.url).join("|")
+      : state.status
+  const pagination = useTablePagination(pages, pagesResetKey)
+
   if (state.status === "loading") {
     return (
       <div className="flex items-center gap-2 px-2.5 py-4 text-[13px] text-[#5F6368]">
@@ -2395,7 +2526,6 @@ function MenuPageResultsPanel({
     )
   }
 
-  const pages = mergeWebsiteMenuPageResults(state.data.page_results ?? [])
   if (pages.length === 0) {
     return (
       <div className="px-2.5 py-4 text-[13px] text-[#5F6368]">No pages found for this menu item.</div>
@@ -2403,6 +2533,7 @@ function MenuPageResultsPanel({
   }
 
   return (
+    <div>
     <div className="overflow-x-auto">
       <table className="w-full min-w-[720px] border-collapse">
         <thead>
@@ -2428,7 +2559,7 @@ function MenuPageResultsPanel({
           </tr>
         </thead>
         <tbody>
-          {pages.map((page) => {
+          {pagination.pageItems.map((page) => {
             const title = pageTitleFromUrl(page.url)
             const path = pagePathFromUrl(page.url)
             return (
@@ -2475,6 +2606,16 @@ function MenuPageResultsPanel({
         </tbody>
       </table>
     </div>
+    <ResultTablePagination
+      currentPage={pagination.currentPage}
+      totalPages={pagination.totalPages}
+      totalCount={pagination.totalCount}
+      pageSize={pagination.pageSize}
+      onPageChange={pagination.onPageChange}
+      onPageSizeChange={pagination.onPageSizeChange}
+      className="border-t border-[#E5E7EB] px-3"
+    />
+    </div>
   )
 }
 
@@ -2485,6 +2626,11 @@ function InlinePageLinksPanel({
   state: PagesPanelState
   onOpenPage: (page: WebsiteMenuPageResult) => void
 }>) {
+  const pages =
+    state.status === "ready"
+      ? mergeWebsiteMenuPageResults(state.data.page_results ?? [])
+      : []
+
   if (state.status === "loading") {
     return (
       <div className="flex items-center gap-2 py-2 text-[13px] text-[#5F6368]">
@@ -2497,7 +2643,6 @@ function InlinePageLinksPanel({
     return <div className="py-2 text-[13px] text-[#C62828]">{state.message}</div>
   }
 
-  const pages = mergeWebsiteMenuPageResults(state.data.page_results ?? [])
   if (pages.length === 0) {
     return <div className="py-2 text-[13px] text-[#5F6368]">No pages found for this menu item.</div>
   }
@@ -2735,6 +2880,10 @@ type AuditWebsiteMenuFirstProps = {
   readonly platformAuditSources?: PlatformAuditSource[]
   readonly showPlatformColumn?: boolean
   readonly headerActions?: ReactNode
+  readonly projectId?: number | null
+  readonly onSaveTagScanDraft?: () => void | Promise<void>
+  readonly savingTagScanDraft?: boolean
+  readonly tagScanDraftMessage?: string | null
 }
 
 export function AuditWebsiteMenuFirst({
@@ -2895,6 +3044,22 @@ export function AuditWebsiteMenuFirst({
       ),
     [filteredTableRows, menuSortColumn, menuSortDirection, results.totals?.key]
   )
+
+  const totalsRow = useMemo(() => {
+    const totalsKey = results.totals?.key
+    if (!totalsKey) return null
+    return sortedTableRows.find((row) => row.key === totalsKey) ?? null
+  }, [results.totals?.key, sortedTableRows])
+
+  const menuBodyRows = useMemo(() => {
+    const totalsKey = results.totals?.key
+    if (!totalsKey) return sortedTableRows
+    return sortedTableRows.filter((row) => row.key !== totalsKey)
+  }, [results.totals?.key, sortedTableRows])
+
+  const visibleMenuRows = totalsRow
+    ? [totalsRow, ...menuBodyRows]
+    : menuBodyRows
 
   const toggleMenuSort = (column: string) => {
     const next = column as MenuSortColumn
@@ -3152,6 +3317,8 @@ export function AuditWebsiteMenuFirst({
             <div className="ml-auto flex flex-wrap items-center gap-2">{headerActions}</div>
           ) : null}
         </div>
+
+        {/* Tag Scan summary banner hidden: Diagnostic uses the website-menu table like Page Scan. */}
 
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
           <div className="flex min-h-[130px] min-w-0 flex-col rounded-lg border border-[#E5E7EB] bg-white p-5">
@@ -3473,14 +3640,14 @@ export function AuditWebsiteMenuFirst({
                   </td>
                 </tr>
               ) : (
-                sortedTableRows.map((row, index) => (
+                visibleMenuRows.map((row, index) => (
                   <MenuMetricsRow
                     key={row.key}
                     row={row}
                     depth={0}
                     expandedKeys={expandedKeys}
                     onToggle={toggleExpanded}
-                    isLast={index === sortedTableRows.length - 1}
+                    isLast={index === visibleMenuRows.length - 1}
                     continueFlags={[]}
                     onViewPages={handleViewPages}
                     inlinePagesPanels={inlinePagesPanels}
