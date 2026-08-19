@@ -4537,6 +4537,29 @@ def delete_audit_schedule(
     return _soft_deactivate_audit_schedule(db, schedule, current_user=current_user)
 
 
+@router.post("/api/audit-schedules/bulk-deactivate", response_model=Dict, tags=["AuditSchedules"])
+def bulk_deactivate_audit_schedules(
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(get_current_user),
+):
+    require_audit_operator(current_user)
+    _ensure_audit_schedule_schema(db)
+
+    schedules = list(
+        db.exec(select(AuditScheduleDB).where(AuditScheduleDB.is_active == True)).all()  # noqa: E712
+    )
+    deactivated: List[int] = []
+    for schedule in schedules:
+        project = db.get(ProjectDB, schedule.project_id)
+        if project is not None:
+            assert_project_read_access(project, current_user)
+        if not schedule.is_active:
+            continue
+        _soft_deactivate_audit_schedule(db, schedule, current_user=current_user)
+        deactivated.append(int(schedule.id))
+    return {"deactivated_count": len(deactivated), "schedule_ids": deactivated}
+
+
 @router.post("/api/audit-schedules/{schedule_id}/run-now", response_model=Dict, tags=["AuditSchedules"])
 async def run_audit_schedule_now(
     schedule_id: int,
@@ -5114,6 +5137,26 @@ async def audit_page(
         audit_types_requested=None,
     )
     audit_id = int(record.id)
+    if ScanRouter.should_route(request):
+        _schedule_presence_platform_audit(
+            request,
+            platform=request.audit_types[0],
+            normalized_url=request.url,
+            audit_session_id=audit_session_id,
+            audit_record_id=audit_id,
+            actor_user_id=current_user.id,
+            actor_email=current_user.email,
+            interaction_scope=request.interaction_scope,
+            show_infrastructure_issues=request.show_infrastructure_issues,
+        )
+        return AnalyticsPresenceAuditResponse(
+            audit_session_id=audit_session_id,
+            status="RUNNING",
+            message="Audit started successfully",
+            audit_id=audit_id,
+            task_id=None,
+            supported_interaction_keys=None,
+        )
     task_payload = json.dumps(
         {
             "request": request.model_dump(mode="json"),
@@ -5427,11 +5470,12 @@ def get_analytics_presence_audit_dashboard(
     sort_norm = (sort or "newest").strip().lower()
     status_norm = (status or "all-status").strip().lower()
     paginate = page is not None or page_size is not None
+    exclude_unaudited_projects = status_norm in {"", "all", "all-status"} and not action_needed
     needs_audit_status_filter = bool(action_needed) or status_norm not in {
         "",
         "all",
         "all-status",
-    }
+    } or exclude_unaudited_projects
     needs_health_sort = sort_norm in {"health_asc", "health_desc"}
     # Fast path: page projects in SQL; only load audits for the current page.
     can_sql_page = (
@@ -5493,7 +5537,7 @@ def get_analytics_presence_audit_dashboard(
                 and float(health_score) < 60
             )
         if status_norm in {"", "all", "all-status"}:
-            return True
+            return clean_status != STATUS_YET_TO_START
         wanted = {
             "completed": "Completed",
             "yet-to-start": STATUS_YET_TO_START,

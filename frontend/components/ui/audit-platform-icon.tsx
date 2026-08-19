@@ -27,7 +27,16 @@ function normalizePlatformKey(platform: string): AuditType | null {
   if (value === "adobe_launch" || value === "launch" || value.includes("adobe launch")) {
     return "adobe_launch"
   }
-  if (value === "aep_websdk" || value === "aep") return "aep_websdk"
+  if (
+    value === "aep_websdk" ||
+    value === "aep" ||
+    value.includes("aep web sdk") ||
+    value.includes("adobe experience platform") ||
+    value.includes("experience platform web sdk") ||
+    value.includes("adobe web sdk")
+  ) {
+    return "aep_websdk"
+  }
   return null
 }
 

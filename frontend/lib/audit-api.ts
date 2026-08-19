@@ -546,6 +546,8 @@ export interface AuditDashboardProject extends Record<string, unknown> {
   id: number
   audits?: AnalyticsPresenceAudit[]
   audit_count?: number
+  active_schedule_ids?: number[]
+  has_active_schedule?: boolean
 }
 
 export interface AuditDashboardResponse {
@@ -939,6 +941,23 @@ export class AuditApiService {
       status: "inactive",
     })
     return schedule
+  }
+
+  static async bulkDeactivateAuditSchedules(): Promise<{
+    deactivated_count: number
+    schedule_ids: number[]
+  }> {
+    const result = await ApiClient.post<{
+      deactivated_count: number
+      schedule_ids: number[]
+    }>("/audit-schedules/bulk-deactivate")
+    logUiScheduleCrud({
+      operation: "delete",
+      schedule_id: null,
+      project_id: null,
+      status: "inactive",
+    })
+    return result
   }
 
   static async runAuditScheduleNow(scheduleId: number): Promise<{

@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { History, Loader2 } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -98,6 +98,17 @@ function executionSummary(details: Record<string, unknown> | null | undefined): 
   return parts.length ? parts.join(" · ") : "—"
 }
 
+function historyRowKey(item: ProjectHealRollbackHistoryItem, index: number): string {
+  return [
+    item.id,
+    item.platform,
+    item.action,
+    item.implementation_id ?? "",
+    item.created_at ?? "",
+    index,
+  ].join(":")
+}
+
 export function ProjectHealRollbackHistory({
   projectId,
   trigger = "button",
@@ -110,35 +121,53 @@ export function ProjectHealRollbackHistory({
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [items, setItems] = useState<ProjectHealRollbackHistoryItem[]>([])
+  const loadRequestRef = useRef(0)
   const resolvedProjectId =
     typeof projectId === "number" && Number.isFinite(projectId) && projectId > 0
       ? projectId
       : null
 
-  const loadHistory = useCallback(async () => {
-    if (!resolvedProjectId) return
+  const loadHistory = useCallback(async (projectIdToLoad: number) => {
+    const requestId = ++loadRequestRef.current
     setLoading(true)
     setError(null)
     try {
-      const response = await getProjectHealRollbackHistory(resolvedProjectId, { limit: 500 })
+      const response = await getProjectHealRollbackHistory(projectIdToLoad, { limit: 500 })
+      if (requestId !== loadRequestRef.current) return
       setItems(Array.isArray(response.items) ? response.items : [])
     } catch (loadError) {
+      if (requestId !== loadRequestRef.current) return
       setItems([])
       setError(loadError instanceof Error ? loadError.message : "Failed to load history")
     } finally {
-      setLoading(false)
+      if (requestId === loadRequestRef.current) {
+        setLoading(false)
+      }
     }
-  }, [resolvedProjectId])
+  }, [])
 
   useEffect(() => {
     if (!open || !resolvedProjectId) return
-    void loadHistory()
+    void loadHistory(resolvedProjectId)
   }, [open, resolvedProjectId, loadHistory])
+
+  useEffect(() => {
+    if (open) return
+    loadRequestRef.current += 1
+    setLoading(false)
+    setError(null)
+    setItems([])
+    setFilter("all")
+  }, [open, resolvedProjectId])
 
   const visibleItems = useMemo(
     () => items.filter((item) => matchesFilter(item, filter)),
     [filter, items]
   )
+
+  const handleOpenChange = (nextOpen: boolean) => {
+    setOpen(nextOpen)
+  }
 
   if (!resolvedProjectId) return null
 
@@ -170,15 +199,18 @@ export function ProjectHealRollbackHistory({
             className
           )}
           disabled={disabled}
-          onClick={() => setOpen(true)}
+          onClick={(event) => {
+            event.stopPropagation()
+            setOpen(true)
+          }}
         >
           <History className="mr-2 h-4 w-4" />
           Heal & Rollback History
         </Button>
       )}
 
-      <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="max-h-[85vh] w-[96vw] max-w-5xl overflow-hidden">
+      <Dialog open={open} onOpenChange={handleOpenChange}>
+        <DialogContent className="z-[120] max-h-[85vh] w-[96vw] max-w-5xl overflow-hidden">
           <DialogHeader>
             <DialogTitle>Heal and Rollback History</DialogTitle>
             <DialogDescription>
@@ -239,8 +271,8 @@ export function ProjectHealRollbackHistory({
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {visibleItems.map((item) => (
-                    <TableRow key={item.id}>
+                  {visibleItems.map((item, index) => (
+                    <TableRow key={historyRowKey(item, index)}>
                       <TableCell className="whitespace-nowrap text-xs text-[#5F6368]">
                         {item.created_at ? (
                           <>

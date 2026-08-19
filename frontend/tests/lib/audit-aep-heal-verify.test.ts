@@ -98,6 +98,37 @@ describe("audit-aep-heal-verify", () => {
     expect(results[storageKey]?.analyticsProof?.network_beacon).toBe(true)
   })
 
+  it("maps LOW_CONFIDENCE rows to inconclusive heal status", () => {
+    const results = buildAepHealVerificationResults({
+      rowKeys: [storageKey],
+      beforeSnapshots: {
+        [storageKey]: {
+          scenarioId: "web.webinteraction.linkClicks",
+          status: "FAIL",
+          url: "https://example.com/",
+          category: "Interaction Tracking Audit",
+        },
+      },
+      proof: {
+        status: "ok",
+        verification_status: "INCONCLUSIVE",
+        proof: {
+          rows: [
+            {
+              scenario_id: "web.webinteraction.linkClicks",
+              status: "LOW_CONFIDENCE",
+            },
+          ],
+        },
+      },
+    })
+
+    expect(results[storageKey]?.verificationStatus).toBe("inconclusive")
+    expect(healStatusLabel({ action: "healed", at: "", verificationStatus: "inconclusive" })).toBe(
+      "Verification inconclusive"
+    )
+  })
+
   it("maps FAIL /interact rows to failed heal status", () => {
     const results = buildAepHealVerificationResults({
       rowKeys: [storageKey],

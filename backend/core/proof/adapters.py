@@ -612,6 +612,7 @@ async def run_aep_runtime_proof_via_canonical(
     completion: Dict[str, Any],
     persist: bool = True,
     store: Optional[ProofStore] = None,
+    force_refresh: bool = False,
 ) -> Dict[str, Any]:
     """Route ``/aep/heal-runtime-proof`` through the canonical orchestrator.
 
@@ -636,6 +637,7 @@ async def run_aep_runtime_proof_via_canonical(
         persist=persist,
         rollback_on_fail=False,
         attempt_policy=AttemptPolicy(max_attempts=1),
+        force_refresh=force_refresh,
     )
     # heal_url is required; if missing, driver returns unverifiable — still valid.
     if not heal_url:

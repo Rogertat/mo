@@ -40,12 +40,9 @@ export type AepHealVerificationSummary = {
 }
 
 function mapProofRowStatus(raw?: string | null): HealVerificationStatus {
-  const normalized = String(raw ?? "")
-    .trim()
-    .toUpperCase()
-  // Binary UX: correct /interact for this interaction = passed; anything else = failed.
+  const normalized = String(raw ?? "").trim().toUpperCase()
   if (normalized === "PASS") return "verified"
-  return "failed"
+  return mapCanonicalVerificationStatus(raw) ?? "failed"
 }
 
 function proofRowsFromResponse(response: AepHealRuntimeProofResponse): AepProofRow[] {
@@ -149,6 +146,7 @@ export async function runAepHealRuntimeProof(input: {
     body: JSON.stringify({
       project_id: input.projectId,
       config_id: input.configId,
+      force_refresh: true,
     }),
     signal: input.signal,
   })
