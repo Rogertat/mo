@@ -31,6 +31,7 @@ from models.deploy import DeployRequestDB, DeployRequestRecheckDB
 from models.audit import AuditDB, AuditScheduleDB, AuditLogDB, AuditSessionLogDB
 from models.analytics_presence import AnalyticsPresenceAuditDB, AnalyticsPresenceScenarioDB, AuditPageCollectionDB
 from models.heal_interaction import HealInteractionMappingDB
+from models.heal_history import ProjectHealRollbackHistoryDB
 from models.audit_interaction_filter import AuditInteractionFilterKeyDB, AuditInteractionFilterMappingDB
 from models.interaction_management import InteractionManagementEntryDB, InteractionManagementDomainDB
 from models.scan_execution import (
@@ -230,6 +231,7 @@ __all__ = [
     "AnalyticsPresenceScenarioDB",
     "AuditPageCollectionDB",
     "HealInteractionMappingDB",
+    "ProjectHealRollbackHistoryDB",
     "AuditInteractionFilterKeyDB",
     "AuditInteractionFilterMappingDB",
     "InteractionManagementEntryDB",

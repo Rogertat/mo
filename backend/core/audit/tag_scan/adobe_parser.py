@@ -68,8 +68,8 @@ MODULE_PATH_NORMALIZE_RE = re.compile(
     re.IGNORECASE,
 )
 NAMED_RESOURCE_RE = re.compile(
-    r"""["']name["']\s*[:=]\s*["']([^"']{2,160})["']"""
-    r"""|(?<![A-Za-z0-9_])name\s*[:=]\s*["']([^"']{2,160})["']"""
+    r"""["'](?:name|displayName)["']\s*[:=]\s*["']([^"']{2,160})["']"""
+    r"""|(?<![A-Za-z0-9_])(?:name|displayName)\s*[:=]\s*["']([^"']{2,160})["']"""
 )
 DATA_ELEMENT_HINT_RE = re.compile(
     r"""dataElements|data\.element|data-element|custom-code|path\s*[:=]|jsObject|\bdom\b""",
@@ -86,8 +86,8 @@ EVENT_TYPE_RE = re.compile(
 DE_REF_RE = re.compile(r"""%([^%]{1,160})%""")
 # Word-boundary aware so ``eventType:"..."`` is not misread as ``type``.
 STRING_FIELD_RE = re.compile(
-    r"""(?:["'](id|name|modulePath|eventKey|method|scope|type|eventType|attribute|path)["']"""
-    r"""|(?<![A-Za-z0-9_])(id|name|modulePath|eventKey|method|scope|type|eventType|attribute|path))"""
+    r"""(?:["'](id|name|displayName|title|label|modulePath|eventKey|method|scope|type|eventType|attribute|path)["']"""
+    r"""|(?<![A-Za-z0-9_])(id|name|displayName|title|label|modulePath|eventKey|method|scope|type|eventType|attribute|path))"""
     r"""\s*[:=]\s*["']([^"']*)["']""",
     re.IGNORECASE,
 )
@@ -193,8 +193,8 @@ def _top_level_string_fields(object_literal: str) -> Dict[str, str]:
         return fields
     body = inner[1:-1]
     key_re = re.compile(
-        r"""\s*(?:["'](id|name|modulePath|eventKey|method|scope|type|attribute|path)["']"""
-        r"""|(?<![A-Za-z0-9_])(id|name|modulePath|eventKey|method|scope|type|attribute|path))"""
+        r"""\s*(?:["'](id|name|displayName|title|label|modulePath|eventKey|method|scope|type|attribute|path)["']"""
+        r"""|(?<![A-Za-z0-9_])(id|name|displayName|title|label|modulePath|eventKey|method|scope|type|attribute|path))"""
         r"""\s*[:=]\s*["']([^"']*)["']"""
     )
     i = 0
@@ -236,6 +236,22 @@ def _top_level_string_fields(object_literal: str) -> Dict[str, str]:
                 continue
         i += 1
     return fields
+
+
+def _display_name(fields: Dict[str, str]) -> str:
+    for key in ("name", "displayName", "title", "label"):
+        value = str(fields.get(key) or "").strip()
+        if value:
+            return value
+    return ""
+
+
+def _data_element_display_name(entry_key: str, fields: Dict[str, str]) -> str:
+    display = _display_name(fields)
+    key = (entry_key or "").strip()
+    if display and (not key or re.fullmatch(r"[0-9a-fA-F-]{8,}", key)):
+        return display
+    return key or display
 
 
 def _parse_components(
@@ -296,7 +312,7 @@ def _extract_turbine_rules(text: str) -> List[LaunchRuleDetail]:
     for obj in split_top_level_objects(array_lit):
         fields = _top_level_string_fields(obj)
         rule_id = fields.get("id", "")
-        name = fields.get("name", "")
+        name = _display_name(fields)
         if not name and not rule_id:
             continue
         events = _parse_components(obj, "events", "event")
@@ -348,7 +364,7 @@ def _extract_turbine_data_elements(text: str) -> List[LaunchDataElement]:
         )
         details.append(
             LaunchDataElement(
-                name=name,
+                name=_data_element_display_name(name, fields),
                 module_path=module_path,
                 extension=ext,
                 leaf=leaf,

@@ -10,11 +10,21 @@ from core.audit.coverage.completeness_gate import CompletenessGate
 from core.audit.coverage.tag_scan_ledger import TagScanCoverageLedger
 from core.audit.tag_scan.adobe_parser import parse_launch_build
 from core.audit.tag_scan.aep_parser import parse_aep_deployment
-from core.audit.tag_scan.artifact_fetcher import fetch_discovered_artifacts
+from core.audit.tag_scan.artifact_fetcher import (
+    fetch_additional_artifacts,
+    fetch_discovered_artifacts,
+)
+from core.audit.tag_scan.chunk_discovery import discover_referenced_chunks
 from core.audit.tag_scan.container_discovery import discover_deployments
 from core.audit.tag_scan.gtm_parser import parse_gtm_container
+from core.audit.tag_scan.parse_merge import (
+    merge_gtm_parse_results,
+    merge_launch_parse_results,
+)
 from core.audit.tag_scan.schemas import (
     AepParseResult,
+    DiscoveredArtifact,
+    FetchResult,
     GtmParseResult,
     LaunchParseResult,
     TagScanResultPayload,
@@ -53,6 +63,44 @@ _EMPTY_COUNTS = {
     "not_applicable": 0,
     "observed": 0,
 }
+
+
+def _new_successful_fetches(
+    before: FetchResult,
+    after: FetchResult,
+) -> List[str]:
+    prior = {item.url for item in before.artifacts if item.status == "fetched"}
+    return [
+        item.url
+        for item in after.artifacts
+        if item.status == "fetched" and item.url not in prior
+    ]
+
+
+def _log_referenced_chunks(
+    audit_logger: Any,
+    target_url: str,
+    extra: List[DiscoveredArtifact],
+    merged_fetch: FetchResult,
+    new_ok: List[str],
+) -> None:
+    from core.audit.deep_scan.durable_crawl_log import log_durable_event
+
+    log_durable_event(
+        audit_logger,
+        (
+            f"Tag Scan referenced chunks fetched={len(new_ok)}/"
+            f"{len(extra)}"
+        ),
+        data={
+            "phase": "tag_scan_referenced_chunks",
+            "attempted": len(extra),
+            "fetched": len(new_ok),
+            "urls": list(new_ok)[:20],
+            "skipped": list(merged_fetch.skipped_urls or [])[:20],
+        },
+        url=target_url,
+    )
 
 
 class TagScanService:
@@ -225,6 +273,19 @@ class TagScanService:
                 discovery,
                 fetch_result,
                 parser_platform,
+            )
+            fetch_result, launch_parse, gtm_parse, aep_parse = (
+                await self._enrich_with_referenced_chunks(
+                    discovery,
+                    fetch_result,
+                    parser_platform,
+                    launch_parse,
+                    gtm_parse,
+                    aep_parse,
+                    ledger,
+                    audit_logger,
+                    target_url,
+                )
             )
             ledger.record_parse(
                 parser_platform=parser_platform,
@@ -561,6 +622,47 @@ class TagScanService:
             gtm_parse = self._parse_gtm_artifacts(fetch_result)
         return launch_parse, gtm_parse, aep_parse
 
+    async def _enrich_with_referenced_chunks(
+        self,
+        discovery,
+        fetch_result,
+        parser_platform: Optional[str],
+        launch_parse: Optional[LaunchParseResult],
+        gtm_parse: Optional[GtmParseResult],
+        aep_parse: Optional[AepParseResult],
+        ledger: TagScanCoverageLedger,
+        audit_logger: Any,
+        target_url: str,
+    ) -> Tuple[
+        FetchResult,
+        Optional[LaunchParseResult],
+        Optional[GtmParseResult],
+        Optional[AepParseResult],
+    ]:
+        extra = discover_referenced_chunks(discovery, fetch_result)
+        if not extra:
+            return fetch_result, launch_parse, gtm_parse, aep_parse
+
+        merged_fetch = await fetch_additional_artifacts(extra, fetch_result)
+        new_ok = _new_successful_fetches(fetch_result, merged_fetch)
+        _log_referenced_chunks(
+            audit_logger,
+            target_url,
+            extra,
+            merged_fetch,
+            new_ok,
+        )
+        if not new_ok:
+            return fetch_result, launch_parse, gtm_parse, aep_parse
+
+        ledger.record_fetch(merged_fetch)
+        launch_parse, gtm_parse, aep_parse = self._parse_platform_artifacts(
+            discovery,
+            merged_fetch,
+            parser_platform,
+        )
+        return merged_fetch, launch_parse, gtm_parse, aep_parse
+
     def _build_mapping(
         self,
         parser_platform: Optional[str],
@@ -586,22 +688,28 @@ class TagScanService:
         )
 
     def _parse_launch_artifacts(self, fetch_result) -> Optional[LaunchParseResult]:
+        results: List[LaunchParseResult] = []
         for artifact in fetch_result.artifacts:
             if artifact.platform not in _LAUNCH_PLATFORMS:
                 continue
             if artifact.status != "fetched" or not artifact.body:
                 continue
-            return parse_launch_build(artifact.body, artifact_url=artifact.url)
-        return None
+            results.append(parse_launch_build(artifact.body, artifact_url=artifact.url))
+        if not results:
+            return None
+        return merge_launch_parse_results(results)
 
     def _parse_gtm_artifacts(self, fetch_result) -> Optional[GtmParseResult]:
+        results: List[GtmParseResult] = []
         for artifact in fetch_result.artifacts:
             if artifact.platform not in _GTM_PLATFORMS:
                 continue
             if artifact.status != "fetched" or not artifact.body:
                 continue
-            return parse_gtm_container(artifact.body, artifact_url=artifact.url)
-        return None
+            results.append(parse_gtm_container(artifact.body, artifact_url=artifact.url))
+        if not results:
+            return None
+        return merge_gtm_parse_results(results)
 
     def _strip_fetch_bodies(self, fetch_result):
         sanitized = fetch_result.model_copy(deep=True)

@@ -5671,6 +5671,22 @@ async def rollback_aep_implementation(
                     cfg.auto_tag_status = "rolled_back"
                 cfg.updated_at = datetime.now(timezone.utc)
                 write_db.add(cfg)
+                from core.heal.aep.setup import record_aep_project_history
+
+                record_aep_project_history(
+                    cfg,
+                    action="rollback",
+                    status="rolled_back" if fully_rolled_back else "partial",
+                    implementation_id=str(request.implementation_id or "").strip() or None,
+                    actor_user_id=actor_user_id,
+                    actor_email=actor_email,
+                    scenario_ids=list(effective_scenarios or []),
+                    execution_details={
+                        "rolled_back": fully_rolled_back,
+                        "errors": result.get("errors"),
+                        "partial": result.get("partial"),
+                    },
+                )
 
         rollback_errors = [str(err) for err in (result.get("errors") or []) if str(err)]
         if rollback_errors:

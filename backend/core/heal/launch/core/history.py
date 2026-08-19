@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import json
+import logging
 from datetime import datetime, timezone
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from core.platform.launch.manifest import compact_adobe_manifest_for_storage
 from core.heal.manifest import finalize_manifest_for_storage
+
+logger = logging.getLogger(__name__)
 
 HEAL_HISTORY_SCHEMA_KEYS = ("adobe_heal_history", "gtm_heal_history")
 
@@ -128,6 +131,18 @@ def mark_adobe_heal_deploy_failed(
         completed=False,
         started_at=manifest.get("started_at"),
     )
+    _dual_write_adobe_history(
+        config,
+        action="heal_failed",
+        status="failed",
+        implementation_id=implementation_id,
+        actor_email=manifest.get("healed_by_email"),
+        actor_user_id=manifest.get("healed_by_user_id"),
+        execution_details={
+            "error": str(error_message or "").strip(),
+            "deploy_status": ADOBE_HEAL_DEPLOY_STATUS_FAILED,
+        },
+    )
 
 
 def is_adobe_heal_rollback_eligible(
@@ -205,6 +220,23 @@ def append_adobe_heal_history(
     )
     schema["adobe_heal_history"] = history[-30:]
     config.auto_tag_schema_details = json.dumps(schema)
+    _dual_write_adobe_history(
+        config,
+        action="heal" if is_completed else "heal_started",
+        status="completed" if is_completed else "running",
+        implementation_id=implementation_id,
+        actor_email=actor_email or storage_manifest.get("healed_by_email"),
+        actor_user_id=actor_user_id or storage_manifest.get("healed_by_user_id"),
+        row_keys=list(heal_context.get("row_keys") or []),
+        scenario_ids=list(heal_context.get("scenario_ids") or []),
+        execution_details={
+            "deploy_status": deploy_status or storage_manifest.get("deploy_status"),
+            "rolled_back": storage_manifest.get("rolled_back"),
+            "created": storage_manifest.get("created"),
+            "updated": storage_manifest.get("updated"),
+            "error": storage_manifest.get("deploy_error"),
+        },
+    )
 
 
 def update_adobe_heal_verification(
@@ -241,6 +273,13 @@ def update_adobe_heal_verification(
     if updated:
         schema["adobe_heal_history"] = history[-30:]
         config.auto_tag_schema_details = json.dumps(schema)
+    _dual_write_adobe_history(
+        config,
+        action="recheck",
+        status=_verification_history_status(verification, manifest_status),
+        implementation_id=implementation_id,
+        execution_details={"verification": verification, "status": manifest_status},
+    )
 
 
 def load_adobe_manifest_from_config(
@@ -333,6 +372,7 @@ def mark_adobe_manifest_rolled_back(
     if not isinstance(history, list):
         history = []
 
+    fully_rolled_back = False
     for item in history:
         if str((item or {}).get("implementation_id") or "") != str(implementation_id):
             continue
@@ -407,3 +447,59 @@ def mark_adobe_manifest_rolled_back(
 
     schema["adobe_heal_history"] = history[-30:]
     config.auto_tag_schema_details = json.dumps(schema)
+    _dual_write_adobe_history(
+        config,
+        action="rollback",
+        status="rolled_back" if fully_rolled_back else "partial",
+        implementation_id=implementation_id,
+        actor_email=rolled_back_by_email,
+        actor_user_id=rolled_back_by_user_id,
+        scenario_ids=list(scenario_ids or []),
+        execution_details={
+            "rolled_back": fully_rolled_back,
+            "rollback": rollback_result,
+        },
+    )
+
+
+def _verification_history_status(
+    verification: Dict[str, Any],
+    manifest_status: Optional[str],
+) -> str:
+    raw = str(manifest_status or (verification or {}).get("status") or "").strip().lower()
+    if raw in {"failed", "error"}:
+        return "failed"
+    if raw in {"partial"}:
+        return "partial"
+    return "verified"
+
+
+def _dual_write_adobe_history(
+    config: Any,
+    *,
+    action: str,
+    status: str,
+    implementation_id: str,
+    actor_email: Any = None,
+    actor_user_id: Any = None,
+    row_keys: Optional[list] = None,
+    scenario_ids: Optional[list] = None,
+    execution_details: Optional[dict] = None,
+) -> None:
+    try:
+        from core.heal.project_history import record_from_config
+
+        record_from_config(
+            config,
+            platform="adobe_launch",
+            action=action,
+            status=status,
+            implementation_id=str(implementation_id or "").strip() or None,
+            actor_email=str(actor_email).strip() if actor_email else None,
+            actor_user_id=actor_user_id,
+            row_keys=row_keys,
+            scenario_ids=scenario_ids,
+            execution_details=execution_details,
+        )
+    except Exception:
+        logger.warning("Adobe heal history dual-write skipped", exc_info=True)

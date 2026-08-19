@@ -23,10 +23,34 @@ VERSION_RE = re.compile(
     r"""["']version["']\s*:\s*["']?([^"',}\s]+)["']?""",
     re.IGNORECASE,
 )
-RESOURCE_KEYS = ("data", "resource", "__resource")
+RESOURCE_KEYS = (
+    "data",
+    "resource",
+    "__resource",
+    "gtm_resource",
+    "_resource",
+    "gtmResource",
+)
 OPAQUE_TAG_FUNCTIONS = frozenset({"__html", "__img", "__sp", "__fsl"})
 GA4_TAG_FUNCTIONS = frozenset({"__gaawe", "__gaawc"})
 PAGEVIEW_HINTS = frozenset({"pageview", "page_view", "pageload", "page_load"})
+HARVEST_TAG_RE = re.compile(
+    r"\b(__gaawe|__gaawc|__ua|__awct|__gclidw|__html)\b"
+)
+TRIGGER_FUNCTION_TYPES = {
+    "__cl": "click",
+    "__lcl": "click",
+    "__fsl": "form_submit",
+    "__evl": "element_visibility",
+    "__sdl": "scroll",
+    "__tl": "timer",
+    "__e": "custom_event",
+    "__hl": "history_change",
+    "__js": "js_error",
+    "__ytl": "youtube",
+    "__tdu": "trigger_group",
+    "__ev": "custom_event",
+}
 
 LIMITATIONS = [
     "Configuration assessment only — recovered from public GTM container artifacts.",
@@ -49,6 +73,15 @@ def parse_gtm_container(body: str, *, artifact_url: str = "") -> GtmParseResult:
         drift = _detect_format_drift(text)
         if drift:
             warnings.append(drift)
+        harvested = _harvest_unparsed_container(
+            text,
+            artifact_url=artifact_url,
+            container_id=container_id,
+            warnings=warnings,
+        )
+        if harvested is not None:
+            return harvested
+        if drift:
             return _partial_or_failed(
                 artifact_url,
                 container_id,
@@ -248,9 +281,7 @@ def _parse_tags(
         function = str(raw.get("function") or raw.get("type") or "").strip()
         settings = _summarize_tag_settings(raw)
         event_name = _extract_tag_event_name(raw, settings)
-        name = str(raw.get("name") or raw.get("tag_name") or "").strip()
-        if not name and event_name:
-            name = event_name
+        name = _extract_tag_name(raw, settings, event_name)
 
         disposition = "discovered"
         confidence = "high"
@@ -307,14 +338,15 @@ def _parse_triggers(
         )
         function = str(raw.get("function") or raw.get("type") or "").strip()
         settings = _summarize_trigger_settings(raw)
-        event_name = str(
-            raw.get("event_name")
-            or raw.get("vtp_eventName")
-            or settings.get("eventName")
-            or settings.get("vtp_eventName")
+        event_name = _extract_trigger_event_name(raw, settings)
+        name = str(
+            raw.get("name")
+            or raw.get("trigger_name")
+            or raw.get("publicId")
+            or raw.get("vtp_name")
+            or settings.get("vtp_name")
             or ""
         ).strip()
-        name = str(raw.get("name") or raw.get("trigger_name") or "").strip()
         trigger_type = _infer_trigger_type(function, settings, event_name)
 
         disposition = "discovered"
@@ -459,6 +491,20 @@ def _normalize_setting_value(value: Any) -> Any:
     return value
 
 
+def _extract_tag_name(raw: Dict[str, Any], settings: Dict[str, Any], event_name: str) -> str:
+    for candidate in (
+        raw.get("name"),
+        raw.get("tag_name"),
+        raw.get("publicId"),
+        raw.get("vtp_name"),
+        settings.get("vtp_name"),
+    ):
+        text = str(candidate or "").strip()
+        if text and len(text) <= 160:
+            return text
+    return event_name
+
+
 def _extract_tag_event_name(raw: Dict[str, Any], settings: Dict[str, Any]) -> str:
     for candidate in (
         raw.get("vtp_eventName"),
@@ -482,7 +528,27 @@ def _normalize_event_name(value: Any) -> str:
     return str(value).strip()
 
 
+def _extract_trigger_event_name(raw: Dict[str, Any], settings: Dict[str, Any]) -> str:
+    for candidate in (
+        raw.get("event_name"),
+        raw.get("vtp_eventName"),
+        settings.get("eventName"),
+        settings.get("vtp_eventName"),
+        raw.get("arg1"),
+    ):
+        normalized = _normalize_event_name(candidate)
+        if normalized:
+            return normalized
+    return ""
+
+
 def _infer_trigger_type(function: str, settings: Dict[str, Any], event_name: str) -> str:
+    mapped = TRIGGER_FUNCTION_TYPES.get(function)
+    if mapped:
+        return mapped
+    explicit = str(settings.get("vtp_triggerType") or "").strip().lower()
+    if explicit:
+        return explicit
     lowered = function.lower()
     if "pageview" in lowered or _is_pageview_event(event_name, function):
         return "pageload"
@@ -532,6 +598,60 @@ def _variable_label(variable: GtmVariableDetail) -> str:
     if variable.function:
         return f"{variable.function}:{variable.variable_id}"
     return variable.variable_id
+
+
+def _harvest_unparsed_container(
+    text: str,
+    *,
+    artifact_url: str,
+    container_id: str,
+    warnings: List[str],
+) -> Optional[GtmParseResult]:
+    tokens = _dedupe(HARVEST_TAG_RE.findall(text))
+    if not tokens and not container_id:
+        return None
+
+    tag_details = [
+        GtmTagDetail(
+            tag_id=f"harvested:{token}",
+            name="",
+            function=token,
+            confidence="low",
+            source_hint="body_token_harvest",
+            disposition="ambiguous",
+            has_custom_code=token in OPAQUE_TAG_FUNCTIONS,
+            is_ga4_event=token in GA4_TAG_FUNCTIONS,
+        )
+        for token in tokens
+    ]
+    harvest_warnings = list(warnings) + ["gtm_resource_object_not_recovered"]
+    harvest_warnings.append("gtm_tag_functions_harvested_without_resource")
+    tags = [
+        GtmFinding(
+            kind="tag",
+            value=token,
+            confidence="low",
+            source_hint="body_token_harvest",
+            notes="ambiguous harvest from public container body",
+        )
+        for token in tokens
+    ]
+    return GtmParseResult(
+        parser_version=PARSER_VERSION,
+        artifact_url=artifact_url,
+        container_id=container_id,
+        parse_status="partial",
+        warnings=_dedupe(harvest_warnings),
+        tags=tags,
+        tag_details=tag_details,
+        limitations=list(LIMITATIONS),
+        counts={
+            "tags": len(tag_details),
+            "triggers": 0,
+            "variables": 0,
+            "rules": 0,
+        },
+    )
 
 
 def _jsonish_to_json(literal: str) -> str:

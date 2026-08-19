@@ -821,6 +821,113 @@ class TestTagScanService:
         assert payload.coverage_summary["aep_config_signals_found"] >= 3
         assert payload.coverage_summary["launch_rules_found"] is None
 
+    async def test_referenced_chunk_is_fetched_and_merged_into_parse(self):
+        gtm_body = (
+            Path(__file__).resolve().parent
+            / "fixtures"
+            / "tag_scan"
+            / "gtm-GTM-DEMO123.js"
+        ).read_text(encoding="utf-8")
+        loader_url = "https://example.com/gtm-loader.js"
+        container_url = "https://www.googletagmanager.com/gtm.js?id=GTM-DEMO123"
+        loader_body = f'j.src="{container_url}";'
+
+        discovery = DiscoveryResult(
+            source_page_url="https://example.com",
+            discovery_method="static_html",
+            platforms_detected=["gtm"],
+            artifacts=[
+                DiscoveredArtifact(
+                    platform="gtm",
+                    deployment_pattern="gtm_container",
+                    artifact_url=loader_url,
+                    source_page_url="https://example.com",
+                    discovery_method="static_html",
+                )
+            ],
+            static_html_available=True,
+        )
+        first_fetch = FetchResult(
+            artifacts=[
+                FetchedArtifact(
+                    url=loader_url,
+                    status="fetched",
+                    http_status=200,
+                    platform="gtm",
+                    body=loader_body,
+                    bytes_length=len(loader_body.encode("utf-8")),
+                )
+            ],
+            limits_applied={
+                "max_artifacts": 5,
+                "max_total_bytes": 10 * 1024 * 1024,
+                "artifacts_fetched": 1,
+                "total_bytes_fetched": len(loader_body.encode("utf-8")),
+            },
+        )
+
+        async def _fake_additional(artifacts, existing, **_kwargs):
+            extra = FetchedArtifact(
+                url=container_url,
+                status="fetched",
+                http_status=200,
+                platform="gtm",
+                body=gtm_body,
+                bytes_length=len(gtm_body.encode("utf-8")),
+            )
+            return existing.model_copy(
+                update={"artifacts": list(existing.artifacts) + [extra]}
+            )
+
+        audit = MagicMock()
+        audit.technical_details = {}
+        audit.evidence_summary = {}
+        session = MagicMock()
+        session.get.return_value = audit
+        row = MagicMock()
+        row.project_data = {"goals": []}
+
+        service = TagScanService()
+        request = AnalyticsPresenceAuditRequest(
+            project_id=1,
+            url="https://example.com",
+            scan_type="tag_scan",
+            audit_type="gtm",
+        )
+
+        with patch("database.get_db_session") as mock_db:
+            mock_db.return_value.__enter__.return_value = session
+            with patch(
+                "db.query.project_queries.get_complete_details_by_project",
+                return_value=row,
+            ):
+                with patch(
+                    "core.audit.tag_scan.service.discover_deployments",
+                    new=AsyncMock(return_value=discovery),
+                ):
+                    with patch(
+                        "core.audit.tag_scan.service.fetch_discovered_artifacts",
+                        new=AsyncMock(return_value=first_fetch),
+                    ):
+                        with patch(
+                            "core.audit.tag_scan.service.fetch_additional_artifacts",
+                            new=AsyncMock(side_effect=_fake_additional),
+                        ):
+                            payload = await service.run_tag_scan(
+                                request,
+                                "audit_referenced_chunk",
+                                301,
+                                enable_cdp_fallback=False,
+                            )
+
+        assert payload.parse["gtm"] is not None
+        assert payload.parse["gtm"]["container_id"] == "GTM-DEMO123"
+        assert payload.parse["gtm"]["counts"]["tags"] == 3
+        fetched_urls = [item.url for item in payload.fetch.artifacts]
+        assert loader_url in fetched_urls
+        assert container_url in fetched_urls
+        assert all(item.body is None for item in payload.fetch.artifacts)
+
 
 class TestTagScanPlatformSelection:
     def test_prefers_requested_gtm_when_discovered(self):
