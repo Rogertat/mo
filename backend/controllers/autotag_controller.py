@@ -5673,6 +5673,26 @@ async def rollback_aep_implementation(
                 write_db.add(cfg)
                 from core.heal.aep.setup import record_aep_project_history
 
+                heal_ctx = manifest.get("heal_context") if isinstance(manifest, dict) else {}
+                if not isinstance(heal_ctx, dict):
+                    heal_ctx = {}
+                history_row_keys = [
+                    str(key).strip()
+                    for key in (heal_ctx.get("row_keys") or [])
+                    if str(key).strip()
+                ]
+                scenario_filter = {
+                    str(value).strip()
+                    for value in (effective_scenarios or [])
+                    if str(value).strip()
+                }
+                if scenario_filter:
+                    history_row_keys = [
+                        key
+                        for key in history_row_keys
+                        if any(part in scenario_filter for part in key.split("::"))
+                    ]
+
                 record_aep_project_history(
                     cfg,
                     action="rollback",
@@ -5680,6 +5700,7 @@ async def rollback_aep_implementation(
                     implementation_id=str(request.implementation_id or "").strip() or None,
                     actor_user_id=actor_user_id,
                     actor_email=actor_email,
+                    row_keys=history_row_keys,
                     scenario_ids=list(effective_scenarios or []),
                     execution_details={
                         "rolled_back": fully_rolled_back,

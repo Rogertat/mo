@@ -756,6 +756,98 @@ def tag_scan_classification_to_status(
     return "WARN"
 
 
+def tag_scan_classification_to_issue_type(
+    classification: str | None,
+    *,
+    reason_code: str | None = None,
+) -> str:
+    """Johari label for Diagnostic tables. Observed inventory stays visible."""
+    value = str(classification or "").strip().lower()
+    reason = str(reason_code or "").strip().lower()
+    if value == CLASSIFICATION_OBSERVED or reason == REASON_NO_XDR_EXPECTATIONS:
+        return "Observed"
+    status = tag_scan_classification_to_status(
+        classification, reason_code=reason_code
+    )
+    return {
+        "PASS": "Accurate",
+        "WARN": "Mistracked",
+        "FAIL": "Dark Data",
+        "ORPHAN": "Unutilized",
+        "INFO": "Not Present",
+    }.get(status, status or "—")
+
+
+def _tag_scan_interaction_filter_key(interaction_type: str | None) -> str:
+    trigger = str(interaction_type or "").strip().lower().replace("-", "_").replace(" ", "_")
+    if trigger in {
+        "pageload",
+        "page_load",
+        "pageview",
+        "page_view",
+        "libraryloaded",
+        "library_loaded",
+        "domready",
+        "dom_ready",
+    }:
+        return "page_load"
+    if trigger in {"form", "form_submit", "submit", "formstart", "form_start"}:
+        return "form"
+    if trigger in {"scroll", "scroll_depth"}:
+        return "scroll"
+    if trigger in {"click", "button", "button_click", "cta"}:
+        return "button_click"
+    return trigger or "page_load"
+
+
+def _tag_scan_item_details(item: XdrMappingItem) -> str:
+    title = str(
+        item.tracking_event or item.xdr_item or item.item_id or "this item"
+    ).strip()
+    rule = str(item.matched_rule_name or "").strip()
+    if not rule and isinstance(item.observed, dict):
+        rule = str(item.observed.get("matched_rule_name") or "").strip()
+    classification = str(item.classification or "").strip().lower()
+    reason = str(item.reason_code or "").strip().lower()
+    if classification == CLASSIFICATION_OBSERVED or reason == REASON_NO_XDR_EXPECTATIONS:
+        label = rule or title
+        text = (
+            f"Current: recovered deployed configuration for `{label}`. "
+            "No XDR blueprint was configured, so this is observed inventory only "
+            "(not a mapping error). Expected: save the Tag Scan draft blueprint or "
+            "Define Goals, then re-run Tag Scan to classify mapped vs missing."
+        )
+        return text[:1000]
+    if classification == CLASSIFICATION_MAPPED:
+        current = (
+            f"the {rule} rule/action chain aligns with the expected {title} mapping"
+            if rule
+            else f"recoverable deployed configuration aligns with the expected {title} mapping"
+        )
+        return f"Current: {current}."[:1000]
+    if classification == CLASSIFICATION_MISSING:
+        return (
+            f"Current: no recoverable rule/action combination was found for `{title}`. "
+            "Expected: a deployed rule that maps this interaction to the configured tracking event."
+        )[:1000]
+    if classification in {CLASSIFICATION_AMBIGUOUS, CLASSIFICATION_UNSUPPORTED}:
+        current = (
+            f"a {rule} rule candidate was detected, but the deployed artifact does not "
+            "expose enough structure to confirm the expected mapping confidently"
+            if rule
+            else "some configuration evidence exists, but the deployed artifact is too opaque "
+            "to confirm the expected mapping confidently"
+        )
+        return f"Current: {current}. Expected: a recoverable event/action mapping for `{title}`."[:1000]
+    if classification == CLASSIFICATION_NOT_APPLICABLE:
+        return (
+            "Current: no matching configured interaction was exposed in the deployed artifact "
+            f"for this scope. Expected: none if {title} is not intentionally part of the "
+            "selected platform scope."
+        )[:1000]
+    return title[:1000]
+
+
 def _tag_scan_scenario_id_for_trigger(interaction_type: str | None, index: int) -> str:
     """Choose scenario_ids that land in the same PRD categories as Page/Deep Scan."""
     trigger = str(interaction_type or "").strip().lower().replace("-", "_").replace(" ", "_")
@@ -794,8 +886,14 @@ def _tag_scan_scenario_id_for_trigger(interaction_type: str | None, index: int) 
 
 def tag_scan_mapping_to_scenario_results(
     mapping: XdrMappingResult,
+    *,
+    source_url: str = "",
 ) -> List[Dict[str, Any]]:
-    """Convert Tag Scan mapping items into Page/Deep-compatible scenario dicts."""
+    """Convert Tag Scan mapping items into Page/Deep-compatible scenario dicts.
+
+    Includes ``observed`` inventory rows so Diagnostic website-menu can list
+    recovered container config even when no XDR blueprint exists.
+    """
     scenarios: List[Dict[str, Any]] = []
     for index, item in enumerate(mapping.items or [], start=1):
         status = tag_scan_classification_to_status(
@@ -805,6 +903,11 @@ def tag_scan_mapping_to_scenario_results(
         title = str(
             item.tracking_event or item.xdr_item or item.item_id or f"item_{index}"
         ).strip()
+        filter_key = _tag_scan_interaction_filter_key(item.interaction_type)
+        issue_type = tag_scan_classification_to_issue_type(
+            item.classification,
+            reason_code=item.reason_code,
+        )
         scenarios.append(
             {
                 "scenario_id": _tag_scan_scenario_id_for_trigger(
@@ -812,9 +915,53 @@ def tag_scan_mapping_to_scenario_results(
                 ),
                 "scenario_title": title,
                 "status": status,
+                "issue_type": issue_type,
+                "source_url": source_url,
+                "details": "",
+                "ui_details": "",
+                "recommendation": "Not Applicable",
+                "category": "Tag Scan Configuration",
+                "interaction_filter_key": filter_key,
+                "element_metadata": {
+                    "tag_scan": True,
+                    "tag_scan_classification": str(item.classification or "").strip().lower(),
+                    "tag_scan_reason_code": str(item.reason_code or "").strip(),
+                    "control_label": str(item.matched_rule_name or title).strip(),
+                    "interaction_label": str(item.interaction_type or filter_key).strip(),
+                    "matched_rule_id": item.matched_rule_id,
+                    "matched_rule_name": item.matched_rule_name,
+                    "inventory_only": issue_type == "Observed",
+                },
             }
         )
     return scenarios
+
+
+def tag_scan_scenarios_from_audit(audit: Any) -> List[Dict[str, Any]]:
+    """Build Diagnostic scenario rows from persisted Tag Scan mapping (incl. observed)."""
+    technical = getattr(audit, "technical_details", None) or {}
+    evidence = getattr(audit, "evidence_summary", None) or {}
+    if not isinstance(technical, dict):
+        technical = {}
+    if not isinstance(evidence, dict):
+        evidence = {}
+    scan_type = str(
+        technical.get("scan_type") or evidence.get("scan_type") or ""
+    ).strip().lower()
+    if scan_type != "tag_scan":
+        return []
+    tag_scan = technical.get("tag_scan")
+    if not isinstance(tag_scan, dict):
+        return []
+    mapping_raw = tag_scan.get("mapping")
+    if not isinstance(mapping_raw, dict):
+        return []
+    try:
+        mapping = XdrMappingResult.model_validate(mapping_raw)
+    except Exception:
+        return []
+    source_url = str(getattr(audit, "url", "") or "").strip()
+    return tag_scan_mapping_to_scenario_results(mapping, source_url=source_url)
 
 
 def calculate_tag_scan_health_score(mapping: XdrMappingResult) -> Dict[str, Any]:

@@ -774,6 +774,20 @@ def _tier_scope_snapshot(audit: Any) -> Dict[str, Any]:
     return out
 
 
+def _resolve_menu_scenarios(audit: Any, scenarios: Iterable[Any]) -> List[Any]:
+    """Tag Scan Diagnostic uses mapping items (including observed), not page probes."""
+    if audit is not None:
+        try:
+            from core.audit.tag_scan.xdr_mapper import tag_scan_scenarios_from_audit
+
+            tag_rows = tag_scan_scenarios_from_audit(audit)
+        except Exception:
+            tag_rows = []
+        if tag_rows:
+            return tag_rows
+    return list(scenarios or [])
+
+
 def build_website_menu_labels(
     *,
     audit_id: int,
@@ -782,7 +796,7 @@ def build_website_menu_labels(
     audit: Any = None,
 ) -> Dict[str, Any]:
     """Labels + menu counts + Diagnostic boxes (page URLs stay on /urls)."""
-    scenario_list = list(scenarios or [])
+    scenario_list = _resolve_menu_scenarios(audit, scenarios)
     tree = build_website_menu_tree(
         audit_id=audit_id,
         audit_url=audit_url,
@@ -1096,7 +1110,14 @@ def _usable_detail_text(text: str, *, accurate: bool) -> str:
     return text
 
 
+def _is_tag_scan_row(row: Dict[str, Any]) -> bool:
+    meta = row.get("element_metadata") if isinstance(row.get("element_metadata"), dict) else {}
+    return bool(meta.get("tag_scan"))
+
+
 def _detail_display(row: Dict[str, Any]) -> Optional[str]:
+    if _is_tag_scan_row(row):
+        return None
     accurate = _is_accurate_status(row.get("status"))
     for key in ("ui_details", "details", "detail"):
         text = _usable_detail_text(_nonempty_text(row.get(key)), accurate=accurate)
@@ -1191,7 +1212,10 @@ def serialize_scenario_result(scenario: Any) -> Dict[str, Any]:
         "scenario_title": title,
         "tracking_event": title,
         "status": status or None,
-        "issue_type": _ISSUE_TYPE_BY_STATUS.get(status, status or "—"),
+        "issue_type": (
+            str(enriched.get("issue_type") or "").strip()
+            or _ISSUE_TYPE_BY_STATUS.get(status, status or "—")
+        ),
         "interaction_type": _interaction_type_label(enriched),
         "interaction_filter_key": _resolved_interaction_filter_key(enriched)
         or enriched.get("interaction_filter_key")
@@ -1292,13 +1316,14 @@ def build_website_menu_label_urls(
     scenarios: Iterable[Any],
     label: str,
     max_pages: Optional[int] = None,
+    audit: Any = None,
 ) -> Optional[Dict[str, Any]]:
     """URL list + per-URL scenario results for one menu label (section or child).
 
     ``label`` may be a key (``loans``, ``loans/personal-loan``) or display name
     (``Loans``, ``Personal Loan``). Returns ``None`` when no matching label exists.
     """
-    scenario_list = list(scenarios or [])
+    scenario_list = _resolve_menu_scenarios(audit, scenarios)
     tree = build_website_menu_tree(
         audit_id=audit_id,
         audit_url=audit_url,

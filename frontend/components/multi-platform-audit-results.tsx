@@ -11,6 +11,7 @@ import {
   type AuditSessionMap,
 } from "@/lib/audit-multi-platform"
 import { canRunAudit, getStoredUserRole } from "@/lib/user-roles"
+import { cn } from "@/lib/utils"
 
 const FINISHED_STATUSES = new Set([
   "COMPLETED",
@@ -25,6 +26,15 @@ const FINISHED_STATUSES = new Set([
   "CANCELLED",
   "FAILED",
 ])
+
+const ALL_PLATFORMS = "all" as const
+type PlatformFilter = AuditType | typeof ALL_PLATFORMS
+
+const CHIP_CLASS =
+  "inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors"
+const CHIP_IDLE_CLASS = "border-[#E5E7EB] bg-[#F9FAFB] text-[#202124] hover:bg-[#F3F4F6]"
+const CHIP_ACTIVE_CLASS =
+  "border-[#198754] bg-[#F7FBF9] text-[#198754] ring-1 ring-[#198754]/30"
 
 type MultiPlatformAuditResultsProps = {
   readonly sessions: AuditSessionMap
@@ -57,18 +67,37 @@ export function MultiPlatformAuditResults({
     [platforms, sessions]
   )
 
-  const primaryPlatform = useMemo(() => {
-    if (orderedPlatforms.includes("gtm")) return "gtm"
-    return orderedPlatforms[0] ?? activePlatform
-  }, [activePlatform, orderedPlatforms])
-
-  const primarySession = sessions[primaryPlatform]
+  const fallbackPlatform = orderedPlatforms[0] ?? activePlatform
+  const [platformFilter, setPlatformFilter] = useState<PlatformFilter>(() =>
+    orderedPlatforms.includes(activePlatform) ? activePlatform : fallbackPlatform
+  )
 
   useEffect(() => {
-    if (primaryPlatform && primaryPlatform !== activePlatform) {
-      onActivePlatformChange(primaryPlatform)
-    }
-  }, [activePlatform, onActivePlatformChange, primaryPlatform])
+    if (platformFilter === ALL_PLATFORMS) return
+    if (orderedPlatforms.includes(platformFilter)) return
+    const next = orderedPlatforms.includes(activePlatform)
+      ? activePlatform
+      : fallbackPlatform
+    if (next) setPlatformFilter(next)
+  }, [activePlatform, fallbackPlatform, orderedPlatforms, platformFilter])
+
+  const filteredSessions = useMemo((): AuditSessionMap => {
+    if (platformFilter === ALL_PLATFORMS) return sessions
+    const session = sessions[platformFilter]
+    return session ? { [platformFilter]: session } : {}
+  }, [platformFilter, sessions])
+
+  const visiblePlatform =
+    platformFilter === ALL_PLATFORMS ? fallbackPlatform : platformFilter
+  const visibleSession = filteredSessions[visiblePlatform] ?? sessions[visiblePlatform]
+
+  const handleSelectPlatform = useCallback(
+    (next: PlatformFilter) => {
+      setPlatformFilter(next)
+      if (next !== ALL_PLATFORMS) onActivePlatformChange(next)
+    },
+    [onActivePlatformChange]
+  )
 
   useEffect(() => {
     let active = true
@@ -119,7 +148,9 @@ export function MultiPlatformAuditResults({
     return !status || !FINISHED_STATUSES.has(status)
   })
 
-  if (!primarySession?.sessionId) {
+  const showAllChip = orderedPlatforms.length > 1
+
+  if (!visibleSession?.sessionId) {
     return (
       <div className="flex min-h-full items-center justify-center bg-white p-8">
         <p className="text-sm text-[#5F6368]">No audit sessions available.</p>
@@ -131,25 +162,52 @@ export function MultiPlatformAuditResults({
     <div className="flex min-h-full flex-col bg-white">
       <div className="sticky top-0 z-20 border-b border-[#E5E7EB] bg-white px-4 py-3 md:px-8">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-2">
+          <div
+            role="tablist"
+            aria-label="Platforms"
+            className="flex flex-wrap items-center gap-2"
+          >
             <span className="text-sm font-medium text-[#202124]">Platforms</span>
+            {showAllChip ? (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={platformFilter === ALL_PLATFORMS}
+                aria-label="All"
+                onClick={() => handleSelectPlatform(ALL_PLATFORMS)}
+                className={cn(
+                  CHIP_CLASS,
+                  platformFilter === ALL_PLATFORMS ? CHIP_ACTIVE_CLASS : CHIP_IDLE_CLASS
+                )}
+              >
+                All
+              </button>
+            ) : null}
             {orderedPlatforms.map((platform) => {
               const status = platformStatuses[platform]
               const isDone = status && FINISHED_STATUSES.has(status)
               const isRunning = !isDone && status !== "CANCELLED" && status !== "FAILED"
+              const isSelected = platformFilter === platform
+              const label = AUDIT_PLATFORM_LABELS[platform]
               return (
-                <span
+                <button
                   key={platform}
-                  className="inline-flex items-center gap-1.5 rounded-full border border-[#E5E7EB] bg-[#F9FAFB] px-3 py-1 text-xs font-medium text-[#202124]"
+                  type="button"
+                  role="tab"
+                  aria-selected={isSelected}
+                  aria-label={label}
+                  title={`Show ${label} results only`}
+                  onClick={() => handleSelectPlatform(platform)}
+                  className={cn(CHIP_CLASS, isSelected ? CHIP_ACTIVE_CLASS : CHIP_IDLE_CLASS)}
                 >
-                  {AUDIT_PLATFORM_LABELS[platform]}
+                  {label}
                   {isRunning ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin text-[#198754]" />
                   ) : null}
                   {isDone && status !== "CANCELLED" && status !== "FAILED" ? (
                     <CheckCircle2 className="h-3.5 w-3.5 text-[#198754]" />
                   ) : null}
-                </span>
+                </button>
               )
             })}
           </div>
@@ -169,15 +227,19 @@ export function MultiPlatformAuditResults({
       </div>
 
       <div className="flex-1">
-        <AuditResults
-          onBack={onBack}
-          auditId={primarySession.auditId ?? undefined}
-          auditSessionId={primarySession.sessionId}
-          projectId={projectId}
-          isLive={isLive}
-          onRunFinished={onRunFinished}
-          platformSessions={sessions}
-        />
+        <div className="block">
+          <AuditResults
+            key={platformFilter}
+            onBack={onBack}
+            auditId={visibleSession.auditId ?? undefined}
+            auditSessionId={visibleSession.sessionId}
+            projectId={projectId}
+            preferredAuditType={visiblePlatform}
+            isLive={isLive}
+            onRunFinished={onRunFinished}
+            platformSessions={filteredSessions}
+          />
+        </div>
       </div>
     </div>
   )

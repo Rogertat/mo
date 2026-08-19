@@ -153,7 +153,7 @@ describe("tag-scan-results", () => {
     expect(tagScanClassificationToIssueLabel("missing")).toBe("Dark Data")
     expect(tagScanClassificationToIssueLabel("ambiguous")).toBe("Mistracked")
     expect(tagScanClassificationToIssueLabel("unsupported")).toBe("Mistracked")
-    expect(tagScanClassificationToIssueLabel("observed")).toBe("Accurate")
+    expect(tagScanClassificationToIssueLabel("observed")).toBe("Observed")
     expect(tagScanClassificationToIssueLabel("not_applicable")).toBe("Not Present")
   })
 
@@ -188,6 +188,7 @@ describe("tag-scan-results", () => {
     const urlGroups = buildTagScanUrlGroups(sampleAudit)
     expect(urlGroups).toHaveLength(1)
     expect(urlGroups[0].url).toBe("https://example.com")
+    expect(urlGroups[0].categories).toHaveLength(1)
     expect(urlGroups[0].allCategories[0].iterations).toHaveLength(4)
 
     const rows = buildTagScanTableRows(urlGroups[0], "all")
@@ -234,6 +235,45 @@ describe("tag-scan-results", () => {
     expect(formatTagScanInteractionType("click")).toBe("Click")
     expect(formatTagScanInteractionType("libraryLoaded")).toBe("Page Load")
     expect(formatTagScanInteractionType("unknown")).toBe("Unclassified")
+  })
+
+  it("keeps all-observed inventory rows visible in url groups", () => {
+    const audit = {
+      url: "https://xerabankaep.xerago.com/",
+      evidence_summary: { scan_type: "tag_scan" },
+      technical_details: {
+        scan_type: "tag_scan",
+        tag_scan: {
+          mapping: {
+            platform: "aep",
+            counts: { observed: 2 },
+            items: [
+              {
+                item_id: "rl1",
+                interaction_type: "click",
+                tracking_event: "Open an Account",
+                classification: "observed",
+                reason_code: "no_xdr_expectations",
+              },
+              {
+                item_id: "rl2",
+                interaction_type: "libraryLoaded",
+                tracking_event: "Page View Rule Using API",
+                classification: "observed",
+                reason_code: "no_xdr_expectations",
+              },
+            ],
+          },
+        },
+      },
+    }
+    const urlGroups = buildTagScanUrlGroups(audit)
+    expect(urlGroups[0].categories).toHaveLength(1)
+    expect(urlGroups[0].allCategories[0].iterations).toHaveLength(2)
+    const rows = buildTagScanTableRows(urlGroups[0], "all")
+    expect(rows).toHaveLength(2)
+    expect(rows.map((row) => row.issueTypeLabel)).toEqual(["Observed", "Observed"])
+    expect(rows.every((row) => !String(row.details ?? "").trim())).toBe(true)
   })
 
   it("explains observed-only rows when no XDR blueprint exists", () => {

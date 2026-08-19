@@ -59,8 +59,8 @@ import {
   formatAuditElapsedLabel,
   resolveAuditElapsedSeconds,
 } from "@/lib/format-audit-duration"
-import { TagScanSummary } from "@/components/tag-scan-summary"
 import { DeepScanSummary } from "@/components/deep-scan-summary"
+// import { TagScanSummary } from "@/components/tag-scan-summary"
 // import { PageScanSummary } from "@/components/page-scan-summary"
 import {
   buildTagScanTableRows,
@@ -139,6 +139,7 @@ import {
 } from "@/components/ui/dialog"
 import { AutoTagConfigureForm } from "@/components/auto-tag-configure-form"
 import { getAutotagByProject } from "@/lib/api/autotag-api"
+import { getProjectHealRollbackHistory } from "@/lib/api/heal-history-api"
 import {
   isDirectDeployAllowed,
   shouldQueueDeployRequests,
@@ -181,6 +182,7 @@ import {
   isImplementationNotFoundMessage,
   mergeAdobeHealRecordsFromBackend,
   mergeAepHealRecordsFromBackend,
+  mergeDurableProjectHealHistory,
   mergeHealRecordsFromBackend,
   readHealRecords,
   writeHealRecords,
@@ -191,6 +193,7 @@ import {
   markHealRecordsVerifying,
   updateHealRecordVerification,
   type AuditHealRecord,
+  type DurableProjectHealHistoryItem,
   type HealVerificationResult,
 } from "@/lib/audit-heal-records"
 import {
@@ -1555,28 +1558,46 @@ export function AuditResults({
       deployOptionForAuditType(deployPlatform)
     )
 
-    const applyHealRecords = (res: unknown) => {
+    const applyHealRecords = (
+      res: unknown,
+      projectHistory: DurableProjectHealHistoryItem[] = []
+    ) => {
       if (deployPlatform === "gtm") {
-        setHealRecords(mergeHealRecordsFromBackend(effectiveProjectId, res))
+        setHealRecords(
+          mergeHealRecordsFromBackend(effectiveProjectId, res, { projectHistory })
+        )
         return
       }
       if (deployPlatform === "adobe_launch") {
-        setHealRecords(mergeAdobeHealRecordsFromBackend(effectiveProjectId, res))
+        setHealRecords(
+          mergeAdobeHealRecordsFromBackend(effectiveProjectId, res, projectHistory)
+        )
         return
       }
       if (deployPlatform === "aep_websdk") {
         // AEP heals live in completion_details.aep_heal_manifest — merging them
         // is what lets editor/viewer browsers show heals an admin ran elsewhere.
-        setHealRecords(mergeAepHealRecordsFromBackend(effectiveProjectId, res))
+        setHealRecords(
+          mergeAepHealRecordsFromBackend(effectiveProjectId, res, projectHistory)
+        )
         return
       }
-      setHealRecords(readHealRecords(effectiveProjectId))
+      setHealRecords(
+        projectHistory.length
+          ? mergeDurableProjectHealHistory(
+              effectiveProjectId,
+              projectHistory,
+              readHealRecords(effectiveProjectId)
+            )
+          : readHealRecords(effectiveProjectId)
+      )
     }
 
     Promise.all([
       getAutotagByProject(effectiveProjectId).catch(() => null),
       fetchPlatformIntegrationStatus().catch(() => null),
-    ]).then(([res, platformStatus]) => {
+      getProjectHealRollbackHistory(effectiveProjectId, { limit: 500 }).catch(() => null),
+    ]).then(([res, platformStatus, projectHistoryRes]) => {
       if (cancelled) return
       const integrationConnected = Boolean(
         statusKey && platformStatus?.platforms?.[statusKey]?.connected
@@ -1588,10 +1609,13 @@ export function AuditResults({
           res ? isDeployConfigurationSaved(res, deployPlatform, false) : false
         )
       }
+      const projectHistory = Array.isArray(projectHistoryRes?.items)
+        ? projectHistoryRes.items
+        : []
       if (res) {
-        applyHealRecords(res)
+        applyHealRecords(res, projectHistory)
       } else {
-        setHealRecords(readHealRecords(effectiveProjectId))
+        applyHealRecords(null, projectHistory)
       }
     })
 
@@ -1916,9 +1940,20 @@ export function AuditResults({
 
     const loadMenuFirst = async (id: number) => {
       try {
-        const menu = await AuditApiService.getResultsByWebsiteMenu(id)
+        const [menu, audit] = await Promise.all([
+          AuditApiService.getResultsByWebsiteMenu(id),
+          AuditApiService.getAuditById(id).catch(() => null),
+        ])
         if (loadGen !== resultsLoadGenRef.current) return
         setWebsiteMenu(menu)
+        if (audit) {
+          setAuditData({
+            ...audit,
+            recommendations: Array.isArray(audit.recommendations)
+              ? audit.recommendations
+              : [],
+          })
+        }
         setError(null)
         setDisplayError(null)
         setLoading(false)
@@ -1944,14 +1979,29 @@ export function AuditResults({
     const loadCombinedMenuFirst = async () => {
       try {
         const entries = await Promise.all(
-          platformAuditSources.map(async (source) => ({
-            menu: await AuditApiService.getResultsByWebsiteMenu(source.auditId),
-            source,
-          }))
+          platformAuditSources.map(async (source) => {
+            const [menu, audit] = await Promise.all([
+              AuditApiService.getResultsByWebsiteMenu(source.auditId),
+              AuditApiService.getAuditById(source.auditId).catch(() => null),
+            ])
+            return { menu, audit, source }
+          })
         )
         if (loadGen !== resultsLoadGenRef.current) return
         const merged = mergeWebsiteMenuResults(entries)
         setWebsiteMenu(merged)
+        const tagScanAudit = entries
+          .map((entry) => entry.audit)
+          .find((row) => row && isTagScanAuditData(row))
+        const firstAudit = tagScanAudit ?? entries[0]?.audit ?? null
+        if (firstAudit) {
+          setAuditData({
+            ...firstAudit,
+            recommendations: Array.isArray(firstAudit.recommendations)
+              ? firstAudit.recommendations
+              : [],
+          })
+        }
         setError(null)
         setDisplayError(null)
         setLoading(false)
@@ -5396,6 +5446,12 @@ export function AuditResults({
           headerActions={
             <ProjectHealRollbackHistory projectId={effectiveProjectId} trigger="button" />
           }
+          projectId={effectiveProjectId}
+          onSaveTagScanDraft={
+            tagScanDraftBlueprint ? handleSaveTagScanDraftBlueprint : undefined
+          }
+          savingTagScanDraft={savingTagScanDraft}
+          tagScanDraftMessage={tagScanDraftMessage}
         />
 
         <AlertDialog open={healFlowPreparing} onOpenChange={() => undefined}>
@@ -6067,15 +6123,7 @@ export function AuditResults({
         </div>
       )}
 
-      {isTagScanAudit && auditData ? (
-        <TagScanSummary
-          audit={auditData}
-          projectId={effectiveProjectId}
-          onSaveDraftBlueprint={tagScanDraftBlueprint ? handleSaveTagScanDraftBlueprint : undefined}
-          savingDraftBlueprint={savingTagScanDraft}
-          draftBlueprintMessage={tagScanDraftMessage}
-        />
-      ) : null}
+      {/* Tag Scan summary banner hidden: results stay in the Diagnostic table like Page Scan. */}
 
       {isDeepScanAudit && auditData ? (
         <DeepScanSummary
