@@ -9,6 +9,8 @@ import time
 from typing import Any, Dict, List, Optional
 
 from core.audit.cdp_slice.beacon import classify_platform
+from core.audit.cdp_slice.stay_on_page import restore_timeout_s
+from core.audit.cdp_slice.waits import bounded
 from core.audit.sendbeacon_hook import FETCH_HOOK, SENDBEACON_HOOK
 from core.constants.discovery import SITE_CTA_BUTTON_SELECTOR
 
@@ -1591,5 +1593,10 @@ async def bounded_scroll(tab: Any, steps: int = 8) -> None:
 async def restore_url_if_needed(tab: Any, url: str) -> None:
     current = await tab.evaluate("location.href")
     if isinstance(current, str) and current.rstrip("/") != url.rstrip("/"):
-        await tab.get(url)
+        await bounded(
+            tab.get(url),
+            restore_timeout_s(),
+            label="restore_url",
+            on_timeout="none",
+        )
         await asyncio.sleep(0.8)

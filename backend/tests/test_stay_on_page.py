@@ -111,7 +111,7 @@ async def test_act_click_uses_stay_on_page(monkeypatch):
 
     spec = SimpleNamespace(action="click", selector="a.logo", key="logo_home")
     with patch(
-        "core.audit.cdp_slice.stay_on_page.click_staying_on_page",
+        "core.celery_audit_consumer.click_staying_on_page",
         new_callable=AsyncMock,
         return_value=True,
     ) as click:
@@ -133,7 +133,7 @@ async def test_restore_url_times_out_when_flag_on(monkeypatch):
             await asyncio.sleep(30)
 
     with patch(
-        "core.audit.cdp_slice.stay_on_page.restore_timeout_s",
+        "core.celery_audit_consumer.restore_timeout_s",
         return_value=0.2,
     ):
         await asyncio.wait_for(_restore_url(HangTab(), "https://stay.example/"), timeout=2.0)
@@ -157,6 +157,27 @@ async def test_restore_skips_get_when_url_matches(monkeypatch):
     tab = Tab()
     await _restore_url(tab, "https://stay.example/")
     assert tab.got == []
+
+
+@pytest.mark.asyncio
+async def test_restore_url_if_needed_times_out_on_hanging_get():
+    from core.audit.cdp_slice.runtime import restore_url_if_needed
+
+    class HangTab:
+        async def evaluate(self, script):
+            return "https://other.example/"
+
+        async def get(self, url):
+            await asyncio.sleep(30)
+
+    with patch(
+        "core.audit.cdp_slice.runtime.restore_timeout_s",
+        return_value=0.2,
+    ):
+        await asyncio.wait_for(
+            restore_url_if_needed(HangTab(), "https://stay.example/"),
+            timeout=2.0,
+        )
 
 
 @pytest.mark.asyncio
