@@ -37,8 +37,8 @@ services:
     ports:
       - "8012:80"
     environment:
-      VITE_API_BASE_URL: ${VITE_API_BASE_URL}
-#      - API_URL=https://truemeasuredev.xerago.com/api
+#      VITE_API_BASE_URL: ${VITE_API_BASE_URL}
+      API_URL: ${VITE_API_BASE_URL}
     deploy:
       replicas: 1
       restart_policy:
