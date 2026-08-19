@@ -22,6 +22,7 @@ class ProjectHealRollbackHistoryDB(SQLModel, table=True):
     row_keys: Optional[List[Any]] = Field(default=None, sa_column=Column(JSON))
     scenario_ids: Optional[List[Any]] = Field(default=None, sa_column=Column(JSON))
     execution_details: Optional[Dict[str, Any]] = Field(default=None, sa_column=Column(JSON))
+    page_url: Optional[str] = Field(default=None, max_length=2048)
     created_at: datetime = Field(default_factory=utc_now, index=True)
 
     class Config:

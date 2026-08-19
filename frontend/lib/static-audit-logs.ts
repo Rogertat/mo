@@ -128,7 +128,8 @@ export function visibleCustomerLogCount(options: {
   // Unlock roughly one page block as pages complete.
   const byPages = introFloor + Math.ceil((completedPages / totalPages) * (totalLines - introFloor))
 
-  return Math.max(introFloor, Math.min(totalLines, Math.max(byProgress, byPages)))
+  const nextPageCeiling = introFloor + Math.ceil(((completedPages + 1) / totalPages) * (totalLines - introFloor))
+  return Math.max(introFloor, Math.min(totalLines, Math.min(Math.max(byProgress, byPages), nextPageCeiling)))
 }
 
 /** @deprecated Prefer buildCustomerFacingAuditLogs — kept for older imports. */

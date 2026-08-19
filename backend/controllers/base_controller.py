@@ -6258,7 +6258,7 @@ def get_audit_status(audit_session_id: str, db: Session = Depends(get_db_readonl
                     try:
                         v = int(data["total_urls"])
                         if v > 0:
-                            _extracted_total = v
+                            _extracted_total = max(_extracted_total or 0, v)
                     except (TypeError, ValueError):
                         pass
                 if data.get("completed_urls") is not None:
@@ -6328,7 +6328,12 @@ def get_audit_status(audit_session_id: str, db: Session = Depends(get_db_readonl
                 except (TypeError, ValueError):
                     es_completed = None
                 if es_total is not None and es_total > 0:
-                    real_time_status["total_urls"] = es_total
+                    prev_total = real_time_status.get("total_urls")
+                    real_time_status["total_urls"] = (
+                        max(int(prev_total), es_total)
+                        if prev_total is not None
+                        else es_total
+                    )
                 if es_completed is not None and es_completed >= 0:
                     prev_completed = real_time_status.get("completed_urls")
                     real_time_status["completed_urls"] = (

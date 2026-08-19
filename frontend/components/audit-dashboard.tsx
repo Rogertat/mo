@@ -71,6 +71,7 @@ import {
 } from "@/lib/quick-scan-detected-tools"
 import { canRunAudit, getStoredUserRole } from "@/lib/user-roles"
 import { asString, firstString } from "@/lib/as-string"
+import { AuditPlatformIcon } from "@/components/ui/audit-platform-icon"
 
 /** Project list item shape used by audit dashboard (includes latest_status, latest_health_score from API). */
 type AuditProjectItem = AuditDashboardTableRow & {
@@ -261,6 +262,32 @@ function getSelectedToolLabel(project: any): string {
     return displayAnalyticsToolLabel(project.project_analytics_tool)
   }
   return "Not specified"
+}
+
+function extractNormalizedTypeKeys(types: string[]): string[] {
+  const normalized = Array.from(
+    new Set((types ?? []).map((t) => asString(t).toLowerCase()).filter(Boolean))
+  )
+  const keys: string[] = []
+  if (normalized.includes("gtm")) keys.push("gtm")
+  if (normalized.includes("adobe_launch")) keys.push("adobe_launch")
+  if (normalized.includes("aep_websdk")) keys.push("aep_websdk")
+  return keys
+}
+
+function getSelectedTypeKeys(project: any): string[] {
+  if (
+    project?.is_multi_platform &&
+    Array.isArray(project.latest_audit_types) &&
+    project.latest_audit_types.length > 1
+  ) {
+    return extractNormalizedTypeKeys(project.latest_audit_types)
+  }
+  const runType = asString(project?.latest_audit_type).toLowerCase()
+  if (runType === "gtm") return ["gtm"]
+  if (runType === "launch" || runType === "adobe_launch") return ["adobe_launch"]
+  if (runType === "aep_websdk") return ["aep_websdk"]
+  return []
 }
 
 function resolveDetectedToolsBaseLabel(
@@ -1423,6 +1450,10 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
         : null
     const detectedTools = getDetectedToolsLabel(project)
     const selectedTool = getSelectedToolLabel(project)
+    const detectedTypeKeys = extractNormalizedTypeKeys(
+      project?.latest_audit_types ?? detectedAuditTypesByProject[asString(project?.id)] ?? []
+    )
+    const selectedTypeKeys = getSelectedTypeKeys(project)
     const scanTypeLabel = project.latest_scan_type_label ?? "—"
     const zebraBg = rowIndex % 2 === 1 ? "bg-[#F9FAFB]" : "bg-white"
     return (
@@ -1436,20 +1467,42 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
               {websiteName}
             </div>
             {websiteHost ? (
-              <div className="truncate text-xs font-normal text-[#5F6368]" title={websiteUrl}>
+              <a
+                href={websiteUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="truncate text-xs font-normal text-blue-600 underline hover:text-blue-800"
+                title={websiteUrl}
+              >
                 {websiteHost}
-              </div>
+              </a>
             ) : null}
           </div>
         </td>
         <td className={auditTableUrlCountCellClass}>
           {urlCount == null ? "—" : urlCount}
         </td>
-        <td className={cn(auditTableCellClass, "text-[#5F6368]")} title={detectedTools}>
-          {detectedTools}
+        <td className={cn(auditTableCellClass)} title={detectedTools}>
+          {detectedTypeKeys.length > 0 ? (
+            <div className="flex items-center gap-1.5">
+              {detectedTypeKeys.map((t) => (
+                <AuditPlatformIcon key={t} platform={t} size="sm" />
+              ))}
+            </div>
+          ) : (
+            <span className="text-[#5F6368]">{detectedTools}</span>
+          )}
         </td>
-        <td className={cn(auditTableCellClass, "text-[#5F6368]")} title={selectedTool}>
-          {selectedTool}
+        <td className={cn(auditTableCellClass)} title={selectedTool}>
+          {selectedTypeKeys.length > 0 ? (
+            <div className="flex items-center gap-1.5">
+              {selectedTypeKeys.map((t) => (
+                <AuditPlatformIcon key={t} platform={t} size="sm" />
+              ))}
+            </div>
+          ) : (
+            <span className="text-[#5F6368]">{selectedTool}</span>
+          )}
         </td>
         <td className={cn(auditTableCellClass, "whitespace-nowrap text-[#5F6368]")} title={scanTypeLabel}>
           {scanTypeLabel}

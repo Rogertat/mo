@@ -54,6 +54,7 @@ def record_project_heal_event(
     row_keys: Optional[list] = None,
     scenario_ids: Optional[list] = None,
     execution_details: Optional[dict] = None,
+    page_url: Optional[str] = None,
     session: Optional[Session] = None,
     config: Any = None,
 ) -> None:
@@ -74,6 +75,7 @@ def record_project_heal_event(
             row_keys=_jsonable_list(row_keys),
             scenario_ids=_jsonable_list(scenario_ids),
             execution_details=_compact_execution_details(execution_details),
+            page_url=_clip(page_url or _url_from_row_keys(row_keys), 2048) or None,
         )
         _persist_row(row, session=session, config=config)
     except Exception:
@@ -144,6 +146,7 @@ def record_from_config(
     row_keys: Optional[list] = None,
     scenario_ids: Optional[list] = None,
     execution_details: Optional[dict] = None,
+    page_url: Optional[str] = None,
     session: Optional[Session] = None,
 ) -> None:
     """Dual-write helper that reads project/config ids off an autotag config object."""
@@ -161,6 +164,7 @@ def record_from_config(
         row_keys=row_keys,
         scenario_ids=scenario_ids,
         execution_details=execution_details,
+        page_url=page_url,
         session=session,
         config=config,
     )
@@ -237,6 +241,15 @@ def _as_optional_int(value: Any) -> Optional[int]:
 def _clip(value: Any, max_len: int) -> str:
     text = str(value or "").strip()
     return text[:max_len]
+
+
+def _url_from_row_keys(row_keys: Optional[list]) -> Optional[str]:
+    if not isinstance(row_keys, list) or not row_keys:
+        return None
+    first = str(row_keys[0] or "")
+    parts = first.split("::", 1)
+    url = parts[0].strip()
+    return url if url.startswith(("http://", "https://")) else None
 
 
 def _jsonable_list(value: Optional[list]) -> Optional[List[Any]]:

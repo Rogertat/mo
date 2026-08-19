@@ -639,7 +639,7 @@ export function AuditResults({ onBack, auditId, projectId }: AuditResultsProps) 
     csvData.push(`Passed Scenarios,${auditData.passed_scenarios || 0}`);
     csvData.push(`Failed Scenarios,${auditData.failed_scenarios || 0}`);
     csvData.push(`Warning Scenarios,${auditData.warning_scenarios || 0}`);
-    csvData.push(`Total Pages Scanned,${evidence.total_pages_scanned || 0}`);
+    csvData.push(`Total Pages Discovered,${evidence.total_pages_scanned || 0}`);
     csvData.push(`Scanning Time,${evidence.scanning_time || 'N/A'}`);
     csvData.push(`Total Issues Found,${evidence.total_issues_found || 0}`);
     csvData.push(`Tags Detected,${evidence.tags_detected || 0}`);
@@ -981,7 +981,7 @@ export function AuditResults({ onBack, auditId, projectId }: AuditResultsProps) 
             </CardHeader>
             <CardContent className="space-y-4">
               <div className="flex items-center justify-between border-b border-gray-100 pb-3">
-                <span className="text-sm text-gray-600">Total Pages Scanned</span>
+                <span className="text-sm text-gray-600">Total Pages Discovered</span>
                 <span className="text-lg font-bold text-gray-900">{summaryMetrics.totalPagesScanned}</span>
               </div>
               <div className="flex items-center justify-between border-b border-gray-100 pb-3">
@@ -1491,7 +1491,7 @@ export function AuditResults({ onBack, auditId, projectId }: AuditResultsProps) 
                   </CardHeader>
                   <CardContent className="space-y-4">
                     <div className="flex items-center justify-between">
-                      <span className="text-sm text-gray-600">Total Pages Scanned</span>
+                      <span className="text-sm text-gray-600">Total Pages Discovered</span>
                       <span className="font-semibold text-gray-900">47</span>
                     </div>
                     <div className="flex items-center justify-between">

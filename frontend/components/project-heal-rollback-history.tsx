@@ -232,6 +232,7 @@ export function ProjectHealRollbackHistory({
                     <TableHead>Action</TableHead>
                     <TableHead>Status</TableHead>
                     <TableHead>Platform</TableHead>
+                    <TableHead>Page URL</TableHead>
                     <TableHead>User</TableHead>
                     <TableHead>Implementation ID</TableHead>
                     <TableHead>Details</TableHead>
@@ -259,6 +260,9 @@ export function ProjectHealRollbackHistory({
                         </Badge>
                       </TableCell>
                       <TableCell className="text-sm">{platformLabel(item.platform)}</TableCell>
+                      <TableCell className="max-w-[220px] truncate text-xs text-[#5F6368]" title={item.page_url || ""}>
+                        {item.page_url || "—"}
+                      </TableCell>
                       <TableCell className="max-w-[160px] truncate text-xs text-[#5F6368]">
                         {item.actor_email || "—"}
                       </TableCell>
