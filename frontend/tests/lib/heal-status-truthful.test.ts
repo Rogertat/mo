@@ -5,6 +5,8 @@ import {
   healStatusLabel,
   healStatusTone,
   healStatusToneClassName,
+  buildHealStatusDisplayEvent,
+  resolveLatestHealOrRollbackEvent,
   type HealStatusEvent,
 } from "@/lib/audit-heal-records"
 
@@ -68,5 +70,20 @@ describe("Release 1 heal status truthfulness", () => {
       "Rolled back"
     )
     expect(healStatusTone({ action: "rolled_back", at: "" })).toBe("rollback")
+  })
+
+  it("Heal Status cell uses the latest heal or rollback (LIFO)", () => {
+    const record = {
+      rowKey: "k",
+      url: "https://example.com",
+      issueTypes: [],
+      categories: [],
+      history: [
+        healed("verified"),
+        { action: "rolled_back" as const, at: "2026-07-20T12:00:00Z" },
+      ],
+    }
+    expect(resolveLatestHealOrRollbackEvent(record)?.action).toBe("rolled_back")
+    expect(healStatusLabel(buildHealStatusDisplayEvent(record)!)).toBe("Rolled back")
   })
 })

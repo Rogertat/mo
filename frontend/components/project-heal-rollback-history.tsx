@@ -120,7 +120,7 @@ export function ProjectHealRollbackHistory({
     setLoading(true)
     setError(null)
     try {
-      const response = await getProjectHealRollbackHistory(resolvedProjectId, { limit: 200 })
+      const response = await getProjectHealRollbackHistory(resolvedProjectId, { limit: 500 })
       setItems(Array.isArray(response.items) ? response.items : [])
     } catch (loadError) {
       setItems([])

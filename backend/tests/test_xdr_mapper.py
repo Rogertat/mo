@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 from core.audit.tag_scan.schemas import (
@@ -280,6 +281,34 @@ class TestObservedInventoryWithoutXdr:
         assert score["passed_scenarios"] == len(mapping.items)
         assert score["failed_scenarios"] == 0
         assert score["health_score"] == 100
+
+    def test_observed_inventory_becomes_diagnostic_scenarios(self):
+        from core.audit.tag_scan.xdr_mapper import (
+            tag_scan_classification_to_issue_type,
+            tag_scan_mapping_to_scenario_results,
+            tag_scan_scenarios_from_audit,
+        )
+
+        mapping = map_launch_parse_to_xdr(SAMPLE_PARSE, [])
+        rows = tag_scan_mapping_to_scenario_results(
+            mapping, source_url="https://example.com/"
+        )
+        assert rows
+        assert all(row["status"] == "PASS" for row in rows)
+        assert all(row["issue_type"] == "Observed" for row in rows)
+        assert all(row["source_url"] == "https://example.com/" for row in rows)
+        assert tag_scan_classification_to_issue_type("observed") == "Observed"
+
+        audit = SimpleNamespace(
+            url="https://example.com/",
+            evidence_summary={"scan_type": "tag_scan"},
+            technical_details={
+                "scan_type": "tag_scan",
+                "tag_scan": {"mapping": mapping.model_dump()},
+            },
+        )
+        from_audit = tag_scan_scenarios_from_audit(audit)
+        assert len(from_audit) == len(rows)
 
     def test_mixed_mapping_uses_prd_weighted_points(self):
         from core.audit.tag_scan.schemas import XdrMappingItem, XdrMappingResult

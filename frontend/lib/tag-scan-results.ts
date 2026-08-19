@@ -98,6 +98,9 @@ export function tagScanClassificationToScenarioStatus(
 export function tagScanClassificationToIssueLabel(
   classification: string | undefined | null
 ): string {
+  if (asString(classification).toLowerCase() === "observed") {
+    return "Observed"
+  }
   return scenarioStatusDisplayLabel(
     tagScanClassificationToScenarioStatus(classification)
   )
@@ -627,8 +630,8 @@ export function buildTagScanUrlGroups(audit: TagScanAuditLike): Array<{
       scenario_title: trackingEvent,
       status,
       source_url: url,
-      details: formatTagScanDetail(item),
-      ui_details: formatTagScanDetail(item),
+      details: "",
+      ui_details: "",
       recommendation: formatTagScanTechnicalFix(),
       interaction_filter_key: null,
       element_metadata: {
@@ -673,8 +676,8 @@ export function buildTagScanUrlGroups(audit: TagScanAuditLike): Array<{
   return [
     {
       url,
-      categories: worst === "PASS" && iterations.length > 0 ? [] : [categoryBlock],
-      allCategories: iterations.length > 0 ? [categoryBlock] : [],
+      categories: [categoryBlock],
+      allCategories: [categoryBlock],
     },
   ]
 }
@@ -714,7 +717,7 @@ export function buildTagScanTableRows(
           firstString(item.tracking_event, item.xdr_item, scenarioTitle) ||
           "—"
         const metadata = formatTagScanMetadata(item)
-        const details = firstString(it.details, formatTagScanDetail(item))
+        const details = firstString(it.details)
         const technicalFix = formatTagScanTechnicalFix()
 
         rows.push({

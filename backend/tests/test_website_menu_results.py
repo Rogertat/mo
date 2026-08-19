@@ -695,3 +695,71 @@ def test_website_menu_labels_include_tier_scope_snapshot():
     assert result["interaction_scope_mode"] == "tier"
     assert result["interaction_scope_tier_keys"] == ["tier_1"]
     assert result["interaction_scope_by_tier"] == {"tier_1": ["page_load"]}
+
+
+def test_tag_scan_observed_inventory_fills_website_menu():
+    from datetime import datetime, timezone
+
+    audit = SimpleNamespace(
+        url="https://xerabankaep.xerago.com/",
+        health_score=100,
+        overall_status="COMPLETED",
+        created_date=datetime(2026, 8, 19, 8, 47, tzinfo=timezone.utc),
+        last_progress_at=None,
+        evidence_summary={"scan_type": "tag_scan", "completeness_status": "failed"},
+        technical_details={
+            "scan_type": "tag_scan",
+            "tag_scan": {
+                "mapping": {
+                    "platform": "aep",
+                    "counts": {"observed": 2, "mapped": 0, "missing": 0},
+                    "items": [
+                        {
+                            "item_id": "rl1",
+                            "interaction_type": "click",
+                            "tracking_event": "Open an Account",
+                            "classification": "observed",
+                            "reason_code": "no_xdr_expectations",
+                            "matched_rule_name": "CTA Click",
+                        },
+                        {
+                            "item_id": "rl2",
+                            "interaction_type": "libraryLoaded",
+                            "tracking_event": "Page View Rule Using API",
+                            "classification": "observed",
+                            "reason_code": "no_xdr_expectations",
+                            "matched_rule_name": "Page View Rule Using API",
+                        },
+                    ],
+                }
+            },
+        },
+        performance_metrics={},
+    )
+    result = build_website_menu_labels(
+        audit_id=3181,
+        audit_url="https://xerabankaep.xerago.com/",
+        scenarios=[],
+        audit=audit,
+    )
+    assert result["boxes"]["accurate"] == 2
+    assert result["boxes"]["overview"] == 2
+    assert result["totals"]["interactions"] == 2
+    assert result["totals"]["urls"] == 1
+    home = next(node for node in result["labels"] if node["key"] == "home")
+    assert home["interactions"] == 2
+
+    urls = build_website_menu_label_urls(
+        audit_id=3181,
+        audit_url="https://xerabankaep.xerago.com/",
+        scenarios=[],
+        label="home",
+        audit=audit,
+    )
+    assert urls is not None
+    pages = urls["page_results"]
+    assert len(pages) == 1
+    rows = pages[0]["scenarios"]
+    assert len(rows) == 2
+    assert {row["issue_type"] for row in rows} == {"Observed"}
+    assert all(not (row.get("details") or row.get("detail")) for row in rows)
