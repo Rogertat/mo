@@ -639,6 +639,20 @@ export default function AuditPage() {
             setCurrentAuditId(audit.id)
           }
           setCurrentAuditSessionId(initialAuditSessionId)
+            const td = audit?.technical_details
+            const depthFromAudit =
+              td && typeof td === "object"
+                ? String(
+                    td.audit_depth_requested ??
+                      td.audit_depth ??
+                      ""
+                  ).trim()
+                : ""
+            if (depthFromAudit) {
+              setAuditDepth(depthFromAudit)
+            } else if (initialDepth) {
+              setAuditDepth(initialDepth)
+            }
           setView("loading")
         }
       } catch (error) {

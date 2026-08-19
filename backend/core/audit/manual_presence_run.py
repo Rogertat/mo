@@ -203,6 +203,14 @@ def insert_running_presence_audit(
         show_infrastructure_issues=request.show_infrastructure_issues,
         audit_group_id=audit_group_id,
     )
+    from core.audit.scan_types import resolve_planned_progress_url_total
+
+    planned_urls = resolve_planned_progress_url_total(request, technical_details)
+    if planned_urls is not None and planned_urls > 0:
+        audit_record.evidence_summary = {
+            "total_urls": int(planned_urls),
+            "completed_urls": 0,
+        }
     db.add(audit_record)
     db.commit()
     db.refresh(audit_record)

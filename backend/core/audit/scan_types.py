@@ -218,3 +218,38 @@ def assert_scan_type_routing_allowed(scan_type: Optional[str]) -> None:
             f"{scan_type} is disabled. Set CDP_SCAN_TYPES_ENABLED=true to enable "
             "Page Scan and Deep Scan routing."
         )
+
+
+def resolve_planned_progress_url_total(
+    request: "AnalyticsPresenceAuditRequest | object",
+    technical_details: Optional[dict] = None,
+) -> Optional[int]:
+    """Best-known page budget for progress UI before crawl discovery finishes."""
+    td = technical_details if isinstance(technical_details, dict) else {}
+    requested = td.get("requested_urls") or []
+    if isinstance(requested, list) and len(requested) > 1:
+        return len(requested)
+
+    scan_type = str(td.get("scan_type") or resolve_scan_type(request) or "").strip().lower()
+    raw_depth = str(
+        getattr(request, "audit_depth", None)
+        or td.get("audit_depth_requested")
+        or td.get("audit_depth")
+        or "single"
+    ).strip().lower()
+    if raw_depth == "entire":
+        raw_depth = "all"
+
+    if scan_type == SCAN_TYPE_TAG or raw_depth == "single":
+        return 1
+    if scan_type == SCAN_TYPE_PAGE and isinstance(requested, list) and requested:
+        return len(requested)
+    if raw_depth in {"10", "25", "50", "100"}:
+        from core.deep_scan import max_links_for_depth
+
+        return int(max_links_for_depth(raw_depth))
+    if isinstance(requested, list) and len(requested) == 1:
+        if scan_type == SCAN_TYPE_DEEP and raw_depth in {"all", "entire"}:
+            return None
+        return 1
+    return None

@@ -43,6 +43,7 @@ import {
   inspectStatusLine,
   shortInspectPlatformLabel,
 } from "@/lib/inspect-progress-copy"
+import { resolveInspectPlannedPages } from "@/lib/inspect-planned-pages"
 import { readActiveAuditSession } from "@/lib/active-audit-session"
 import { getFilterKeyLabelSync } from "@/lib/audit-interaction-filter-taxonomy"
 import { cancelPollDecisionFromStatus } from "@/lib/audit-cancel-status"
@@ -402,12 +403,6 @@ type AuditLoadingProps = Readonly<{
   onBack?: () => void
 }>
 
-function initialTotalUrlsFromDepth(d: string): number {
-  if (d === "single") return 1
-  const n = Number.parseInt(String(d), 10)
-  return Number.isFinite(n) && n > 0 ? n : 1
-}
-
 /** Linear progress from completed page count; optional in-flight page credit avoids a flat 0% stall. */
 function progressFromPageCounters(
   completed: number,
@@ -485,6 +480,14 @@ export function AuditLoading({
     return Math.floor(parsed)
   }, [searchParams])
   const hasManualMultiUrlInput = (manualUrlCount ?? 0) > 1
+  const initialPlanned = useMemo(
+    () =>
+      resolveInspectPlannedPages({
+        depth: depthKey,
+        manualUrlCount,
+      }),
+    [depthKey, manualUrlCount]
+  )
   // Customer-facing status notes only (cancel / retry). Engine logs stay hidden.
   const [statusNotes, setStatusNotes] = useState<string[]>([])
   const [progress, setProgress] = useState<number>(0)
@@ -495,11 +498,9 @@ export function AuditLoading({
   const [pageLedgerUnavailable, setPageLedgerUnavailable] = useState(false)
   const [pageLedgerFilter, setPageLedgerFilter] = useState<PageLedgerFilter>("all")
   const [pageLedgerPage, setPageLedgerPage] = useState<number>(1)
-  const [totalUrls, setTotalUrls] = useState<number>(() =>
-    hasManualMultiUrlInput ? Math.max(1, manualUrlCount ?? 1) : initialTotalUrlsFromDepth(depthKey)
-  )
+  const [totalUrls, setTotalUrls] = useState<number>(() => initialPlanned.totalUrls)
   const [plannedTotalResolved, setPlannedTotalResolved] = useState<boolean>(
-    () => depthKey === "single" || (manualUrlCount != null && manualUrlCount > 0)
+    () => initialPlanned.plannedTotalResolved
   )
   const [completedUrls, setCompletedUrls] = useState<number>(0)
   const [inProgressUrls, setInProgressUrls] = useState<number>(0)
@@ -584,7 +585,7 @@ export function AuditLoading({
         totalPages: (() => {
           if (plannedTotalResolved) return Math.max(1, totalUrls)
           if (hasManualMultiUrlInput) return Math.max(1, manualUrlCount ?? 1)
-          return Math.max(1, initialTotalUrlsFromDepth(depthKey))
+          return Math.max(1, initialPlanned.totalUrls)
         })(),
         interactionLabels,
       }),
@@ -1521,6 +1522,32 @@ export function AuditLoading({
   }
 
   // Start polling when component mounts
+  useEffect(() => {
+    if (!auditId || !Number.isFinite(Number(auditId))) return
+
+    let cancelled = false
+    void AuditApiService.getAuditById(Number(auditId))
+      .then((audit) => {
+        if (cancelled) return
+        const planned = resolveInspectPlannedPages({
+          depth: depthKey,
+          manualUrlCount,
+          audit,
+        })
+        if (planned.plannedTotalResolved) {
+          setTotalUrls(planned.totalUrls)
+          setPlannedTotalResolved(true)
+        }
+      })
+      .catch((error) => {
+        console.warn("Could not hydrate planned page count from audit record:", error)
+      })
+
+    return () => {
+      cancelled = true
+    }
+  }, [auditId, depthKey, manualUrlCount])
+
   useEffect(() => {
     const handlePollingTick = () => {
       if (auditSessionId) {

@@ -210,3 +210,44 @@ def test_assert_scan_type_routing_allowed_blocks_page_scan_when_flag_off(monkeyp
     with pytest.raises(ValueError, match="CDP_SCAN_TYPES_ENABLED"):
         assert_scan_type_routing_allowed(SCAN_TYPE_PAGE)
     assert_scan_type_routing_allowed(SCAN_TYPE_TAG)
+
+
+def test_resolve_planned_progress_url_total_single_page_deep_scan():
+    from types import SimpleNamespace
+
+    from core.audit.scan_types import resolve_planned_progress_url_total
+
+    req = SimpleNamespace(audit_depth="single", scan_type=SCAN_TYPE_DEEP, urls=None)
+    td = {
+        "scan_type": SCAN_TYPE_DEEP,
+        "audit_depth_requested": "all",
+        "requested_urls": ["https://example.com/"],
+    }
+    assert resolve_planned_progress_url_total(req, td) == 1
+
+
+def test_resolve_planned_progress_url_total_page_scan_urls():
+    from types import SimpleNamespace
+
+    from core.audit.scan_types import resolve_planned_progress_url_total
+
+    req = SimpleNamespace(audit_depth="single", scan_type=SCAN_TYPE_PAGE, urls=None)
+    td = {
+        "scan_type": SCAN_TYPE_PAGE,
+        "requested_urls": ["https://a.test/", "https://b.test/"],
+    }
+    assert resolve_planned_progress_url_total(req, td) == 2
+
+
+def test_resolve_planned_progress_url_total_depth_cap():
+    from types import SimpleNamespace
+
+    from core.audit.scan_types import resolve_planned_progress_url_total
+
+    req = SimpleNamespace(audit_depth="25", scan_type=SCAN_TYPE_DEEP, urls=None)
+    td = {
+        "scan_type": SCAN_TYPE_DEEP,
+        "audit_depth_requested": "25",
+        "requested_urls": ["https://example.com/"],
+    }
+    assert resolve_planned_progress_url_total(req, td) == 25

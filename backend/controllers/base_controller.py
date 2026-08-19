@@ -6290,6 +6290,19 @@ def get_audit_status(audit_session_id: str, db: Session = Depends(get_db_readonl
                 except (TypeError, ValueError):
                     es_total = None
                 if es_total is None or es_total <= 0:
+                    from types import SimpleNamespace
+
+                    from core.audit.scan_types import resolve_planned_progress_url_total
+
+                    td = audit.technical_details if isinstance(audit.technical_details, dict) else {}
+                    req = SimpleNamespace(
+                        audit_depth=td.get("audit_depth_requested") or td.get("audit_depth"),
+                        scan_type=td.get("scan_type"),
+                        urls=td.get("requested_urls"),
+                    )
+                    planned = resolve_planned_progress_url_total(req, td)
+                    if planned is not None and planned > 0:
+                        es_total = int(planned)
                     for alias in (
                         "urls_discovered",
                         "discovered_urls",
