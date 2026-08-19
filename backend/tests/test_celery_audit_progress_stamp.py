@@ -12,7 +12,7 @@ def test_stamp_run_audit_page_progress_writes_status_counters():
     from core.celery_audit_consumer import _stamp_run_audit_page_progress
 
     with patch(
-        "core.audit.coverage.stamp.stamp_live_progress_counters",
+        "core.celery_audit_consumer.stamp_live_progress_counters",
         return_value=True,
     ) as stamp:
         _stamp_run_audit_page_progress(
@@ -35,11 +35,35 @@ def test_stamp_run_audit_page_progress_writes_status_counters():
 
 
 @pytest.mark.unit
+def test_stamp_run_audit_page_progress_forwards_interaction_counters():
+    from core.celery_audit_consumer import _stamp_run_audit_page_progress
+
+    with patch(
+        "core.celery_audit_consumer.stamp_live_progress_counters",
+        return_value=True,
+    ) as stamp:
+        _stamp_run_audit_page_progress(
+            audit_id=42,
+            audit_session_id="audit_session_test",
+            total_urls=5,
+            completed_urls=0,
+            current_url_index=1,
+            current_page_total_interactions=67,
+            current_page_completed_interactions=10,
+        )
+
+    kwargs = stamp.call_args.kwargs
+    assert kwargs["current_url_index"] == 1
+    assert kwargs["current_page_total_interactions"] == 67
+    assert kwargs["current_page_completed_interactions"] == 10
+
+
+@pytest.mark.unit
 def test_stamp_run_audit_page_progress_skips_without_ids():
     from core.celery_audit_consumer import _stamp_run_audit_page_progress
 
     with patch(
-        "core.audit.coverage.stamp.stamp_live_progress_counters"
+        "core.celery_audit_consumer.stamp_live_progress_counters"
     ) as stamp:
         _stamp_run_audit_page_progress(
             audit_id=None,
@@ -56,7 +80,7 @@ def test_stamp_run_audit_page_progress_does_not_raise():
     from core.celery_audit_consumer import _stamp_run_audit_page_progress
 
     with patch(
-        "core.audit.coverage.stamp.stamp_live_progress_counters",
+        "core.celery_audit_consumer.stamp_live_progress_counters",
         side_effect=RuntimeError("db down"),
     ):
         _stamp_run_audit_page_progress(

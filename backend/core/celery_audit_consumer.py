@@ -35,6 +35,13 @@ load_backend_dotenv()
 from core.audit.cdp_slice import runtime as cdp_runtime
 from core.audit.cdp_slice.aep_catalog import launch_slice_keys
 from core.audit.cdp_slice.runner import _cdp_control_metadata, _finalize_cdp_element_metadata
+from core.audit.cdp_slice.stay_on_page import (
+    click_staying_on_page,
+    restore_timeout_s,
+    stay_on_page_enabled,
+)
+from core.audit.cdp_slice.waits import bounded
+from core.audit.coverage.stamp import stamp_live_progress_counters
 from core.deep_scan import resolve_url_list
 from core.platform.ids import normalize_platform_id
 from core.tag_platforms.base import platform_slice
@@ -620,6 +627,9 @@ def _stamp_run_audit_page_progress(
     total_urls: int,
     completed_urls: int,
     discovered_urls: Optional[List[str]] = None,
+    current_url_index: Optional[int] = None,
+    current_page_total_interactions: Optional[int] = None,
+    current_page_completed_interactions: Optional[int] = None,
 ) -> None:
     """Persist URL counters so /status can drive the Progress page card.
 
@@ -638,8 +648,6 @@ def _stamp_run_audit_page_progress(
             activity = f"Checking page 1/{total_n}"
         else:
             activity = f"Checking pages {completed_n}/{total_n}"
-        from core.audit.coverage.stamp import stamp_live_progress_counters
-
         stamp_live_progress_counters(
             audit_id=audit_id,
             audit_session_id=str(audit_session_id or ""),
@@ -648,6 +656,9 @@ def _stamp_run_audit_page_progress(
             current_activity=activity,
             discovered_urls=discovered_urls,
             discovery_source="celery_audit_consumer",
+            current_url_index=current_url_index,
+            current_page_total_interactions=current_page_total_interactions,
+            current_page_completed_interactions=current_page_completed_interactions,
         )
     except Exception as exc:
         logger.debug(
@@ -1113,16 +1124,7 @@ async def act(tab, spec) -> Dict[str, Any]:
                 return {"exercised": False, "reason": "no_control"}
             ok = await cdp_runtime.form_engage(tab, selector)
             return {"exercised": bool(ok), "reason": "ok" if ok else "no_control"}
-        stay = False
-        try:
-            from core.audit.cdp_slice.stay_on_page import stay_on_page_enabled
-
-            stay = bool(stay_on_page_enabled())
-        except Exception:
-            stay = False
-        if stay and action not in {"hover", "fill"}:
-            from core.audit.cdp_slice.stay_on_page import click_staying_on_page
-
+        if stay_on_page_enabled() and action not in {"hover", "fill"}:
             if not selector:
                 return {"exercised": False, "reason": "no_control"}
             ok = await click_staying_on_page(tab, selector)
@@ -1176,39 +1178,14 @@ async def _detect_block_from_tab(tab: Any) -> Any:
 
 
 async def _restore_url_unbounded(tab: Any, url: str) -> None:
-    try:
-        from core.audit.cdp_slice.runtime import restore_url_if_needed
-
-        await restore_url_if_needed(tab, url)
-    except Exception:
-        try:
-            current = await tab.evaluate("location.href")
-            if isinstance(current, str) and current.rstrip("/") != str(url).rstrip("/"):
-                await tab.get(url)
-                await asyncio.sleep(0.8)
-        except Exception:
-            pass
+    await cdp_runtime.restore_url_if_needed(tab, url)
 
 
 async def _restore_url(tab: Any, url: str) -> None:
-    bound = False
-    timeout_s = 8.0
-    try:
-        from core.audit.cdp_slice.stay_on_page import (
-            restore_timeout_s,
-            stay_on_page_enabled,
-        )
-
-        bound = bool(stay_on_page_enabled())
-        timeout_s = float(restore_timeout_s())
-    except Exception:
-        bound = False
-    if bound:
-        from core.audit.cdp_slice.waits import bounded
-
+    if stay_on_page_enabled():
         await bounded(
             _restore_url_unbounded(tab, url),
-            timeout_s,
+            restore_timeout_s(),
             label="restore_url",
             on_timeout="none",
         )
@@ -1466,6 +1443,9 @@ async def visit_page(
             )
         with get_db_session() as db:
             pending_commits = 0
+            total_keys = len(ordered_keys)
+            key_index = 0
+            page_total = max(1, int(total_urls or 1))
             for key in ordered_keys:
                 _check_run_audit_cancelled(
                     audit_id,
@@ -1494,6 +1474,7 @@ async def visit_page(
                         hits=[],
                         note="no_spec",
                     )
+                    key_index += 1
                     continue
                 _append_move(
                     audit_id,
@@ -1898,6 +1879,18 @@ async def visit_page(
                     total_n=scenario_offset + n,
                     passed=passed,
                 )
+                key_index += 1
+                if should_persist:
+                    page_completed = max(0, min(int(url_index or 1) - 1, page_total - 1))
+                    _stamp_run_audit_page_progress(
+                        audit_id=audit_id,
+                        audit_session_id=audit_session_id,
+                        total_urls=page_total,
+                        completed_urls=page_completed,
+                        current_url_index=int(url_index or 1),
+                        current_page_total_interactions=total_keys,
+                        current_page_completed_interactions=key_index,
+                    )
             if pending_commits:
                 db.commit()
         # Re-score FAILs whose window later received the preferred kind (not page_load-only).
