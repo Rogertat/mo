@@ -30,6 +30,7 @@ export interface ProjectHealRollbackHistoryItem {
   row_keys: unknown[]
   scenario_ids: unknown[]
   execution_details: Record<string, unknown>
+  page_url: string | null
   created_at: string | null
 }
 

@@ -3364,13 +3364,13 @@ export function AuditWebsiteMenuFirst({
 
           <div className="flex min-h-[130px] min-w-0 flex-col rounded-lg border border-[#E5E7EB] bg-white p-5">
             <div className="flex items-center justify-between">
-              <span className="text-sm font-bold leading-5 text-[#202124]">Total Pages Scanned</span>
+              <span className="text-sm font-bold leading-5 text-[#202124]">Total Pages Discovered</span>
               <FileText className="h-6 w-6 text-[#198754]" strokeWidth={1.5} aria-hidden />
             </div>
             <p className="mt-3 text-3xl font-extrabold leading-tight text-[#202124]">
               {boxes.total_pages_scanned}
             </p>
-            <p className="mt-1 text-xs font-medium text-[#5F6368]">pages included</p>
+            <p className="mt-1 text-xs font-medium text-[#5F6368]">pages discovered</p>
           </div>
 
           <div className="flex min-h-[130px] min-w-0 flex-col rounded-lg border border-[#E5E7EB] bg-white p-5">
@@ -3381,7 +3381,7 @@ export function AuditWebsiteMenuFirst({
             <p className="mt-3 text-3xl font-extrabold leading-tight text-[#C62828]">
               {displayedTotalIssues}
             </p>
-            <p className="mt-1 text-xs font-medium text-[#5F6368]">across scanned pages</p>
+            <p className="mt-1 text-xs font-medium text-[#5F6368]">across discovered pages</p>
             <IssueTierCountLines
               show={showTierMarkers && boxes.issues_by_tier != null}
               counts={displayedIssuesByTier}

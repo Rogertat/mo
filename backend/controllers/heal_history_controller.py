@@ -69,5 +69,6 @@ def _history_item(row: Any) -> Dict[str, Any]:
         "row_keys": row.row_keys or [],
         "scenario_ids": row.scenario_ids or [],
         "execution_details": row.execution_details or {},
+        "page_url": getattr(row, "page_url", None),
         "created_at": created_at.isoformat() if created_at else None,
     }

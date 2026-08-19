@@ -965,7 +965,7 @@ export function generateCSVReport(data: AuditExportData): Blob {
 
   csvData.push('=== AUDIT SUMMARY ===');
   csvData.push('Metric,Value');
-  csvData.push(`Total Pages Scanned,${data.summary.totalPagesScanned}`);
+  csvData.push(`Total Pages Discovered,${data.summary.totalPagesScanned}`);
   csvData.push(`Total Issues Found,${data.summary.totalIssuesFound}`);
   appendOptionalScenarioCountsCsv(csvData, data.summary);
   if (data.tagScan) appendTagScanCsvSection(csvData, data.tagScan);
@@ -1095,7 +1095,7 @@ function buildXlsxSummarySheet(data: AuditExportData): SheetRow[] {
     [],
     ['=== AUDIT SUMMARY ==='],
     ['Metric', 'Value'],
-    ['Total Pages Scanned', data.summary.totalPagesScanned],
+    ['Total Pages Discovered', data.summary.totalPagesScanned],
     ['Total Issues Found', data.summary.totalIssuesFound]
   );
   appendOptionalScenarioCountsSheet(summaryData, data.summary);
@@ -1149,7 +1149,7 @@ function truncatePdfCell(value: string, max: number): string {
 function buildPdfSummaryTable(data: AuditExportData): string[][] {
   const summaryTableData = [
     ['Metric', 'Value'],
-    ['Total Pages Scanned', String(data.summary.totalPagesScanned)],
+    ['Total Pages Discovered', String(data.summary.totalPagesScanned)],
     ['Total Issues Found', String(data.summary.totalIssuesFound)],
   ];
   if (data.summary.totalScenarios !== undefined) {
