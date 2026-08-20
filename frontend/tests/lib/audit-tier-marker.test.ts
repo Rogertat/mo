@@ -2,6 +2,7 @@ import {
   displayInteractionTypeName,
   inferInteractionFilterKey,
   isTierBasedAudit,
+  moveInteractionKeyBetweenTiers,
   resolveInteractionTierMarker,
   snapshotTierScopeApiFields,
   withDisplayTierScope,
@@ -83,6 +84,24 @@ describe("audit-tier-marker", () => {
         { tier_1: ["page_load"] }
       )
     ).toEqual({ technical_details: { interaction_scope_mode: "default" } })
+  })
+
+  it("moves one interaction key to another tier and strips aliases", () => {
+    expect(
+      moveInteractionKeyBetweenTiers(
+        {
+          tier_1: ["button_click"],
+          tier_2: ["page_load", "form"],
+          tier_3: ["scroll"],
+        },
+        "page_view",
+        "tier_1"
+      )
+    ).toEqual({
+      tier_1: ["button_click", "page_view"],
+      tier_2: ["form"],
+      tier_3: ["scroll"],
+    })
   })
 
   it("snapshots only selected tiers for the start payload", () => {

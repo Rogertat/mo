@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Input } from "@/components/ui/input"
 import { cn } from "@/lib/utils"
+import { interactionCategoryIcon } from "@/lib/interaction-category-icon"
 import { ensureAuditInteractionFiltersLoaded } from "@/lib/audit-interaction-filter-config"
 import type { AuditInteractionFilterKeySpec } from "@/lib/audit-interaction-filter-config"
 import {
@@ -461,6 +462,10 @@ export function AuditWizardInteractionPicker({
                   selectedSet.has(item.key)
                 ).length
                 const isActive = activeGroup?.categoryKey === group.categoryKey
+                const CategoryIcon = interactionCategoryIcon(
+                  group.categoryKey,
+                  group.categoryLabel
+                )
 
                 return (
                   <button
@@ -493,6 +498,9 @@ export function AuditWizardInteractionPicker({
                           onClick={(e) => e.stopPropagation()}
                         />
                       )}
+                    </span>
+                    <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-[#ECFDF5] text-[#198754]">
+                      <CategoryIcon className="h-3.5 w-3.5" strokeWidth={1.75} />
                     </span>
                     <span
                       className={cn(

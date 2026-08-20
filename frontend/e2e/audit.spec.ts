@@ -1201,7 +1201,7 @@ test.describe("Audit B — Start-scan wizard", () => {
       timeout: 20_000,
     })
     await dialog.getByText("By business priority").click()
-    await expect(dialog.getByText(/Tiers/i).first()).toBeVisible({ timeout: 15_000 })
+    await expect(dialog.getByText(/Select tiers to include/i)).toBeVisible({ timeout: 15_000 })
     await expect(dialog.getByText("Select all interactions")).toBeVisible({ timeout: 15_000 })
     await dialog.getByText("Select all interactions").click()
     await dialog.getByRole("button", { name: /^(Continue|Start audit|Run audit)$/i }).click()

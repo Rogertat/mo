@@ -1,6 +1,6 @@
 "use client"
 
-import { Settings, Home, FileSearch, ClipboardCheck, Blocks, CalendarDays, LayoutDashboard } from "lucide-react"
+import { Settings, Home, FileSearch, ClipboardCheck, Blocks, CalendarDays } from "lucide-react"
 import { Link, useLocation } from "react-router-dom"
 import { useState, useEffect, useCallback } from "react"
 
@@ -84,12 +84,6 @@ export function AppSidebar() {
     : null
 
   const menuItems: SidebarNavItem[] = [
-    {
-      title: "Dashboard",
-      url: "/dashboard",
-      icon: LayoutDashboard,
-      matchPaths: ["/dashboard"],
-    },
     {
       title: "Inspect the Site",
       url: "/",
