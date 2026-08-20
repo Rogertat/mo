@@ -1972,12 +1972,6 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
                             </span>
                             Delete scan
                           </div>
-                          <div className="flex items-center gap-2 text-xs">
-                            <span className="inline-flex h-5 w-5 items-center justify-center rounded-full border border-[#E5E7EB] bg-white text-[#6B7280]">
-                              <History className="h-2.5 w-2.5" strokeWidth={2} />
-                            </span>
-                            Heal and Rollback History
-                          </div>
                         </TooltipContent>
                       </Tooltip>
                     </TooltipProvider>
