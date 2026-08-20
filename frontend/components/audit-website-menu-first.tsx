@@ -83,18 +83,42 @@ import {
   displayInteractionTypeName,
   emptyIssueTierCounts,
   getInteractionScopeMode,
+  interactionKeyAliases,
   interactionKeyForTierLookup,
   isTierBasedAudit,
+  markerForTierKey,
+  moveInteractionKeyBetweenTiers,
+  readInteractionScopeByTier,
   resolveInteractionTierMarker,
   withDisplayTierScope,
   type AuditTierMarkerKey,
   type IssueTierCounts,
+  type IssueTierDisplayKey,
   type TierScopeSource,
 } from "@/lib/audit-tier-marker"
-import { InteractionTierMarker, IssueTierCountLines } from "@/components/interaction-tier-marker"
-import { loadAuditInteractionCatalog } from "@/lib/interaction-management"
+import {
+  InteractionTierMarker,
+  InteractionTierSwitcher,
+  IssueTierCountLines,
+} from "@/components/interaction-tier-marker"
+import {
+  fetchInteractionCatalog,
+  loadAuditInteractionCatalog,
+  moveInteractionToTier,
+} from "@/lib/interaction-management"
 import { ensureAuditInteractionFiltersLoaded } from "@/lib/audit-interaction-filter-config"
 import { getFilterKeyLabelSync } from "@/lib/audit-interaction-filter-taxonomy"
+import { getStoredUserRole, isAdminRole } from "@/lib/user-roles"
+import { toast } from "@/components/ui/use-toast"
+import {
+  AlertDialog,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog"
 
 const RESULT_TABLE_PAGE_SIZE_OPTIONS = [10, 25, 50, 100] as const
 const DEFAULT_RESULT_TABLE_PAGE_SIZE = 10
@@ -313,7 +337,9 @@ const BULK_ROLLBACK_BUTTON_CLASS =
   "h-8 border-amber-600 px-3 text-xs font-semibold text-amber-800 hover:bg-amber-50 hover:text-amber-900 disabled:opacity-50"
 
 const MENU_TABLE_HEAD_CLASS =
-  "overflow-hidden px-2.5 py-2 text-left text-[13px] font-bold text-black text-ellipsis whitespace-nowrap"
+  "overflow-hidden px-2.5 py-2 text-left text-[11px] font-bold text-black text-ellipsis whitespace-nowrap"
+
+const MENU_TABLE_CELL_CLASS = "min-w-0 px-2.5 py-1.5 text-center text-[11px]"
 
 type MenuSortColumn =
   | "menu_item"
@@ -999,7 +1025,7 @@ function ClampedCell({
     <TooltipProvider delayDuration={200}>
       <Tooltip>
         <TooltipTrigger asChild>
-          <div className="line-clamp-4 min-w-0 w-full cursor-help whitespace-pre-wrap break-words text-center text-[#374151]">
+          <div className="line-clamp-6 min-w-0 w-full cursor-help whitespace-pre-wrap break-words text-center text-[11px] leading-snug text-[#374151]">
             {text}
           </div>
         </TooltipTrigger>
@@ -1030,6 +1056,36 @@ function shouldShowScenarioTechnicalFix(scenario: WebsiteMenuUrlScenario): boole
   const issue = String(scenario.issue_type ?? "").toLowerCase()
   if (issue.includes("accurate")) return false
   return true
+}
+
+type PendingInteractionTierMove = {
+  interactionKey: string
+  interactionLabel: string
+  fromTierKey: AuditTierMarkerKey
+  toTierKey: IssueTierDisplayKey
+}
+
+async function findDomainTierCatalogEntry(
+  interactionKey: string,
+  fromTierKey: string
+) {
+  const aliases = interactionKeyAliases(interactionKey)
+  const searchOrder = [fromTierKey, "tier_1", "tier_2", "tier_3", "not_applicable"]
+  const seen = new Set<string>()
+  for (const tierKey of searchOrder) {
+    const cleaned = String(tierKey || "").trim().toLowerCase()
+    if (!cleaned || seen.has(cleaned)) continue
+    seen.add(cleaned)
+    const catalog = await fetchInteractionCatalog({
+      profileType: "domain",
+      tierKey: cleaned,
+    })
+    const entry = catalog.interactions.find((row) =>
+      aliases.includes(String(row.interaction_key || "").trim().toLowerCase())
+    )
+    if (entry) return entry
+  }
+  return null
 }
 
 type ScenarioTableEntry = {
@@ -1485,6 +1541,8 @@ function MenuScenarioTableRow({
   onOpenRollbackProgress,
   onRequestRollback,
   onRequestHeal,
+  canChangeInteractionTier,
+  onSelectInteractionTier,
 }: Readonly<{
   scenario: WebsiteMenuUrlScenario
   index: number
@@ -1518,6 +1576,11 @@ function MenuScenarioTableRow({
   onOpenRollbackProgress?: () => void
   onRequestRollback?: WebsiteMenuHealActions["onRequestRollback"]
   onRequestHeal: (entry: ScenarioTableEntry) => void
+  canChangeInteractionTier: boolean
+  onSelectInteractionTier: (
+    scenario: WebsiteMenuUrlScenario,
+    toTier: IssueTierDisplayKey
+  ) => void
 }>) {
   const display = scenarioDisplayFields(scenario, pageUrl, displayType)
   const tierMarker = showTierMarkers
@@ -1550,7 +1613,7 @@ function MenuScenarioTableRow({
         )}
       </td>
       {showPlatformColumn ? (
-        <td className="min-w-0 px-2.5 py-1.5 text-center text-[13px]">
+        <td className={cn(MENU_TABLE_CELL_CLASS, "text-center")}>
           {platformKey ? (
             <AuditPlatformIcon
               platform={platformKey}
@@ -1563,20 +1626,27 @@ function MenuScenarioTableRow({
           )}
         </td>
       ) : null}
-      <td className="min-w-0 px-2.5 py-1.5 text-center text-[13px] break-words text-[#202124]">
-        <span className="inline-flex w-full max-w-full items-center justify-center gap-1.5">
+      <td className={cn(MENU_TABLE_CELL_CLASS, "break-words text-[#202124]")}>
+        <span className="inline-flex w-full max-w-full flex-col items-center justify-center gap-1">
           <span className="min-w-0 break-words">
             {fallbackText(scenarioTypeLabel(scenario), "—")}
           </span>
-          {tierMarker ? <InteractionTierMarker marker={tierMarker} /> : null}
+          {showTierMarkers ? (
+            <InteractionTierSwitcher
+              currentKey={tierMarker?.key ?? null}
+              canChange={canChangeInteractionTier && Boolean(tierMarker)}
+              onSelectTier={(toTier) => onSelectInteractionTier(scenario, toTier)}
+            />
+          ) : null}
         </span>
       </td>
-      <td className="min-w-0 px-2.5 py-1.5 text-center text-[13px]">
+      <td className={MENU_TABLE_CELL_CLASS}>
         <ClampedCell value={display.metadata} />
       </td>
       <td
         className={cn(
-          "min-w-0 px-2.5 py-1.5 text-center text-[13px] font-medium break-words",
+          MENU_TABLE_CELL_CLASS,
+          "font-medium break-words",
           issueTypeTextClass(scenario.issue_type)
         )}
       >
@@ -1589,10 +1659,10 @@ function MenuScenarioTableRow({
           ) : null}
         </div>
       </td>
-      <td className="min-w-0 px-2.5 py-1.5 text-center text-[13px]">
+      <td className={MENU_TABLE_CELL_CLASS}>
         <ClampedCell value={display.detail} />
       </td>
-      <td className="min-w-0 px-2.5 py-1.5 text-center text-[13px]">
+      <td className={MENU_TABLE_CELL_CLASS}>
         {shouldShowScenarioTechnicalFix(scenario) &&
         display.technicalFixAvailable &&
         display.technicalFix ? (
@@ -1665,6 +1735,14 @@ function MenuPageScenarioTable({
   const [statusFilters, setStatusFilters] = useState<string[]>([])
   const [interactionTypeFilters, setInteractionTypeFilters] = useState<string[]>([])
   const liveByTier = useLiveInteractionScopeByTier(audit)
+  const [tierScopeOverride, setTierScopeOverride] = useState<Record<string, string[]> | null>(
+    null
+  )
+  const [pendingTierMove, setPendingTierMove] = useState<PendingInteractionTierMove | null>(
+    null
+  )
+  const [tierMoveBusy, setTierMoveBusy] = useState(false)
+  const canChangeInteractionTier = isAdminRole(getStoredUserRole())
   const [filterLabelsReady, setFilterLabelsReady] = useState(false)
 
   useEffect(() => {
@@ -1673,12 +1751,88 @@ function MenuPageScenarioTable({
       .catch(() => {})
   }, [])
 
-  const mergedAudit = useMemo(
-    () => withDisplayTierScope(audit, liveByTier),
-    [audit, liveByTier]
-  )
+  useEffect(() => {
+    setTierScopeOverride(null)
+    setPendingTierMove(null)
+  }, [audit?.id, audit?.audit_session_id])
+
+  const mergedAudit = useMemo(() => {
+    const base = withDisplayTierScope(audit, liveByTier)
+    if (!tierScopeOverride) return base
+    return {
+      technical_details: {
+        interaction_scope_mode: "tier" as const,
+        interaction_scope_by_tier: tierScopeOverride,
+        interaction_scope_tier_keys: Object.keys(tierScopeOverride),
+      },
+    }
+  }, [audit, liveByTier, tierScopeOverride])
   const showTierMarkers =
     isTierBasedAudit(mergedAudit) || getInteractionScopeMode(audit) === "tier"
+
+  const requestInteractionTierMove = (
+    scenario: WebsiteMenuUrlScenario,
+    toTier: IssueTierDisplayKey
+  ) => {
+    const interactionKey = interactionKeyForTierLookup(scenario)
+    const current = resolveInteractionTierMarker(mergedAudit, interactionKey)
+    if (!current || current.key === toTier) return
+    setPendingTierMove({
+      interactionKey,
+      interactionLabel: scenarioTypeLabel(scenario) || interactionKey,
+      fromTierKey: current.key,
+      toTierKey: toTier,
+    })
+  }
+
+  const confirmInteractionTierMove = async () => {
+    if (!pendingTierMove) return
+    setTierMoveBusy(true)
+    try {
+      const entry = await findDomainTierCatalogEntry(
+        pendingTierMove.interactionKey,
+        pendingTierMove.fromTierKey
+      )
+      if (!entry) {
+        throw new Error("This interaction is not in the Tier-based catalog.")
+      }
+      await moveInteractionToTier(entry.id, pendingTierMove.toTierKey)
+      const currentByTier = readInteractionScopeByTier(mergedAudit)
+      setTierScopeOverride(
+        moveInteractionKeyBetweenTiers(
+          currentByTier,
+          pendingTierMove.interactionKey,
+          pendingTierMove.toTierKey
+        )
+      )
+      const fromLabel =
+        markerForTierKey(pendingTierMove.fromTierKey)?.label || pendingTierMove.fromTierKey
+      const toLabel =
+        markerForTierKey(pendingTierMove.toTierKey)?.label || pendingTierMove.toTierKey
+      toast({
+        title: "Tier updated",
+        description: `${pendingTierMove.interactionLabel} moved from ${fromLabel} to ${toLabel}. Default catalog is unchanged.`,
+      })
+      setPendingTierMove(null)
+    } catch (error) {
+      toast({
+        title: "Failed to switch tier",
+        description: error instanceof Error ? error.message : "Unknown error",
+        variant: "destructive",
+      })
+    } finally {
+      setTierMoveBusy(false)
+    }
+  }
+
+  const fromTierLabel =
+    pendingTierMove
+      ? markerForTierKey(pendingTierMove.fromTierKey)?.label || pendingTierMove.fromTierKey
+      : ""
+  const toTierLabel =
+    pendingTierMove
+      ? markerForTierKey(pendingTierMove.toTierKey)?.label || pendingTierMove.toTierKey
+      : ""
   const healRecords = heal?.healRecords ?? {}
   const deployConfigured = Boolean(heal?.deployConfigured)
   const isEditorUser = Boolean(heal?.isEditorUser)
@@ -2340,13 +2494,13 @@ function MenuPageScenarioTable({
             ) : (
               <>
                 <col className="w-[6%]" />
-                <col className="w-[12%]" />
-                <col className="w-[13%]" />
-                <col className="w-[10%]" />
                 <col className="w-[16%]" />
-                <col className="w-[17%]" />
                 <col className="w-[12%]" />
+                <col className="w-[10%]" />
                 <col className="w-[14%]" />
+                <col className="w-[18%]" />
+                <col className="w-[12%]" />
+                <col className="w-[12%]" />
               </>
             )}
           </colgroup>
@@ -2474,6 +2628,8 @@ function MenuPageScenarioTable({
                     onOpenRollbackProgress={heal?.onOpenRollbackProgress}
                     onRequestRollback={heal?.onRequestRollback}
                     onRequestHeal={(entry) => requestHealForEntries([entry])}
+                    canChangeInteractionTier={canChangeInteractionTier}
+                    onSelectInteractionTier={requestInteractionTierMove}
                   />
                 )
               })
@@ -2489,6 +2645,34 @@ function MenuPageScenarioTable({
           onPageChange={scenarioPagination.onPageChange}
           onPageSizeChange={scenarioPagination.onPageSizeChange}
         />
+        <AlertDialog
+          open={pendingTierMove != null}
+          onOpenChange={(open) => {
+            if (!open && !tierMoveBusy) setPendingTierMove(null)
+          }}
+        >
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>Move interaction to another tier?</AlertDialogTitle>
+              <AlertDialogDescription>
+                {pendingTierMove
+                  ? `Move "${pendingTierMove.interactionLabel}" from ${fromTierLabel} to ${toTierLabel}? This updates the Tier-based catalog in Settings. Default catalog is unchanged.`
+                  : ""}
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel disabled={tierMoveBusy}>Cancel</AlertDialogCancel>
+              <Button
+                type="button"
+                className="bg-[#198754] hover:bg-[#157347]"
+                disabled={tierMoveBusy}
+                onClick={() => void confirmInteractionTierMove()}
+              >
+                {tierMoveBusy ? "Moving…" : `Move to ${toTierLabel}`}
+              </Button>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
       </div>
     </AuditHealHistoryProvider>
   )

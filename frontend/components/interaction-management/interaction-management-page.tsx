@@ -1,41 +1,120 @@
 "use client"
 
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react"
-import { ArrowRightLeft, ChevronDown, ChevronUp, Loader2, Search } from "lucide-react"
-import { Button } from "@/components/ui/button"
+import { useCallback, useEffect, useMemo, useState } from "react"
+import { ChevronDown, ChevronRight, ChevronUp, Loader2, Search } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
-import { Checkbox } from "@/components/ui/checkbox"
 import { Input } from "@/components/ui/input"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu"
 import { Switch } from "@/components/ui/switch"
 import { toast } from "@/components/ui/use-toast"
 import { ProjectPagination } from "@/components/project-pagination"
 import { cn } from "@/lib/utils"
+import { interactionCategoryIcon } from "@/lib/interaction-category-icon"
+import { TierShieldIcon } from "@/components/ui/tier-shield-icon"
 import {
   disableInteractionEntry,
   enableInteractionEntry,
   fetchInteractionCatalog,
   groupInteractionsByCategory,
-  moveCategoryToTier,
   moveInteractionToTier,
   type InteractionCategoryNode,
   type InteractionManagementEntry,
   type InteractionProfileType,
 } from "@/lib/interaction-management"
 
-const FAMILY_PAGE_SIZE_OPTIONS = [5, 10, 20, 50] as const
 const INTERACTION_PAGE_SIZE_OPTIONS = [5, 10, 20, 50] as const
 const INTERACTION_GRID_MAX_COLS = 5
+const NON_RELEVANT_TIER_KEY = "not_applicable"
 
-/** Prefer even rows; max columns capped (e.g. 6 → 3×2, 8 → 4×2, 10 → 5×2). */
+type MatrixTierMeta = {
+  key: string
+  name: string
+  subtitle: string
+  accent: string
+  color: string
+  chipBg: string
+  chipBorder: string
+  chipText: string
+}
+
+const MATRIX_TIER_META: MatrixTierMeta[] = [
+  {
+    key: "tier_1",
+    name: "Tier 1",
+    subtitle: "Critical",
+    accent: "text-[#EF4444]",
+    color: "#EF4444",
+    chipBg: "bg-[#FEF2F2]",
+    chipBorder: "border-[#FECACA]",
+    chipText: "text-[#DC2626]",
+  },
+  {
+    key: "tier_2",
+    name: "Tier 2",
+    subtitle: "Important",
+    accent: "text-[#F59E0B]",
+    color: "#F59E0B",
+    chipBg: "bg-[#FFFBEB]",
+    chipBorder: "border-[#FDE68A]",
+    chipText: "text-[#D97706]",
+  },
+  {
+    key: "tier_3",
+    name: "Tier 3",
+    subtitle: "Low",
+    accent: "text-[#3B82F6]",
+    color: "#3B82F6",
+    chipBg: "bg-[#EFF6FF]",
+    chipBorder: "border-[#BFDBFE]",
+    chipText: "text-[#2563EB]",
+  },
+]
+
+const MATRIX_GRID =
+  "grid grid-cols-[minmax(0,1fr)_4.25rem_4.25rem_4.25rem] items-center gap-x-2 sm:grid-cols-[minmax(0,1fr)_5.25rem_5.25rem_5.25rem]"
+
+function TierRadio({
+  id,
+  name,
+  checked,
+  color,
+  label,
+  onSelect,
+}: {
+  id: string
+  name: string
+  checked: boolean
+  color: string
+  label: string
+  onSelect: () => void
+}) {
+  return (
+    <label htmlFor={id} className="inline-flex cursor-pointer items-center justify-center">
+      <input
+        type="radio"
+        id={id}
+        name={name}
+        checked={checked}
+        onChange={onSelect}
+        className="sr-only"
+        aria-label={label}
+      />
+      <span
+        aria-hidden
+        className={cn(
+          "flex h-4 w-4 items-center justify-center rounded-full border-2 bg-white transition-colors",
+          checked ? "border-current" : "border-[#D1D5DB]"
+        )}
+        style={checked ? { color } : undefined}
+      >
+        {checked ? (
+          <span className="h-2 w-2 rounded-full bg-current" />
+        ) : null}
+      </span>
+    </label>
+  )
+}
+
 function interactionGridColumnCount(count: number, maxCols = INTERACTION_GRID_MAX_COLS): number {
   if (count <= 1) return 1
   if (count <= maxCols) return count
@@ -57,112 +136,31 @@ function interactionGridColumnCount(count: number, maxCols = INTERACTION_GRID_MA
   return bestCols
 }
 
-function CatalogTierRadios({
-  name,
-  tiers,
-  value,
-  onChange,
-}: {
-  name: string
-  tiers: { key: string; name: string }[]
-  value: string
-  onChange: (tierKey: string) => void
-}) {
-  return (
-    <div className="space-y-1.5">
-      <p className="text-xs font-medium text-[#374151]">Select tier</p>
-      <div
-        className="flex flex-wrap gap-x-4 gap-y-1.5"
-        role="radiogroup"
-        aria-label="Select tier"
-      >
-        {tiers.map((tier) => {
-          const id = `${name}-${tier.key}`
-          return (
-            <label
-              key={tier.key}
-              htmlFor={id}
-              className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-medium text-[#374151]"
-            >
-              <input
-                type="radio"
-                id={id}
-                name={name}
-                value={tier.key}
-                checked={value === tier.key}
-                onChange={() => onChange(tier.key)}
-                className="h-3.5 w-3.5 border-gray-300 text-[#198754] accent-[#198754]"
-              />
-              {tier.name}
-            </label>
-          )
-        })}
-      </div>
-    </div>
-  )
+function resolveEntryTierKey(entry: InteractionManagementEntry): string {
+  return (entry.tier_key || entry.profile_key || "").trim().toLowerCase()
 }
 
-function TierMoveMenu({
-  tiers,
-  currentTierKey,
-  onSelectTier,
-  trigger,
-  menuLabel,
-}: {
-  tiers: { key: string; name: string }[]
-  currentTierKey: string
-  onSelectTier: (tierKey: string) => void
-  trigger: ReactNode
-  menuLabel: string
-}) {
-  return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>{trigger}</DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-48">
-        <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">
-          {menuLabel}
-        </DropdownMenuLabel>
-        <DropdownMenuSeparator />
-        {tiers.map((tier) => (
-          <DropdownMenuItem
-            key={tier.key}
-            disabled={tier.key === currentTierKey}
-            onClick={() => onSelectTier(tier.key)}
-          >
-            {tier.name}
-            {tier.key === currentTierKey ? (
-              <span className="ml-auto text-xs text-muted-foreground">current</span>
-            ) : null}
-          </DropdownMenuItem>
-        ))}
-      </DropdownMenuContent>
-    </DropdownMenu>
-  )
+function matrixTierForCatalog(tiers: { key: string; name: string }[]): MatrixTierMeta[] {
+  const byKey = new Map(tiers.map((tier) => [tier.key, tier.name]))
+  return MATRIX_TIER_META.map((meta) => ({
+    ...meta,
+    name: byKey.get(meta.key) || meta.name,
+  }))
 }
 
-type CategoryRowProps = Readonly<{
+type DefaultCategoryRowProps = Readonly<{
   category: InteractionCategoryNode
   expanded: boolean
-  showTierSwitch: boolean
-  currentTierKey: string
-  tiers: { key: string; name: string }[]
   onToggle: () => void
   onToggleActive: (entry: InteractionManagementEntry) => void
-  onMoveTier: (entry: InteractionManagementEntry, tierKey: string) => void
-  onMoveCategoryTier: (category: InteractionCategoryNode, tierKey: string) => void
 }>
 
-function CategoryRow({
+function DefaultCategoryRow({
   category,
   expanded,
-  showTierSwitch,
-  currentTierKey,
-  tiers,
   onToggle,
   onToggleActive,
-  onMoveTier,
-  onMoveCategoryTier,
-}: CategoryRowProps) {
+}: DefaultCategoryRowProps) {
   const [interactionPage, setInteractionPage] = useState(1)
   const [interactionPageSize, setInteractionPageSize] = useState<number>(20)
 
@@ -199,45 +197,6 @@ function CategoryRow({
         </button>
 
         <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
-          {showTierSwitch ? (
-            <div
-              className="flex flex-wrap items-center gap-x-3 gap-y-1.5"
-              onClick={(e) => e.stopPropagation()}
-              onKeyDown={(e) => e.stopPropagation()}
-            >
-              <span className="shrink-0 text-xs font-medium text-[#5F6368]">
-                Move family to:
-              </span>
-              <div
-                className="flex flex-wrap items-center gap-x-3 gap-y-1.5"
-                role="group"
-                aria-label={`Move ${category.category} family to a tier`}
-              >
-                {tiers.map((tier) => {
-                  const checked = tier.key === currentTierKey
-                  return (
-                    <label
-                      key={tier.key}
-                      className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-medium text-[#374151]"
-                    >
-                      <Checkbox
-                        checked={checked}
-                        onCheckedChange={(value) => {
-                          if (value === true && !checked) {
-                            onMoveCategoryTier(category, tier.key)
-                          }
-                        }}
-                        className="h-4 w-4 rounded-[3px] border-[#D1D5DB] data-[state=checked]:border-[#198754] data-[state=checked]:bg-[#198754] data-[state=checked]:text-white"
-                        aria-label={`Move family to ${tier.name}`}
-                      />
-                      {tier.name}
-                    </label>
-                  )
-                })}
-              </div>
-            </div>
-          ) : null}
-
           <Badge
             variant="outline"
             size="sm"
@@ -253,9 +212,9 @@ function CategoryRow({
             className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[#5F6368] hover:bg-[#F3F4F6] hover:text-[#202124]"
           >
             {expanded ? (
-              <ChevronUp className="h-4 w-4" strokeWidth={1.75} />
-            ) : (
               <ChevronDown className="h-4 w-4" strokeWidth={1.75} />
+            ) : (
+              <ChevronRight className="h-4 w-4" strokeWidth={1.75} />
             )}
           </button>
         </div>
@@ -284,27 +243,6 @@ function CategoryRow({
                       {item.name}
                     </div>
                     <div className="flex shrink-0 items-center gap-1.5">
-                      {showTierSwitch ? (
-                        <TierMoveMenu
-                          tiers={tiers}
-                          currentTierKey={currentTierKey}
-                          onSelectTier={(value) => onMoveTier(item, value)}
-                          menuLabel="Move interaction to"
-                          trigger={
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="sm"
-                              className="h-7 w-7 shrink-0 p-0 text-muted-foreground hover:text-foreground"
-                              aria-label={`Move ${item.name} to another tier`}
-                              title="Move to another tier"
-                              onClick={(e) => e.stopPropagation()}
-                            >
-                              <ArrowRightLeft className="h-3.5 w-3.5" />
-                            </Button>
-                          }
-                        />
-                      ) : null}
                       <Badge
                         variant="outline"
                         size="sm"
@@ -351,14 +289,133 @@ function CategoryRow({
   )
 }
 
+type TierMatrixCategoryRowProps = Readonly<{
+  category: InteractionCategoryNode
+  expanded: boolean
+  matrixTiers: MatrixTierMeta[]
+  onToggle: () => void
+  onMoveTier: (entry: InteractionManagementEntry, tierKey: string) => void
+}>
+
+function TierMatrixCategoryRow({
+  category,
+  expanded,
+  matrixTiers,
+  onToggle,
+  onMoveTier,
+}: TierMatrixCategoryRowProps) {
+  const Icon = interactionCategoryIcon(category.category_key, category.category)
+  const tierCounts = useMemo(() => {
+    const counts: Record<string, number> = Object.fromEntries(
+      matrixTiers.map((tier) => [tier.key, 0])
+    )
+    for (const item of category.interactions) {
+      const key = resolveEntryTierKey(item)
+      if (key in counts) counts[key] += 1
+    }
+    return counts
+  }, [category.interactions, matrixTiers])
+
+  return (
+    <div className="border-b border-[#E5E7EB] last:border-b-0">
+      <div className={cn(MATRIX_GRID, "px-4 py-3.5 hover:bg-[#FAFBFC]")}>
+        <button
+          type="button"
+          className="flex min-w-0 items-center gap-2.5 text-left"
+          onClick={onToggle}
+          aria-expanded={expanded}
+        >
+          {expanded ? (
+            <ChevronUp className="h-4 w-4 shrink-0 text-[#9CA3AF]" strokeWidth={1.75} />
+          ) : (
+            <ChevronDown className="h-4 w-4 shrink-0 text-[#9CA3AF]" strokeWidth={1.75} />
+          )}
+          <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-[#ECFDF5] text-[#198754]">
+            <Icon className="h-4 w-4" strokeWidth={1.75} />
+          </span>
+          <span className="min-w-0 truncate text-sm font-semibold text-[#202124]">
+            {category.category}
+          </span>
+          <Badge
+            variant="outline"
+            size="sm"
+            className="shrink-0 rounded-full border-[#E5E7EB] bg-[#F9FAFB] font-normal text-[#6B7280]"
+          >
+            {category.interaction_count}{" "}
+            {category.interaction_count === 1 ? "interaction" : "interactions"}
+          </Badge>
+        </button>
+
+        {matrixTiers.map((tier) => (
+          <div key={tier.key} className="flex justify-center">
+            <span
+              className={cn(
+                "inline-flex min-w-[1.75rem] items-center justify-center rounded-md border px-2 py-0.5 text-xs font-semibold tabular-nums",
+                tier.chipBg,
+                tier.chipBorder,
+                tier.chipText
+              )}
+            >
+              {tierCounts[tier.key] ?? 0}
+            </span>
+          </div>
+        ))}
+      </div>
+
+      {expanded ? (
+        <div className="border-t border-[#F3F4F6] bg-white">
+          {category.interactions.length === 0 ? (
+            <p className="px-4 py-3 pl-14 text-sm text-muted-foreground">
+              No interactions in this category.
+            </p>
+          ) : (
+            category.interactions.map((item) => {
+              const currentTier = resolveEntryTierKey(item)
+              return (
+                <div
+                  key={item.id}
+                  className={cn(
+                    MATRIX_GRID,
+                    "border-t border-[#F3F4F6] px-4 py-3.5 first:border-t-0"
+                  )}
+                >
+                  <div className="min-w-0 pl-6 sm:pl-8">
+                    <div className="truncate text-sm font-medium text-[#202124]">{item.name}</div>
+                    {item.description ? (
+                      <p className="mt-0.5 line-clamp-2 text-xs leading-relaxed text-[#6B7280]">
+                        {item.description}
+                      </p>
+                    ) : null}
+                  </div>
+                  {matrixTiers.map((tier) => (
+                    <div key={tier.key} className="flex justify-center">
+                      <TierRadio
+                        id={`interaction-${item.id}-${tier.key}`}
+                        name={`interaction-tier-${item.id}`}
+                        checked={currentTier === tier.key}
+                        color={tier.color}
+                        label={`Assign ${item.name} to ${tier.name}`}
+                        onSelect={() => onMoveTier(item, tier.key)}
+                      />
+                    </div>
+                  ))}
+                </div>
+              )
+            })
+          )}
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
 export function InteractionManagementPage() {
   const [profileType, setProfileType] = useState<InteractionProfileType>("default")
-  const [tierKey, setTierKey] = useState("tier_1")
   const [tiers, setTiers] = useState<{ key: string; name: string }[]>([
     { key: "tier_1", name: "Tier 1" },
     { key: "tier_2", name: "Tier 2" },
     { key: "tier_3", name: "Tier 3" },
-    { key: "not_applicable", name: "Non Relevant" },
+    { key: NON_RELEVANT_TIER_KEY, name: "Non Relevant" },
   ])
   const [profileLabel, setProfileLabel] = useState("Default")
   const [interactions, setInteractions] = useState<InteractionManagementEntry[]>([])
@@ -366,28 +423,54 @@ export function InteractionManagementPage() {
   const [isLoading, setIsLoading] = useState(true)
   const [search, setSearch] = useState("")
   const [expandedKeys, setExpandedKeys] = useState<Set<string>>(() => new Set())
-  const [familyPage, setFamilyPage] = useState(1)
-  const [familyPageSize, setFamilyPageSize] = useState(10)
+
+  const matrixTiers = useMemo(() => matrixTierForCatalog(tiers), [tiers])
 
   const loadCatalog = useCallback(async () => {
     setIsLoading(true)
     try {
-      const catalog = await fetchInteractionCatalog({
-        profileType,
-        tierKey: profileType === "domain" ? tierKey : undefined,
-      })
-      if (catalog.tiers?.length) setTiers(catalog.tiers)
-      setProfileLabel(catalog.selected?.profile_label || "Default")
-      const rows = catalog.interactions || []
-      setInteractions(rows)
-      setCatalogCategories(
-        catalog.categories?.length ? catalog.categories : groupInteractionsByCategory(rows)
-      )
-      if (catalog.tiers?.length) {
-        setTierKey((current) =>
-          catalog.tiers.some((t) => t.key === current) ? current : catalog.tiers[0].key
+      if (profileType === "default") {
+        const catalog = await fetchInteractionCatalog({ profileType: "default" })
+        if (catalog.tiers?.length) setTiers(catalog.tiers)
+        setProfileLabel(catalog.selected?.profile_label || "Default")
+        const rows = catalog.interactions || []
+        setInteractions(rows)
+        setCatalogCategories(
+          catalog.categories?.length ? catalog.categories : groupInteractionsByCategory(rows)
         )
+        return
       }
+
+      const seed = await fetchInteractionCatalog({
+        profileType: "domain",
+        tierKey: "tier_1",
+      })
+      const nextTiers =
+        seed.tiers?.length > 0
+          ? seed.tiers
+          : [
+              { key: "tier_1", name: "Tier 1" },
+              { key: "tier_2", name: "Tier 2" },
+              { key: "tier_3", name: "Tier 3" },
+              { key: NON_RELEVANT_TIER_KEY, name: "Non Relevant" },
+            ]
+      setTiers(nextTiers)
+      setProfileLabel(seed.selected?.profile_label || "Tier-based")
+
+      const catalogs = await Promise.all(
+        nextTiers.map((tier) =>
+          fetchInteractionCatalog({ profileType: "domain", tierKey: tier.key })
+        )
+      )
+      const byId = new Map<number, InteractionManagementEntry>()
+      for (const catalog of catalogs) {
+        for (const row of catalog.interactions || []) {
+          byId.set(row.id, row)
+        }
+      }
+      const rows = [...byId.values()]
+      setInteractions(rows)
+      setCatalogCategories(groupInteractionsByCategory(rows))
     } catch (error) {
       toast({
         title: "Failed to load interactions",
@@ -397,7 +480,7 @@ export function InteractionManagementPage() {
     } finally {
       setIsLoading(false)
     }
-  }, [profileType, tierKey])
+  }, [profileType])
 
   useEffect(() => {
     loadCatalog().catch(() => {})
@@ -406,12 +489,7 @@ export function InteractionManagementPage() {
   useEffect(() => {
     setExpandedKeys(new Set())
     setSearch("")
-    setFamilyPage(1)
-  }, [profileType, tierKey])
-
-  useEffect(() => {
-    setFamilyPage(1)
-  }, [search, familyPageSize])
+  }, [profileType])
 
   const hierarchyCategories = useMemo(() => {
     if (catalogCategories.length) return catalogCategories
@@ -430,7 +508,8 @@ export function InteractionManagementPage() {
         const matchingInteractions = category.interactions.filter(
           (item) =>
             item.name.toLowerCase().includes(q) ||
-            item.interaction_key.toLowerCase().includes(q)
+            item.interaction_key.toLowerCase().includes(q) ||
+            (item.description || "").toLowerCase().includes(q)
         )
         if (!categoryMatch && matchingInteractions.length === 0) return null
         if (categoryMatch) return category
@@ -444,19 +523,6 @@ export function InteractionManagementPage() {
       .filter((item): item is InteractionCategoryNode => item != null)
   }, [hierarchyCategories, search])
 
-  const familyTotalPages = Math.max(1, Math.ceil(filteredCategories.length / familyPageSize) || 1)
-
-  useEffect(() => {
-    if (familyPage > familyTotalPages) {
-      setFamilyPage(familyTotalPages)
-    }
-  }, [familyPage, familyTotalPages])
-
-  const pagedFamilies = useMemo(() => {
-    const start = (familyPage - 1) * familyPageSize
-    return filteredCategories.slice(start, start + familyPageSize)
-  }, [filteredCategories, familyPage, familyPageSize])
-
   useEffect(() => {
     const q = search.trim().toLowerCase()
     if (!q) return
@@ -467,7 +533,8 @@ export function InteractionManagementPage() {
         return category.interactions.some(
           (item) =>
             item.name.toLowerCase().includes(q) ||
-            item.interaction_key.toLowerCase().includes(q)
+            item.interaction_key.toLowerCase().includes(q) ||
+            (item.description || "").toLowerCase().includes(q)
         )
       })
       .map((item) => item.category_key)
@@ -515,12 +582,11 @@ export function InteractionManagementPage() {
   }
 
   const handleMoveTier = async (entry: InteractionManagementEntry, nextTierKey: string) => {
-    const current =
-      (profileType === "domain" ? tierKey : "") ||
-      entry.tier_key ||
-      entry.profile_key ||
-      ""
-    const nextLabel = tiers.find((t) => t.key === nextTierKey)?.name || nextTierKey
+    const current = resolveEntryTierKey(entry)
+    const nextLabel =
+      matrixTiers.find((t) => t.key === nextTierKey)?.name ||
+      tiers.find((t) => t.key === nextTierKey)?.name ||
+      nextTierKey
     if (current === nextTierKey) {
       toast({
         title: "Already in that tier",
@@ -544,50 +610,13 @@ export function InteractionManagementPage() {
     }
   }
 
-  const handleMoveCategoryTier = async (
-    category: InteractionCategoryNode,
-    nextTierKey: string
-  ) => {
-    const nextLabel = tiers.find((t) => t.key === nextTierKey)?.name || nextTierKey
-    if (tierKey === nextTierKey) {
-      toast({
-        title: "Already in that tier",
-        description: `${category.category} is already in ${nextLabel}.`,
-      })
-      return
-    }
-    try {
-      const result = await moveCategoryToTier({
-        categoryKey: category.category_key,
-        fromTierKey: tierKey,
-        tierKey: nextTierKey,
-      })
-      toast({
-        title: "Family tier updated",
-        description:
-          result.message
-            ? result.message
-            : `Moved ${result.moved} interaction(s) in ${category.category} to ${nextLabel}.`,
-      })
-      await loadCatalog()
-    } catch (error) {
-      toast({
-        title: "Failed to switch family tier",
-        description: error instanceof Error ? error.message : "Unknown error",
-        variant: "destructive",
-      })
-    }
-  }
-
   return (
     <div className="space-y-6">
       <div className="space-y-4">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div className="min-w-0">
             <p className="text-base font-semibold text-[#202124]">Interaction catalog</p>
-            <p className="mt-0.5 text-sm text-[#6B7280]">
-              Choose which catalog to manage.
-            </p>
+            <p className="mt-0.5 text-sm text-[#6B7280]">Choose which catalog to manage.</p>
           </div>
           <div className="relative w-full sm:max-w-xs sm:shrink-0">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#9CA3AF]" />
@@ -619,27 +648,16 @@ export function InteractionManagementPage() {
               className="mt-0.5 h-4 w-4 border-gray-300 text-[#198754]"
             />
             <div className="min-w-0 text-left">
-              <div className="text-sm font-semibold text-[#202124]">Default</div>
+              <div className="text-sm font-semibold text-[#202124]">Default catalog</div>
               <p className="mt-0.5 text-xs leading-relaxed text-[#6B7280]">
-                Shared baseline for Default audits. Enable/disable here never changes Tier
-                catalogs.
+                One baseline for all audits. Changes apply everywhere.
               </p>
             </div>
           </label>
-          <div
-            role="button"
-            tabIndex={0}
-            onClick={() => {
-              if (profileType !== "domain") setProfileType("domain")
-            }}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" || e.key === " ") {
-                e.preventDefault()
-                if (profileType !== "domain") setProfileType("domain")
-              }
-            }}
+          <label
+            htmlFor="profile-tier"
             className={cn(
-              "flex cursor-pointer items-start gap-3 rounded-md border bg-white px-3.5 py-3 text-left transition-all",
+              "relative flex cursor-pointer items-start gap-3 rounded-md border bg-white px-3.5 py-3 transition-all",
               profileType === "domain"
                 ? "border-[#198754] bg-[#F7FBF9] shadow-sm"
                 : "border-[#E5E7EB] hover:border-[#198754]/40"
@@ -649,48 +667,18 @@ export function InteractionManagementPage() {
               value="domain"
               id="profile-tier"
               className="mt-0.5 h-4 w-4 border-gray-300 text-[#198754]"
-              onClick={(e) => e.stopPropagation()}
             />
-            <div className="min-w-0 flex-1 space-y-3">
-              <div>
-                <div className="text-sm font-semibold text-[#202124]">Tier-based</div>
-                <p className="mt-0.5 text-xs leading-relaxed text-[#6B7280]">
-                  Split interactions across tiers. Enable/disable and tier switches here never
-                  change the Default catalog.
-                </p>
-              </div>
-              {profileType === "domain" ? (
-                <div
-                  onClick={(e) => e.stopPropagation()}
-                  onKeyDown={(e) => e.stopPropagation()}
-                >
-                  <CatalogTierRadios
-                    name="settings-catalog-tier"
-                    tiers={tiers}
-                    value={tierKey}
-                    onChange={setTierKey}
-                  />
-                </div>
-              ) : null}
+            <div className="min-w-0 flex-1 pr-20 text-left">
+              <div className="text-sm font-semibold text-[#202124]">Tier-based catalog</div>
+              <p className="mt-0.5 text-xs leading-relaxed text-[#6B7280]">
+                Customize importance tiers across Tier 1, Tier 2, and Tier 3.
+              </p>
             </div>
-          </div>
-        </RadioGroup>
-        {profileType === "domain" ? (
-          <p className="text-xs text-[#6B7280]">
-            Viewing{" "}
-            <span className="font-medium text-[#202124]">
-              {tiers.find((t) => t.key === tierKey)?.name || tierKey}
+            <span className="absolute right-3 top-3 rounded-full bg-[#198754] px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-white">
+              Recommended
             </span>
-            . Use <span className="font-medium text-[#202124]">Move family</span> on a category
-            row to bulk-move interactions, or <span className="font-medium text-[#202124]">Move</span>{" "}
-            on an individual interaction.
-          </p>
-        ) : (
-          <p className="text-xs text-[#6B7280]">
-            Enable/disable on Default only affects Default audits. Tier-based audits use their own
-            catalogs.
-          </p>
-        )}
+          </label>
+        </RadioGroup>
       </div>
 
       {isLoading ? (
@@ -698,48 +686,66 @@ export function InteractionManagementPage() {
           <Loader2 className="h-5 w-5 animate-spin" />
           Loading interactions...
         </div>
+      ) : profileType === "domain" ? (
+        <div className="space-y-3">
+          <div className="min-w-0">
+            <p className="text-base font-semibold text-[#202124]">
+              Interaction categories &amp; interactions
+            </p>
+            <p className="mt-0.5 text-sm text-[#6B7280]">
+              Set importance tier for each interaction.
+            </p>
+          </div>
+
+          <div className="overflow-hidden rounded-lg border border-[#D1D5DB] bg-white">
+            <div className={cn(MATRIX_GRID, "border-b border-[#E5E7EB] bg-[#F9FAFB] px-4 py-3")}>
+              <div className="text-xs font-medium text-[#6B7280]">Category</div>
+              {matrixTiers.map((tier) => (
+                <div key={tier.key} className="flex flex-col items-center gap-0.5 text-center">
+                  <TierShieldIcon tierKey={tier.key} className={cn("h-4 w-4", tier.accent)} />
+                  <span className="text-xs font-semibold text-[#202124]">{tier.name}</span>
+                  <span className="text-[10px] font-medium text-[#6B7280]">{tier.subtitle}</span>
+                </div>
+              ))}
+            </div>
+
+            {filteredCategories.length === 0 ? (
+              <div className="px-4 py-12 text-center text-sm text-muted-foreground">
+                {`No interactions configured for ${profileLabel} yet.`}
+              </div>
+            ) : (
+              filteredCategories.map((category) => (
+                <TierMatrixCategoryRow
+                  key={category.category_key}
+                  category={category}
+                  expanded={expandedKeys.has(category.category_key)}
+                  matrixTiers={matrixTiers}
+                  onToggle={() => toggleCategory(category.category_key)}
+                  onMoveTier={(entry, next) => void handleMoveTier(entry, next)}
+                />
+              ))
+            )}
+          </div>
+        </div>
       ) : (
         <div className="space-y-3">
           <div className="overflow-hidden rounded-lg border border-[#D1D5DB] bg-white">
             {filteredCategories.length === 0 ? (
               <div className="px-4 py-12 text-center text-sm text-muted-foreground">
-                {profileType === "default"
-                  ? "No categories match your search."
-                  : `No interactions configured for ${profileLabel} yet.`}
+                No categories match your search.
               </div>
             ) : (
-              pagedFamilies.map((category) => (
-                <CategoryRow
+              filteredCategories.map((category) => (
+                <DefaultCategoryRow
                   key={category.category_key}
                   category={category}
                   expanded={expandedKeys.has(category.category_key)}
-                  showTierSwitch={profileType === "domain"}
-                  currentTierKey={tierKey}
-                  tiers={tiers}
                   onToggle={() => toggleCategory(category.category_key)}
                   onToggleActive={(entry) => void toggleActive(entry)}
-                  onMoveTier={(entry, next) => void handleMoveTier(entry, next)}
-                  onMoveCategoryTier={(cat, next) => void handleMoveCategoryTier(cat, next)}
                 />
               ))
             )}
           </div>
-          {filteredCategories.length > familyPageSize ? (
-            <div className="rounded-lg border border-[#D1D5DB] bg-white px-4 py-3">
-              <ProjectPagination
-                currentPage={familyPage}
-                totalPages={familyTotalPages}
-                totalCount={filteredCategories.length}
-                pageSize={familyPageSize}
-                onPageChange={setFamilyPage}
-                onPageSizeChange={(size) => {
-                  setFamilyPageSize(size)
-                  setFamilyPage(1)
-                }}
-                pageSizeOptions={FAMILY_PAGE_SIZE_OPTIONS}
-              />
-            </div>
-          ) : null}
         </div>
       )}
     </div>

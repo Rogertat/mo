@@ -1,6 +1,8 @@
 "use client"
 
 import { useState, useEffect, useMemo, useRef } from "react"
+import { ExternalLink } from "lucide-react"
+import { Link } from "react-router-dom"
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
 import { AuditConfigWizardHeader } from "@/components/ui/audit-config-wizard-header"
 import { AuditConfigWizardFooter } from "@/components/ui/audit-config-wizard-footer"
@@ -157,6 +159,27 @@ function emptyTierScopeMap(tierKeys: string[]): Record<string, string[]> {
   const out: Record<string, string[]> = {}
   for (const key of tierKeys) out[key] = []
   return out
+}
+
+const NON_RELEVANT_TIER_KEY = "not_applicable"
+
+function assignableAuditTiers(tiers: { key: string; name: string }[]) {
+  return tiers.filter((tier) => tier.key !== NON_RELEVANT_TIER_KEY)
+}
+
+function TierCatalogSettingsHint() {
+  return (
+    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-md border border-[#BFDBFE] bg-[#EFF6FF] px-3.5 py-2.5 text-xs text-[#1E40AF]">
+      <span>Tier definitions are managed in Interaction Management Settings.</span>
+      <Link
+        to="/settings?tab=interactions"
+        className="inline-flex items-center gap-1 font-medium text-[#1D4ED8] hover:underline"
+      >
+        View settings
+        <ExternalLink className="h-3 w-3" />
+      </Link>
+    </div>
+  )
 }
 
 export function AuditDepthDialog({
@@ -409,11 +432,13 @@ export function AuditDepthDialog({
     const requestId = ++catalogRequestIdRef.current
     setScopeLoading(true)
     try {
+      const selectedForScope = selectedTier.length ? selectedTier : ["tier_1"]
+      const assignableKeys = assignableAuditTiers(tierOptions).map((tier) => tier.key)
       const tiersToLoad =
         mode === "tier"
-          ? selectedTier.length
-            ? selectedTier
-            : ["tier_1"]
+          ? assignableKeys.length
+            ? assignableKeys
+            : ["tier_1", "tier_2", "tier_3"]
           : []
       const { keys, tiers, byTier } = await loadCatalogInteractionKeys(
         mode,
@@ -425,8 +450,8 @@ export function AuditDepthDialog({
       if (mode === "tier") {
         setTierCatalogByKey(byTier)
         setTierScopeByKey((prev) => {
-          const next: Record<string, string[]> = { ...emptyTierScopeMap(tiersToLoad) }
-          for (const tier of tiersToLoad) {
+          const next: Record<string, string[]> = { ...emptyTierScopeMap(selectedForScope) }
+          for (const tier of selectedForScope) {
             const catalog = byTier[tier] || []
             if (autoSelect) {
               next[tier] = [...catalog]
@@ -435,12 +460,12 @@ export function AuditDepthDialog({
               next[tier] = prior
             }
           }
-          const flat = flattenTierInteractionScope(tiersToLoad, next)
+          const flat = flattenTierInteractionScope(selectedForScope, next)
           setInteractionScope(flat)
           return next
         })
-        if (!tiersToLoad.includes(activeTierKey)) {
-          setActiveTierKey(tiersToLoad[0] || "tier_1")
+        if (!selectedForScope.includes(activeTierKey)) {
+          setActiveTierKey(selectedForScope[0] || "tier_1")
         }
       } else {
         setTierCatalogByKey({})
@@ -458,7 +483,9 @@ export function AuditDepthDialog({
       const fallback = resolveAllInteractionKeys()
       setCatalogKeys(mode === "default" ? fallback : [])
       if (mode === "tier") {
-        setTierCatalogByKey(emptyTierScopeMap(selectedTier.length ? selectedTier : ["tier_1"]))
+        setTierCatalogByKey(
+          emptyTierScopeMap(selectedTier.length ? selectedTier : ["tier_1"])
+        )
       }
       if (autoSelect && mode === "default") {
         setInteractionScope(fallback)
@@ -470,14 +497,39 @@ export function AuditDepthDialog({
     }
   }
 
-  const updateActiveTierInteractionScope = (keys: string[]) => {
-    const tier = activeTierKey
+  const updateSelectedTiersInteractionScope = (keys: string[]) => {
+    const selected = new Set(keys)
     setTierScopeByKey((prev) => {
-      const next = { ...prev, [tier]: keys }
+      const next = { ...prev }
+      for (const tier of selectedTierKeys) {
+        const catalog = tierCatalogByKey[tier] || []
+        next[tier] = catalog.filter((key) => selected.has(key))
+      }
       setInteractionScope(flattenTierInteractionScope(selectedTierKeys, next))
       return next
     })
   }
+
+  const matrixTiers = useMemo(() => assignableAuditTiers(tierOptions), [tierOptions])
+  const tierCatalogCounts = useMemo(
+    () =>
+      Object.fromEntries(
+        matrixTiers.map((tier) => [tier.key, (tierCatalogByKey[tier.key] || []).length])
+      ),
+    [matrixTiers, tierCatalogByKey]
+  )
+  const selectedTierCatalogTotal = useMemo(
+    () =>
+      selectedTierKeys.reduce(
+        (sum, key) => sum + (tierCatalogByKey[key] || []).length,
+        0
+      ),
+    [selectedTierKeys, tierCatalogByKey]
+  )
+  const selectedTierCatalogKeys = useMemo(
+    () => flattenTierInteractionScope(selectedTierKeys, tierCatalogByKey),
+    [selectedTierKeys, tierCatalogByKey]
+  )
 
   const handleSelectedTiersChange = (nextTiers: string[]) => {
     setSelectedTierKeys(nextTiers)
@@ -796,6 +848,11 @@ export function AuditDepthDialog({
         {step === 2 ? (
           <div className="space-y-4">
             <ScanTypePicker value={selectedScanType} onChange={applyScanTypeChange} />
+            {selectedScanType === SCAN_TYPE_DEEP ? (
+              <div className="rounded-md border border-[#BBF7D0] bg-[#ECFDF5] px-3.5 py-2.5 text-xs text-[#166534]">
+                Recommended: Deep Scan gives you the most accurate picture of your tracking health.
+              </div>
+            ) : null}
 
             {selectedScanType === SCAN_TYPE_PAGE ? (
               <div className="space-y-4 text-left">
@@ -886,12 +943,10 @@ export function AuditDepthDialog({
               <div className="space-y-4 text-left">
                 <div>
                   <p className="text-base font-semibold text-[#202124]">
-                    What should Deep Scan check on the site?
+                    What should Deep Scan focus on?
                   </p>
                   <p className="mt-0.5 text-sm text-[#6B7280]">
-                    We&apos;ll open known pages and try user actions (clicks, forms, journeys). Use
-                    your standard list to start fast, or limit to business-priority tiers so the
-                    scan spends time on what matters most.
+                    We&apos;ll open known pages and run user actions (clicks, forms, journeys).
                   </p>
                 </div>
                 <RadioGroup
@@ -920,8 +975,7 @@ export function AuditDepthDialog({
                     <div className="min-w-0 text-left">
                       <div className="text-sm font-semibold text-[#202124]">Standard list</div>
                       <p className="mt-0.5 text-xs leading-relaxed text-[#6B7280]">
-                        Check every interaction already enabled in Settings. Best if you want the
-                        usual full inspect and don&apos;t want to pick items now.
+                        Check every interaction already enabled in your settings.
                       </p>
                     </div>
                   </label>
@@ -962,9 +1016,8 @@ export function AuditDepthDialog({
                           By business priority
                         </div>
                         <p className="mt-0.5 text-xs leading-relaxed text-[#6B7280]">
-                          Check only the tiers you pick: T1 critical, T2 important, T3 lower. Use
-                          this to focus the scan — and later, the findings — on what hurts the
-                          business most.
+                          Focus on the tiers you select. We&apos;ll prioritize what matters most to
+                          your business.
                         </p>
                       </div>
                       {scopeMode === "tier" ? (
@@ -973,11 +1026,14 @@ export function AuditDepthDialog({
                           onKeyDown={(e) => e.stopPropagation()}
                         >
                           <AuditMultiTierControls
-                            tiers={tierOptions}
+                            variant="priority"
+                            showActiveTabs={false}
+                            tiers={matrixTiers}
                             selectedTier={selectedTierKeys}
                             activeTier={activeTierKey}
                             onSelectedTiersChange={handleSelectedTiersChange}
                             onActiveTierChange={setActiveTierKey}
+                            catalogCounts={tierCatalogCounts}
                             tierScopeCounts={Object.fromEntries(
                               selectedTierKeys.map((key) => [
                                 key,
@@ -986,31 +1042,38 @@ export function AuditDepthDialog({
                             )}
                             disabled={scopeLoading}
                           />
+                          <p className="mt-2 text-xs text-[#6B7280]">
+                            Total interactions in selected tiers:{" "}
+                            <span className="font-semibold text-[#202124]">
+                              {selectedTierCatalogTotal}
+                            </span>
+                          </p>
                         </div>
                       ) : null}
                     </div>
                   </div>
                 </RadioGroup>
+                {scopeMode === "tier" ? <TierCatalogSettingsHint /> : null}
                 {scopeMode === "tier" ? (
                   scopeLoading ? (
                     <p className="text-sm text-[#6B7280]">Loading tier interactions…</p>
                   ) : (
                     <AuditWizardInteractionPicker
-                      value={tierScopeByKey[activeTierKey] || []}
-                      onChange={updateActiveTierInteractionScope}
+                      value={flattenTierInteractionScope(selectedTierKeys, tierScopeByKey)}
+                      onChange={updateSelectedTiersInteractionScope}
                       auditType={auditType}
-                      allowedKeys={tierCatalogByKey[activeTierKey] ?? []}
+                      allowedKeys={selectedTierCatalogKeys}
                     />
                   )
                 ) : null}
                 <div className="rounded-md border border-[#BFDBFE] bg-[#EFF6FF] px-3.5 py-2.5 text-xs text-[#1E40AF]">
                   These actions are included in Deep Scan automatically. You won&apos;t get a
-                  separate interactions step. Continue to start.
+                  separate interactions step.
                 </div>
                 <p className="text-xs text-[#6B7280]">
                   {scopeLoading
                     ? "Loading interactions…"
-                    : `${interactionScope.length} interaction(s) selected for this scan.`}
+                    : `${interactionScope.length} interactions will be validated in this scan.`}
                 </p>
               </div>
             ) : null}
@@ -1056,8 +1119,7 @@ export function AuditDepthDialog({
                   <div className="min-w-0">
                     <div className="text-sm font-semibold text-[#202124]">Standard list</div>
                     <p className="mt-0.5 text-xs leading-relaxed text-[#6B7280]">
-                      Check every interaction already enabled in Settings. Best if you want the
-                      usual full inspect and don&apos;t want to pick items now.
+                      Check every interaction already enabled in your settings.
                     </p>
                   </div>
                 </label>
@@ -1098,9 +1160,8 @@ export function AuditDepthDialog({
                         By business priority
                       </div>
                       <p className="mt-0.5 text-xs leading-relaxed text-[#6B7280]">
-                        Check only the tiers you pick: T1 critical, T2 important, T3 lower. Use
-                        this to focus the scan — and later, the findings — on what hurts the
-                        business most.
+                        Focus on the tiers you select. We&apos;ll prioritize what matters most to
+                        your business.
                       </p>
                     </div>
                     {scopeMode === "tier" ? (
@@ -1109,11 +1170,14 @@ export function AuditDepthDialog({
                         onKeyDown={(e) => e.stopPropagation()}
                       >
                         <AuditMultiTierControls
-                          tiers={tierOptions}
+                          variant="priority"
+                          showActiveTabs={false}
+                          tiers={matrixTiers}
                           selectedTier={selectedTierKeys}
                           activeTier={activeTierKey}
                           onSelectedTiersChange={handleSelectedTiersChange}
                           onActiveTierChange={setActiveTierKey}
+                          catalogCounts={tierCatalogCounts}
                           tierScopeCounts={Object.fromEntries(
                             selectedTierKeys.map((key) => [
                               key,
@@ -1122,11 +1186,18 @@ export function AuditDepthDialog({
                           )}
                           disabled={scopeLoading}
                         />
+                        <p className="mt-2 text-xs text-[#6B7280]">
+                          Total interactions in selected tiers:{" "}
+                          <span className="font-semibold text-[#202124]">
+                            {selectedTierCatalogTotal}
+                          </span>
+                        </p>
                       </div>
                     ) : null}
                   </div>
                 </div>
               </RadioGroup>
+              {scopeMode === "tier" ? <TierCatalogSettingsHint /> : null}
             </div>
             {scopeLoading ? (
               <p className="text-sm text-[#6B7280]">Loading interactions…</p>
@@ -1134,18 +1205,18 @@ export function AuditDepthDialog({
               <AuditWizardInteractionPicker
                 value={
                   scopeMode === "tier"
-                    ? tierScopeByKey[activeTierKey] || []
+                    ? flattenTierInteractionScope(selectedTierKeys, tierScopeByKey)
                     : interactionScope
                 }
                 onChange={
                   scopeMode === "tier"
-                    ? updateActiveTierInteractionScope
+                    ? updateSelectedTiersInteractionScope
                     : setInteractionScope
                 }
                 auditType={auditType}
                 allowedKeys={
                   scopeMode === "tier"
-                    ? (tierCatalogByKey[activeTierKey] ?? [])
+                    ? selectedTierCatalogKeys
                     : catalogKeys ?? undefined
                 }
               />

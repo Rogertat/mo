@@ -216,6 +216,51 @@ function lookupAliases(cleaned: string): string[] {
   return keys
 }
 
+export function interactionKeyAliases(interactionKey: string): string[] {
+  const cleaned = String(interactionKey || "").trim().toLowerCase()
+  if (!cleaned) return []
+  return lookupAliases(cleaned)
+}
+
+export function readInteractionScopeByTier(
+  audit: TierScopeSource
+): Record<string, string[]> {
+  const byTier = readTechnicalDetails(audit).interaction_scope_by_tier
+  if (!byTier || typeof byTier !== "object") return {}
+  const out: Record<string, string[]> = {}
+  for (const [key, value] of Object.entries(byTier)) {
+    out[key] = Array.isArray(value)
+      ? value.map((item) => String(item || "").trim()).filter(Boolean)
+      : []
+  }
+  return out
+}
+
+/** Move one interaction key into `toTier` and remove it from every other tier list. */
+export function moveInteractionKeyBetweenTiers(
+  byTier: Record<string, string[]>,
+  interactionKey: string,
+  toTier: string
+): Record<string, string[]> {
+  const cleaned = String(interactionKey || "").trim().toLowerCase()
+  const destTier = String(toTier || "").trim().toLowerCase()
+  if (!cleaned || !destTier) return { ...byTier }
+  const aliases = lookupAliases(cleaned)
+  const next: Record<string, string[]> = {}
+  for (const [tier, keys] of Object.entries(byTier)) {
+    next[tier] = (keys || []).filter(
+      (key) => !aliases.includes(String(key || "").trim().toLowerCase())
+    )
+  }
+  const dest = next[destTier] ? [...next[destTier]] : []
+  const already = dest.some((key) =>
+    aliases.includes(String(key || "").trim().toLowerCase())
+  )
+  if (!already) dest.push(cleaned)
+  next[destTier] = dest
+  return next
+}
+
 /** Highest-priority tier that lists this interaction (T1 > T2 > T3 > NR). */
 export function resolveInteractionTierMarker(
   audit: TierScopeSource,
