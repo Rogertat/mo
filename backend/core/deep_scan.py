@@ -5,6 +5,7 @@ from core.audit.deep_scan.url_policy import DEFAULT_URL_POLICY
 from core.audit.scan_types import SCAN_TYPE_DEEP
 
 DEPTH_MAX_LINKS = {
+    "3": 3,
     "5": 5,
     "10": 10,
     "25": 25,
