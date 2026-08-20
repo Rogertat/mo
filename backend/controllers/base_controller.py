@@ -49,6 +49,7 @@ from core.audit.scan_types import (
     resolve_scan_type,
     SCAN_TYPE_DEEP,
     SCAN_TYPE_PAGE,
+    SCAN_TYPE_TAG,
 )
 from core.audit.diagnosis_capabilities import get_diagnosis_capabilities
 from core.audit.page_collections import load_discovered_interactions_for_audit
@@ -5137,7 +5138,8 @@ async def audit_page(
         audit_types_requested=None,
     )
     audit_id = int(record.id)
-    if ScanRouter.should_route(request):
+    # /run_audit: durable ScanRouter path for tag_scan only; page/deep use legacy consumer.
+    if resolve_scan_type(request) == SCAN_TYPE_TAG and ScanRouter.should_route(request):
         _schedule_presence_platform_audit(
             request,
             platform=request.audit_types[0],
