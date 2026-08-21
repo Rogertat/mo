@@ -1058,6 +1058,17 @@ function shouldShowScenarioTechnicalFix(scenario: WebsiteMenuUrlScenario): boole
   return true
 }
 
+/** True when the Technical Fix column would show real fix text (not "—"). */
+function scenarioHasHealableTechnicalFix(
+  scenario: WebsiteMenuUrlScenario,
+  pageUrl: string,
+  displayType: string
+): boolean {
+  if (!shouldShowScenarioTechnicalFix(scenario)) return false
+  const display = scenarioDisplayFields(scenario, pageUrl, displayType)
+  return Boolean(display.technicalFixAvailable && String(display.technicalFix || "").trim())
+}
+
 type PendingInteractionTierMove = {
   interactionKey: string
   interactionLabel: string
@@ -2007,7 +2018,7 @@ function MenuPageScenarioTable({
 
   const selectableKeys = useMemo(() => {
     return scenarioEntries
-      .filter(({ scenario, rowKey }) => {
+      .filter(({ scenario, rowKey, displayType }) => {
         const storageKey = healRecordStorageKey(page.url, rowKey)
         if (isStorageKeyHealBusy(storageKey)) return false
         if (
@@ -2020,7 +2031,10 @@ function MenuPageScenarioTable({
           return true
         }
         const status = String(scenario.status ?? "").toUpperCase()
-        return isHealableScenarioStatus(status)
+        return (
+          isHealableScenarioStatus(status) &&
+          scenarioHasHealableTechnicalFix(scenario, page.url, displayType)
+        )
       })
       .map(({ rowKey }) => rowKey)
   }, [
@@ -2035,14 +2049,17 @@ function MenuPageScenarioTable({
 
   const healableEntries = useMemo(
     () =>
-      scenarioEntries.filter(({ scenario, rowKey }) => {
+      scenarioEntries.filter(({ scenario, rowKey, displayType }) => {
         const storageKey = healRecordStorageKey(page.url, rowKey)
         if (isStorageKeyHealBusy(storageKey)) return false
         if (isHealRecordReadyForRollback(healRecords[storageKey], deployPlatform)) {
           return false
         }
         const status = String(scenario.status ?? "").toUpperCase()
-        return isHealableScenarioStatus(status)
+        return (
+          isHealableScenarioStatus(status) &&
+          scenarioHasHealableTechnicalFix(scenario, page.url, displayType)
+        )
       }),
     [deployPlatform, healRecords, isStorageKeyHealBusy, page.url, scenarioEntries]
   )
@@ -2589,7 +2606,8 @@ function MenuPageScenarioTable({
                 )
                 const showHeal =
                   !showRollback &&
-                  isHealableScenarioStatus(String(scenario.status ?? "").toUpperCase())
+                  isHealableScenarioStatus(String(scenario.status ?? "").toUpperCase()) &&
+                  scenarioHasHealableTechnicalFix(scenario, page.url, displayType)
                 const rowHealBusy = isStorageKeyHealBusy(storageKey)
                 const isRowRollbackInProgress =
                   activeRollbackRowKeySet.has(storageKey) ||

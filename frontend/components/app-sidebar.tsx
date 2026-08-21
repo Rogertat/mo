@@ -1,6 +1,6 @@
 "use client"
 
-import { Settings, Home, FileSearch, ClipboardCheck, Blocks, CalendarDays } from "lucide-react"
+import { Settings, Home, FileSearch, ClipboardCheck, Blocks } from "lucide-react"
 import { Link, useLocation } from "react-router-dom"
 import { useState, useEffect, useCallback } from "react"
 
@@ -95,12 +95,6 @@ export function AppSidebar() {
       url: "/audit",
       icon: FileSearch,
       matchPaths: ["/audit"],
-    },
-    {
-      title: "Schedule",
-      url: "/schedule",
-      icon: CalendarDays,
-      matchPaths: ["/schedule"],
     },
     ...(approvalsNav
       ? [
