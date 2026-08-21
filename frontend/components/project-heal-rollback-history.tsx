@@ -11,14 +11,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table"
+import { AuditPlatformIcon } from "@/components/ui/audit-platform-icon"
 import { cn } from "@/lib/utils"
 import { useRegionalTime } from "@/context/regional-time-context"
 import {
@@ -44,14 +37,6 @@ function actionLabel(action: string): string {
   if (value === "heal_started") return "Heal started"
   if (value === "heal_failed") return "Heal failed"
   return "Heal"
-}
-
-function platformLabel(platform: string): string {
-  const value = String(platform || "").trim().toLowerCase()
-  if (value === "gtm") return "GTM"
-  if (value === "aep_websdk" || value === "aep") return "AEP Web SDK"
-  if (value === "adobe_launch" || value === "adobe") return "Adobe Launch"
-  return platform || "—"
 }
 
 function statusBadgeVariant(
@@ -210,15 +195,15 @@ export function ProjectHealRollbackHistory({
       )}
 
       <Dialog open={open} onOpenChange={handleOpenChange}>
-        <DialogContent className="z-[120] max-h-[85vh] w-[96vw] max-w-5xl overflow-hidden">
-          <DialogHeader>
+        <DialogContent className="z-[120] flex max-h-[85vh] w-[96vw] max-w-6xl flex-col gap-4 overflow-hidden p-6">
+          <DialogHeader className="shrink-0">
             <DialogTitle>Heal and Rollback History</DialogTitle>
             <DialogDescription>
               Scoped to this Project ID ({resolvedProjectId}). Newest first.
             </DialogDescription>
           </DialogHeader>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex shrink-0 flex-wrap items-center gap-2">
             {(["all", "heal", "rollback"] as const).map((option) => (
               <button
                 key={option}
@@ -256,24 +241,43 @@ export function ProjectHealRollbackHistory({
           ) : null}
 
           {!loading && !error && visibleItems.length > 0 ? (
-            <div className="max-h-[52vh] overflow-auto">
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Timestamp</TableHead>
-                    <TableHead>Action</TableHead>
-                    <TableHead>Status</TableHead>
-                    <TableHead>Platform</TableHead>
-                    <TableHead>Page URL</TableHead>
-                    <TableHead>User</TableHead>
-                    <TableHead>Implementation ID</TableHead>
-                    <TableHead>Details</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
+            <div className="min-h-0 flex-1 overflow-auto rounded-lg border border-[#E5E7EB]">
+              <table className="w-full min-w-[960px] border-collapse text-left">
+                <thead className="sticky top-0 z-10 bg-[#F9FAFB]">
+                  <tr className="border-b border-[#E5E7EB]">
+                    <th className="whitespace-nowrap px-3 py-2.5 text-xs font-semibold text-[#202124]">
+                      Timestamp
+                    </th>
+                    <th className="whitespace-nowrap px-3 py-2.5 text-xs font-semibold text-[#202124]">
+                      Action
+                    </th>
+                    <th className="whitespace-nowrap px-3 py-2.5 text-xs font-semibold text-[#202124]">
+                      Status
+                    </th>
+                    <th className="whitespace-nowrap px-3 py-2.5 text-xs font-semibold text-[#202124]">
+                      Platform
+                    </th>
+                    <th className="whitespace-nowrap px-3 py-2.5 text-xs font-semibold text-[#202124]">
+                      Page URL
+                    </th>
+                    <th className="whitespace-nowrap px-3 py-2.5 text-xs font-semibold text-[#202124]">
+                      User
+                    </th>
+                    <th className="whitespace-nowrap px-3 py-2.5 text-xs font-semibold text-[#202124]">
+                      Implementation ID
+                    </th>
+                    <th className="whitespace-nowrap px-3 py-2.5 text-xs font-semibold text-[#202124]">
+                      Details
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
                   {visibleItems.map((item, index) => (
-                    <TableRow key={historyRowKey(item, index)}>
-                      <TableCell className="whitespace-nowrap text-xs text-[#5F6368]">
+                    <tr
+                      key={historyRowKey(item, index)}
+                      className="border-b border-[#F1F3F4] last:border-b-0 hover:bg-[#FAFBFC]"
+                    >
+                      <td className="whitespace-nowrap px-3 py-2.5 text-xs text-[#5F6368]">
                         {item.created_at ? (
                           <>
                             <div>{formatDate(item.created_at)}</div>
@@ -282,32 +286,54 @@ export function ProjectHealRollbackHistory({
                         ) : (
                           "—"
                         )}
-                      </TableCell>
-                      <TableCell className="text-sm font-medium">
+                      </td>
+                      <td className="whitespace-nowrap px-3 py-2.5 text-sm font-medium text-[#202124]">
                         {actionLabel(item.action)}
-                      </TableCell>
-                      <TableCell>
+                      </td>
+                      <td className="whitespace-nowrap px-3 py-2.5">
                         <Badge variant={statusBadgeVariant(item.status)} size="sm">
                           {item.status || "—"}
                         </Badge>
-                      </TableCell>
-                      <TableCell className="text-sm">{platformLabel(item.platform)}</TableCell>
-                      <TableCell className="max-w-[220px] truncate text-xs text-[#5F6368]" title={item.page_url || ""}>
+                      </td>
+                      <td className="px-3 py-2.5">
+                        {item.platform ? (
+                          <AuditPlatformIcon
+                            platform={item.platform}
+                            size="sm"
+                            showGa4Pair={false}
+                          />
+                        ) : (
+                          <span className="text-sm text-[#9AA0A6]">—</span>
+                        )}
+                      </td>
+                      <td
+                        className="max-w-[200px] truncate px-3 py-2.5 text-xs text-[#5F6368]"
+                        title={item.page_url || ""}
+                      >
                         {item.page_url || "—"}
-                      </TableCell>
-                      <TableCell className="max-w-[160px] truncate text-xs text-[#5F6368]">
+                      </td>
+                      <td
+                        className="max-w-[160px] truncate px-3 py-2.5 text-xs text-[#5F6368]"
+                        title={item.actor_email || ""}
+                      >
                         {item.actor_email || "—"}
-                      </TableCell>
-                      <TableCell className="max-w-[180px] truncate font-mono text-xs">
+                      </td>
+                      <td
+                        className="max-w-[180px] truncate px-3 py-2.5 font-mono text-xs text-[#5F6368]"
+                        title={item.implementation_id || ""}
+                      >
                         {item.implementation_id || "—"}
-                      </TableCell>
-                      <TableCell className="max-w-[220px] truncate text-xs text-[#5F6368]">
+                      </td>
+                      <td
+                        className="max-w-[220px] truncate px-3 py-2.5 text-xs text-[#5F6368]"
+                        title={executionSummary(item.execution_details)}
+                      >
                         {executionSummary(item.execution_details)}
-                      </TableCell>
-                    </TableRow>
+                      </td>
+                    </tr>
                   ))}
-                </TableBody>
-              </Table>
+                </tbody>
+              </table>
             </div>
           ) : null}
         </DialogContent>
