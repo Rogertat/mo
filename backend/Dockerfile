@@ -41,8 +41,6 @@ ENV VNC_RESOLUTION=1280x800x24
 ENV VNC_PORT=5900
 ENV NOVNC_PORT=6080
 ENV HOME=/root
-# Phase 13 page worker concurrency (prefork -c). Override at runtime if needed.
-ENV AUDIT_PAGE_WORKERS=4
 ENV TZ=UTC
 # /api/run_audit + CDP defaults (headless background Chrome; dedicated queue)
 ENV AUDIT_BROWSER_ENGINE=nodriver
@@ -52,6 +50,11 @@ ENV AUDIT_RUN_AUDIT_BEACON_WAIT_S=0.7
 ENV AUDIT_RUN_AUDIT_BEACON_MISS_S=0.35
 ENV AUDIT_RUN_AUDIT_PROGRESS_EVERY=5
 ENV AUDIT_RUN_AUDIT_SCENARIO_COMMIT_EVERY=5
+# Sitemap + single consumer path: no durable Celery workers / Beat in this image.
+ENV AUDIT_DEEP_DURABLE_ORCHESTRATION=0
+ENV AUDIT_SCHEDULE_BEAT_ENABLED=0
+ENV AUDIT_SCHEDULE_API_LOOP_ENABLED=0
+ENV AUDIT_DEEP_CDP_DISCOVERY=false
 # Debian chromium package path (nodriver / Chrome-looking binary)
 ENV CHROME_BIN=/usr/bin/chromium
 ENV BROWSER_EXECUTABLE_PATH=/usr/bin/chromium
@@ -134,9 +137,9 @@ COPY --from=builder /opt/noVNC /opt/noVNC
 # Copy application code
 COPY ./ /app
 
-# Embed supervisord.conf — mirrors run-backend + run-audit-worker + run-audit-beat
-# Phase 13: control / discovery / page (prefork) / beat as separate processes.
-# /api/run_audit consumer listens on dedicated run-audit queue (not default celery).
+# Embed supervisord.conf — API + single /api/run_audit consumer only.
+# Deep URL lists use HTTP sitemap inside celery_audit_consumer (no audit-discovery).
+# Durable workers (control/discovery/page) and Celery Beat are not started here.
 RUN mkdir -p /etc/supervisor/conf.d/
 RUN cat <<'EOF' > /etc/supervisor/conf.d/supervisord.conf
 [supervisord]
@@ -188,60 +191,13 @@ stdout_logfile_maxbytes=0
 stderr_logfile=/dev/stderr
 stderr_logfile_maxbytes=0
 
-; Control plane: orchestrator + aggregate + watchdog consumer (no discovery)
-[program:audit_control]
-command=python -m celery -A core.jobs.audit_celery_app.audit_celery_app worker -Q audit-orchestrator,audit-aggregate -l info -c 1 --pool=solo --prefetch-multiplier=1 -n audit-control@%%h
-directory=/app
-autorestart=true
-priority=20
-stopwaitsecs=60
-stdout_logfile=/dev/stdout
-stdout_logfile_maxbytes=0
-stderr_logfile=/dev/stderr
-stderr_logfile_maxbytes=0
-
-; Discovery: CDP BFS isolated so it cannot starve control plane
-[program:audit_discovery]
-command=python -m celery -A core.jobs.audit_celery_app.audit_celery_app worker -Q audit-discovery -l info -c 1 --pool=solo --prefetch-multiplier=1 -n audit-discovery@%%h
-directory=/app
-autorestart=true
-priority=20
-stopwaitsecs=120
-stdout_logfile=/dev/stdout
-stdout_logfile_maxbytes=0
-stderr_logfile=/dev/stderr
-stderr_logfile_maxbytes=0
-
-; Page workers: prefork so Celery hard time limits enforce (Linux/prod)
-[program:audit_page]
-command=python -m celery -A core.jobs.audit_celery_app.audit_celery_app worker -Q audit-page -l info --pool=prefork -c %(ENV_AUDIT_PAGE_WORKERS)s --prefetch-multiplier=1 -n audit-page@%%h
-directory=/app
-autorestart=true
-priority=20
-stopwaitsecs=120
-stdout_logfile=/dev/stdout
-stdout_logfile_maxbytes=0
-stderr_logfile=/dev/stderr
-stderr_logfile_maxbytes=0
-
-; Analytics presence consumer for POST /api/run_audit (dedicated run-audit queue)
+; Single Celery worker for POST /api/run_audit (dedicated run-audit queue)
 [program:audit_consumer]
 command=python -m celery -A core.celery_audit_consumer.app worker -l info --pool=solo -Q %(ENV_AUDIT_RUN_AUDIT_QUEUE)s -n audit-consumer@%%h
 directory=/app
 autorestart=true
 priority=20
 stopwaitsecs=60
-stdout_logfile=/dev/stdout
-stdout_logfile_maxbytes=0
-stderr_logfile=/dev/stderr
-stderr_logfile_maxbytes=0
-
-; Beat: schedule sweep + durable watchdog timer
-[program:audit_beat]
-command=python -m celery -A core.jobs.audit_celery_app.audit_celery_app beat -l info
-directory=/app
-autorestart=true
-priority=20
 stdout_logfile=/dev/stdout
 stdout_logfile_maxbytes=0
 stderr_logfile=/dev/stderr
