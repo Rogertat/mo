@@ -11,20 +11,28 @@ import {
 
 const ICON_SIZES = {
   sm: {
-    box: "h-6 w-6 text-[9px]",
+    box: "h-6 w-6",
+    text: "h-6 w-6 text-[9px]",
     dualGap: "gap-1",
   },
   md: {
-    box: "h-8 w-8 text-[10px]",
+    box: "h-8 w-8",
+    text: "h-8 w-8 text-[10px]",
     dualGap: "gap-1.5",
   },
 } as const
+
+const PLATFORM_ICON_SRC: Partial<Record<AuditType, string>> = {
+  aep_websdk: "/icons/platforms/aep.png",
+  adobe_launch: "/icons/platforms/adobe.png",
+  gtm: "/icons/platforms/gtm.png",
+}
 
 function normalizePlatformKey(platform: string): AuditType | null {
   const value = String(platform ?? "").trim().toLowerCase()
   if (!value) return null
   if (value === "gtm" || value === "ga4" || value.includes("google tag")) return "gtm"
-  if (value === "adobe_launch" || value === "launch" || value.includes("adobe launch")) {
+  if (value === "adobe_launch" || value === "launch" || value === "adobe" || value.includes("adobe launch")) {
     return "adobe_launch"
   }
   if (
@@ -60,6 +68,34 @@ type AuditPlatformIconProps = {
   readonly size?: keyof typeof ICON_SIZES
   readonly className?: string
   readonly title?: string
+  /** When false, GTM renders without the paired GA4 badge. Default true. */
+  readonly showGa4Pair?: boolean
+}
+
+function PlatformBrandImage({
+  src,
+  label,
+  sizeClass,
+  className,
+}: Readonly<{
+  src: string
+  label: string
+  sizeClass: string
+  className?: string
+}>) {
+  return (
+    <img
+      src={src}
+      alt={label}
+      title={label}
+      className={cn(
+        "inline-block shrink-0 rounded-[4px] object-contain",
+        sizeClass,
+        className
+      )}
+      draggable={false}
+    />
+  )
 }
 
 export function AuditPlatformIcon({
@@ -67,37 +103,45 @@ export function AuditPlatformIcon({
   size = "md",
   className,
   title,
+  showGa4Pair = true,
 }: AuditPlatformIconProps) {
   const normalized = normalizePlatformKey(platform)
   const label =
     title ??
     ((normalized ? AUDIT_PLATFORM_LABELS[normalized] : String(platform || "").trim()) || "Platform")
   const sizing = ICON_SIZES[size]
+  const brandSrc = normalized ? PLATFORM_ICON_SRC[normalized] : undefined
 
-  if (normalized === "gtm") {
+  if (normalized === "gtm" && brandSrc) {
     return (
       <div
         className={cn("inline-flex items-center justify-center", sizing.dualGap, className)}
         title={label}
         aria-label={label}
       >
-        <div
-          className={cn(
-            "flex items-center justify-center rounded-md bg-[#4285F4] font-bold text-white",
-            sizing.box
-          )}
-        >
-          GTM
-        </div>
-        <div
-          className={cn(
-            "flex items-center justify-center rounded-md bg-[#E37400] font-bold text-white",
-            sizing.box
-          )}
-        >
-          GA4
-        </div>
+        <PlatformBrandImage src={brandSrc} label="GTM" sizeClass={sizing.box} />
+        {showGa4Pair ? (
+          <div
+            className={cn(
+              "flex items-center justify-center rounded-md bg-[#E37400] font-bold text-white",
+              sizing.text
+            )}
+          >
+            GA4
+          </div>
+        ) : null}
       </div>
+    )
+  }
+
+  if (brandSrc) {
+    return (
+      <PlatformBrandImage
+        src={brandSrc}
+        label={label}
+        sizeClass={sizing.box}
+        className={className}
+      />
     )
   }
 
@@ -111,7 +155,7 @@ export function AuditPlatformIcon({
       className={cn(
         "inline-flex items-center justify-center rounded-md font-bold",
         tool.iconClassName,
-        sizing.box,
+        sizing.text,
         className
       )}
       title={label}

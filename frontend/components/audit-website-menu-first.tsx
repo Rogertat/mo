@@ -1825,14 +1825,25 @@ function MenuPageScenarioTable({
     }
   }
 
-  const fromTierLabel =
-    pendingTierMove
-      ? markerForTierKey(pendingTierMove.fromTierKey)?.label || pendingTierMove.fromTierKey
-      : ""
-  const toTierLabel =
-    pendingTierMove
-      ? markerForTierKey(pendingTierMove.toTierKey)?.label || pendingTierMove.toTierKey
-      : ""
+  const tierPriorityPhrase = (tierKey: string | null | undefined): string => {
+    const key = String(tierKey || "").trim().toLowerCase()
+    if (key === "tier_1") return "Tier 1 · Critical"
+    if (key === "tier_2") return "Tier 2 · Important"
+    if (key === "tier_3") return "Tier 3 · Low"
+    return markerForTierKey(key)?.label || key || "—"
+  }
+  const tierShortName = (tierKey: string | null | undefined): string => {
+    const key = String(tierKey || "").trim().toLowerCase()
+    if (key === "tier_1") return "Tier 1"
+    if (key === "tier_2") return "Tier 2"
+    if (key === "tier_3") return "Tier 3"
+    return markerForTierKey(key)?.label || key || "tier"
+  }
+  const fromTierPhrase = pendingTierMove
+    ? tierPriorityPhrase(pendingTierMove.fromTierKey)
+    : ""
+  const toTierPhrase = pendingTierMove ? tierPriorityPhrase(pendingTierMove.toTierKey) : ""
+  const toTierShort = pendingTierMove ? tierShortName(pendingTierMove.toTierKey) : ""
   const healRecords = heal?.healRecords ?? {}
   const deployConfigured = Boolean(heal?.deployConfigured)
   const isEditorUser = Boolean(heal?.isEditorUser)
@@ -2653,11 +2664,23 @@ function MenuPageScenarioTable({
         >
           <AlertDialogContent>
             <AlertDialogHeader>
-              <AlertDialogTitle>Move interaction to another tier?</AlertDialogTitle>
-              <AlertDialogDescription>
-                {pendingTierMove
-                  ? `Move "${pendingTierMove.interactionLabel}" from ${fromTierLabel} to ${toTierLabel}? This updates the Tier-based catalog in Settings. Default catalog is unchanged.`
-                  : ""}
+              <AlertDialogTitle>Change interaction priority?</AlertDialogTitle>
+              <AlertDialogDescription asChild>
+                <div className="space-y-3 text-sm text-muted-foreground">
+                  {pendingTierMove ? (
+                    <>
+                      <p>
+                        You&apos;re changing {pendingTierMove.interactionLabel} from{" "}
+                        {fromTierPhrase} to {toTierPhrase}.
+                      </p>
+                      <p>
+                        This change will also update {pendingTierMove.interactionLabel} in
+                        Interaction Management Settings and will apply to future scans that use
+                        tier-based priorities.
+                      </p>
+                    </>
+                  ) : null}
+                </div>
               </AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter>
@@ -2668,7 +2691,7 @@ function MenuPageScenarioTable({
                 disabled={tierMoveBusy}
                 onClick={() => void confirmInteractionTierMove()}
               >
-                {tierMoveBusy ? "Moving…" : `Move to ${toTierLabel}`}
+                {tierMoveBusy ? "Updating…" : `Change to ${toTierShort}`}
               </Button>
             </AlertDialogFooter>
           </AlertDialogContent>
